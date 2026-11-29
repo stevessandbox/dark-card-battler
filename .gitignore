@@ -1,0 +1,12 @@
+# Godot 4+
+.godot/
+*.translation
+
+# Exports
+build/
+export/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/

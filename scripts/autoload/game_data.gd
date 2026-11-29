@@ -1,0 +1,81 @@
+extends Node
+## Content registry (autoload: GameData).
+##
+## Loads every .tres definition found under res://data/<category>/ at startup
+## and exposes lookup by id. Adding content = dropping a new .tres file into the
+## right folder; no code changes needed.
+
+const CATEGORY_UNITS := &"units"
+const CATEGORY_ABILITIES := &"abilities"
+const CATEGORY_ITEMS := &"items"
+const CATEGORY_ENEMIES := &"enemies"
+
+const DATA_ROOT := "res://data/"
+
+## { category: StringName -> { id: StringName -> GameDefinition } }
+var _definitions: Dictionary = {}
+
+
+func _ready() -> void:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES]:
+		_load_category(category)
+
+
+func get_definition(category: StringName, id: StringName) -> GameDefinition:
+	var entries: Dictionary = _definitions.get(category, {})
+	if not entries.has(id):
+		push_warning("GameData: no '%s' definition with id '%s'." % [category, id])
+		return null
+	return entries[id]
+
+
+func get_all(category: StringName) -> Array[GameDefinition]:
+	var result: Array[GameDefinition] = []
+	var entries: Dictionary = _definitions.get(category, {})
+	for definition: GameDefinition in entries.values():
+		result.append(definition)
+	return result
+
+
+func get_unit(id: StringName) -> UnitData:
+	return get_definition(CATEGORY_UNITS, id) as UnitData
+
+
+func get_ability(id: StringName) -> AbilityData:
+	return get_definition(CATEGORY_ABILITIES, id) as AbilityData
+
+
+func get_item(id: StringName) -> ItemData:
+	return get_definition(CATEGORY_ITEMS, id) as ItemData
+
+
+func get_enemy(id: StringName) -> EnemyData:
+	return get_definition(CATEGORY_ENEMIES, id) as EnemyData
+
+
+func _load_category(category: StringName) -> void:
+	var entries := {}
+	_definitions[category] = entries
+
+	var dir_path := DATA_ROOT + String(category)
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		push_warning("GameData: cannot open '%s'." % dir_path)
+		return
+
+	for file_name in dir.get_files():
+		# Exported projects list resources as '<name>.tres.remap'.
+		var clean_name := file_name.trim_suffix(".remap")
+		if not clean_name.ends_with(".tres"):
+			continue
+		var definition := load("%s/%s" % [dir_path, clean_name]) as GameDefinition
+		if definition == null:
+			push_warning("GameData: '%s' is not a GameDefinition." % clean_name)
+			continue
+		if definition.id == &"":
+			push_warning("GameData: '%s' has an empty id." % clean_name)
+			continue
+		if entries.has(definition.id):
+			push_warning("GameData: duplicate id '%s' in '%s'." % [definition.id, category])
+			continue
+		entries[definition.id] = definition

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 120
+attack = 12
+defense = 3
+ability_ids = Array[StringName]([&"strike"])
+placeholder_color = Color(0.435, 0.659, 0.863, 1)
+id = &"knight"
+display_name = "Knight"
+description = "A sturdy front-line fighter."
