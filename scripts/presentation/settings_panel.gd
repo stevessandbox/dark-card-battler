@@ -5,6 +5,7 @@ extends Control
 
 @onready var _back_button: Button = %BackButton
 @onready var _display_option: OptionButton = %DisplayModeOption
+@onready var _display_description: Label = %DisplayDescription
 
 
 func _ready() -> void:
@@ -24,3 +25,4 @@ func _on_display_mode_selected(index: int) -> void:
 ## Shows the mode the game is actually in, including changes made elsewhere.
 func _sync_display_option(_mode: int = 0) -> void:
 	_display_option.select(_display_option.get_item_index(DisplaySettings.get_mode()))
+	_display_description.text = DisplaySettings.mode_description(DisplaySettings.get_mode())

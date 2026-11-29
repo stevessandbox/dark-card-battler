@@ -116,13 +116,17 @@ To add a new unit or enemy, add `.tres` files under `data/units/` and `data/enem
 ### Display and scaling
 - **Design resolution** stays 1280x720. Godot scales everything to the window: `display/window/stretch/mode` is `canvas_items` (crisp scaling of all 2D content and UI) and `aspect` is `expand` (the 16:9 design area keeps its proportions and wider or taller windows get extra room instead of black bars or cropping).
 - **Default window** is 1920x1080 (`window_width_override` / `window_height_override`), shrunk at startup to 90% of the usable screen on small monitors. **Minimum** is 1280x720. The window is resizable.
-- **`DisplaySettings` autoload** (`scripts/autoload/display_settings.gd`) owns all of this and is separate from gameplay and campaign logic. It offers Windowed, Borderless Fullscreen and Fullscreen, selectable in the Settings panel. The choice is **not saved** yet; every run starts Windowed.
+- **`DisplaySettings` autoload** (`scripts/autoload/display_settings.gd`) owns all of this and is separate from gameplay and campaign logic. It offers three distinct modes, selectable in the Settings panel (each shows a one-line description). The choice is **not saved** yet; every run starts Windowed.
+  - **Windowed:** the normal decorated, resizable window (title bar, minimise, maximise, close). Its size, position and maximised state are remembered when you leave it and restored when you return from either other mode.
+  - **Borderless Windowed:** the borderless window flag, sized and placed to cover the usable desktop area (the screen minus the taskbar). No fullscreen mode is used.
+  - **Exclusive Fullscreen:** Godot's exclusive fullscreen window mode, covering the whole monitor at its resolution. Switching goes through a plain window first because asking for it straight from the borderless window did not work in testing.
+  - Godot's other fullscreen mode is not used; it looked almost identical to the exclusive one in an exported build.
 - **Centring:** the battle arena and the campaign map use fixed 1280x720 coordinates, so on 16:10 or ultrawide windows `BattleView` and the map layers are shifted by `DisplaySettings.design_offset()` to stay centred. Simulation coordinates, arena size and node positions are unchanged. Full-screen UI (menus, army, camp, HUD) stretches by anchors and needs no offset.
 - **Headless and editor safety:** window calls are skipped under the headless display server (the tests) and when the game is embedded in the editor, where the editor owns the window.
 - **Editor tip:** if the game looks small inside the editor's Game tab, that tab is showing the game window at its own size. Set its size mode to stretch, or turn off game embedding (Editor Settings > Run > Window Placement) to run in a normal window.
 
 ### Running the tests
-`tests/run_tests.gd` is one small script with about 263 checks: data loading, victory, defeat (including both sides dying on the same tick), deterministic results, the damage formula, `attack_speed` vs `move_speed`, spacing, first-battle balance (casualties on both sides), crowd safety, the real game scene (restart, Main Menu, result label placement, real-time progress), the army screen, region validation, campaign rules, the scene flow from map to battle, camp and boss, vendor trades, encounter rewards (paid once, never on defeat or at camps), and display configuration (window limits, display modes, layout offsets for 16:9, 16:10 and ultrawide). Run it from the project folder:
+`tests/run_tests.gd` is one small script with about 269 checks: data loading, victory, defeat (including both sides dying on the same tick), deterministic results, the damage formula, `attack_speed` vs `move_speed`, spacing, first-battle balance (casualties on both sides), crowd safety, the real game scene (restart, Main Menu, result label placement, real-time progress), the army screen, region validation, campaign rules, the scene flow from map to battle, camp and boss, vendor trades, encounter rewards (paid once, never on defeat or at camps), and display configuration (window limits, display modes, layout offsets for 16:9, 16:10 and ultrawide). Run it from the project folder:
 
 ```
 godot --headless --path . -s res://tests/run_tests.gd
@@ -140,7 +144,7 @@ It prints PASS or FAIL for each check and exits with the number of failures, so 
 | `EventBus` | Global signal hub |
 | `GameData` | Loads and serves content definitions |
 | `GameManager` | Scene transitions and the current `GameSession` |
-| `DisplaySettings` | Window size limits, display mode (Windowed / Borderless Fullscreen / Fullscreen) and layout centring |
+| `DisplaySettings` | Window size limits, display mode (Windowed / Borderless Windowed / Exclusive Fullscreen) and layout centring |
 
 ## Conventions
 - Files and folders use `snake_case`; classes use `PascalCase` via `class_name`.

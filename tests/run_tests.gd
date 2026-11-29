@@ -945,16 +945,26 @@ func _test_display() -> void:
 	_check("the test window gets no minimum size or resizing", display.can_configure_window() or root.min_size == before_min)
 
 	# Modes.
-	_check("three modes are offered in order", display.MODE_ORDER == [display.Mode.WINDOWED, display.Mode.BORDERLESS_FULLSCREEN, display.Mode.FULLSCREEN])
-	_check("modes have readable names", display.mode_name(display.Mode.WINDOWED) == "Windowed" and display.mode_name(display.Mode.BORDERLESS_FULLSCREEN) == "Borderless Fullscreen" and display.mode_name(display.Mode.FULLSCREEN) == "Fullscreen")
-	_check("each mode maps to a different engine window mode", display.window_mode_for(display.Mode.WINDOWED) == DisplayServer.WINDOW_MODE_WINDOWED and display.window_mode_for(display.Mode.BORDERLESS_FULLSCREEN) == DisplayServer.WINDOW_MODE_FULLSCREEN and display.window_mode_for(display.Mode.FULLSCREEN) == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+	_check("three modes are offered in order", display.MODE_ORDER == [display.Mode.WINDOWED, display.Mode.BORDERLESS_WINDOWED, display.Mode.FULLSCREEN])
+	_check("modes have readable names", display.mode_name(display.Mode.WINDOWED) == "Windowed" and display.mode_name(display.Mode.BORDERLESS_WINDOWED) == "Borderless Windowed" and display.mode_name(display.Mode.FULLSCREEN) == "Exclusive Fullscreen")
+	_check("Windowed and Borderless Windowed use the windowed engine mode, Fullscreen the exclusive one", display.window_mode_for(display.Mode.WINDOWED) == DisplayServer.WINDOW_MODE_WINDOWED and display.window_mode_for(display.Mode.BORDERLESS_WINDOWED) == DisplayServer.WINDOW_MODE_WINDOWED and display.window_mode_for(display.Mode.FULLSCREEN) == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
 	display.set_mode(99)
 	_check("an unknown mode is ignored", display.get_mode() == display.Mode.WINDOWED)
 	var announced := []
 	display.mode_changed.connect(func(m): announced.append(m))
-	display.set_mode(display.Mode.BORDERLESS_FULLSCREEN)
+	display.set_mode(display.Mode.BORDERLESS_WINDOWED)
 	display.set_mode(display.Mode.WINDOWED)
-	_check("mode_changed is announced", announced == [display.Mode.BORDERLESS_FULLSCREEN, display.Mode.WINDOWED])
+	_check("mode_changed is announced", announced == [display.Mode.BORDERLESS_WINDOWED, display.Mode.WINDOWED])
+
+	# The three modes are distinct window configurations.
+	_check("only Borderless Windowed asks for the borderless flag", display.is_borderless_for(display.Mode.BORDERLESS_WINDOWED) and not display.is_borderless_for(display.Mode.WINDOWED) and not display.is_borderless_for(display.Mode.FULLSCREEN))
+	_check("the dropdown names are distinct and mention what they are", display.mode_name(display.Mode.FULLSCREEN) == "Exclusive Fullscreen" and display.mode_name(display.Mode.BORDERLESS_WINDOWED) == "Borderless Windowed")
+	_check("every mode has a description and they all differ", display.MODE_ORDER.all(func(m): return display.mode_description(m) != "") and display.mode_description(display.Mode.WINDOWED) != display.mode_description(display.Mode.FULLSCREEN) and display.mode_description(display.Mode.BORDERLESS_WINDOWED) != display.mode_description(display.Mode.FULLSCREEN))
+	var usable := Rect2i(0, 0, 1920, 1040)
+	var monitor := Rect2i(0, 0, 1920, 1080)
+	_check("borderless covers the usable desktop area, not the whole monitor", display.borderless_rect(usable, monitor) == usable)
+	_check("with a hidden taskbar borderless stays a pixel short of the monitor", display.borderless_rect(monitor, monitor) == Rect2i(0, 0, 1920, 1079))
+	_check("a second monitor's offset is kept", display.borderless_rect(Rect2i(1920, 0, 1920, 1040), Rect2i(1920, 0, 1920, 1080)) == Rect2i(1920, 0, 1920, 1040))
 
 	# Layout offsets for other aspect ratios.
 	_check("16:9 needs no offset", display.design_offset(Vector2(1280, 720)) == Vector2.ZERO)
@@ -973,13 +983,13 @@ func _test_display() -> void:
 		await process_frame
 	var menu := current_scene
 	var option: OptionButton = menu.find_child("DisplayModeOption", true, false)
-	_check("the Settings panel has a display mode selector with three options", option != null and option.item_count == 3 and option.get_item_text(0) == "Windowed" and option.get_item_text(1) == "Borderless Fullscreen" and option.get_item_text(2) == "Fullscreen")
+	_check("the Settings panel has a display mode selector with three options", option != null and option.item_count == 3 and option.get_item_text(0) == "Windowed" and option.get_item_text(1) == "Borderless Windowed" and option.get_item_text(2) == "Exclusive Fullscreen")
 	_check("the selector starts on Windowed", option.get_item_id(option.selected) == display.Mode.WINDOWED)
 	option.select(2)
 	option.item_selected.emit(2)
 	_check("choosing Fullscreen in the panel changes the display mode", display.get_mode() == display.Mode.FULLSCREEN)
-	display.set_mode(display.Mode.BORDERLESS_FULLSCREEN)
-	_check("the selector follows changes made elsewhere", option.get_item_id(option.selected) == display.Mode.BORDERLESS_FULLSCREEN)
+	display.set_mode(display.Mode.BORDERLESS_WINDOWED)
+	_check("the selector follows changes made elsewhere", option.get_item_id(option.selected) == display.Mode.BORDERLESS_WINDOWED)
 	display.set_mode(display.Mode.WINDOWED)
 	var panel: Control = menu.get_node("%SettingsPanel")
 	menu.get_node("%SettingsButton").pressed.emit()

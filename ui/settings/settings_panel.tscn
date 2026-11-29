@@ -55,6 +55,14 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="DisplayDescription" type="Label" parent="Center/Panel/VBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 66)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.78, 0.85, 1)
+theme_override_font_sizes/font_size = 16
+autowrap_mode = 3
+
 [node name="Placeholder" type="Label" parent="Center/Panel/VBox"]
 layout_mode = 2
 text = "More settings coming soon.
