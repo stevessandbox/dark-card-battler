@@ -15,7 +15,7 @@ const DEBUG_STEPS := [-10, -1, 1, 10]
 @onready var _unit_rows: VBoxContainer = %UnitRows
 @onready var _debug_rows: VBoxContainer = %DebugRows
 @onready var _summary_label: Label = %SummaryLabel
-@onready var _start_button: Button = %StartBattleButton
+@onready var _map_button: Button = %BackToMapButton
 @onready var _menu_button: Button = %MainMenuButton
 
 var _army: ArmyState
@@ -31,10 +31,10 @@ func _ready() -> void:
 	for unit_id: StringName in ArmyState.AVAILABLE_UNIT_IDS:
 		_build_unit_row(unit_id)
 		_build_debug_row(unit_id)
-	_start_button.pressed.connect(GameManager.start_battle)
+	_map_button.pressed.connect(GameManager.open_map)
 	_menu_button.pressed.connect(GameManager.return_to_main_menu)
 	_refresh()
-	_start_button.grab_focus()
+	_map_button.grab_focus()
 
 
 func _build_unit_row(unit_id: StringName) -> void:
@@ -126,7 +126,7 @@ func _refresh() -> void:
 			button.tooltip_text = ""
 
 	var deployed := _army.get_total_deployed()
-	_summary_label.text = "Battle: %d of your soldiers vs %d enemy Goblins" % [deployed, BattleSetup.FIRST_BATTLE_GOBLINS]
-	_start_button.disabled = deployed == 0
 	if deployed == 0:
-		_summary_label.text = "Deploy at least one unit type to fight."
+		_summary_label.text = "Nothing is deployed: deploy at least one unit type before choosing a battle."
+	else:
+		_summary_label.text = "%d of your soldiers will fight in the next battle." % deployed

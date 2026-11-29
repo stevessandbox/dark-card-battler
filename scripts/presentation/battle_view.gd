@@ -21,6 +21,7 @@ const START_DELAY := 1.0
 @onready var _units_root: Node2D = %Units
 
 var _simulation: BattleSimulation
+var _encounter: MapNodeData
 var _start_delay_remaining := 0.0
 ## Index == unit id.
 var _views: Array[UnitView] = []
@@ -47,10 +48,15 @@ func restart() -> void:
 	_start_delay_remaining = START_DELAY
 
 	# Restart always rebuilds from the session's current army and never changes it,
-	# so populations and deployment choices survive every restart. With no session
-	# (the scene was opened on its own) fall back to the fixed first battle.
+	# so populations and deployment choices survive every restart. The enemies come
+	# from the campaign's current Battle/Boss node; without one the fixed first
+	# battle's goblins are used. With no session (the scene was opened on its own)
+	# fall back to the fixed first battle.
 	var session := GameManager.session
-	if session != null:
+	_encounter = get_encounter()
+	if session != null and _encounter != null:
+		_simulation = BattleSetup.create_encounter_battle(GameData, session.army, _encounter)
+	elif session != null:
 		_simulation = BattleSetup.create_battle(GameData, session.army)
 	else:
 		_simulation = BattleSetup.create_first_battle(GameData)
@@ -69,6 +75,18 @@ func restart() -> void:
 
 func get_simulation() -> BattleSimulation:
 	return _simulation
+
+
+## The campaign encounter being fought, or null when this battle is not part of
+## the campaign (opened on its own, or the current node is not a fight).
+func get_encounter() -> MapNodeData:
+	var session := GameManager.session
+	if session == null:
+		return null
+	var current := session.campaign.get_current_node()
+	if current == null or current.type == MapNodeData.Type.CAMP:
+		return null
+	return current
 
 
 func _draw() -> void:

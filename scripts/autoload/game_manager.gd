@@ -4,23 +4,47 @@ extends Node
 ## Owns the high-level state and is the only place that switches between the
 ## main menu and gameplay. UI calls these methods; it never changes scenes itself.
 
-enum State { MAIN_MENU, ARMY_MANAGEMENT, IN_GAME }
+enum State { MAIN_MENU, ARMY_MANAGEMENT, IN_GAME, CAMPAIGN_MAP, CAMP }
 
 const MAIN_MENU_SCENE := "res://scenes/main_menu/main_menu.tscn"
 const ARMY_SCENE := "res://scenes/army/army_screen.tscn"
 const GAME_SCENE := "res://scenes/game/game.tscn"
+const MAP_SCENE := "res://scenes/campaign/campaign_map.tscn"
+const CAMP_SCENE := "res://scenes/campaign/camp_screen.tscn"
+
+## The only region for now. Later regions are reached through RegionData.next_region_id
+## (not built yet).
+const FIRST_REGION_ID := &"region_1"
 
 var state: State = State.MAIN_MENU
 ## Active playthrough; null while in the main menu.
 var session: GameSession = null
 
 
-## Starts a fresh run (and therefore a fresh starting army) and opens the army screen.
+## Starts a fresh run (a fresh starting army and a fresh region 1 map) and opens
+## the campaign map.
 func start_new_game() -> void:
-	if _change_scene(ARMY_SCENE):
+	if _change_scene(MAP_SCENE):
 		session = GameSession.new()
-		state = State.ARMY_MANAGEMENT
+		session.campaign.enter_region(GameData.get_region(FIRST_REGION_ID))
+		state = State.CAMPAIGN_MAP
 		EventBus.new_game_started.emit()
+
+
+## Opens the campaign map for the current session; progress is not changed.
+func open_map() -> void:
+	ensure_campaign()
+	if _change_scene(MAP_SCENE):
+		state = State.CAMPAIGN_MAP
+
+
+## Returns the session's campaign, entering region 1 if it has no region yet (for
+## example when the map scene was opened on its own with F6).
+func ensure_campaign() -> CampaignState:
+	var campaign := ensure_session().campaign
+	if campaign.region == null:
+		campaign.enter_region(GameData.get_region(FIRST_REGION_ID))
+	return campaign
 
 
 ## Opens the army screen for the current session; the army is not changed.
@@ -30,7 +54,33 @@ func open_army_screen() -> void:
 		state = State.ARMY_MANAGEMENT
 
 
-## Opens the battle for the current session's army. The army is not changed.
+## Travels to a map node and opens its encounter: a battle for Battle and Boss
+## nodes, the camp screen for Camp nodes. Does nothing if the campaign does not
+## allow that node (not connected, already completed, region finished).
+func select_node(node_id: StringName) -> void:
+	var campaign := ensure_session().campaign
+	if not campaign.can_select(node_id):
+		return
+	var map_node := campaign.region.find_node(node_id)
+	if map_node.type == MapNodeData.Type.CAMP:
+		if _change_scene(CAMP_SCENE):
+			campaign.select_node(node_id)
+			state = State.CAMP
+	elif _change_scene(GAME_SCENE):
+		campaign.select_node(node_id)
+		state = State.IN_GAME
+
+
+## Marks the current encounter finished (a won battle, a visited camp). Returns
+## true if it was resolved just now. Does not change scene.
+func resolve_current_node() -> bool:
+	if session == null:
+		return false
+	return session.campaign.resolve_current()
+
+
+## Opens the battle for the current session's army. The army is not changed. When
+## the campaign has a current Battle/Boss node, the battle uses that node's enemies.
 func start_battle() -> void:
 	ensure_session()
 	if _change_scene(GAME_SCENE):

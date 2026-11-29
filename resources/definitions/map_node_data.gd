@@ -1,0 +1,24 @@
+class_name MapNodeData
+extends Resource
+## One encounter on a region map: a Battle, a Camp or the region's Boss.
+##
+## Plain data. Which nodes the player may enter is decided by CampaignState, and
+## what happens when one is entered is decided by GameManager.
+
+enum Type { BATTLE, CAMP, BOSS }
+
+@export var id: StringName = &""
+@export var display_name: String = ""
+@export var type: Type = Type.BATTLE
+## Nodes the player may travel to once this one is finished.
+@export var next_ids: Array[StringName] = []
+## Centre of the node on the map screen, in screen pixels (1280x720 layout).
+@export var map_position: Vector2 = Vector2.ZERO
+
+@export_group("Enemies (Battle and Boss only)")
+## An EnemyData id from data/enemies/.
+@export var enemy_id: StringName = &"goblin"
+@export var enemy_count: int = 3
+## Multiplies the enemy definition's own stat_multiplier. Used to make a boss
+## tougher without needing a new enemy definition.
+@export var enemy_stat_multiplier: float = 1.0

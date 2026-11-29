@@ -9,6 +9,7 @@ const CATEGORY_UNITS := &"units"
 const CATEGORY_ABILITIES := &"abilities"
 const CATEGORY_ITEMS := &"items"
 const CATEGORY_ENEMIES := &"enemies"
+const CATEGORY_REGIONS := &"regions"
 
 const DATA_ROOT := "res://data/"
 
@@ -17,8 +18,11 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS]:
 		_load_category(category)
+	for region: RegionData in get_all(CATEGORY_REGIONS):
+		for problem in region.validate():
+			push_error("GameData: region '%s' is invalid: %s." % [region.id, problem])
 
 
 func get_definition(category: StringName, id: StringName) -> GameDefinition:
@@ -51,6 +55,10 @@ func get_item(id: StringName) -> ItemData:
 
 func get_enemy(id: StringName) -> EnemyData:
 	return get_definition(CATEGORY_ENEMIES, id) as EnemyData
+
+
+func get_region(id: StringName) -> RegionData:
+	return get_definition(CATEGORY_REGIONS, id) as RegionData
 
 
 func _load_category(category: StringName) -> void:

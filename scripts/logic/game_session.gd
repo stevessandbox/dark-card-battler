@@ -15,6 +15,9 @@ var rng := RandomNumberGenerator.new()
 ## The player's army: owned populations and deployment choices. It lives as long
 ## as the session, so it persists across battles and battle restarts.
 var army := ArmyState.new()
+## Progress through the current region's encounter map. Starts empty; GameManager
+## enters the first region when a new game begins.
+var campaign := CampaignState.new()
 
 
 func _init(seed_value: int = 0) -> void:

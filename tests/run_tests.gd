@@ -34,8 +34,12 @@ func _run() -> void:
 	_test_crowds()
 	_test_army_state()
 	_test_army_battle()
+	_test_region_validation()
+	_test_campaign_state()
+	_test_campaign_balance()
 	await _test_game_scene()
 	await _test_army_screen()
+	await _test_campaign_flow()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -344,7 +348,10 @@ func _test_game_scene() -> void:
 	current_scene.get_node("%NewGameButton").pressed.emit()
 	for i in 3:
 		await process_frame
-	_check("New Game opens the army screen", current_scene.name == "ArmyScreen")
+	_check("New Game opens the campaign map", current_scene.name == "CampaignMap")
+	current_scene.get_node("%ArmyButton").pressed.emit()
+	for i in 3:
+		await process_frame
 
 
 func _button(screen: Node, button_name: String) -> Button:
@@ -362,7 +369,7 @@ func _test_army_screen() -> void:
 	await process_frame
 	var screen := current_scene
 	var session: GameSession = _gm().session
-	_check("a new run starts on the army screen with the starting army", screen.name == "ArmyScreen" and session != null and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
+	_check("the map's Army button opens the army screen with the starting army", screen.name == "ArmyScreen" and session != null and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
 	var footman_button := _button(screen, "DeployButton_footman")
 	var goblin_button := _button(screen, "DeployButton_goblin_grunt")
 	_check("Footmen show as deployed and Goblins as reserve", footman_button.text == "Undeploy" and goblin_button.text == "Deploy" and not goblin_button.disabled)
@@ -386,16 +393,20 @@ func _test_army_screen() -> void:
 	_check("Footmen can be re-deployed once owned again", session.army.get_owned(&"footman") == 10 and session.army.is_deployed(&"footman"))
 
 	var army_before := session.army.to_dict()
-	screen.get_node("%StartBattleButton").pressed.emit()
+	screen.get_node("%BackToMapButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("Back to Map returns to the campaign map", current_scene.name == "CampaignMap" and _gm().state == _gm().State.CAMPAIGN_MAP)
+	_button(current_scene, "Node_start").pressed.emit()
 	for i in 3:
 		await process_frame
 	var game := current_scene
-	_check("Start Battle opens the battle", game.name == "Game" and _gm().state == _gm().State.IN_GAME)
+	_check("choosing the first node opens the battle", game.name == "Game" and _gm().state == _gm().State.IN_GAME)
 	var view = game.get_node("%BattleView")
 	var sim_first = view.get_simulation()
-	_check("the battle fields the deployed army (10 Footmen + 40 Goblins) vs 5 enemies", sim_first.alive_count(BattleUnit.Team.FRIENDLY) == 50 and sim_first.alive_count(BattleUnit.Team.ENEMY) == 5)
-	_check("the HUD does not assume Footmen", game.get_node("%StatusLabel").text == "Your army: 50    Enemies: 5", game.get_node("%StatusLabel").text)
-	_check("friendly and enemy Goblins are both on the field", _count_team_units(sim_first, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 40 and _count_team_units(sim_first, BattleUnit.Team.ENEMY, &"goblin_grunt") == 5)
+	_check("the battle fields the deployed army (10 Footmen + 40 Goblins) vs the node's 2 enemies", sim_first.alive_count(BattleUnit.Team.FRIENDLY) == 50 and sim_first.alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("the HUD does not assume Footmen", game.get_node("%StatusLabel").text == "Your army: 50    Enemies: 2", game.get_node("%StatusLabel").text)
+	_check("friendly and enemy Goblins are both on the field", _count_team_units(sim_first, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 40 and _count_team_units(sim_first, BattleUnit.Team.ENEMY, &"goblin_grunt") == 2)
 
 	game.get_node("%RestartButton").pressed.emit()
 	for i in 3:
@@ -415,3 +426,253 @@ func _test_army_screen() -> void:
 	for i in 3:
 		await process_frame
 	_check("a new run gets a fresh starting army", _gm().session != null and _gm().session.army.get_owned(&"footman") == 3 and _gm().session.army.get_owned(&"goblin_grunt") == 5)
+
+
+func _map_node(id: StringName, type: MapNodeData.Type, next: Array[StringName]) -> MapNodeData:
+	var map_node := MapNodeData.new()
+	map_node.id = id
+	map_node.type = type
+	map_node.next_ids = next
+	return map_node
+
+
+func _region(start: StringName, nodes: Array[MapNodeData]) -> RegionData:
+	var region := RegionData.new()
+	region.id = &"test_region"
+	region.start_node_id = start
+	region.nodes = nodes
+	return region
+
+
+func _has_problem(region: RegionData, fragment: String) -> bool:
+	return region.validate().any(func(problem: String): return problem.contains(fragment))
+
+
+func _count_routes(region: RegionData, node_id: StringName) -> int:
+	var map_node := region.find_node(node_id)
+	if map_node.next_ids.is_empty():
+		return 1
+	var total := 0
+	for next_id in map_node.next_ids:
+		total += _count_routes(region, next_id)
+	return total
+
+
+func _test_region_validation() -> void:
+	print("--- region data and validation ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	_check("region_1 loads", region != null)
+	_check("region_1 passes validation", region.validate().is_empty(), str(region.validate()))
+	_check("region_1 has 10-12 nodes", region.nodes.size() >= 10 and region.nodes.size() <= 12, str(region.nodes.size()))
+	var by_type := {MapNodeData.Type.BATTLE: 0, MapNodeData.Type.CAMP: 0, MapNodeData.Type.BOSS: 0}
+	for map_node in region.nodes:
+		by_type[map_node.type] += 1
+	_check("region_1 has battles, camps and exactly one boss", by_type[MapNodeData.Type.BATTLE] > 0 and by_type[MapNodeData.Type.CAMP] > 0 and by_type[MapNodeData.Type.BOSS] == 1)
+	_check("region_1 branches from the start into 3 routes", region.find_node(region.start_node_id).next_ids.size() == 3 and _count_routes(region, region.start_node_id) == 3, str(_count_routes(region, region.start_node_id)))
+
+	var ok := _region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [])])
+	_check("a minimal valid region passes", ok.validate().is_empty(), str(ok.validate()))
+	_check("missing start is reported", _has_problem(_region(&"nope", [_map_node(&"b", MapNodeData.Type.BOSS, [])]), "start node"))
+	_check("duplicate ids are reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"s"]), _map_node(&"s", MapNodeData.Type.BOSS, [])]), "duplicate"))
+	_check("an exit to a missing node is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"ghost", &"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [])]), "does not exist"))
+	_check("a region with no boss is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"c"]), _map_node(&"c", MapNodeData.Type.CAMP, [&"s"])]), "exactly one boss"))
+	_check("two bosses are reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"b1", &"b2"]), _map_node(&"b1", MapNodeData.Type.BOSS, []), _map_node(&"b2", MapNodeData.Type.BOSS, [])]), "exactly one boss"))
+	_check("a boss with exits is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [&"s"])]), "no exits"))
+	_check("a dead-end non-boss node is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"d", &"b"]), _map_node(&"d", MapNodeData.Type.CAMP, []), _map_node(&"b", MapNodeData.Type.BOSS, [])]), "dead end"))
+	_check("an unreachable node is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"b"]), _map_node(&"orphan", MapNodeData.Type.CAMP, [&"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [])]), "unreachable"))
+	_check("a cycle is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"a"]), _map_node(&"a", MapNodeData.Type.BATTLE, [&"c"]), _map_node(&"c", MapNodeData.Type.BATTLE, [&"a", &"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [])]), "cycle"))
+
+
+func _test_campaign_state() -> void:
+	print("--- CampaignState ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var campaign := CampaignState.new()
+	_check("an empty campaign allows nothing", not campaign.can_select(&"start") and not campaign.resolve_current() and campaign.get_current_node() == null)
+	campaign.enter_region(region)
+	_check("only the start node is available at the beginning", campaign.can_select(&"start") and region.nodes.all(func(n): return n.id == &"start" or not campaign.can_select(n.id)))
+	_check("a node that is not connected cannot be entered", not campaign.select_node(&"boss") and campaign.current_node_id == &"")
+	_check("unknown nodes are rejected", not campaign.can_select(&"ghost"))
+	campaign.select_node(&"start")
+	_check("selecting the start makes it current and unresolved", campaign.current_node_id == &"start" and not campaign.resolved and campaign.get_node_status(&"start") == CampaignState.NodeStatus.CURRENT)
+	_check("connected nodes stay locked until the encounter is resolved", not campaign.can_select(&"a1") and not campaign.can_select(&"b1") and campaign.can_select(&"start"))
+	_check("re-entering the unfinished node is allowed (retry after defeat)", campaign.select_node(&"start") and campaign.get_completed_ids().is_empty())
+	_check("resolving works once", campaign.resolve_current() and campaign.resolved and not campaign.resolve_current())
+	_check("after resolving, exactly the connected nodes are available", campaign.can_select(&"a1") and campaign.can_select(&"b1") and campaign.can_select(&"c1") and not campaign.can_select(&"start") and not campaign.can_select(&"a2") and not campaign.can_select(&"boss"))
+
+	campaign.select_node(&"b1")
+	_check("selecting a node completes the previous one", campaign.get_node_status(&"start") == CampaignState.NodeStatus.COMPLETED and campaign.current_node_id == &"b1" and not campaign.resolved)
+	_check("routes that were not taken are locked for good", campaign.get_node_status(&"a1") == CampaignState.NodeStatus.LOCKED and not campaign.can_select(&"a1") and not campaign.can_select(&"c1"))
+	_check("no travelling backwards", not campaign.can_select(&"start") and not campaign.select_node(&"start") and campaign.current_node_id == &"b1")
+	campaign.resolve_current()
+	_check("availability follows the taken route", campaign.can_select(&"b2") and not campaign.can_select(&"merge"))
+
+	var snapshot := campaign.to_dict()
+	var restored := CampaignState.from_dict(snapshot, _content)
+	_check("to_dict / from_dict round trip", restored.current_node_id == &"b1" and restored.resolved and restored.get_completed_ids() == [&"start"] and restored.can_select(&"b2") and not restored.region_complete)
+	var through_json: Variant = JSON.parse_string(JSON.stringify(snapshot))
+	var from_json := CampaignState.from_dict(through_json, _content)
+	_check("survives a JSON round trip", from_json.current_node_id == &"b1" and from_json.get_completed_ids() == [&"start"] and from_json.can_select(&"b2"))
+	var hostile := CampaignState.from_dict({"region_id": "region_1", "current_node_id": "nowhere", "completed": ["ghost", "start"], "resolved": true}, _content)
+	_check("from_dict drops progress that points at missing nodes", hostile.current_node_id == &"" and hostile.can_select(&"start"))
+	_check("from_dict tolerates garbage input", CampaignState.from_dict({}, _content).region == null and CampaignState.from_dict({"region_id": 5}, _content).region == null and CampaignState.from_dict({"region_id": "nope"}, _content).region == null)
+
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+		campaign.select_node(node_id)
+		campaign.resolve_current()
+	_check("the boss becomes available after the gate", campaign.can_select(&"boss") and not campaign.region_complete)
+	campaign.select_node(&"boss")
+	_check("entering the boss does not complete the region yet", not campaign.region_complete and campaign.get_node_status(&"gate") == CampaignState.NodeStatus.COMPLETED)
+	campaign.resolve_current()
+	_check("defeating the boss completes the region", campaign.region_complete and campaign.get_node_status(&"boss") == CampaignState.NodeStatus.COMPLETED)
+	_check("nothing can be entered once the region is complete", region.nodes.all(func(n): return not campaign.can_select(n.id)))
+	var finished := CampaignState.from_dict(campaign.to_dict(), _content)
+	_check("a completed region survives a round trip", finished.region_complete and finished.get_node_status(&"boss") == CampaignState.NodeStatus.COMPLETED)
+
+	var every_route_ends_at_boss := true
+	for first: StringName in region.find_node(&"start").next_ids:
+		var walker := CampaignState.new()
+		walker.enter_region(region)
+		walker.select_node(&"start")
+		walker.resolve_current()
+		var next := first
+		var steps := 0
+		while next != &"" and steps < 50:
+			walker.select_node(next)
+			walker.resolve_current()
+			var exits := walker.get_current_node().next_ids
+			next = exits[0] if not exits.is_empty() else &""
+			steps += 1
+		every_route_ends_at_boss = every_route_ends_at_boss and walker.region_complete
+	_check("every route from the start reaches the boss", every_route_ends_at_boss)
+
+
+func _first_win_stats(army: ArmyState, node_id: StringName) -> Dictionary:
+	var region: RegionData = _content.get_region(&"region_1")
+	var sim := BattleSetup.create_encounter_battle(_content, army, region.find_node(node_id))
+	var friendly_start := sim.alive_count(BattleUnit.Team.FRIENDLY)
+	_run_to_end(sim)
+	return {
+		"won": sim.result == BattleSimulation.Result.VICTORY,
+		"seconds": sim.elapsed,
+		"friendly_lost": friendly_start - sim.alive_count(BattleUnit.Team.FRIENDLY),
+		"friendly_start": friendly_start,
+	}
+
+
+func _test_campaign_balance() -> void:
+	print("--- encounters and balance (starting army) ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var session := GameSession.new()
+	var boss := region.find_node(&"boss")
+	var start := region.find_node(&"start")
+	var boss_sim := BattleSetup.create_encounter_battle(_content, session.army, boss)
+	var start_sim := BattleSetup.create_encounter_battle(_content, session.army, start)
+	_check("a node's enemy count is used", boss_sim.alive_count(BattleUnit.Team.ENEMY) == boss.enemy_count and start_sim.alive_count(BattleUnit.Team.ENEMY) == start.enemy_count)
+	var base_health: int = _unit(&"goblin_grunt").max_health
+	var boss_unit: BattleUnit = boss_sim.units.filter(func(u): return u.team == BattleUnit.Team.ENEMY)[0]
+	var start_unit: BattleUnit = start_sim.units.filter(func(u): return u.team == BattleUnit.Team.ENEMY)[0]
+	_check("the boss reuses Goblin data with a stronger multiplier", boss_unit.data.id == &"goblin_grunt" and boss_unit.max_health == roundi(base_health * boss.enemy_stat_multiplier) and boss_unit.max_health > start_unit.max_health and boss_unit.attack > start_unit.attack)
+	_check("ordinary nodes use unmodified Goblin stats", start_unit.max_health == base_health)
+	var before := session.army.to_dict()
+	_check("building encounter battles never changes the army", session.army.to_dict() == before)
+
+	var results := []
+	for map_node in region.nodes:
+		if map_node.type == MapNodeData.Type.BATTLE:
+			var stats := _first_win_stats(session.army, map_node.id)
+			results.append("%s %s lost %d/%d %.0fs" % [map_node.id, "W" if stats.won else "L", stats.friendly_lost, stats.friendly_start, stats.seconds])
+			_check("3 deployed Footmen can win '%s'" % map_node.id, stats.won, results[-1])
+	var all_in := GameSession.new().army
+	all_in.deploy(&"goblin_grunt")
+	var boss_stats := _first_win_stats(all_in, &"boss")
+	_check("the boss is beatable with Footmen and the reserve Goblins deployed", boss_stats.won, "lost %d/%d %.0fs" % [boss_stats.friendly_lost, boss_stats.friendly_start, boss_stats.seconds])
+	print("INFO  battle results: ", ", ".join(results))
+	print("INFO  boss (all 8 deployed): lost %d/%d in %.0fs" % [boss_stats.friendly_lost, boss_stats.friendly_start, boss_stats.seconds])
+
+
+func _enabled_nodes(map: Node, session: GameSession) -> Array[String]:
+	var enabled: Array[String] = []
+	for map_node in session.campaign.region.nodes:
+		if not _button(map, "Node_%s" % map_node.id).disabled:
+			enabled.append(String(map_node.id))
+	return enabled
+
+
+func _goto(button: Button) -> void:
+	button.pressed.emit()
+	for i in 3:
+		await process_frame
+
+
+func _test_campaign_flow() -> void:
+	print("--- campaign flow (scenes) ---")
+	var map := current_scene
+	var session: GameSession = _gm().session
+	_check("a new game starts on the map in region 1", map.name == "CampaignMap" and session.campaign.region != null and session.campaign.region.id == &"region_1" and _gm().state == _gm().State.CAMPAIGN_MAP)
+	_check("only the start node can be clicked", _enabled_nodes(map, session) == ["start"], str(_enabled_nodes(map, session)))
+	_check("the region-complete banner is hidden", not map.get_node("%RegionCompleteBanner").visible)
+
+	await _goto(_button(map, "Node_start"))
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	_check("a battle node opens the battle with its own enemies", game.name == "Game" and view.get_encounter().id == &"start" and view.get_simulation().alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("Continue is hidden until the node is won", not game.get_node("%ContinueButton").visible and game.get_node("%RestartButton").visible)
+
+	# Defeat: deploy nobody. The fight is lost at once, nothing is recorded and the
+	# same node can be retried.
+	session.army.undeploy(&"footman")
+	await _goto(game.get_node("%RestartButton"))
+	await _play_out(view.get_simulation())
+	await process_frame
+	_check("defeat shows DEFEAT and does not resolve the node", game.get_node("%ResultLabel").text == "DEFEAT" and not session.campaign.resolved)
+	_check("after a defeat Restart stays available and Continue does not appear", game.get_node("%RestartButton").visible and not game.get_node("%ContinueButton").visible)
+	await _goto(game.get_node("%ArmyButton"))
+	_check("the army screen can be reached from a lost battle", current_scene.name == "ArmyScreen")
+	_button(current_scene, "DeployButton_footman").pressed.emit()
+	await _goto(current_scene.get_node("%BackToMapButton"))
+	map = current_scene
+	_check("after the detour only the unfinished node can be retried", map.name == "CampaignMap" and _enabled_nodes(map, session) == ["start"], str(_enabled_nodes(map, session)))
+	_check("the army detour kept the deployment change", session.army.is_deployed(&"footman") and session.army.get_owned(&"footman") == 3)
+
+	await _goto(_button(map, "Node_start"))
+	game = current_scene
+	view = game.get_node("%BattleView")
+	await _play_out(view.get_simulation())
+	await process_frame
+	_check("victory resolves the node and offers Continue", game.get_node("%ResultLabel").text == "VICTORY" and session.campaign.resolved and game.get_node("%ContinueButton").visible and not game.get_node("%RestartButton").visible)
+	_check("winning never changes the army", session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
+	await _goto(game.get_node("%ContinueButton"))
+	map = current_scene
+	_check("Continue returns to the map with the three routes open", map.name == "CampaignMap" and _enabled_nodes(map, session) == ["a1", "b1", "c1"], str(_enabled_nodes(map, session)))
+
+	await _goto(_button(map, "Node_b1"))
+	_check("a camp node opens the camp screen", current_scene.name == "CampScreen" and _gm().state == _gm().State.CAMP and session.campaign.current_node_id == &"b1")
+	var army_before := session.army.to_dict()
+	await _goto(current_scene.get_node("%LeaveCampButton"))
+	map = current_scene
+	_check("leaving camp resolves it and returns to the map", map.name == "CampaignMap" and session.campaign.resolved and _enabled_nodes(map, session) == ["b2"], str(_enabled_nodes(map, session)))
+	_check("a camp changes nothing about the army", session.army.to_dict() == army_before)
+
+	# Skip ahead through the logic layer to the boss, then fight it for real.
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+		session.campaign.select_node(node_id)
+		session.campaign.resolve_current()
+	session.army.set_owned(&"footman", 40)
+	_gm().open_map()
+	for i in 3:
+		await process_frame
+	map = current_scene
+	_check("the boss node is clickable once the gate is cleared", _enabled_nodes(map, session) == ["boss"], str(_enabled_nodes(map, session)))
+	await _goto(_button(map, "Node_boss"))
+	game = current_scene
+	view = game.get_node("%BattleView")
+	var boss_sim: BattleSimulation = view.get_simulation()
+	_check("the boss fight uses the stronger enemies", view.get_encounter().type == MapNodeData.Type.BOSS and boss_sim.alive_count(BattleUnit.Team.ENEMY) == 5 and boss_sim.units.back().max_health > _unit(&"goblin_grunt").max_health)
+	await _play_out(boss_sim)
+	await process_frame
+	_check("beating the boss completes the region", session.campaign.region_complete and game.get_node("%ContinueButton").visible)
+	await _goto(game.get_node("%ContinueButton"))
+	map = current_scene
+	_check("the map shows the Region Complete banner and nothing can be entered", map.get_node("%RegionCompleteBanner").visible and _enabled_nodes(map, session).is_empty())
+	await _goto(map.get_node("%BannerMenuButton"))
+	_check("the banner returns to the main menu", current_scene.name == "MainMenu" and _gm().session == null)

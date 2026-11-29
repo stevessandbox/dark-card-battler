@@ -85,10 +85,10 @@ layout_mode = 2
 theme_override_constants/separation = 24
 alignment = 1
 
-[node name="StartBattleButton" type="Button" parent="Center/VBox/Buttons"]
+[node name="BackToMapButton" type="Button" parent="Center/VBox/Buttons"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Start Battle"
+text = "Back to Map"
 
 [node name="MainMenuButton" type="Button" parent="Center/VBox/Buttons"]
 unique_name_in_owner = true

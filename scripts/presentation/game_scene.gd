@@ -11,6 +11,7 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 
 @onready var _battle_view: BattleView = %BattleView
 @onready var _restart_button: Button = %RestartButton
+@onready var _continue_button: Button = %ContinueButton
 @onready var _army_button: Button = %ArmyButton
 @onready var _back_button: Button = %BackButton
 @onready var _status_label: Label = %StatusLabel
@@ -19,6 +20,7 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 
 func _ready() -> void:
 	_restart_button.pressed.connect(_on_restart_pressed)
+	_continue_button.pressed.connect(GameManager.open_map)
 	_army_button.pressed.connect(GameManager.open_army_screen)
 	_back_button.pressed.connect(GameManager.return_to_main_menu)
 	_battle_view.battle_ended.connect(_on_battle_ended)
@@ -37,6 +39,7 @@ func _process(_delta: float) -> void:
 
 func _on_restart_pressed() -> void:
 	_result_label.hide()
+	_continue_button.hide()
 	_battle_view.restart()
 
 
@@ -44,6 +47,12 @@ func _on_battle_ended(result: BattleSimulation.Result) -> void:
 	if result == BattleSimulation.Result.VICTORY:
 		_result_label.text = "VICTORY"
 		_result_label.add_theme_color_override("font_color", VICTORY_COLOR)
+		# A won campaign encounter is finished: record it and offer the way back to
+		# the map. (Defeat records nothing, so Restart / Army retry the same node.)
+		if _battle_view.get_encounter() != null:
+			GameManager.resolve_current_node()
+			_continue_button.show()
+			_restart_button.hide()
 	else:
 		_result_label.text = "DEFEAT"
 		_result_label.add_theme_color_override("font_color", DEFEAT_COLOR)

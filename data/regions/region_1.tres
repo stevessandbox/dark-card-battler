@@ -1,0 +1,123 @@
+[gd_resource type="Resource" script_class="RegionData" load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/region_data.gd" id="1_region"]
+[ext_resource type="Script" path="res://resources/definitions/map_node_data.gd" id="2_node"]
+
+[sub_resource type="Resource" id="n_start"]
+script = ExtResource("2_node")
+id = &"start"
+display_name = "Raider Scouts"
+type = 0
+next_ids = Array[StringName]([&"a1", &"b1", &"c1"])
+map_position = Vector2(100, 380)
+enemy_id = &"goblin"
+enemy_count = 2
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_a1"]
+script = ExtResource("2_node")
+id = &"a1"
+display_name = "Ambush"
+type = 0
+next_ids = Array[StringName]([&"a2"])
+map_position = Vector2(270, 210)
+enemy_id = &"goblin"
+enemy_count = 3
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_a2"]
+script = ExtResource("2_node")
+id = &"a2"
+display_name = "Raider Patrol"
+type = 0
+next_ids = Array[StringName]([&"merge"])
+map_position = Vector2(450, 210)
+enemy_id = &"goblin"
+enemy_count = 4
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_b1"]
+script = ExtResource("2_node")
+id = &"b1"
+display_name = "Abandoned Camp"
+type = 1
+next_ids = Array[StringName]([&"b2"])
+map_position = Vector2(270, 380)
+
+[sub_resource type="Resource" id="n_b2"]
+script = ExtResource("2_node")
+id = &"b2"
+display_name = "River Crossing"
+type = 0
+next_ids = Array[StringName]([&"merge"])
+map_position = Vector2(450, 380)
+enemy_id = &"goblin"
+enemy_count = 3
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_c1"]
+script = ExtResource("2_node")
+id = &"c1"
+display_name = "Goblin Lookout"
+type = 0
+next_ids = Array[StringName]([&"c2"])
+map_position = Vector2(270, 550)
+enemy_id = &"goblin"
+enemy_count = 3
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_c2"]
+script = ExtResource("2_node")
+id = &"c2"
+display_name = "Quiet Fireside"
+type = 1
+next_ids = Array[StringName]([&"merge"])
+map_position = Vector2(450, 550)
+
+[sub_resource type="Resource" id="n_merge"]
+script = ExtResource("2_node")
+id = &"merge"
+display_name = "The Crossroads"
+type = 0
+next_ids = Array[StringName]([&"camp"])
+map_position = Vector2(630, 380)
+enemy_id = &"goblin"
+enemy_count = 4
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_camp"]
+script = ExtResource("2_node")
+id = &"camp"
+display_name = "Camp Before the Lair"
+type = 1
+next_ids = Array[StringName]([&"gate"])
+map_position = Vector2(810, 380)
+
+[sub_resource type="Resource" id="n_gate"]
+script = ExtResource("2_node")
+id = &"gate"
+display_name = "The Lair Gate"
+type = 0
+next_ids = Array[StringName]([&"boss"])
+map_position = Vector2(970, 380)
+enemy_id = &"goblin"
+enemy_count = 4
+enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="n_boss"]
+script = ExtResource("2_node")
+id = &"boss"
+display_name = "Goblin Warband"
+type = 2
+map_position = Vector2(1140, 380)
+enemy_id = &"goblin"
+enemy_count = 5
+enemy_stat_multiplier = 1.5
+
+[resource]
+script = ExtResource("1_region")
+start_node_id = &"start"
+nodes = Array[ExtResource("2_node")]([SubResource("n_start"), SubResource("n_a1"), SubResource("n_a2"), SubResource("n_b1"), SubResource("n_b2"), SubResource("n_c1"), SubResource("n_c2"), SubResource("n_merge"), SubResource("n_camp"), SubResource("n_gate"), SubResource("n_boss")])
+id = &"region_1"
+display_name = "The Goblin Marches"
+description = "The first region: a branching road ending at a goblin warband."

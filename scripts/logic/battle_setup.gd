@@ -41,8 +41,16 @@ static func create_first_battle(content: Object) -> BattleSimulation:
 ## never changes it, so restarting a battle can never alter populations or
 ## deployment choices. Every deployed unit type brings its entire owned
 ## population, laid out as one formation so different types never share a spot.
-## The enemy side is the same fixed group of Goblins as the first battle for now.
-static func create_battle(content: Object, army: ArmyState) -> BattleSimulation:
+## The enemy side defaults to the same fixed group of Goblins as the first battle;
+## a campaign encounter passes its own enemy definition, count and extra stat
+## multiplier (which stacks on the enemy definition's own multiplier).
+static func create_battle(
+	content: Object,
+	army: ArmyState,
+	enemy_id: StringName = &"goblin",
+	enemy_count: int = FIRST_BATTLE_GOBLINS,
+	enemy_stat_multiplier: float = 1.0
+) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 
 	var soldiers: Array[Dictionary] = []
@@ -58,15 +66,21 @@ static func create_battle(content: Object, army: ArmyState) -> BattleSimulation:
 	for i in soldiers.size():
 		simulation.add_unit(soldiers[i]["unit"], soldiers[i]["ability"], BattleUnit.Team.FRIENDLY, positions[i])
 
-	var goblin: EnemyData = content.get_enemy(&"goblin")
-	var goblin_unit: UnitData = null
-	if goblin != null:
-		goblin_unit = content.get_unit(goblin.unit_id)
-	if goblin_unit == null:
-		push_error("BattleSetup: missing 'goblin' enemy definition or its unit.")
+	var enemy: EnemyData = content.get_enemy(enemy_id)
+	var enemy_unit: UnitData = null
+	if enemy != null:
+		enemy_unit = content.get_unit(enemy.unit_id)
+	if enemy_unit == null:
+		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	spawn_group(simulation, goblin_unit, _basic_ability(content, goblin_unit), BattleUnit.Team.ENEMY, FIRST_BATTLE_GOBLINS, goblin.stat_multiplier)
+	spawn_group(simulation, enemy_unit, _basic_ability(content, enemy_unit), BattleUnit.Team.ENEMY, enemy_count, enemy.stat_multiplier * enemy_stat_multiplier)
 	return simulation
+
+
+## Builds the battle for a campaign encounter (a Battle or Boss map node). The
+## node decides the enemy side; the army is only read, as in create_battle().
+static func create_encounter_battle(content: Object, army: ArmyState, encounter: MapNodeData) -> BattleSimulation:
+	return create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier)
 
 
 ## Adds `count` copies of a unit in a formation. Any count is accepted and extra
