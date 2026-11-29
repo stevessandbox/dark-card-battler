@@ -11,6 +11,7 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 
 @onready var _battle_view: BattleView = %BattleView
 @onready var _restart_button: Button = %RestartButton
+@onready var _army_button: Button = %ArmyButton
 @onready var _back_button: Button = %BackButton
 @onready var _status_label: Label = %StatusLabel
 @onready var _result_label: Label = %ResultLabel
@@ -18,6 +19,7 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 
 func _ready() -> void:
 	_restart_button.pressed.connect(_on_restart_pressed)
+	_army_button.pressed.connect(GameManager.open_army_screen)
 	_back_button.pressed.connect(GameManager.return_to_main_menu)
 	_battle_view.battle_ended.connect(_on_battle_ended)
 	_result_label.hide()
@@ -27,7 +29,7 @@ func _process(_delta: float) -> void:
 	var simulation := _battle_view.get_simulation()
 	if simulation == null:
 		return
-	_status_label.text = "Footmen: %d    Goblins: %d" % [
+	_status_label.text = "Your army: %d    Enemies: %d" % [
 		simulation.alive_count(BattleUnit.Team.FRIENDLY),
 		simulation.alive_count(BattleUnit.Team.ENEMY),
 	]

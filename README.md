@@ -2,7 +2,7 @@
 
 An indie auto-battler built with **Godot 4** and **GDScript**, intended for a future Steam release.
 
-This repository contains the project foundation (main menu, game-flow manager, data-driven content pipeline) and the **Milestone 1 battle prototype**: 3 Footmen fight 5 Goblins automatically, with health bars, victory/defeat detection and a Restart button. Recruitment, evolution, inventory, items and campaign progression are not implemented yet.
+This repository contains the project foundation (main menu, game-flow manager, data-driven content pipeline), the **Milestone 1 battle prototype** (automatic battles with health bars, victory/defeat detection and a Restart button) and an **Army Management screen** where you choose which unit types to deploy. Recruitment, evolution, inventory, items, saving and campaign progression are not implemented yet.
 
 ## Running the project
 
@@ -25,12 +25,14 @@ res://
 ├── project.godot
 ├── scenes/            Gameplay-level scenes (one folder per feature)
 │   ├── main_menu/       main_menu.tscn  (main scene)
+│   ├── army/            army_screen.tscn (army management)
 │   ├── game/            game.tscn       (battle screen: HUD + battle view)
 │   └── battle/          battle_view.tscn, unit_view.tscn
 ├── scripts/
 │   ├── autoload/        Global singletons (EventBus, GameData, GameManager)
 │   ├── logic/           Pure gameplay logic. No nodes, no UI.
-│   │                      battle_unit.gd, battle_simulation.gd, battle_setup.gd
+│   │                      battle_unit.gd, battle_simulation.gd, battle_setup.gd,
+│   │                      army_state.gd, game_session.gd
 │   └── presentation/    Scripts attached to scenes/UI. Display only.
 │                          battle_view.gd, unit_view.gd, game_scene.gd, ...
 ├── tests/             Automated tests (run_tests.gd)
@@ -69,22 +71,31 @@ res://
 - Definitions are immutable content. Runtime state (current HP, cooldowns) belongs in logic classes, never on the resources.
 
 ### Battle prototype (Milestone 1)
-Press **New Game** to start the battle: 3 Footmen (blue) vs 5 Goblins (green). The fight begins after a one-second pause so you can see the starting formations. Use **Restart Battle** to replay it, or **Main Menu** to leave. The VICTORY / DEFEAT text appears in the top bar, outside the arena, so it never covers the soldiers.
+Press **New Game** to open the Army Management screen (see below), then **Start Battle**. The default army is 3 Footmen against 5 enemy Goblins. Every soldier has a team halo, blue for yours and red for the enemy, so your Goblins and the enemy Goblins can be told apart. The fight begins after a one-second pause so you can see the starting formations. Use **Restart Battle** to replay it, or **Main Menu** to leave. The VICTORY / DEFEAT text appears in the top bar, outside the arena, so it never covers the soldiers.
 
 - **Logic** (`scripts/logic/`): `BattleSimulation` runs the fight in fixed 1/60 s ticks, so results are identical regardless of frame rate. `BattleUnit` is one soldier's runtime state. `BattleSetup` builds a simulation from `GameData` and lays units out in formation; it holds the hard-coded first battle, which later encounters will replace.
 - **Presentation** (`scripts/presentation/`): `BattleView` owns the simulation, feeds it frame time, and creates one `UnitView` per soldier. `UnitView` draws placeholder shapes and a health bar and plays cosmetic effects: a lunge and slash arc for an attack, a white flash, recoil and floating damage number for a hit, and a grey shrinking fade for a death. Neither makes any gameplay decision.
 - **Rules:** each soldier targets the nearest living enemy and keeps that target until it dies, walks until the target is within `attack_range`, then attacks whenever its cooldown allows. The battle ends in Victory when all goblins are dead, or Defeat when all footmen are dead (Defeat wins if both happen on the same tick).
 - **Damage** is computed in one place, `BattleSimulation.calculate_damage()`. Rebalance there.
 - **Unit stats** (`UnitData`): `move_speed` is walking speed in pixels per second and `attack_range` is the gap between body edges in pixels. `attack_speed` is a multiplier on the ability's cooldown (effective cooldown = ability cooldown / `attack_speed`). Walking and attacking never affect each other.
-- **Crowding:** soldiers closer than their body size plus `PERSONAL_SPACE` (6 px) are pushed apart using a spatial hash, so the cost grows with the number of units rather than the number of pairs. `PERSONAL_SPACE` must stay below every unit's `attack_range` (currently 14 px). A soldier that is walking but not getting closer for 0.4 s picks another target if one exists and strafes briefly, so nobody stays stuck.
+- **Crowding:** soldiers closer than their body size plus `PERSONAL_SPACE` (10 px) are pushed apart using a spatial hash, so the cost grows with the number of units rather than the number of pairs. `PERSONAL_SPACE` must stay below every unit's `attack_range` (currently 18 px). A soldier that is walking but not getting closer for 0.4 s picks another target if one exists and strafes briefly, so nobody stays stuck.
 - **Army size:** nothing assumes 8 soldiers. An earlier headless run of 150 vs 150 finished correctly at roughly 1.3 ms per tick (measured before the spacing change); the permanent tests cover 8 vs 8 and 40 vs 40. Targeting still scans every unit when a soldier needs a new target, which will need a faster lookup for much larger armies.
 
 To add a new unit or enemy, add `.tres` files under `data/units/` and `data/enemies/`; to change the battle, edit `BattleSetup.create_first_battle()`.
 
 **Balance** lives in the data files: `data/units/footman.tres`, `data/units/goblin_grunt.tres` and `data/abilities/strike.tres` (health, attack, defense, `move_speed`, `attack_range`, `attack_speed`, ability cooldown and power). The damage formula itself is `BattleSimulation.calculate_damage()`.
 
+### Army Management
+- **Rules** live in `ArmyState` (`scripts/logic/army_state.gd`, pure logic). There is exactly one population number per unit type: the total owned, including any deployed soldiers. Owning 25 Footmen means 25 whether or not they are deployed. The cap is 40 owned per type, and there are 3 deployment slots.
+- **Deploying** a unit type puts it into a slot and sends its **entire** owned population into battle; undeploying returns it to reserve without changing how many are owned. The cap limits ownership, not how many deploy.
+- **The army belongs to the session** (`GameSession.army`), so it survives battles and Restart. `BattleSetup.create_battle(content, army)` only reads it. A new run starts with 3 Footmen (deployed) and 5 Goblins (in reserve). The enemy side is still a fixed group of 5 Goblins. `BattleSetup.create_first_battle()` is unchanged.
+- **Flow:** Main Menu, New Game, Army Management, Start Battle. The battle screen's **Army** button returns to the army screen without changing anything.
+- **Development / testing controls:** the orange panel on the army screen (+/- population buttons) is a temporary stand-in for recruitment so the cap can be tried. It is not part of the intended game and should be deleted once real recruitment exists.
+- **Saving:** nothing is written to disk. `ArmyState.to_dict()` and `from_dict()` give a plain, JSON-friendly form for a future save system; `from_dict()` clamps or ignores anything invalid.
+- **Known limits:** large armies are visually busy because every soldier draws its own health bar, and formations start to overflow the arena past roughly 100 soldiers on one side.
+
 ### Running the tests
-`tests/run_tests.gd` is one small script with about 40 checks: data loading, victory, defeat (including both sides dying on the same tick), deterministic results, the damage formula, `attack_speed` vs `move_speed`, spacing, first-battle balance (casualties on both sides), crowd safety, and the real game scene (restart, Main Menu, result label placement, real-time progress). Run it from the project folder:
+`tests/run_tests.gd` is one small script with about 85 checks: data loading, victory, defeat (including both sides dying on the same tick), deterministic results, the damage formula, `attack_speed` vs `move_speed`, spacing, first-battle balance (casualties on both sides), crowd safety, and the real game scene (restart, Main Menu, result label placement, real-time progress). Run it from the project folder:
 
 ```
 godot --headless --path . -s res://tests/run_tests.gd

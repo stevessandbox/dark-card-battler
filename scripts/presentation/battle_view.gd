@@ -46,7 +46,14 @@ func restart() -> void:
 	_views.clear()
 	_start_delay_remaining = START_DELAY
 
-	_simulation = BattleSetup.create_first_battle(GameData)
+	# Restart always rebuilds from the session's current army and never changes it,
+	# so populations and deployment choices survive every restart. With no session
+	# (the scene was opened on its own) fall back to the fixed first battle.
+	var session := GameManager.session
+	if session != null:
+		_simulation = BattleSetup.create_battle(GameData, session.army)
+	else:
+		_simulation = BattleSetup.create_first_battle(GameData)
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.unit_died.connect(_on_unit_died)

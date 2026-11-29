@@ -25,6 +25,12 @@ const BAR_GAP := 6.0
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
+## Team halo drawn just outside the body, so the same unit type (for example a
+## Goblin) is easy to tell apart on the two sides.
+const FRIENDLY_HALO := Color(0.3, 0.75, 1.0)
+const ENEMY_HALO := Color(1.0, 0.3, 0.25)
+const HALO_GAP := 3.0
+const HALO_WIDTH := 3.0
 const DEAD_COLOR := Color(0.35, 0.35, 0.35)
 const BAR_BACKGROUND := Color(0.08, 0.08, 0.08, 0.85)
 const BAR_FULL := Color(0.35, 0.85, 0.35)
@@ -140,7 +146,11 @@ func _draw() -> void:
 	body_color.a = alpha
 	ring_color.a = alpha
 
+	var halo_color := FRIENDLY_HALO if friendly else ENEMY_HALO
+	halo_color.a = alpha
+
 	draw_circle(Vector2(0.0, 4.0), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
+	draw_arc(Vector2.ZERO, radius + HALO_GAP, 0.0, TAU, 32, halo_color, HALO_WIDTH, true)
 	draw_circle(Vector2.ZERO, radius, body_color)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 28, ring_color, 2.0, true)
 

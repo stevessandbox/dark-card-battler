@@ -40,7 +40,7 @@ theme_override_constants/separation = 24
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-text = "Footmen: 0    Goblins: 0"
+text = "Your army: 0    Enemies: 0"
 vertical_alignment = 1
 
 [node name="ResultLabel" type="Label" parent="TopBar"]
@@ -52,6 +52,11 @@ theme_override_constants/outline_size = 8
 theme_override_font_sizes/font_size = 36
 text = "VICTORY"
 vertical_alignment = 1
+
+[node name="ArmyButton" type="Button" parent="TopBar"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Army"
 
 [node name="RestartButton" type="Button" parent="TopBar"]
 unique_name_in_owner = true

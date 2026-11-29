@@ -1,0 +1,96 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/army_screen.gd" id="1_script"]
+
+[node name="ArmyScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.09, 0.1, 0.14, 1)
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="Center"]
+custom_minimum_size = Vector2(860, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="Title" type="Label" parent="Center/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.76, 0.2, 1)
+theme_override_font_sizes/font_size = 44
+text = "Army Management"
+horizontal_alignment = 1
+
+[node name="SlotsLabel" type="Label" parent="Center/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Deployment slots"
+horizontal_alignment = 1
+
+[node name="UnitPanel" type="PanelContainer" parent="Center/VBox"]
+layout_mode = 2
+
+[node name="UnitRows" type="VBoxContainer" parent="Center/VBox/UnitPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="SummaryLabel" type="Label" parent="Center/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Battle"
+horizontal_alignment = 1
+
+[node name="DebugPanel" type="PanelContainer" parent="Center/VBox"]
+self_modulate = Color(1, 0.78, 0.55, 1)
+layout_mode = 2
+
+[node name="DebugBox" type="VBoxContainer" parent="Center/VBox/DebugPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DebugTitle" type="Label" parent="Center/VBox/DebugPanel/DebugBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(1, 0.65, 0.2, 1)
+theme_override_font_sizes/font_size = 16
+text = "DEVELOPMENT / TESTING ONLY - temporary population controls, not the recruitment system"
+
+[node name="DebugRows" type="VBoxContainer" parent="Center/VBox/DebugPanel/DebugBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Buttons" type="HBoxContainer" parent="Center/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 24
+alignment = 1
+
+[node name="StartBattleButton" type="Button" parent="Center/VBox/Buttons"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Start Battle"
+
+[node name="MainMenuButton" type="Button" parent="Center/VBox/Buttons"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Main Menu"

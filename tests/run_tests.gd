@@ -6,9 +6,10 @@ extends SceneTree
 ##
 ## Covers: data loading, victory, defeat, same-tick double death, determinism,
 ## damage formula, attack_speed vs move_speed, spacing, balance (casualties on
-## both sides), crowd safety, and the real game scene (restart, result label
-## placement, real-time progress). Deliberately not a framework: one file, one
-## _check() helper.
+## both sides), crowd safety, ArmyState (population cap, slots, deployment,
+## to_dict / from_dict), battles built from an army, the real game scene
+## (restart, result label placement, real-time progress) and the army screen.
+## Deliberately not a framework: one file, one _check() helper.
 
 const MAX_TICKS := 60 * 120
 
@@ -31,7 +32,10 @@ func _run() -> void:
 	_test_damage_and_speeds()
 	_test_spacing_and_balance()
 	_test_crowds()
+	_test_army_state()
+	_test_army_battle()
 	await _test_game_scene()
+	await _test_army_screen()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -189,6 +193,93 @@ func _test_crowds() -> void:
 	_check("no enemies at all is an immediate VICTORY", lonely.result == BattleSimulation.Result.VICTORY)
 
 
+func _test_army_state() -> void:
+	print("--- ArmyState ---")
+	var army := ArmyState.new()
+	_check("starts with 3 slots, nothing owned or deployed", army.slot_count == 3 and army.get_owned(&"footman") == 0 and army.get_deployed_ids().is_empty())
+	_check("population is capped at 40", army.set_owned(&"footman", 99) == 40 and army.get_owned(&"footman") == 40)
+	_check("population never goes below 0", army.set_owned(&"footman", -5) == 0 and army.get_owned(&"footman") == 0)
+	_check("change_owned clamps at both ends", army.change_owned(&"goblin_grunt", 55) == 40 and army.change_owned(&"goblin_grunt", -100) == 0)
+	_check("unknown unit types are ignored", army.set_owned(&"knight", 10) == 0 and army.get_owned(&"knight") == 0 and not army.deploy(&"knight"))
+
+	army.set_owned(&"footman", 25)
+	_check("cannot deploy a type that owns none", not army.deploy(&"goblin_grunt"))
+	_check("deploying a type with soldiers works", army.deploy(&"footman") and army.is_deployed(&"footman"))
+	_check("cannot deploy the same type twice", not army.deploy(&"footman") and army.get_deployed_ids().size() == 1)
+	_check("deploying brings the entire owned population", army.get_deployed_count(&"footman") == 25 and army.get_total_deployed() == 25)
+	_check("one population number: owned stays 25 while deployed", army.get_owned(&"footman") == 25)
+	army.undeploy(&"footman")
+	_check("undeploying keeps the owned population (now in reserve)", army.get_owned(&"footman") == 25 and army.get_deployed_count(&"footman") == 0 and army.get_reserve_ids() == [&"footman"])
+	army.deploy(&"footman")
+	army.set_owned(&"footman", 7)
+	_check("changing owned while deployed changes how many fight", army.get_deployed_count(&"footman") == 7)
+	army.set_owned(&"footman", 0)
+	_check("owning zero removes the type from its slot", not army.is_deployed(&"footman") and army.free_slots() == 3)
+
+	var tiny := ArmyState.new(1)
+	tiny.set_owned(&"footman", 3)
+	tiny.set_owned(&"goblin_grunt", 3)
+	_check("slot limit is enforced", tiny.deploy(&"footman") and not tiny.can_deploy(&"goblin_grunt") and not tiny.deploy(&"goblin_grunt") and tiny.free_slots() == 0)
+
+	var original := ArmyState.new()
+	original.set_owned(&"footman", 12)
+	original.set_owned(&"goblin_grunt", 40)
+	original.deploy(&"goblin_grunt")
+	var restored := ArmyState.from_dict(original.to_dict())
+	_check("to_dict / from_dict round trip", restored.get_owned(&"footman") == 12 and restored.get_owned(&"goblin_grunt") == 40 and restored.get_deployed_ids() == [&"goblin_grunt"] and restored.slot_count == 3)
+	var through_json: Variant = JSON.parse_string(JSON.stringify(original.to_dict()))
+	var from_json := ArmyState.from_dict(through_json)
+	_check("survives a JSON round trip", from_json.get_owned(&"footman") == 12 and from_json.get_owned(&"goblin_grunt") == 40 and from_json.is_deployed(&"goblin_grunt"))
+	var hostile := ArmyState.from_dict({"owned": {"footman": 500, "dragon": 5, "goblin_grunt": "lots"}, "deployed": ["footman", "footman", "dragon", "goblin_grunt"], "slot_count": 1})
+	_check("from_dict never builds an illegal army", hostile.get_owned(&"footman") == 40 and hostile.get_owned(&"goblin_grunt") == 0 and hostile.get_deployed_ids() == [&"footman"])
+	_check("from_dict tolerates empty or garbage input", ArmyState.from_dict({}).slot_count == 3 and ArmyState.from_dict({"owned": 5, "deployed": "x"}).get_total_deployed() == 0)
+
+	var session := GameSession.new()
+	_check("a new session starts with 3 Footmen and 5 Goblins, Footmen deployed", session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5 and session.army.get_deployed_ids() == [&"footman"])
+
+
+func _count_team_units(sim: BattleSimulation, team: BattleUnit.Team, unit_id: StringName) -> int:
+	return sim.units.filter(func(u): return u.team == team and u.data.id == unit_id).size()
+
+
+func _test_army_battle() -> void:
+	print("--- battles built from an army ---")
+	var army := ArmyState.new()
+	army.set_owned(&"footman", 3)
+	army.set_owned(&"goblin_grunt", 5)
+	army.deploy(&"footman")
+	var sim := BattleSetup.create_battle(_content, army)
+	_check("deployed Footmen fight, reserve Goblins do not", _count_team_units(sim, BattleUnit.Team.FRIENDLY, &"footman") == 3 and _count_team_units(sim, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 0)
+	_check("the enemy side is still 5 Goblins", sim.alive_count(BattleUnit.Team.ENEMY) == 5)
+	var first := BattleSetup.create_first_battle(_content)
+	var a := BattleSetup.create_battle(_content, army)
+	_run_to_end(a)
+	var b := BattleSetup.create_first_battle(_content)
+	_run_to_end(b)
+	_check("3 deployed Footmen play out exactly like the original first battle", _fingerprint(a) == _fingerprint(b) and first.units.size() == 8)
+
+	army.deploy(&"goblin_grunt")
+	var mixed := BattleSetup.create_battle(_content, army)
+	_check("a second deployed type joins the friendly side", _count_team_units(mixed, BattleUnit.Team.FRIENDLY, &"footman") == 3 and _count_team_units(mixed, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 5)
+	var positions := {}
+	for u in mixed.units:
+		positions[u.position] = true
+	_check("every soldier starts on its own spot", positions.size() == mixed.units.size())
+	var before := army.to_dict()
+	_run_to_end(mixed)
+	_check("fighting a battle never changes the army", army.to_dict() == before)
+
+	army.set_owned(&"footman", 40)
+	army.set_owned(&"goblin_grunt", 40)
+	var big := BattleSetup.create_battle(_content, army)
+	_check("a 40-soldier type deploys all 40", _count_team_units(big, BattleUnit.Team.FRIENDLY, &"footman") == 40 and big.alive_count(BattleUnit.Team.FRIENDLY) == 80)
+	_run_to_end(big)
+	_check("a battle with 80 deployed soldiers finishes", big.result != BattleSimulation.Result.ONGOING, "ticks=%d" % big.tick_count)
+
+	var empty := BattleSetup.create_battle(_content, ArmyState.new())
+	_check("an empty army builds a battle with no friendly soldiers", empty.alive_count(BattleUnit.Team.FRIENDLY) == 0 and empty.alive_count(BattleUnit.Team.ENEMY) == 5)
+
+
 func _play_out(sim: BattleSimulation) -> void:
 	var guard := 0
 	while sim.result == BattleSimulation.Result.ONGOING and guard < 5000:
@@ -207,7 +298,7 @@ func _test_game_scene() -> void:
 	var view = game.get_node("%BattleView")
 	var units_node: Node = view.get_node("%Units")
 	_check("one view per soldier (8)", units_node.get_child_count() == 8, str(units_node.get_child_count()))
-	_check("status label shows counts", game.get_node("%StatusLabel").text == "Footmen: 3    Goblins: 5", game.get_node("%StatusLabel").text)
+	_check("status label shows counts", game.get_node("%StatusLabel").text == "Your army: 3    Enemies: 5", game.get_node("%StatusLabel").text)
 	_check("result label hidden at the start", not game.get_node("%ResultLabel").visible)
 
 	# Real time: no manual advance() calls. After ~2.5 s of wall-clock time the
@@ -253,4 +344,74 @@ func _test_game_scene() -> void:
 	current_scene.get_node("%NewGameButton").pressed.emit()
 	for i in 3:
 		await process_frame
-	_check("New Game opens the battle again", current_scene.name == "Game")
+	_check("New Game opens the army screen", current_scene.name == "ArmyScreen")
+
+
+func _button(screen: Node, button_name: String) -> Button:
+	return screen.find_child(button_name, true, false) as Button
+
+
+## Autoloads can't be referenced by name from a script run with -s, so fetch the
+## GameManager from the scene tree (as _content does for GameData).
+func _gm() -> Node:
+	return root.get_node("GameManager")
+
+
+func _test_army_screen() -> void:
+	print("--- army screen ---")
+	await process_frame
+	var screen := current_scene
+	var session: GameSession = _gm().session
+	_check("a new run starts on the army screen with the starting army", screen.name == "ArmyScreen" and session != null and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
+	var footman_button := _button(screen, "DeployButton_footman")
+	var goblin_button := _button(screen, "DeployButton_goblin_grunt")
+	_check("Footmen show as deployed and Goblins as reserve", footman_button.text == "Undeploy" and goblin_button.text == "Deploy" and not goblin_button.disabled)
+
+	goblin_button.pressed.emit()
+	_check("deploying Goblins on the screen updates the army", session.army.is_deployed(&"goblin_grunt") and goblin_button.text == "Undeploy")
+	goblin_button.pressed.emit()
+	_check("undeploying keeps the 5 Goblins owned", not session.army.is_deployed(&"goblin_grunt") and session.army.get_owned(&"goblin_grunt") == 5)
+	goblin_button.pressed.emit()
+
+	for i in 5:
+		_button(screen, "DebugUp10_goblin_grunt").pressed.emit()
+	_check("debug controls stop at the cap of 40", session.army.get_owned(&"goblin_grunt") == 40)
+	_check("the debug panel is clearly labelled as development only", screen.find_child("DebugTitle", true, false).text.begins_with("DEVELOPMENT / TESTING ONLY"))
+	for i in 2:
+		_button(screen, "DebugDown1_footman").pressed.emit()
+	_button(screen, "DebugDown1_footman").pressed.emit()
+	_check("owning zero Footmen frees their slot and disables Deploy", session.army.get_owned(&"footman") == 0 and not session.army.is_deployed(&"footman") and footman_button.disabled)
+	_button(screen, "DebugUp10_footman").pressed.emit()
+	footman_button.pressed.emit()
+	_check("Footmen can be re-deployed once owned again", session.army.get_owned(&"footman") == 10 and session.army.is_deployed(&"footman"))
+
+	var army_before := session.army.to_dict()
+	screen.get_node("%StartBattleButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	var game := current_scene
+	_check("Start Battle opens the battle", game.name == "Game" and _gm().state == _gm().State.IN_GAME)
+	var view = game.get_node("%BattleView")
+	var sim_first = view.get_simulation()
+	_check("the battle fields the deployed army (10 Footmen + 40 Goblins) vs 5 enemies", sim_first.alive_count(BattleUnit.Team.FRIENDLY) == 50 and sim_first.alive_count(BattleUnit.Team.ENEMY) == 5)
+	_check("the HUD does not assume Footmen", game.get_node("%StatusLabel").text == "Your army: 50    Enemies: 5", game.get_node("%StatusLabel").text)
+	_check("friendly and enemy Goblins are both on the field", _count_team_units(sim_first, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 40 and _count_team_units(sim_first, BattleUnit.Team.ENEMY, &"goblin_grunt") == 5)
+
+	game.get_node("%RestartButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("Restart rebuilds from the same army and never changes it", view.get_simulation() != sim_first and view.get_simulation().alive_count(BattleUnit.Team.FRIENDLY) == 50 and session.army.to_dict() == army_before)
+
+	game.get_node("%ArmyButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("the Army button returns to the army screen with the army intact", current_scene.name == "ArmyScreen" and _gm().session == session and session.army.to_dict() == army_before)
+
+	current_scene.get_node("%MainMenuButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("Main Menu from the army screen works", current_scene.name == "MainMenu" and _gm().session == null)
+	current_scene.get_node("%NewGameButton").pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("a new run gets a fresh starting army", _gm().session != null and _gm().session.army.get_owned(&"footman") == 3 and _gm().session.army.get_owned(&"goblin_grunt") == 5)

@@ -37,6 +37,38 @@ static func create_first_battle(content: Object) -> BattleSimulation:
 	return simulation
 
 
+## Builds a battle for the player's current army. It only READS the army and
+## never changes it, so restarting a battle can never alter populations or
+## deployment choices. Every deployed unit type brings its entire owned
+## population, laid out as one formation so different types never share a spot.
+## The enemy side is the same fixed group of Goblins as the first battle for now.
+static func create_battle(content: Object, army: ArmyState) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+
+	var soldiers: Array[Dictionary] = []
+	for unit_id in army.get_deployed_ids():
+		var unit_data: UnitData = content.get_unit(unit_id)
+		if unit_data == null:
+			push_error("BattleSetup: deployed unit '%s' has no definition." % unit_id)
+			continue
+		var ability := _basic_ability(content, unit_data)
+		for i in army.get_deployed_count(unit_id):
+			soldiers.append({"unit": unit_data, "ability": ability})
+	var positions := formation_positions(soldiers.size(), ARENA, BattleUnit.Team.FRIENDLY)
+	for i in soldiers.size():
+		simulation.add_unit(soldiers[i]["unit"], soldiers[i]["ability"], BattleUnit.Team.FRIENDLY, positions[i])
+
+	var goblin: EnemyData = content.get_enemy(&"goblin")
+	var goblin_unit: UnitData = null
+	if goblin != null:
+		goblin_unit = content.get_unit(goblin.unit_id)
+	if goblin_unit == null:
+		push_error("BattleSetup: missing 'goblin' enemy definition or its unit.")
+		return simulation
+	spawn_group(simulation, goblin_unit, _basic_ability(content, goblin_unit), BattleUnit.Team.ENEMY, FIRST_BATTLE_GOBLINS, goblin.stat_multiplier)
+	return simulation
+
+
 ## Adds `count` copies of a unit in a formation. Any count is accepted and extra
 ## columns are added as needed. Very large groups (roughly 100+ per side with the
 ## current spacing) would extend past the arena; those units are then clamped to
