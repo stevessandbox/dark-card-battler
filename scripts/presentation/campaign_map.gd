@@ -26,7 +26,7 @@ const COMPLETED_TINT := Color(0.45, 0.45, 0.5)
 const LOCKED_TINT := Color(0.3, 0.3, 0.33)
 
 @onready var _status_label: Label = %StatusLabel
-@onready var _gold_label: Label = %GoldLabel
+@onready var _provisions_label: Label = %ProvisionsLabel
 @onready var _edges: Control = %Edges
 @onready var _nodes_root: Control = %NodesRoot
 @onready var _army_button: Button = %ArmyButton
@@ -39,9 +39,20 @@ var _campaign: CampaignState
 var _buttons := {}
 
 
+## Keeps the absolutely positioned map graph centred when the window is wider or
+## taller than 16:9 (see DisplaySettings.design_offset). Node positions in the
+## region data never change; only the two layers that hold them move.
+func _update_layout() -> void:
+	var offset := DisplaySettings.design_offset(get_viewport_rect().size)
+	_edges.position = offset
+	_nodes_root.position = offset
+
+
 func _ready() -> void:
+	get_viewport().size_changed.connect(_update_layout)
+	_update_layout()
 	_campaign = GameManager.ensure_campaign()
-	_gold_label.text = "Gold: %d" % GameManager.ensure_session().gold
+	_provisions_label.text = "Provisions: %d" % GameManager.ensure_session().provisions
 	_army_button.pressed.connect(GameManager.open_army_screen)
 	_menu_button.pressed.connect(GameManager.return_to_main_menu)
 	_banner_menu_button.pressed.connect(GameManager.return_to_main_menu)

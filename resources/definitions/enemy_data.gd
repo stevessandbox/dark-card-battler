@@ -9,4 +9,3 @@ extends GameDefinition
 @export var unit_id: StringName
 ## Multiplier applied to the unit's stats (difficulty scaling).
 @export var stat_multiplier: float = 1.0
-@export var reward_gold: int = 0

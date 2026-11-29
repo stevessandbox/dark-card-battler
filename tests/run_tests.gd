@@ -9,7 +9,7 @@ extends SceneTree
 ## both sides), crowd safety, ArmyState (population cap, slots, deployment,
 ## to_dict / from_dict), battles built from an army, the real game scene
 ## (restart, result label placement, real-time progress), the army screen, the
-## campaign map and, for recruitment, vendor data, purchases and the camp screen.
+## campaign map and, for recruitment, vendor data, trades and the camp screen.
 ## Deliberately not a framework: one file, one _check() helper.
 
 const MAX_TICKS := 60 * 120
@@ -41,8 +41,11 @@ func _run() -> void:
 	await _test_game_scene()
 	await _test_army_screen()
 	await _test_campaign_flow()
-	_test_vendor_and_purchases()
+	_test_vendor_and_trades()
 	await _test_vendor_screen()
+	_test_rewards()
+	await _test_reward_flow()
+	await _test_display()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -637,7 +640,8 @@ func _test_campaign_flow() -> void:
 	view = game.get_node("%BattleView")
 	await _play_out(view.get_simulation())
 	await process_frame
-	_check("victory resolves the node and offers Continue", game.get_node("%ResultLabel").text == "VICTORY" and session.campaign.resolved and game.get_node("%ContinueButton").visible and not game.get_node("%RestartButton").visible)
+	_check("victory pays 15 Provisions and shows it", game.get_node("%ResultLabel").text == "VICTORY  +15 Provisions" and session.provisions == 75, "%s / %d" % [game.get_node("%ResultLabel").text, session.provisions])
+	_check("victory resolves the node and offers Continue", game.get_node("%ResultLabel").text.begins_with("VICTORY") and session.campaign.resolved and game.get_node("%ContinueButton").visible and not game.get_node("%RestartButton").visible)
 	_check("winning never changes the army", session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
 	await _goto(game.get_node("%ContinueButton"))
 	map = current_scene
@@ -676,64 +680,64 @@ func _test_campaign_flow() -> void:
 	_check("the banner returns to the main menu", current_scene.name == "MainMenu" and _gm().session == null)
 
 
-func _offer(unit_id: StringName, quantity: int, price: int) -> VendorOffer:
+func _offer(unit_id: StringName, quantity: int, cost: int) -> VendorOffer:
 	var offer := VendorOffer.new()
 	offer.unit_id = unit_id
 	offer.quantity = quantity
-	offer.price = price
+	offer.cost = cost
 	return offer
 
 
-func _test_vendor_and_purchases() -> void:
-	print("--- vendor data and purchases ---")
+func _test_vendor_and_trades() -> void:
+	print("--- vendor data and trades ---")
 	var vendor: VendorData = _content.get_vendor(&"camp_basic")
 	_check("camp_basic vendor loads with two offers", vendor != null and vendor.offers.size() == 2)
 	var footmen_offer: VendorOffer = vendor.offers[0]
 	var goblin_offer: VendorOffer = vendor.offers[1]
-	_check("stock is 5 Footmen for 20 and 5 Goblins for 25", footmen_offer.unit_id == &"footman" and footmen_offer.quantity == 5 and footmen_offer.price == 20 and goblin_offer.unit_id == &"goblin_grunt" and goblin_offer.quantity == 5 and goblin_offer.price == 25)
-	_check("every offer is valid (known unit, quantity >= 1, price >= 0)", vendor.offers.all(func(o): return _unit(o.unit_id) != null and ArmyState.new().is_available(o.unit_id) and o.quantity >= 1 and o.price >= 0))
+	_check("stock is 5 Footmen for 20 and 5 Goblins for 25", footmen_offer.unit_id == &"footman" and footmen_offer.quantity == 5 and footmen_offer.cost == 20 and goblin_offer.unit_id == &"goblin_grunt" and goblin_offer.quantity == 5 and goblin_offer.cost == 25)
+	_check("every offer is valid (known unit, quantity >= 1, cost >= 0)", vendor.offers.all(func(o): return _unit(o.unit_id) != null and ArmyState.new().is_available(o.unit_id) and o.quantity >= 1 and o.cost >= 0))
 	_check("every camp node points at an existing vendor", _content.get_region(&"region_1").nodes.all(func(n): return n.type != MapNodeData.Type.CAMP or _content.get_vendor(n.vendor_id) != null))
 
 	var session := GameSession.new()
-	_check("a new session starts with 60 gold", session.gold == 60 and GameSession.STARTING_GOLD == 60)
+	_check("a new session starts with 60 Provisions", session.provisions == 60 and GameSession.STARTING_PROVISIONS == 60)
 	var before := session.army.to_dict()
-	_check("checking a purchase changes nothing", session.check_purchase(footmen_offer) == GameSession.PurchaseResult.OK and session.gold == 60 and session.army.to_dict() == before)
+	_check("checking a trade changes nothing", session.check_trade(footmen_offer) == GameSession.TradeResult.OK and session.provisions == 60 and session.army.to_dict() == before)
 
-	_check("buying Footmen succeeds", session.buy(footmen_offer) == GameSession.PurchaseResult.OK)
-	_check("gold drops by the price and owned rises by the quantity", session.gold == 40 and session.army.get_owned(&"footman") == 8)
-	_check("buying never changes deployment", session.army.get_deployed_ids() == [&"footman"])
+	_check("trading Footmen succeeds", session.trade(footmen_offer) == GameSession.TradeResult.OK)
+	_check("Provisions drops by the cost and owned rises by the quantity", session.provisions == 40 and session.army.get_owned(&"footman") == 8)
+	_check("trading never changes deployment", session.army.get_deployed_ids() == [&"footman"])
 	_check("an already deployed type fields its larger population", BattleSetup.create_battle(_content, session.army).alive_count(BattleUnit.Team.FRIENDLY) == 8)
-	_check("buying Goblins succeeds", session.buy(goblin_offer) == GameSession.PurchaseResult.OK and session.gold == 15 and session.army.get_owned(&"goblin_grunt") == 10)
+	_check("trading Goblins succeeds", session.trade(goblin_offer) == GameSession.TradeResult.OK and session.provisions == 15 and session.army.get_owned(&"goblin_grunt") == 10)
 	_check("recruited Goblins stay in reserve and do not fight", not session.army.is_deployed(&"goblin_grunt") and session.army.get_reserve_ids() == [&"goblin_grunt"] and BattleSetup.create_battle(_content, session.army).alive_count(BattleUnit.Team.FRIENDLY) == 8)
 
 	var poor := session.army.to_dict()
-	_check("not enough gold is rejected and nothing changes", session.buy(footmen_offer) == GameSession.PurchaseResult.NOT_ENOUGH_GOLD and session.gold == 15 and session.army.to_dict() == poor)
+	_check("not enough Provisions is rejected and nothing changes", session.trade(footmen_offer) == GameSession.TradeResult.NOT_ENOUGH_PROVISIONS and session.provisions == 15 and session.army.to_dict() == poor)
 
 	var broke := GameSession.new()
 	for i in 3:
-		broke.buy(footmen_offer)
-	_check("gold can reach exactly 0 and never goes below", broke.gold == 0 and broke.army.get_owned(&"footman") == 18 and broke.buy(footmen_offer) == GameSession.PurchaseResult.NOT_ENOUGH_GOLD and broke.gold == 0)
+		broke.trade(footmen_offer)
+	_check("Provisions can reach exactly 0 and never goes below", broke.provisions == 0 and broke.army.get_owned(&"footman") == 18 and broke.trade(footmen_offer) == GameSession.TradeResult.NOT_ENOUGH_PROVISIONS and broke.provisions == 0)
 
 	# The population cap: a bundle is accepted whole or rejected whole.
 	var capped := GameSession.new()
-	capped.gold = 1000
+	capped.provisions = 1000
 	capped.army.set_owned(&"footman", 35)
-	_check("a bundle that lands exactly on the cap is accepted", capped.buy(footmen_offer) == GameSession.PurchaseResult.OK and capped.army.get_owned(&"footman") == 40 and capped.gold == 980)
+	_check("a bundle that lands exactly on the cap is accepted", capped.trade(footmen_offer) == GameSession.TradeResult.OK and capped.army.get_owned(&"footman") == 40 and capped.provisions == 980)
 	var at_cap := capped.army.to_dict()
-	_check("at the cap, a bundle is rejected and the player is not charged", capped.buy(footmen_offer) == GameSession.PurchaseResult.WOULD_EXCEED_CAP and capped.gold == 980 and capped.army.to_dict() == at_cap)
+	_check("at the cap, a bundle is rejected and the player is not charged", capped.trade(footmen_offer) == GameSession.TradeResult.WOULD_EXCEED_CAP and capped.provisions == 980 and capped.army.to_dict() == at_cap)
 	capped.army.set_owned(&"goblin_grunt", 38)
-	_check("a bundle that would pass the cap is rejected whole, never trimmed", capped.buy(goblin_offer) == GameSession.PurchaseResult.WOULD_EXCEED_CAP and capped.army.get_owned(&"goblin_grunt") == 38 and capped.gold == 980)
+	_check("a bundle that would pass the cap is rejected whole, never trimmed", capped.trade(goblin_offer) == GameSession.TradeResult.WOULD_EXCEED_CAP and capped.army.get_owned(&"goblin_grunt") == 38 and capped.provisions == 980)
 	_check("room_for reports the space left under the cap", capped.army.room_for(&"goblin_grunt") == 2 and capped.army.room_for(&"footman") == 0 and capped.army.room_for(&"knight") == 0)
 
 	var picky := GameSession.new()
 	var picky_before := picky.army.to_dict()
-	_check("an unknown unit is rejected", picky.buy(_offer(&"dragon", 5, 10)) == GameSession.PurchaseResult.UNKNOWN_UNIT and picky.gold == 60)
-	_check("a unit that exists but is not recruitable is rejected", picky.buy(_offer(&"knight", 5, 10)) == GameSession.PurchaseResult.UNKNOWN_UNIT and picky.gold == 60)
-	_check("a zero or negative quantity is rejected", picky.buy(_offer(&"footman", 0, 10)) == GameSession.PurchaseResult.INVALID_OFFER and picky.buy(_offer(&"footman", -5, 10)) == GameSession.PurchaseResult.INVALID_OFFER)
-	_check("a negative price (which would add gold) is rejected", picky.buy(_offer(&"footman", 5, -10)) == GameSession.PurchaseResult.INVALID_OFFER and picky.gold == 60)
-	_check("a null offer is rejected", picky.buy(null) == GameSession.PurchaseResult.INVALID_OFFER)
-	_check("rejected purchases left gold and army untouched", picky.gold == 60 and picky.army.to_dict() == picky_before)
-	_check("a free bundle (price 0) is allowed", picky.buy(_offer(&"footman", 1, 0)) == GameSession.PurchaseResult.OK and picky.gold == 60 and picky.army.get_owned(&"footman") == 4)
+	_check("an unknown unit is rejected", picky.trade(_offer(&"dragon", 5, 10)) == GameSession.TradeResult.UNKNOWN_UNIT and picky.provisions == 60)
+	_check("a unit that exists but is not recruitable is rejected", picky.trade(_offer(&"knight", 5, 10)) == GameSession.TradeResult.UNKNOWN_UNIT and picky.provisions == 60)
+	_check("a zero or negative quantity is rejected", picky.trade(_offer(&"footman", 0, 10)) == GameSession.TradeResult.INVALID_OFFER and picky.trade(_offer(&"footman", -5, 10)) == GameSession.TradeResult.INVALID_OFFER)
+	_check("a negative cost (which would add Provisions) is rejected", picky.trade(_offer(&"footman", 5, -10)) == GameSession.TradeResult.INVALID_OFFER and picky.provisions == 60)
+	_check("a null offer is rejected", picky.trade(null) == GameSession.TradeResult.INVALID_OFFER)
+	_check("rejected trades left Provisions and army untouched", picky.provisions == 60 and picky.army.to_dict() == picky_before)
+	_check("a free bundle (cost 0) is allowed", picky.trade(_offer(&"footman", 1, 0)) == GameSession.TradeResult.OK and picky.provisions == 60 and picky.army.get_owned(&"footman") == 4)
 
 
 func _test_vendor_screen() -> void:
@@ -746,7 +750,7 @@ func _test_vendor_screen() -> void:
 	await _goto(current_scene.get_node("%NewGameButton"))
 	var session: GameSession = gm.session
 	var map := current_scene
-	_check("the map shows the starting gold", map.get_node("%GoldLabel").text == "Gold: 60", map.get_node("%GoldLabel").text)
+	_check("the map shows the starting Provisions", map.get_node("%ProvisionsLabel").text == "Provisions: 60", map.get_node("%ProvisionsLabel").text)
 	await _goto(_button(map, "Node_start"))
 	session.campaign.resolve_current()
 	gm.open_map()
@@ -755,29 +759,29 @@ func _test_vendor_screen() -> void:
 	await _goto(_button(current_scene, "Node_b1"))
 	var camp := current_scene
 	_check("the camp screen opens for a camp node", camp.name == "CampScreen")
-	_check("the camp screen shows gold, the vendor and both offers", camp.get_node("%GoldLabel").text == "Gold: 60" and camp.get_node("%VendorTitle").text == "Camp Quartermaster" and _button(camp, "BuyButton_0") != null and _button(camp, "BuyButton_1") != null)
-	_check("both Buy buttons start enabled", not _button(camp, "BuyButton_0").disabled and not _button(camp, "BuyButton_1").disabled)
+	_check("the camp screen shows Provisions, the vendor and both offers", camp.get_node("%ProvisionsLabel").text == "Provisions: 60" and camp.get_node("%VendorTitle").text == "Camp Quartermaster" and _button(camp, "TradeButton_0") != null and _button(camp, "TradeButton_1") != null)
+	_check("both Trade buttons start enabled", not _button(camp, "TradeButton_0").disabled and not _button(camp, "TradeButton_1").disabled)
 
-	await _goto(_button(camp, "BuyButton_0"))
-	_check("clicking Buy spends gold and adds Footmen", session.gold == 40 and session.army.get_owned(&"footman") == 8 and camp.get_node("%GoldLabel").text == "Gold: 40")
-	_check("the screen reports the purchase", camp.get_node("%MessageLabel").text == "Recruited 5 soldiers.")
-	await _goto(_button(camp, "BuyButton_1"))
-	_check("buying Goblins spends 25 and leaves them in reserve", session.gold == 15 and session.army.get_owned(&"goblin_grunt") == 10 and not session.army.is_deployed(&"goblin_grunt"))
-	_check("Buy buttons disable when gold runs out", _button(camp, "BuyButton_0").disabled and _button(camp, "BuyButton_1").disabled)
+	await _goto(_button(camp, "TradeButton_0"))
+	_check("clicking Trade spends Provisions and adds Footmen", session.provisions == 40 and session.army.get_owned(&"footman") == 8 and camp.get_node("%ProvisionsLabel").text == "Provisions: 40")
+	_check("the screen reports the trade", camp.get_node("%MessageLabel").text == "Traded 20 Provisions for 5 soldiers.")
+	await _goto(_button(camp, "TradeButton_1"))
+	_check("trading Goblins spends 25 and leaves them in reserve", session.provisions == 15 and session.army.get_owned(&"goblin_grunt") == 10 and not session.army.is_deployed(&"goblin_grunt"))
+	_check("Trade buttons disable when Provisions runs out", _button(camp, "TradeButton_0").disabled and _button(camp, "TradeButton_1").disabled)
 	var snapshot := session.army.to_dict()
-	_button(camp, "BuyButton_0").pressed.emit()
-	_check("a forced click on a disabled offer changes nothing", session.gold == 15 and session.army.to_dict() == snapshot and camp.get_node("%MessageLabel").text == "Not enough gold.")
+	_button(camp, "TradeButton_0").pressed.emit()
+	_check("a forced click on a disabled offer changes nothing", session.provisions == 15 and session.army.to_dict() == snapshot and camp.get_node("%MessageLabel").text == "Not enough Provisions.")
 
 	await _goto(camp.get_node("%LeaveCampButton"))
 	map = current_scene
 	_check("Leave Camp resolves the node and returns to the map", map.name == "CampaignMap" and session.campaign.resolved and _enabled_nodes(map, session) == ["b2"], str(_enabled_nodes(map, session)))
-	_check("gold and army carry over to the map and the next screens", map.get_node("%GoldLabel").text == "Gold: 15" and session.gold == 15 and session.army.get_owned(&"footman") == 8)
+	_check("Provisions and army carry over to the map and the next screens", map.get_node("%ProvisionsLabel").text == "Provisions: 15" and session.provisions == 15 and session.army.get_owned(&"footman") == 8)
 	await _goto(map.get_node("%ArmyButton"))
 	_check("the army screen shows the recruited soldiers", current_scene.name == "ArmyScreen" and session.army.get_owned(&"goblin_grunt") == 10 and not _button(current_scene, "DeployButton_goblin_grunt").disabled)
 
-	# The map's gold label must follow the session (here after a change made elsewhere).
+	# The map's Provisions label must follow the session (here after a change made elsewhere).
 	session.army.set_owned(&"footman", 38)
-	session.gold = 100
+	session.provisions = 100
 	gm.open_map()
 	for i in 3:
 		await process_frame
@@ -788,10 +792,247 @@ func _test_vendor_screen() -> void:
 	gm.open_map()
 	for i in 3:
 		await process_frame
-	_check("the gold label on the map follows the session", current_scene.get_node("%GoldLabel").text == "Gold: 100")
+	_check("the Provisions label on the map follows the session", current_scene.get_node("%ProvisionsLabel").text == "Provisions: 100")
 	gm.return_to_main_menu()
 	for i in 3:
 		await process_frame
-	_check("returning to the menu and starting again resets gold and army", gm.session == null)
+	_check("returning to the menu and starting again resets Provisions and army", gm.session == null)
 	await _goto(current_scene.get_node("%NewGameButton"))
-	_check("a new game starts with 60 gold and the starting army", gm.session.gold == 60 and gm.session.army.get_owned(&"footman") == 3 and gm.session.army.get_owned(&"goblin_grunt") == 5)
+	_check("a new game starts with 60 Provisions and the starting army", gm.session.provisions == 60 and gm.session.army.get_owned(&"footman") == 3 and gm.session.army.get_owned(&"goblin_grunt") == 5)
+
+
+func _test_rewards() -> void:
+	print("--- encounter rewards (logic) ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var session := GameSession.new()
+	session.campaign.enter_region(region)
+	_check("rewards are 15 for a battle, 30 for a boss and 0 for a camp", session.reward_for(region.find_node(&"start")) == 15 and session.reward_for(region.find_node(&"boss")) == 30 and session.reward_for(region.find_node(&"b1")) == 0 and session.reward_for(null) == 0)
+	_check("the reward constants are 15 and 30", GameSession.BATTLE_REWARD == 15 and GameSession.BOSS_REWARD == 30)
+	_check("with no current node nothing is paid", session.resolve_current_encounter() == 0 and session.provisions == 60)
+
+	session.campaign.select_node(&"start")
+	_check("entering a node pays nothing yet", session.provisions == 60)
+	_check("winning an ordinary battle pays 15 once", session.resolve_current_encounter() == 15 and session.provisions == 75 and session.campaign.resolved)
+	_check("resolving the same encounter again pays nothing", session.resolve_current_encounter() == 0 and session.resolve_current_encounter() == 0 and session.provisions == 75)
+	_check("a resolved node cannot be selected again, so it cannot be farmed", not session.campaign.select_node(&"start") and not session.campaign.can_select(&"start") and session.resolve_current_encounter() == 0 and session.provisions == 75)
+	_check("re-selecting the resolved node's neighbour then the old one is impossible", session.campaign.select_node(&"b1") and not session.campaign.select_node(&"start") and session.provisions == 75)
+
+	_check("a camp pays nothing and still resolves", session.resolve_current_encounter() == 0 and session.campaign.resolved and session.provisions == 75)
+	_check("resolving a camp twice still pays nothing", session.resolve_current_encounter() == 0 and session.provisions == 75)
+
+	# Defeat never reaches the resolve call; retrying a node does not pay twice.
+	session.campaign.select_node(&"b2")
+	_check("an unfinished node can be re-entered any number of times without paying", session.campaign.select_node(&"b2") and session.campaign.select_node(&"b2") and session.provisions == 75 and not session.campaign.resolved)
+	_check("after a defeat and a later win the reward is paid exactly once", session.resolve_current_encounter() == 15 and session.resolve_current_encounter() == 0 and session.provisions == 90)
+
+	for node_id: StringName in [&"merge", &"camp", &"gate"]:
+		session.campaign.select_node(node_id)
+		session.resolve_current_encounter()
+	_check("a full route pays 15 per battle and nothing for camps", session.provisions == 60 + 15 * 4, str(session.provisions))
+	session.campaign.select_node(&"boss")
+	_check("the boss pays 30 once and completes the region", session.resolve_current_encounter() == 30 and session.campaign.region_complete and session.provisions == 60 + 15 * 4 + 30)
+	_check("a finished region pays nothing more", session.resolve_current_encounter() == 0 and session.provisions == 60 + 15 * 4 + 30)
+
+	var saved := CampaignState.from_dict(session.campaign.to_dict(), _content)
+	var reloaded := GameSession.new()
+	reloaded.campaign = saved
+	_check("a loaded campaign does not pay again for a resolved encounter", reloaded.resolve_current_encounter() == 0 and reloaded.provisions == 60)
+
+	var mixed := GameSession.new()
+	mixed.campaign.enter_region(region)
+	mixed.campaign.select_node(&"start")
+	mixed.resolve_current_encounter()
+	var offer: VendorOffer = _content.get_vendor(&"camp_basic").offers[0]
+	_check("rewards and trades share the same Provisions", mixed.provisions == 75 and mixed.trade(offer) == GameSession.TradeResult.OK and mixed.provisions == 55 and mixed.army.get_owned(&"footman") == 8)
+
+
+func _text_mentions(node: Node, word: String) -> bool:
+	if (node is Label or node is Button) and word in node.text:
+		return true
+	for child in node.get_children():
+		if _text_mentions(child, word):
+			return true
+	return false
+
+
+func _test_reward_flow() -> void:
+	print("--- encounter rewards (scenes) ---")
+	var gm := _gm()
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+	await _goto(current_scene.get_node("%NewGameButton"))
+	var session: GameSession = gm.session
+	var map := current_scene
+	_check("the map labels the currency Provisions", map.get_node("%ProvisionsLabel").text == "Provisions: 60", map.get_node("%ProvisionsLabel").text)
+	_check("the map never says Gold", not _text_mentions(map, "Gold"))
+
+	# Defeat pays nothing.
+	await _goto(_button(map, "Node_start"))
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	session.army.undeploy(&"footman")
+	await _goto(game.get_node("%RestartButton"))
+	await _play_out(view.get_simulation())
+	await process_frame
+	_check("a defeat pays no Provisions", game.get_node("%ResultLabel").text == "DEFEAT" and session.provisions == 60 and not session.campaign.resolved)
+	_check("the battle screen never says Gold", not _text_mentions(game, "Gold"))
+
+	# Victory pays once.
+	session.army.deploy(&"footman")
+	await _goto(game.get_node("%RestartButton"))
+	await _play_out(view.get_simulation())
+	await process_frame
+	_check("victory pays 15 and says so", game.get_node("%ResultLabel").text == "VICTORY  +15 Provisions" and session.provisions == 75)
+
+	# Forced replay of the same encounter (the Restart button is hidden, so this
+	# is the only way to try it): the second win must pay nothing.
+	await _goto(game.get_node("%RestartButton"))
+	await _play_out(view.get_simulation())
+	await process_frame
+	_check("winning the same encounter again pays nothing", game.get_node("%ResultLabel").text == "VICTORY" and session.provisions == 75)
+
+	await _goto(game.get_node("%ContinueButton"))
+	map = current_scene
+	_check("the map shows the new total and the paid node is closed", map.get_node("%ProvisionsLabel").text == "Provisions: 75" and _button(map, "Node_start").disabled)
+
+	# Camp pays nothing.
+	await _goto(_button(map, "Node_b1"))
+	var camp := current_scene
+	_check("the camp screen labels the currency Provisions and never says Gold", camp.get_node("%ProvisionsLabel").text == "Provisions: 75" and not _text_mentions(camp, "Gold") and _button(camp, "TradeButton_0").text == "Trade")
+	await _goto(camp.get_node("%LeaveCampButton"))
+	map = current_scene
+	_check("leaving a camp pays nothing", session.provisions == 75 and map.get_node("%ProvisionsLabel").text == "Provisions: 75")
+
+	# Boss pays 30. Skip ahead through the campaign logic directly (no rewards).
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+		session.campaign.select_node(node_id)
+		session.campaign.resolve_current()
+	session.army.set_owned(&"footman", 40)
+	gm.open_map()
+	for i in 3:
+		await process_frame
+	await _goto(_button(current_scene, "Node_boss"))
+	game = current_scene
+	await _play_out(game.get_node("%BattleView").get_simulation())
+	await process_frame
+	_check("the boss pays 30 and says so", game.get_node("%ResultLabel").text == "VICTORY  +30 Provisions" and session.provisions == 105 and session.campaign.region_complete)
+	await _goto(game.get_node("%ContinueButton"))
+	_check("the map shows the final total", current_scene.get_node("%ProvisionsLabel").text == "Provisions: 105" and current_scene.get_node("%RegionCompleteBanner").visible)
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+	_check("no Gold wording on the main menu either", not _text_mentions(current_scene, "Gold"))
+
+
+func _test_display() -> void:
+	print("--- display configuration ---")
+	var display: Node = root.get_node("DisplaySettings")
+
+	# project.godot: design resolution, scaling and the default window size.
+	_check("the design resolution stays 1280x720", ProjectSettings.get_setting("display/window/size/viewport_width") == 1280 and ProjectSettings.get_setting("display/window/size/viewport_height") == 720 and display.DESIGN_SIZE == Vector2i(1280, 720))
+	_check("the default window size is 1920x1080", ProjectSettings.get_setting("display/window/size/window_width_override") == 1920 and ProjectSettings.get_setting("display/window/size/window_height_override") == 1080 and display.DEFAULT_WINDOW_SIZE == Vector2i(1920, 1080))
+	_check("content scales to fill the window (canvas_items + expand)", ProjectSettings.get_setting("display/window/stretch/mode") == "canvas_items" and ProjectSettings.get_setting("display/window/stretch/aspect") == "expand")
+	_check("the minimum window size is 1280x720", display.MIN_WINDOW_SIZE == Vector2i(1280, 720))
+
+	# Headless tests must never be affected by window configuration.
+	var before_mode := DisplayServer.window_get_mode()
+	var before_min := root.min_size
+	_check("window configuration is disabled under the headless display server", DisplayServer.get_name() != "headless" or not display.can_configure_window())
+	display.set_mode(display.Mode.FULLSCREEN)
+	_check("with no configurable window, choosing a mode only records it", display.get_mode() == display.Mode.FULLSCREEN and (display.can_configure_window() or DisplayServer.window_get_mode() == before_mode))
+	display.set_mode(display.Mode.WINDOWED)
+	_check("the test window gets no minimum size or resizing", display.can_configure_window() or root.min_size == before_min)
+
+	# Modes.
+	_check("three modes are offered in order", display.MODE_ORDER == [display.Mode.WINDOWED, display.Mode.BORDERLESS_FULLSCREEN, display.Mode.FULLSCREEN])
+	_check("modes have readable names", display.mode_name(display.Mode.WINDOWED) == "Windowed" and display.mode_name(display.Mode.BORDERLESS_FULLSCREEN) == "Borderless Fullscreen" and display.mode_name(display.Mode.FULLSCREEN) == "Fullscreen")
+	_check("each mode maps to a different engine window mode", display.window_mode_for(display.Mode.WINDOWED) == DisplayServer.WINDOW_MODE_WINDOWED and display.window_mode_for(display.Mode.BORDERLESS_FULLSCREEN) == DisplayServer.WINDOW_MODE_FULLSCREEN and display.window_mode_for(display.Mode.FULLSCREEN) == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+	display.set_mode(99)
+	_check("an unknown mode is ignored", display.get_mode() == display.Mode.WINDOWED)
+	var announced := []
+	display.mode_changed.connect(func(m): announced.append(m))
+	display.set_mode(display.Mode.BORDERLESS_FULLSCREEN)
+	display.set_mode(display.Mode.WINDOWED)
+	_check("mode_changed is announced", announced == [display.Mode.BORDERLESS_FULLSCREEN, display.Mode.WINDOWED])
+
+	# Layout offsets for other aspect ratios.
+	_check("16:9 needs no offset", display.design_offset(Vector2(1280, 720)) == Vector2.ZERO)
+	_check("16:10 centres vertically", display.design_offset(Vector2(1280, 800)) == Vector2(0, 40))
+	_check("ultrawide 21:9 centres horizontally", display.design_offset(Vector2(1680, 720)) == Vector2(200, 0))
+	_check("the offset is never negative", display.design_offset(Vector2(1000, 500)) == Vector2.ZERO)
+
+	# Startup window fitting.
+	_check("1920x1080 fits on a 4K screen unchanged", display.fit_window_size(Vector2i(1920, 1080), Vector2i(3840, 2071)) == Vector2i(1920, 1080))
+	_check("1920x1080 on a 1920x1040 screen shrinks, keeping 16:9", display.fit_window_size(Vector2i(1920, 1080), Vector2i(1920, 1040)) == Vector2i(1664, 936))
+	_check("the fitted window never drops below 1280x720", display.fit_window_size(Vector2i(1920, 1080), Vector2i(1366, 728)) == Vector2i(1280, 720))
+
+	# Settings panel.
+	change_scene_to_file("res://scenes/main_menu/main_menu.tscn")
+	for i in 3:
+		await process_frame
+	var menu := current_scene
+	var option: OptionButton = menu.find_child("DisplayModeOption", true, false)
+	_check("the Settings panel has a display mode selector with three options", option != null and option.item_count == 3 and option.get_item_text(0) == "Windowed" and option.get_item_text(1) == "Borderless Fullscreen" and option.get_item_text(2) == "Fullscreen")
+	_check("the selector starts on Windowed", option.get_item_id(option.selected) == display.Mode.WINDOWED)
+	option.select(2)
+	option.item_selected.emit(2)
+	_check("choosing Fullscreen in the panel changes the display mode", display.get_mode() == display.Mode.FULLSCREEN)
+	display.set_mode(display.Mode.BORDERLESS_FULLSCREEN)
+	_check("the selector follows changes made elsewhere", option.get_item_id(option.selected) == display.Mode.BORDERLESS_FULLSCREEN)
+	display.set_mode(display.Mode.WINDOWED)
+	var panel: Control = menu.get_node("%SettingsPanel")
+	menu.get_node("%SettingsButton").pressed.emit()
+	_check("Settings opens the panel", panel.visible)
+	panel.find_child("BackButton", true, false).pressed.emit()
+	_check("Back closes the panel", not panel.visible)
+
+	# Layout: the screens with fixed-position content follow the visible area. The
+	# real scenes are loaded into a SubViewport shaped like each target display
+	# (16:9, 16:10, ultrawide) with the project's scaling, so this works headless.
+	var cases := {
+		"16:9": Vector2i(1920, 1080),
+		"16:10": Vector2i(1920, 1200),
+		"21:9": Vector2i(2560, 1080),
+	}
+	for label: String in cases:
+		var size: Vector2i = cases[label]
+		var vp := SubViewport.new()
+		vp.size = size
+		vp.size_2d_override = Vector2i(1280, 720)
+		vp.size_2d_override_stretch = true
+		vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(vp)
+		# Mirror project.godot: expand keeps the 1280x720 proportions and adds room.
+		var scale := minf(float(size.x) / 1280.0, float(size.y) / 720.0)
+		var visible_size := Vector2(size) / scale
+		vp.size_2d_override = Vector2i(visible_size.round())
+		var battle: Node2D = load("res://scenes/battle/battle_view.tscn").instantiate()
+		vp.add_child(battle)
+		await process_frame
+		var expected: Vector2 = display.design_offset(Vector2(vp.size_2d_override))
+		battle.call("_update_layout")
+		_check("%s: the battle view is centred by the offset" % label, battle.position == expected, "%s vs %s" % [battle.position, expected])
+		var arena_center: Vector2 = battle.position + BattleSetup.ARENA.get_center()
+		var view_center := Vector2(vp.size_2d_override) / 2.0
+		_check("%s: the arena sits inside the visible area" % label, Rect2(Vector2.ZERO, Vector2(vp.size_2d_override)).encloses(Rect2(battle.position + BattleSetup.ARENA.position, BattleSetup.ARENA.size)))
+		if label != "16:9":
+			_check("%s: the arena is no more than %.0f px off the true centre" % [label, 60.0], arena_center.distance_to(view_center) <= 60.0, "%s vs %s" % [arena_center, view_center])
+		battle.queue_free()
+		vp.queue_free()
+	_check("battle arena coordinates are unchanged", BattleSetup.ARENA == Rect2(40.0, 90.0, 1200.0, 590.0))
+	_check("campaign node positions are unchanged", _content.get_region(&"region_1").find_node(&"start").map_position == Vector2(100, 380) and _content.get_region(&"region_1").find_node(&"boss").map_position == Vector2(1140, 380))
+
+	await _goto(menu.get_node("%NewGameButton"))
+	var map := current_scene
+	# The headless test window is not 16:9 (its root viewport is tiny), so compare with the offset the viewport itself asks for rather than expecting zero.
+	var viewport_offset: Vector2 = display.design_offset(map.get_viewport_rect().size)
+	_check("both map layers use the viewport offset", map.get_node("%NodesRoot").position == viewport_offset and map.get_node("%Edges").position == viewport_offset)
+	map.get_node("%NodesRoot").position = display.design_offset(Vector2(1680, 720))
+	map.get_node("%Edges").position = display.design_offset(Vector2(1680, 720))
+	_check("an ultrawide offset moves both map layers together", map.get_node("%NodesRoot").position == Vector2(200, 0) and map.get_node("%Edges").position == Vector2(200, 0))
+	map.call("_update_layout")
+	_check("the map re-centres itself from the viewport", map.get_node("%NodesRoot").position == viewport_offset and map.get_node("%Edges").position == viewport_offset)
+	_gm().return_to_main_menu()
+	for i in 3:
+		await process_frame

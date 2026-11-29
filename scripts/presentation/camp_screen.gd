@@ -1,15 +1,15 @@
 extends Control
-## Camp encounter screen: a vendor selling fixed bundles of soldiers, and a
+## Camp encounter screen: a vendor trading fixed bundles of soldiers for Provisions, and a
 ## Leave Camp button that resolves the encounter and returns to the campaign map.
 ## (Healing and story events are not implemented yet.)
 ##
-## Display and input forwarding only: whether a purchase is allowed, and what it
-## does to gold and the army, is decided by GameSession.buy().
+## Display and input forwarding only: whether a trade is allowed, and what it
+## does to Provisions and the army, is decided by GameSession.trade().
 
 const DEFAULT_VENDOR_ID := &"camp_basic"
 
 @onready var _title_label: Label = %VendorTitle
-@onready var _gold_label: Label = %GoldLabel
+@onready var _provisions_label: Label = %ProvisionsLabel
 @onready var _offer_rows: VBoxContainer = %OfferRows
 @onready var _message_label: Label = %MessageLabel
 @onready var _leave_button: Button = %LeaveCampButton
@@ -50,15 +50,15 @@ func _build_offer_row(index: int, offer: VendorOffer) -> void:
 	var unit_data := GameData.get_unit(offer.unit_id)
 	var unit_name := unit_data.display_name if unit_data != null else String(offer.unit_id)
 	row.add_child(_make_label("%d %s" % [offer.quantity, unit_name], 170))
-	row.add_child(_make_label("%d Gold" % offer.price, 90))
+	row.add_child(_make_label("%d Provisions" % offer.cost, 90))
 	var owned_label := _make_label("", 150)
 	row.add_child(owned_label)
 
 	var button := Button.new()
-	button.name = "BuyButton_%d" % index
-	button.text = "Buy"
+	button.name = "TradeButton_%d" % index
+	button.text = "Trade"
 	button.custom_minimum_size = Vector2(110, 0)
-	button.pressed.connect(_on_buy_pressed.bind(index))
+	button.pressed.connect(_on_trade_pressed.bind(index))
 	row.add_child(button)
 	_rows.append({"offer": offer, "owned_label": owned_label, "button": button})
 
@@ -70,36 +70,36 @@ func _make_label(text: String, min_width: float) -> Label:
 	return label
 
 
-func _on_buy_pressed(index: int) -> void:
+func _on_trade_pressed(index: int) -> void:
 	var offer: VendorOffer = _rows[index]["offer"]
-	var result := _session.buy(offer)
-	if result == GameSession.PurchaseResult.OK:
-		_message_label.text = "Recruited %d soldiers." % offer.quantity
+	var result := _session.trade(offer)
+	if result == GameSession.TradeResult.OK:
+		_message_label.text = "Traded %d Provisions for %d soldiers." % [offer.cost, offer.quantity]
 	else:
 		_message_label.text = _describe_failure(result)
 	_refresh()
 
 
 func _refresh() -> void:
-	_gold_label.text = "Gold: %d" % _session.gold
+	_provisions_label.text = "Provisions: %d" % _session.provisions
 	for row in _rows:
 		var offer: VendorOffer = row["offer"]
 		var owned := _session.army.get_owned(offer.unit_id)
 		row["owned_label"].text = "Owned: %d / %d" % [owned, ArmyState.MAX_POPULATION]
 		var button: Button = row["button"]
-		var result := _session.check_purchase(offer)
-		button.disabled = result != GameSession.PurchaseResult.OK
+		var result := _session.check_trade(offer)
+		button.disabled = result != GameSession.TradeResult.OK
 		button.tooltip_text = "" if not button.disabled else _describe_failure(result)
 
 
-func _describe_failure(result: GameSession.PurchaseResult) -> String:
+func _describe_failure(result: GameSession.TradeResult) -> String:
 	match result:
-		GameSession.PurchaseResult.NOT_ENOUGH_GOLD:
-			return "Not enough gold."
-		GameSession.PurchaseResult.WOULD_EXCEED_CAP:
+		GameSession.TradeResult.NOT_ENOUGH_PROVISIONS:
+			return "Not enough Provisions."
+		GameSession.TradeResult.WOULD_EXCEED_CAP:
 			return "That would pass the population cap of %d." % ArmyState.MAX_POPULATION
 		_:
-			return "That bundle cannot be bought."
+			return "That bundle cannot be traded for."
 
 
 func _on_leave_pressed() -> void:

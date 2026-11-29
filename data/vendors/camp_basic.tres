@@ -7,13 +7,13 @@
 script = ExtResource("2_offer")
 unit_id = &"footman"
 quantity = 5
-price = 20
+cost = 20
 
 [sub_resource type="Resource" id="offer_goblins"]
 script = ExtResource("2_offer")
 unit_id = &"goblin_grunt"
 quantity = 5
-price = 25
+cost = 25
 
 [resource]
 script = ExtResource("1_vendor")

@@ -47,10 +47,13 @@ func _on_battle_ended(result: BattleSimulation.Result) -> void:
 	if result == BattleSimulation.Result.VICTORY:
 		_result_label.text = "VICTORY"
 		_result_label.add_theme_color_override("font_color", VICTORY_COLOR)
-		# A won campaign encounter is finished: record it and offer the way back to
-		# the map. (Defeat records nothing, so Restart / Army retry the same node.)
+		# A won campaign encounter is finished: GameSession records it and pays its
+		# reward (once only), and we offer the way back to the map. (Defeat records
+		# nothing and pays nothing, so Restart / Army retry the same node.)
 		if _battle_view.get_encounter() != null:
-			GameManager.resolve_current_node()
+			var reward := GameManager.resolve_current_node()
+			if reward > 0:
+				_result_label.text = "VICTORY  +%d Provisions" % reward
 			_continue_button.show()
 			_restart_button.hide()
 	else:

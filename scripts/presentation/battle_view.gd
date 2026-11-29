@@ -28,7 +28,17 @@ var _views: Array[UnitView] = []
 
 
 func _ready() -> void:
+	get_viewport().size_changed.connect(_update_layout)
+	_update_layout()
 	restart()
+
+
+## Keeps the fixed 1280x720 design area (and so the arena) centred when the window
+## is wider or taller than 16:9: the "expand" stretch aspect adds room instead of
+## black bars, anchored top-left. Only moves this view; the arena's own
+## coordinates, which the simulation uses, never change.
+func _update_layout() -> void:
+	position = DisplaySettings.design_offset(get_viewport_rect().size)
 
 
 func _process(delta: float) -> void:

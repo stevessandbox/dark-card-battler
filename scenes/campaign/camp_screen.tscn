@@ -46,12 +46,12 @@ layout_mode = 2
 text = "The army makes camp for a while."
 horizontal_alignment = 1
 
-[node name="GoldLabel" type="Label" parent="Center/VBox"]
+[node name="ProvisionsLabel" type="Label" parent="Center/VBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.76, 0.2, 1)
 theme_override_font_sizes/font_size = 28
-text = "Gold: 0"
+text = "Provisions: 0"
 horizontal_alignment = 1
 
 [node name="VendorPanel" type="PanelContainer" parent="Center/VBox"]

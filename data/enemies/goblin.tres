@@ -6,7 +6,6 @@
 script = ExtResource("1_enemy")
 unit_id = &"goblin_grunt"
 stat_multiplier = 1.0
-reward_gold = 2
 id = &"goblin"
 display_name = "Goblin"
 description = "A weak but scrappy raider."

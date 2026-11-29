@@ -71,12 +71,14 @@ func select_node(node_id: StringName) -> void:
 		state = State.IN_GAME
 
 
-## Marks the current encounter finished (a won battle, a visited camp). Returns
-## true if it was resolved just now. Does not change scene.
-func resolve_current_node() -> bool:
+## Finishes the current encounter (a won battle, a visited camp) through
+## GameSession, which also pays its reward exactly once. Returns the Provisions
+## paid just now (0 for camps and for an already-finished encounter). Does not
+## change scene.
+func resolve_current_node() -> int:
 	if session == null:
-		return false
-	return session.campaign.resolve_current()
+		return 0
+	return session.resolve_current_encounter()
 
 
 ## Opens the battle for the current session's army. The army is not changed. When
