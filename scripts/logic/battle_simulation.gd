@@ -29,7 +29,7 @@ const MIN_DAMAGE := 1
 # soldiers keep a small visible gap instead of touching. It never needs to be
 # exact. PERSONAL_SPACE must stay smaller than any unit's attack_range, otherwise
 # the push would fight a unit trying to stand in range of its target.
-const PERSONAL_SPACE := 6.0
+const PERSONAL_SPACE := 10.0
 const SEPARATION_STRENGTH := 0.5
 const MAX_SEPARATION_PER_TICK := 3.0
 
