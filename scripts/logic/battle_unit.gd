@@ -1,0 +1,75 @@
+class_name BattleUnit
+extends RefCounted
+## Runtime state of one soldier during a battle.
+##
+## Pure logic: no nodes, no UI. Built from a UnitData (static definition) and an
+## AbilityData (its basic attack). Stats are copied in once at creation, so the
+## definition resources are never modified.
+##
+## Units refer to each other by id (never by direct reference) because
+## RefCounted objects that point at each other are never freed.
+
+enum Team { FRIENDLY, ENEMY }
+
+const DEFAULT_RADIUS := 14.0
+const NO_TARGET := -1
+
+var id: int
+var team: Team
+## Static definition. Presentation may read it (e.g. placeholder colour).
+var data: UnitData
+
+# Stats, copied from the definition (and scaled) when the unit is created.
+var max_health: int
+var attack: int
+var defense: int
+var ability_power: int
+var move_speed: float
+var attack_range: float
+## Seconds between attacks: ability cooldown / attack_speed.
+var attack_cooldown: float
+var radius: float = DEFAULT_RADIUS
+
+# Battle state.
+var health: int
+var alive := true
+var position: Vector2
+var facing: Vector2
+var target_id: int = NO_TARGET
+var cooldown_remaining := 0.0
+
+# Bookkeeping used by the simulation's "never stay stuck" safeguard.
+var move_step_requested := 0.0
+var edge_distance_before_move := 0.0
+var stuck_time := 0.0
+var sidestep_remaining := 0.0
+
+
+func _init(
+	unit_id: int,
+	unit_data: UnitData,
+	ability: AbilityData,
+	unit_team: Team,
+	start_position: Vector2,
+	stat_multiplier: float = 1.0
+) -> void:
+	id = unit_id
+	data = unit_data
+	team = unit_team
+	position = start_position
+	facing = Vector2.RIGHT if unit_team == Team.FRIENDLY else Vector2.LEFT
+
+	max_health = maxi(1, roundi(unit_data.max_health * stat_multiplier))
+	attack = roundi(unit_data.attack * stat_multiplier)
+	defense = roundi(unit_data.defense * stat_multiplier)
+	move_speed = unit_data.move_speed
+	attack_range = unit_data.attack_range
+
+	var base_cooldown := 1.0
+	ability_power = 0
+	if ability != null:
+		base_cooldown = ability.cooldown
+		ability_power = ability.power
+	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
+
+	health = max_health

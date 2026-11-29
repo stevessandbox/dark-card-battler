@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 40
+attack = 4
+defense = 0
+move_speed = 85.0
+attack_range = 14.0
+attack_speed = 1.2
+ability_ids = Array[StringName]([&"strike"])
+placeholder_color = Color(0.45, 0.75, 0.3, 1)
+id = &"goblin_grunt"
+display_name = "Goblin Grunt"
+description = "A small, quick raider that attacks often but hits weakly."

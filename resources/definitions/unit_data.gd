@@ -1,12 +1,26 @@
 class_name UnitData
 extends GameDefinition
 ## Static definition of a player-side unit.
+##
+## Stats are plain numbers. How they combine in combat is decided by the logic
+## layer (see BattleSimulation.calculate_damage).
 
 @export_group("Base Stats")
 @export var max_health: int = 100
 @export var attack: int = 10
 @export var defense: int = 0
-@export var speed: float = 1.0
+
+@export_group("Movement and Attack Timing")
+## How fast the unit walks, in pixels per second. Walking only; it never
+## affects how often the unit attacks.
+@export var move_speed: float = 60.0
+## How close the unit must get before it can attack, measured in pixels between
+## body edges. 0 means it must be touching its target.
+@export var attack_range: float = 8.0
+## How often the unit attacks, as a multiplier on its ability's cooldown:
+## effective cooldown = ability cooldown / attack_speed. 2.0 attacks twice as
+## often as 1.0. Attack frequency only; it never affects walking.
+@export var attack_speed: float = 1.0
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with.
