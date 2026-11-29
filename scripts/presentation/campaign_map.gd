@@ -26,6 +26,7 @@ const COMPLETED_TINT := Color(0.45, 0.45, 0.5)
 const LOCKED_TINT := Color(0.3, 0.3, 0.33)
 
 @onready var _status_label: Label = %StatusLabel
+@onready var _gold_label: Label = %GoldLabel
 @onready var _edges: Control = %Edges
 @onready var _nodes_root: Control = %NodesRoot
 @onready var _army_button: Button = %ArmyButton
@@ -40,6 +41,7 @@ var _buttons := {}
 
 func _ready() -> void:
 	_campaign = GameManager.ensure_campaign()
+	_gold_label.text = "Gold: %d" % GameManager.ensure_session().gold
 	_army_button.pressed.connect(GameManager.open_army_screen)
 	_menu_button.pressed.connect(GameManager.return_to_main_menu)
 	_banner_menu_button.pressed.connect(GameManager.return_to_main_menu)

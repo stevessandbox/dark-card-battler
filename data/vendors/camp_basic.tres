@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="VendorData" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/vendor_data.gd" id="1_vendor"]
+[ext_resource type="Script" path="res://resources/definitions/vendor_offer.gd" id="2_offer"]
+
+[sub_resource type="Resource" id="offer_footmen"]
+script = ExtResource("2_offer")
+unit_id = &"footman"
+quantity = 5
+price = 20
+
+[sub_resource type="Resource" id="offer_goblins"]
+script = ExtResource("2_offer")
+unit_id = &"goblin_grunt"
+quantity = 5
+price = 25
+
+[resource]
+script = ExtResource("1_vendor")
+offers = Array[ExtResource("2_offer")]([SubResource("offer_footmen"), SubResource("offer_goblins")])
+id = &"camp_basic"
+display_name = "Camp Quartermaster"
+description = "Test stock: fixed bundles of soldiers."

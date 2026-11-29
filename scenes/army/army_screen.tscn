@@ -61,25 +61,6 @@ layout_mode = 2
 text = "Battle"
 horizontal_alignment = 1
 
-[node name="DebugPanel" type="PanelContainer" parent="Center/VBox"]
-self_modulate = Color(1, 0.78, 0.55, 1)
-layout_mode = 2
-
-[node name="DebugBox" type="VBoxContainer" parent="Center/VBox/DebugPanel"]
-layout_mode = 2
-theme_override_constants/separation = 8
-
-[node name="DebugTitle" type="Label" parent="Center/VBox/DebugPanel/DebugBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.65, 0.2, 1)
-theme_override_font_sizes/font_size = 16
-text = "DEVELOPMENT / TESTING ONLY - temporary population controls, not the recruitment system"
-
-[node name="DebugRows" type="VBoxContainer" parent="Center/VBox/DebugPanel/DebugBox"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 8
-
 [node name="Buttons" type="HBoxContainer" parent="Center/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 24

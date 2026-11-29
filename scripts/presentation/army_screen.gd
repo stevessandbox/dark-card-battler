@@ -5,15 +5,10 @@ extends Control
 ## limit, what can be deployed) lives in ArmyState. This screen never changes the
 ## army except through ArmyState's own methods.
 ##
-## The DEVELOPMENT / TESTING panel at the bottom is a temporary stand-in for
-## recruitment so the population cap can be tried. It is not part of the intended
-## game and should be deleted when real recruitment exists.
-
-const DEBUG_STEPS := [-10, -1, 1, 10]
+## Soldiers are recruited from camp vendors, not here.
 
 @onready var _slots_label: Label = %SlotsLabel
 @onready var _unit_rows: VBoxContainer = %UnitRows
-@onready var _debug_rows: VBoxContainer = %DebugRows
 @onready var _summary_label: Label = %SummaryLabel
 @onready var _map_button: Button = %BackToMapButton
 @onready var _menu_button: Button = %MainMenuButton
@@ -23,14 +18,12 @@ var _army: ArmyState
 var _owned_labels := {}
 var _status_labels := {}
 var _deploy_buttons := {}
-var _debug_owned_labels := {}
 
 
 func _ready() -> void:
 	_army = GameManager.ensure_session().army
 	for unit_id: StringName in ArmyState.AVAILABLE_UNIT_IDS:
 		_build_unit_row(unit_id)
-		_build_debug_row(unit_id)
 	_map_button.pressed.connect(GameManager.open_map)
 	_menu_button.pressed.connect(GameManager.return_to_main_menu)
 	_refresh()
@@ -57,23 +50,6 @@ func _build_unit_row(unit_id: StringName) -> void:
 	row.add_child(button)
 
 
-func _build_debug_row(unit_id: StringName) -> void:
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
-	_debug_rows.add_child(row)
-
-	row.add_child(_make_label(_display_name(unit_id), 150))
-	_debug_owned_labels[unit_id] = _make_label("", 150)
-	row.add_child(_debug_owned_labels[unit_id])
-	for step: int in DEBUG_STEPS:
-		var button := Button.new()
-		button.name = "Debug%s%d_%s" % ["Up" if step > 0 else "Down", absi(step), unit_id]
-		button.text = "%+d" % step
-		button.custom_minimum_size = Vector2(70, 0)
-		button.pressed.connect(_on_debug_change_pressed.bind(unit_id, step))
-		row.add_child(button)
-
-
 func _make_label(text: String, min_width: float) -> Label:
 	var label := Label.new()
 	label.text = text
@@ -94,19 +70,12 @@ func _on_deploy_pressed(unit_id: StringName) -> void:
 	_refresh()
 
 
-func _on_debug_change_pressed(unit_id: StringName, delta: int) -> void:
-	_army.change_owned(unit_id, delta)
-	_refresh()
-
-
 func _refresh() -> void:
 	_slots_label.text = "Deployment slots: %d of %d used" % [_army.slot_count - _army.free_slots(), _army.slot_count]
 
 	for unit_id: StringName in ArmyState.AVAILABLE_UNIT_IDS:
 		var owned := _army.get_owned(unit_id)
-		var owned_text := "Owned: %d / %d" % [owned, ArmyState.MAX_POPULATION]
-		_owned_labels[unit_id].text = owned_text
-		_debug_owned_labels[unit_id].text = owned_text
+		_owned_labels[unit_id].text = "Owned: %d / %d" % [owned, ArmyState.MAX_POPULATION]
 
 		var status: String
 		if _army.is_deployed(unit_id):

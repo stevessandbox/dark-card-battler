@@ -92,7 +92,7 @@ To add a new unit or enemy, add `.tres` files under `data/units/` and `data/enem
 - **Deploying** a unit type puts it into a slot and sends its **entire** owned population into battle; undeploying returns it to reserve without changing how many are owned. The cap limits ownership, not how many deploy.
 - **The army belongs to the session** (`GameSession.army`), so it survives battles and Restart. `BattleSetup.create_battle(content, army)` only reads it. A new run starts with 3 Footmen (deployed) and 5 Goblins (in reserve). The enemy side is still a fixed group of 5 Goblins. `BattleSetup.create_first_battle()` is unchanged.
 - **Flow:** the campaign map's **Army** button opens the army screen and **Back to Map** returns to the map. The battle screen's **Army** button also opens it without changing anything.
-- **Development / testing controls:** the orange panel on the army screen (+/- population buttons) is a temporary stand-in for recruitment so the cap can be tried. It is not part of the intended game and should be deleted once real recruitment exists.
+- **Recruiting:** the army screen no longer edits populations. Soldiers are bought from camp vendors (see Recruitment below). The old temporary debug +/- controls have been removed.
 - **Saving:** nothing is written to disk. `ArmyState.to_dict()` and `from_dict()` give a plain, JSON-friendly form for a future save system; `from_dict()` clamps or ignores anything invalid.
 - **Known limits:** large armies are visually busy because every soldier draws its own health bar, and formations start to overflow the arena past roughly 100 soldiers on one side.
 
@@ -100,9 +100,16 @@ To add a new unit or enemy, add `.tres` files under `data/units/` and `data/enem
 - **Data:** a region is a `RegionData` resource (`data/regions/region_1.tres`) holding `MapNodeData` entries: `id`, `display_name`, `type` (BATTLE, CAMP or BOSS), `next_ids` (where you can go next), `map_position` (screen layout) and, for fights, `enemy_id`, `enemy_count` and `enemy_stat_multiplier`. Region 1 has 11 nodes and three routes that split after the first fight and rejoin at the crossroads. `RegionData.validate()` checks unique ids, the start node, every exit, exactly one boss with no exits, no dead ends, every node reachable and no cycles; `GameData` reports problems at startup.
 - **Rules** live in `CampaignState` (`GameSession.campaign`, pure logic). At the start only the start node can be entered. While the current encounter is unfinished only that node can be entered (so you can visit the army screen and retry after a defeat). Once it is resolved, only the nodes it leads to are available. Entering a node completes the previous one; completed and bypassed nodes can never be entered, so there is no going back. Resolving the boss completes the region.
 - **Battles:** winning resolves the node and shows **Continue to Map**. Losing records nothing; **Restart Battle** and **Army** let you retry the same node, with no limit on retries. `BattleSetup.create_encounter_battle()` builds the fight from the node. The boss reuses the Goblin unit and enemy data with `enemy_stat_multiplier` 1.5 (it stacks on the enemy definition's own multiplier). With the starting army the boss cannot be beaten by the 3 Footmen alone; deploy the reserve Goblins too.
-- **Camps** currently do nothing except count as visited: **Leave Camp** resolves the node and returns to the map. There is no healing yet because soldier HP is not kept between battles.
+- **Camps** open a vendor (see Recruitment below). **Leave Camp** resolves the node and returns to the map. There is no healing yet because soldier HP is not kept between battles.
 - **Region complete:** after the boss the map shows a Region Complete banner with a return-to-menu button. There is no second region yet.
 - **Saving:** nothing is written to disk. `CampaignState.to_dict()` and `from_dict(data, GameData)` give a JSON-friendly form for a future save system.
+
+### Recruitment and the camp vendor
+- **Gold** lives on `GameSession` (`gold`, starting at 60) and is only spent for now: there are no battle rewards. It is shown on the campaign map and the camp screen.
+- **Vendors are data:** `VendorData` (`data/vendors/`) lists `VendorOffer` bundles (`unit_id`, `quantity`, `price`). A camp `MapNodeData` names its vendor with `vendor_id` (default `camp_basic`). Test stock: 5 Footmen for 20 Gold and 5 Goblins for 25 Gold. Stock is unlimited; gold and the population cap are the only limits.
+- **Purchases** go through `GameSession.buy(offer)`. It validates everything first (valid offer, recruitable unit, enough gold, room under the cap of 40) and only then changes gold and the owned population together; any failure changes nothing. A bundle that would pass the cap is rejected whole, never trimmed, so you are never charged for soldiers who do not arrive. `check_purchase()` answers the same question without changing anything and drives the Buy buttons.
+- **Deployment is never touched by buying.** New soldiers wait in reserve unless their type is already deployed, in which case the whole larger population fights.
+- **Saving:** gold has no save form yet (`GameSession` itself is not saved).
 
 ### Running the tests
 `tests/run_tests.gd` is one small script with about 157 checks: data loading, victory, defeat (including both sides dying on the same tick), deterministic results, the damage formula, `attack_speed` vs `move_speed`, spacing, first-battle balance (casualties on both sides), crowd safety, the real game scene (restart, Main Menu, result label placement, real-time progress), the army screen, region validation, campaign rules and the scene flow from map to battle, camp and boss. Run it from the project folder:
@@ -131,7 +138,7 @@ It prints PASS or FAIL for each check and exits with the number of failures, so 
 - Commit the generated `*.uid` files that Godot 4.4+ creates next to scripts. Do not commit the `.godot/` folder (it is git-ignored).
 
 ## Suggested next steps
-1. Add rewards or recruitment so the army can grow, then retune the encounters.
+1. Add battle rewards (gold) and retune the encounters; gold is currently only spent.
 2. Add persistent soldier HP, then real camp healing.
 3. Build Region 2 and the boss-to-next-region transition.
 4. Add `EventBus` signals (e.g. battle started/ended) once other systems need to react to battles.

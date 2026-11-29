@@ -8,7 +8,8 @@ extends SceneTree
 ## damage formula, attack_speed vs move_speed, spacing, balance (casualties on
 ## both sides), crowd safety, ArmyState (population cap, slots, deployment,
 ## to_dict / from_dict), battles built from an army, the real game scene
-## (restart, result label placement, real-time progress) and the army screen.
+## (restart, result label placement, real-time progress), the army screen, the
+## campaign map and, for recruitment, vendor data, purchases and the camp screen.
 ## Deliberately not a framework: one file, one _check() helper.
 
 const MAX_TICKS := 60 * 120
@@ -40,6 +41,8 @@ func _run() -> void:
 	await _test_game_scene()
 	await _test_army_screen()
 	await _test_campaign_flow()
+	_test_vendor_and_purchases()
+	await _test_vendor_screen()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -380,17 +383,12 @@ func _test_army_screen() -> void:
 	_check("undeploying keeps the 5 Goblins owned", not session.army.is_deployed(&"goblin_grunt") and session.army.get_owned(&"goblin_grunt") == 5)
 	goblin_button.pressed.emit()
 
-	for i in 5:
-		_button(screen, "DebugUp10_goblin_grunt").pressed.emit()
-	_check("debug controls stop at the cap of 40", session.army.get_owned(&"goblin_grunt") == 40)
-	_check("the debug panel is clearly labelled as development only", screen.find_child("DebugTitle", true, false).text.begins_with("DEVELOPMENT / TESTING ONLY"))
-	for i in 2:
-		_button(screen, "DebugDown1_footman").pressed.emit()
-	_button(screen, "DebugDown1_footman").pressed.emit()
-	_check("owning zero Footmen frees their slot and disables Deploy", session.army.get_owned(&"footman") == 0 and not session.army.is_deployed(&"footman") and footman_button.disabled)
-	_button(screen, "DebugUp10_footman").pressed.emit()
-	footman_button.pressed.emit()
-	_check("Footmen can be re-deployed once owned again", session.army.get_owned(&"footman") == 10 and session.army.is_deployed(&"footman"))
+	_check("the temporary debug population controls are gone", screen.find_child("DebugTitle", true, false) == null and screen.find_child("DebugUp10_footman", true, false) == null and screen.find_child("DebugRows", true, false) == null)
+	_check("the army screen shows Owned labels but no way to change populations", footman_button != null and session.army.get_owned(&"footman") == 3)
+	# Large army for the battle checks below, set through the logic layer (the
+	# screen no longer edits populations; recruitment happens at camp vendors).
+	session.army.set_owned(&"footman", 10)
+	session.army.set_owned(&"goblin_grunt", 40)
 
 	var army_before := session.army.to_dict()
 	screen.get_node("%BackToMapButton").pressed.emit()
@@ -676,3 +674,124 @@ func _test_campaign_flow() -> void:
 	_check("the map shows the Region Complete banner and nothing can be entered", map.get_node("%RegionCompleteBanner").visible and _enabled_nodes(map, session).is_empty())
 	await _goto(map.get_node("%BannerMenuButton"))
 	_check("the banner returns to the main menu", current_scene.name == "MainMenu" and _gm().session == null)
+
+
+func _offer(unit_id: StringName, quantity: int, price: int) -> VendorOffer:
+	var offer := VendorOffer.new()
+	offer.unit_id = unit_id
+	offer.quantity = quantity
+	offer.price = price
+	return offer
+
+
+func _test_vendor_and_purchases() -> void:
+	print("--- vendor data and purchases ---")
+	var vendor: VendorData = _content.get_vendor(&"camp_basic")
+	_check("camp_basic vendor loads with two offers", vendor != null and vendor.offers.size() == 2)
+	var footmen_offer: VendorOffer = vendor.offers[0]
+	var goblin_offer: VendorOffer = vendor.offers[1]
+	_check("stock is 5 Footmen for 20 and 5 Goblins for 25", footmen_offer.unit_id == &"footman" and footmen_offer.quantity == 5 and footmen_offer.price == 20 and goblin_offer.unit_id == &"goblin_grunt" and goblin_offer.quantity == 5 and goblin_offer.price == 25)
+	_check("every offer is valid (known unit, quantity >= 1, price >= 0)", vendor.offers.all(func(o): return _unit(o.unit_id) != null and ArmyState.new().is_available(o.unit_id) and o.quantity >= 1 and o.price >= 0))
+	_check("every camp node points at an existing vendor", _content.get_region(&"region_1").nodes.all(func(n): return n.type != MapNodeData.Type.CAMP or _content.get_vendor(n.vendor_id) != null))
+
+	var session := GameSession.new()
+	_check("a new session starts with 60 gold", session.gold == 60 and GameSession.STARTING_GOLD == 60)
+	var before := session.army.to_dict()
+	_check("checking a purchase changes nothing", session.check_purchase(footmen_offer) == GameSession.PurchaseResult.OK and session.gold == 60 and session.army.to_dict() == before)
+
+	_check("buying Footmen succeeds", session.buy(footmen_offer) == GameSession.PurchaseResult.OK)
+	_check("gold drops by the price and owned rises by the quantity", session.gold == 40 and session.army.get_owned(&"footman") == 8)
+	_check("buying never changes deployment", session.army.get_deployed_ids() == [&"footman"])
+	_check("an already deployed type fields its larger population", BattleSetup.create_battle(_content, session.army).alive_count(BattleUnit.Team.FRIENDLY) == 8)
+	_check("buying Goblins succeeds", session.buy(goblin_offer) == GameSession.PurchaseResult.OK and session.gold == 15 and session.army.get_owned(&"goblin_grunt") == 10)
+	_check("recruited Goblins stay in reserve and do not fight", not session.army.is_deployed(&"goblin_grunt") and session.army.get_reserve_ids() == [&"goblin_grunt"] and BattleSetup.create_battle(_content, session.army).alive_count(BattleUnit.Team.FRIENDLY) == 8)
+
+	var poor := session.army.to_dict()
+	_check("not enough gold is rejected and nothing changes", session.buy(footmen_offer) == GameSession.PurchaseResult.NOT_ENOUGH_GOLD and session.gold == 15 and session.army.to_dict() == poor)
+
+	var broke := GameSession.new()
+	for i in 3:
+		broke.buy(footmen_offer)
+	_check("gold can reach exactly 0 and never goes below", broke.gold == 0 and broke.army.get_owned(&"footman") == 18 and broke.buy(footmen_offer) == GameSession.PurchaseResult.NOT_ENOUGH_GOLD and broke.gold == 0)
+
+	# The population cap: a bundle is accepted whole or rejected whole.
+	var capped := GameSession.new()
+	capped.gold = 1000
+	capped.army.set_owned(&"footman", 35)
+	_check("a bundle that lands exactly on the cap is accepted", capped.buy(footmen_offer) == GameSession.PurchaseResult.OK and capped.army.get_owned(&"footman") == 40 and capped.gold == 980)
+	var at_cap := capped.army.to_dict()
+	_check("at the cap, a bundle is rejected and the player is not charged", capped.buy(footmen_offer) == GameSession.PurchaseResult.WOULD_EXCEED_CAP and capped.gold == 980 and capped.army.to_dict() == at_cap)
+	capped.army.set_owned(&"goblin_grunt", 38)
+	_check("a bundle that would pass the cap is rejected whole, never trimmed", capped.buy(goblin_offer) == GameSession.PurchaseResult.WOULD_EXCEED_CAP and capped.army.get_owned(&"goblin_grunt") == 38 and capped.gold == 980)
+	_check("room_for reports the space left under the cap", capped.army.room_for(&"goblin_grunt") == 2 and capped.army.room_for(&"footman") == 0 and capped.army.room_for(&"knight") == 0)
+
+	var picky := GameSession.new()
+	var picky_before := picky.army.to_dict()
+	_check("an unknown unit is rejected", picky.buy(_offer(&"dragon", 5, 10)) == GameSession.PurchaseResult.UNKNOWN_UNIT and picky.gold == 60)
+	_check("a unit that exists but is not recruitable is rejected", picky.buy(_offer(&"knight", 5, 10)) == GameSession.PurchaseResult.UNKNOWN_UNIT and picky.gold == 60)
+	_check("a zero or negative quantity is rejected", picky.buy(_offer(&"footman", 0, 10)) == GameSession.PurchaseResult.INVALID_OFFER and picky.buy(_offer(&"footman", -5, 10)) == GameSession.PurchaseResult.INVALID_OFFER)
+	_check("a negative price (which would add gold) is rejected", picky.buy(_offer(&"footman", 5, -10)) == GameSession.PurchaseResult.INVALID_OFFER and picky.gold == 60)
+	_check("a null offer is rejected", picky.buy(null) == GameSession.PurchaseResult.INVALID_OFFER)
+	_check("rejected purchases left gold and army untouched", picky.gold == 60 and picky.army.to_dict() == picky_before)
+	_check("a free bundle (price 0) is allowed", picky.buy(_offer(&"footman", 1, 0)) == GameSession.PurchaseResult.OK and picky.gold == 60 and picky.army.get_owned(&"footman") == 4)
+
+
+func _test_vendor_screen() -> void:
+	print("--- camp vendor screen ---")
+	# Build a fresh run and walk to the first camp (b1) through the real scenes.
+	var gm := _gm()
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+	await _goto(current_scene.get_node("%NewGameButton"))
+	var session: GameSession = gm.session
+	var map := current_scene
+	_check("the map shows the starting gold", map.get_node("%GoldLabel").text == "Gold: 60", map.get_node("%GoldLabel").text)
+	await _goto(_button(map, "Node_start"))
+	session.campaign.resolve_current()
+	gm.open_map()
+	for i in 3:
+		await process_frame
+	await _goto(_button(current_scene, "Node_b1"))
+	var camp := current_scene
+	_check("the camp screen opens for a camp node", camp.name == "CampScreen")
+	_check("the camp screen shows gold, the vendor and both offers", camp.get_node("%GoldLabel").text == "Gold: 60" and camp.get_node("%VendorTitle").text == "Camp Quartermaster" and _button(camp, "BuyButton_0") != null and _button(camp, "BuyButton_1") != null)
+	_check("both Buy buttons start enabled", not _button(camp, "BuyButton_0").disabled and not _button(camp, "BuyButton_1").disabled)
+
+	await _goto(_button(camp, "BuyButton_0"))
+	_check("clicking Buy spends gold and adds Footmen", session.gold == 40 and session.army.get_owned(&"footman") == 8 and camp.get_node("%GoldLabel").text == "Gold: 40")
+	_check("the screen reports the purchase", camp.get_node("%MessageLabel").text == "Recruited 5 soldiers.")
+	await _goto(_button(camp, "BuyButton_1"))
+	_check("buying Goblins spends 25 and leaves them in reserve", session.gold == 15 and session.army.get_owned(&"goblin_grunt") == 10 and not session.army.is_deployed(&"goblin_grunt"))
+	_check("Buy buttons disable when gold runs out", _button(camp, "BuyButton_0").disabled and _button(camp, "BuyButton_1").disabled)
+	var snapshot := session.army.to_dict()
+	_button(camp, "BuyButton_0").pressed.emit()
+	_check("a forced click on a disabled offer changes nothing", session.gold == 15 and session.army.to_dict() == snapshot and camp.get_node("%MessageLabel").text == "Not enough gold.")
+
+	await _goto(camp.get_node("%LeaveCampButton"))
+	map = current_scene
+	_check("Leave Camp resolves the node and returns to the map", map.name == "CampaignMap" and session.campaign.resolved and _enabled_nodes(map, session) == ["b2"], str(_enabled_nodes(map, session)))
+	_check("gold and army carry over to the map and the next screens", map.get_node("%GoldLabel").text == "Gold: 15" and session.gold == 15 and session.army.get_owned(&"footman") == 8)
+	await _goto(map.get_node("%ArmyButton"))
+	_check("the army screen shows the recruited soldiers", current_scene.name == "ArmyScreen" and session.army.get_owned(&"goblin_grunt") == 10 and not _button(current_scene, "DeployButton_goblin_grunt").disabled)
+
+	# The map's gold label must follow the session (here after a change made elsewhere).
+	session.army.set_owned(&"footman", 38)
+	session.gold = 100
+	gm.open_map()
+	for i in 3:
+		await process_frame
+	_button(current_scene, "Node_b2").pressed.emit()
+	for i in 3:
+		await process_frame
+	session.campaign.resolve_current()
+	gm.open_map()
+	for i in 3:
+		await process_frame
+	_check("the gold label on the map follows the session", current_scene.get_node("%GoldLabel").text == "Gold: 100")
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+	_check("returning to the menu and starting again resets gold and army", gm.session == null)
+	await _goto(current_scene.get_node("%NewGameButton"))
+	_check("a new game starts with 60 gold and the starting army", gm.session.gold == 60 and gm.session.army.get_owned(&"footman") == 3 and gm.session.army.get_owned(&"goblin_grunt") == 5)

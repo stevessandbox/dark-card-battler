@@ -15,6 +15,10 @@ enum Type { BATTLE, CAMP, BOSS }
 ## Centre of the node on the map screen, in screen pixels (1280x720 layout).
 @export var map_position: Vector2 = Vector2.ZERO
 
+@export_group("Vendor (Camp only)")
+## A VendorData id from data/vendors/ sold at this camp.
+@export var vendor_id: StringName = &"camp_basic"
+
 @export_group("Enemies (Battle and Boss only)")
 ## An EnemyData id from data/enemies/.
 @export var enemy_id: StringName = &"goblin"

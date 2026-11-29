@@ -54,6 +54,13 @@ func set_owned(unit_id: StringName, count: int) -> int:
 	return clamped
 
 
+## How many more soldiers of this type can be owned before hitting the cap.
+func room_for(unit_id: StringName) -> int:
+	if not is_available(unit_id):
+		return 0
+	return MAX_POPULATION - get_owned(unit_id)
+
+
 func change_owned(unit_id: StringName, delta: int) -> int:
 	return set_owned(unit_id, get_owned(unit_id) + delta)
 

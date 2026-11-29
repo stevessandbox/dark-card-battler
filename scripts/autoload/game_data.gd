@@ -10,6 +10,7 @@ const CATEGORY_ABILITIES := &"abilities"
 const CATEGORY_ITEMS := &"items"
 const CATEGORY_ENEMIES := &"enemies"
 const CATEGORY_REGIONS := &"regions"
+const CATEGORY_VENDORS := &"vendors"
 
 const DATA_ROOT := "res://data/"
 
@@ -18,7 +19,7 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
@@ -59,6 +60,10 @@ func get_enemy(id: StringName) -> EnemyData:
 
 func get_region(id: StringName) -> RegionData:
 	return get_definition(CATEGORY_REGIONS, id) as RegionData
+
+
+func get_vendor(id: StringName) -> VendorData:
+	return get_definition(CATEGORY_VENDORS, id) as VendorData
 
 
 func _load_category(category: StringName) -> void:
