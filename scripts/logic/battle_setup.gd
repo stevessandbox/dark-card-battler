@@ -154,6 +154,40 @@ static func block_center(count: int) -> Vector2:
 	return total / float(points.size())
 
 
+## A friendly column shifted so its leftmost soldier stands on the left edge.
+## Reinforcements spawn here and walk in. They are not moved to the centre.
+static func reinforcement_positions(count: int) -> PackedVector2Array:
+	var placed := formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY)
+	if placed.is_empty():
+		return placed
+	var min_x := placed[0].x
+	for point in placed:
+		min_x = minf(min_x, point.x)
+	var shift := (ARENA.position.x + BattleUnit.DEFAULT_RADIUS) - min_x
+	var shifted := PackedVector2Array()
+	for point in placed:
+		shifted.append(point + Vector2(shift, 0.0))
+	return shifted
+
+
+## Appends every owned soldier of one type along the friendly edge. Returns how
+## many were added. Does nothing when the type has no definition or no soldiers.
+static func add_reinforcements(simulation: BattleSimulation, content: Object, army: ArmyState, unit_id: StringName) -> int:
+	if simulation == null or army == null or content == null:
+		return 0
+	var count := army.get_owned(unit_id)
+	if count <= 0:
+		return 0
+	var unit_data: UnitData = content.get_unit(unit_id)
+	if unit_data == null:
+		return 0
+	var ability := _basic_ability(content, unit_data)
+	var before := simulation.units.size()
+	for point in reinforcement_positions(count):
+		simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+	return simulation.units.size() - before
+
+
 ## The default block translated so its centre sits on `center`.
 static func positions_around(count: int, center: Vector2) -> PackedVector2Array:
 	var delta := center - block_center(count)

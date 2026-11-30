@@ -2,10 +2,11 @@ extends Control
 ## Gameplay scene presentation. Hosts the battle view, a preparation roster and
 ## a small HUD.
 ##
-## Display and input forwarding only. Dragging a roster entry shows a formation
-## under the cursor; releasing on a valid spot is what places it. Nothing about
-## the drag changes how many soldiers are owned. Start Battle is what lets the
-## simulation run.
+## Display and input forwarding only. A roster row is selected for this
+## encounter first; dragging it then shows a formation under the cursor, and
+## releasing on a valid spot places it. Once the fight is running, a selected
+## type still in reserve can be called in from the edge. Nothing here changes
+## how many soldiers are owned.
 
 const VICTORY_COLOR := Color(0.55, 1.0, 0.55)
 const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
@@ -21,6 +22,8 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 @onready var _roster_rows: VBoxContainer = %RosterRows
 
 var _status_labels := {}
+var _select_buttons := {}
+var _reinforce_buttons := {}
 
 
 func _ready() -> void:
@@ -79,6 +82,19 @@ func _build_roster() -> void:
 		status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_status_labels[unit_id] = status
 		box.add_child(status)
+		var select_button := Button.new()
+		select_button.name = "SelectButton_%s" % unit_id
+		select_button.text = "Select"
+		select_button.pressed.connect(_on_select_pressed.bind(unit_id))
+		_select_buttons[unit_id] = select_button
+		box.add_child(select_button)
+		var reinforce_button := Button.new()
+		reinforce_button.name = "ReinforceButton_%s" % unit_id
+		reinforce_button.text = "Call in"
+		reinforce_button.visible = false
+		reinforce_button.pressed.connect(_on_reinforce_pressed.bind(unit_id))
+		_reinforce_buttons[unit_id] = reinforce_button
+		box.add_child(reinforce_button)
 
 
 func _on_roster_input(event: InputEvent, unit_id: StringName) -> void:
@@ -87,16 +103,42 @@ func _on_roster_input(event: InputEvent, unit_id: StringName) -> void:
 			get_viewport().set_input_as_handled()
 
 
+func _on_select_pressed(unit_id: StringName) -> void:
+	if _battle_view.is_type_selected(unit_id):
+		_battle_view.deselect_type(unit_id)
+	else:
+		_battle_view.select_type(unit_id)
+	_refresh_roster(_battle_view.is_preparing())
+
+
+func _on_reinforce_pressed(unit_id: StringName) -> void:
+	_battle_view.reinforce(unit_id)
+	_refresh_roster(_battle_view.is_preparing())
+
+
 func _refresh_roster(preparing: bool) -> void:
 	var session := GameManager.session
 	if session == null:
 		return
 	for unit_id: StringName in _status_labels:
 		var status: Label = _status_labels[unit_id]
-		var placed := _battle_view.is_placed(unit_id)
-		status.text = "On the field" if placed else "Owned %d" % session.army.get_owned(unit_id)
+		var selected := _battle_view.is_type_selected(unit_id)
+		var on_field := _battle_view.is_placed(unit_id) or _battle_view.has_type_entered(unit_id)
+		if on_field:
+			status.text = "On the field"
+		elif selected:
+			status.text = "In reserve"
+		else:
+			status.text = "Owned %d" % session.army.get_owned(unit_id)
+		var select_button: Button = _select_buttons[unit_id]
+		select_button.visible = preparing
+		select_button.text = "Deselect" if selected else "Select"
+		select_button.disabled = not selected and not _battle_view.can_select_type(unit_id)
+		var reinforce_button: Button = _reinforce_buttons[unit_id]
+		reinforce_button.visible = not preparing and selected and not _battle_view.has_type_entered(unit_id)
+		reinforce_button.disabled = not _battle_view.can_reinforce(unit_id)
 		var row := status.get_parent().get_parent() as Control
-		row.modulate = Color(1, 1, 1, 0.45) if placed or not preparing else Color.WHITE
+		row.modulate = Color(1, 1, 1, 0.45) if on_field or not preparing else Color.WHITE
 
 
 func _on_start_pressed() -> void:

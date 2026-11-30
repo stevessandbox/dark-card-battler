@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_crowds()
 	_test_army_state()
 	_test_army_battle()
+	_test_battle_roster()
 	_test_region_validation()
 	_test_campaign_state()
 	_test_campaign_balance()
@@ -430,6 +431,57 @@ func _play_out(sim: BattleSimulation) -> void:
 		guard += 1
 
 
+func _test_battle_roster() -> void:
+	print("--- battle roster and reinforcement entry ---")
+	var roster := BattleRoster.new()
+	_check("a type can be selected without entering", roster.select(&"type_0") and roster.is_selected(&"type_0") and not roster.has_entered(&"type_0") and not roster.can_enter(&"type_0"))
+	for index in range(1, BattleRoster.MAX_TYPES):
+		_check("roster accepts type %d" % index, roster.select(StringName("type_%d" % index)))
+	_check("eight selected types fill the encounter", roster.count() == BattleRoster.MAX_TYPES and roster.selected_ids().size() == BattleRoster.MAX_TYPES)
+	_check("a ninth type is rejected while eight are selected", not roster.select(&"type_extra") and not roster.is_selected(&"type_extra") and roster.count() == BattleRoster.MAX_TYPES)
+	_check("deselecting during preparation frees a slot", roster.deselect(&"type_0") and not roster.is_selected(&"type_0") and roster.select(&"type_extra") and roster.count() == BattleRoster.MAX_TYPES)
+	_check("an empty id cannot be selected", not roster.select(&""))
+
+	var entering: Array[StringName] = [&"type_1"]
+	roster.lock_in(entering)
+	_check("locking the roster records only the types that entered", roster.is_locked() and roster.has_entered(&"type_1") and not roster.has_entered(&"type_extra") and roster.can_enter(&"type_extra"))
+	_check("a locked roster rejects selection changes", not roster.select(&"type_0") and not roster.deselect(&"type_extra") and roster.is_selected(&"type_extra") and roster.count() == BattleRoster.MAX_TYPES)
+	_check("a type can enter only once", roster.commit_entry(&"type_extra") and not roster.can_enter(&"type_extra") and not roster.commit_entry(&"type_extra") and not roster.can_enter(&"type_1"))
+	_check("an unselected type cannot enter after lock", not roster.can_enter(&"type_0") and not roster.commit_entry(&"type_0"))
+	roster.reset()
+	_check("reset clears the encounter roster", roster.count() == 0 and not roster.is_locked() and not roster.is_selected(&"type_extra") and not roster.has_entered(&"type_1"))
+
+	var edge := BattleSetup.reinforcement_positions(40)
+	var min_x := edge[0].x
+	var max_x := edge[0].x
+	for point in edge:
+		min_x = minf(min_x, point.x)
+		max_x = maxf(max_x, point.x)
+	var edge_x := BattleSetup.ARENA.position.x + BattleUnit.DEFAULT_RADIUS
+	_check("forty reinforcements stand on the friendly edge", edge.size() == 40 and is_equal_approx(min_x, edge_x) and max_x < BattleSetup.ARENA.get_center().x - 100.0, "min %.1f max %.1f" % [min_x, max_x])
+
+	var army := ArmyState.new()
+	army.set_owned(&"footman", 3)
+	army.set_owned(&"goblin_grunt", 5)
+	var before := army.to_dict()
+	var owned_roster := BattleRoster.new()
+	owned_roster.select(&"footman")
+	owned_roster.select(&"goblin_grunt")
+	var restored := ArmyState.from_dict(JSON.parse_string(JSON.stringify(army.to_dict())))
+	_check("roster selection does not change army ownership or its saved form", army.to_dict() == before and army.slot_count == ArmyState.DEFAULT_SLOT_COUNT and restored.to_dict() == before and restored.get_deployed_ids() == army.get_deployed_ids())
+
+	var simulation := BattleSimulation.new(BattleSetup.ARENA)
+	var strike: AbilityData = _content.get_ability(&"strike")
+	var occupied_at := Vector2(120, BattleSetup.ARENA.get_center().y)
+	simulation.add_unit(_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, occupied_at)
+	var added := BattleSetup.add_reinforcements(simulation, _content, army, &"goblin_grunt")
+	var appended: bool = added == 5 and simulation.units.size() == 6 and simulation.units[0].position == occupied_at and simulation.units[0].target_id == BattleUnit.NO_TARGET
+	for index in range(1, 6):
+		if simulation.units[index].position != BattleSetup.reinforcement_positions(5)[index - 1]:
+			appended = false
+	_check("reinforcements append at the edge without moving anyone already there", appended and army.to_dict() == before)
+
+
 func _test_game_scene() -> void:
 	print("--- game scene: HUD, restart, result label, real time ---")
 	_gm().ensure_session()
@@ -453,6 +505,10 @@ func _test_game_scene() -> void:
 	var drop := BattleSetup.block_center(_gm().session.army.get_owned(&"footman"))
 	var outside := BattleSetup.ARENA.get_center() + Vector2(120, 0)
 	var foot_count: int = _gm().session.army.get_owned(&"footman")
+	_check("an unselected roster row cannot be dragged", not _emit_roster_press(game, &"footman") and not view.is_dragging() and not view.is_placed(&"footman"))
+	var select_button := game.find_child("SelectButton_footman", true, false) as Button
+	select_button.pressed.emit()
+	_check("selecting a type leaves it in reserve", view.is_type_selected(&"footman") and not view.is_placed(&"footman") and game.find_child("RosterStatus_footman", true, false).text == "In reserve" and _gm().session.army.to_dict() == army_before)
 	_check("pressing a roster row starts a drag without placing anyone", _press_roster(game, &"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty())
 	view.pointer_move(drop)
 	_check("the drag preview follows the cursor with the owned formation", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop)) and view.drag_preview_positions().size() == foot_count)
@@ -506,7 +562,12 @@ func _test_game_scene() -> void:
 	_check("dragging one formation leaves the other where it was committed", _same_positions(view.preview_positions(&"goblin_grunt"), goblin_points) and view.get_simulation() == null)
 	view.pointer_up(grabbed, false)
 	view.pointer_down(goblin_points[0])
-	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and view.is_type_selected(&"goblin_grunt") and view.is_type_selected(&"footman") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+
+	game = await _exercise_reinforcements(game, drop, army_before)
+	view = game.get_node("%BattleView")
+	units_node = view.get_node("%Units")
+	_check("the opening fight still starts from the prepared Footmen", view.is_preparing() and view.is_placed(&"footman") and not view.is_placed(&"goblin_grunt") and not view.is_type_selected(&"goblin_grunt") and _gm().session.army.to_dict() == army_before)
 
 	await _begin_fight(game)
 	_check("one view per soldier (8)", units_node.get_child_count() == 8, str(units_node.get_child_count()))
@@ -839,6 +900,166 @@ func _goto(button: Button) -> void:
 		await process_frame
 
 
+## Runs the reinforcement cases on a prepared battle, then leaves a fresh
+## encounter with Footmen placed at drop and the army restored.
+func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary) -> Node:
+	print("--- reinforcements during combat ---")
+	var view = game.get_node("%BattleView")
+	var units_node: Node = view.get_node("%Units")
+	_check("removing a placed formation keeps the type selected", view.return_to_roster(&"footman") and not view.is_placed(&"footman") and view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
+	_check("deselecting takes the type off the encounter", view.deselect_type(&"footman") and not view.is_type_selected(&"footman") and not view.drop_from_roster(&"footman", drop))
+	_check("the type can be selected and placed again", view.select_type(&"footman") and _drag_roster(game, &"footman", drop) and view.is_placed(&"footman"))
+
+	var moved := false
+	for delta_x in [-320.0, -280.0, -240.0, -200.0]:
+		var grabbed: Vector2 = view.preview_positions(&"footman")[0]
+		var cursor := grabbed + Vector2(delta_x, 0.0)
+		view.pointer_down(grabbed)
+		view.pointer_move(cursor)
+		if view.is_drag_preview_valid() and view.pointer_up(cursor, false):
+			moved = true
+			break
+		view.pointer_up(cursor, false)
+	_check("the placed formation can stand in the reinforcement lane", moved and view.is_placed(&"footman"))
+	if not view.is_type_selected(&"goblin_grunt"):
+		view.select_type(&"goblin_grunt")
+
+	var army_at_start: Dictionary = _gm().session.army.to_dict()
+	var friendly_before := 0
+	view.start_battle()
+	var simulation = view.get_simulation()
+	friendly_before = simulation.alive_count(BattleUnit.Team.FRIENDLY)
+	var views_before := units_node.get_child_count()
+	_check("reinforcement is refused during the opening delay", not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt") and simulation.units.size() == views_before)
+	await process_frame
+	var early_button := game.find_child("ReinforceButton_goblin_grunt", true, false) as Button
+	_check("the call-in control waits out the opening delay", early_button != null and early_button.visible and early_button.disabled)
+	view.advance_battle(view.START_DELAY)
+	await process_frame
+	_check("an unselected type cannot reinforce", not view.reinforce(&"knight") and not view.can_reinforce(&"knight"))
+	_check("a type already deployed cannot reinforce", not view.can_reinforce(&"footman") and not view.reinforce(&"footman") and simulation.units.size() == views_before)
+
+	_advance_view(view, 0.4)
+	var had_targets := true
+	var snapshot := {}
+	for unit in simulation.units:
+		snapshot[unit.id] = {"position": unit.position, "target": unit.target_id}
+		if unit.team == BattleUnit.Team.FRIENDLY and unit.target_id == BattleUnit.NO_TARGET:
+			had_targets = false
+	_check("the soldiers already fighting have targets before reinforcements arrive", had_targets)
+
+	var goblin_owned: int = _gm().session.army.get_owned(&"goblin_grunt")
+	_gm().session.army.set_owned(&"goblin_grunt", ArmyState.MAX_POPULATION)
+	var call_button := game.find_child("ReinforceButton_goblin_grunt", true, false) as Button
+	var size_before: int = simulation.units.size()
+	var called := false
+	if call_button != null and not call_button.disabled:
+		call_button.pressed.emit()
+		called = view.has_type_entered(&"goblin_grunt")
+	_check("a full reserve can be called onto an occupied field", called)
+	var expected := BattleSetup.reinforcement_positions(ArmyState.MAX_POPULATION)
+	var arrived: bool = simulation.units.size() == size_before + ArmyState.MAX_POPULATION and view.has_type_entered(&"goblin_grunt")
+	var unmoved := true
+	var targets_kept := true
+	for unit_id in snapshot:
+		var unit = simulation.get_unit(unit_id)
+		if unit.position != snapshot[unit_id]["position"]:
+			unmoved = false
+		if unit.target_id != snapshot[unit_id]["target"]:
+			targets_kept = false
+	for index in expected.size():
+		var newcomer = simulation.units[size_before + index]
+		if newcomer.position != expected[index] or newcomer.team != BattleUnit.Team.FRIENDLY or newcomer.data.id != &"goblin_grunt":
+			arrived = false
+	var connected: bool = units_node.get_child_count() == simulation.units.size() and units_node.get_child_count() == size_before + ArmyState.MAX_POPULATION
+	for index in range(size_before, simulation.units.size()):
+		var child: Node = units_node.get_child(index)
+		if not child is UnitView or child.position != simulation.units[index].position:
+			connected = false
+	_check("forty reinforcements spawn on the edge without moving the fight", arrived and unmoved and targets_kept and simulation.alive_count(BattleUnit.Team.FRIENDLY) == friendly_before + ArmyState.MAX_POPULATION, "units %d" % simulation.units.size())
+	_check("new unit views are connected before the next tick", connected, "views %d units %d" % [units_node.get_child_count(), simulation.units.size()])
+	_check("calling the same type again does nothing", not view.reinforce(&"goblin_grunt") and simulation.units.size() == size_before + ArmyState.MAX_POPULATION)
+
+	var mean_before := 0.0
+	for point in expected:
+		mean_before += point.x
+	mean_before /= float(expected.size())
+	_advance_view(view, 0.25)
+	var mean_after := 0.0
+	var still_fighting := true
+	for index in expected.size():
+		mean_after += simulation.units[size_before + index].position.x
+	mean_after /= float(expected.size())
+	for unit_id in snapshot:
+		var unit = simulation.get_unit(unit_id)
+		var target_id: int = snapshot[unit_id]["target"]
+		if target_id == BattleUnit.NO_TARGET:
+			continue
+		var target = simulation.get_unit(target_id)
+		if target != null and target.alive and unit.alive and unit.target_id != target_id:
+			still_fighting = false
+		if unit.team == BattleUnit.Team.FRIENDLY and not unit.alive:
+			still_fighting = false
+	_check("reinforcements walk in while the existing soldiers keep their targets", mean_after > mean_before + 5.0 and still_fighting, "mean x %.1f -> %.1f" % [mean_before, mean_after])
+
+	var guard := 0
+	while simulation.result == BattleSimulation.Result.ONGOING and guard < 200:
+		_advance_view(view, 0.15)
+		guard += 1
+	_check("reinforcement is refused after victory", simulation.result == BattleSimulation.Result.VICTORY and not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt"))
+
+	game.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	await process_frame
+	_gm().session.army.set_owned(&"goblin_grunt", goblin_owned)
+	_check("restart clears the encounter roster and restores nothing in the army", view.get_simulation() == null and not view.is_roster_locked() and not view.is_type_selected(&"footman") and not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == army_at_start and army_at_start == army_before)
+
+	_check("a weakened force can be lined up", view.select_type(&"goblin_grunt") and _drag_roster(game, &"footman", drop))
+	var footman := _unit(&"footman")
+	var saved_health := footman.max_health
+	var saved_attack := footman.attack
+	footman.max_health = 1
+	footman.attack = 0
+	var defeat_size := -1
+	if view.start_battle():
+		view.advance_battle(view.START_DELAY)
+		simulation = view.get_simulation()
+		defeat_size = simulation.units.size()
+		guard = 0
+		while simulation.result == BattleSimulation.Result.ONGOING and guard < 200:
+			_advance_view(view, 0.15)
+			guard += 1
+	footman.max_health = saved_health
+	footman.attack = saved_attack
+	_check("reinforcement is refused after defeat", simulation != null and simulation.result == BattleSimulation.Result.DEFEAT and not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt") and simulation.units.size() == defeat_size)
+
+	game.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	await process_frame
+	_check("another restart clears the roster again", not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+	view.select_type(&"footman")
+	_gm().open_army_screen()
+	for _i in 3:
+		await process_frame
+	_check("leaving the battle keeps army ownership", current_scene.name == "ArmyScreen" and _gm().session.army.to_dict() == army_before)
+	_gm().start_battle()
+	for _i in 3:
+		await process_frame
+	game = current_scene
+	view = game.get_node("%BattleView")
+	_check("a new encounter starts with a clear roster", game.name == "Game" and not view.is_type_selected(&"footman") and not view.is_type_selected(&"goblin_grunt") and not view.is_roster_locked() and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+	_check("Footmen can be placed for the opening fight", _drag_roster(game, &"footman", drop) and view.is_placed(&"footman") and not view.is_type_selected(&"goblin_grunt"))
+	return game
+
+
+func _advance_view(view, seconds: float) -> void:
+	var left := seconds
+	while left > 0.0:
+		var step := minf(left, 0.15)
+		view.advance_battle(step)
+		left -= step
+
+
 func _begin_fight(game: Node) -> void:
 	var button := game.get_node_or_null("%StartBattleButton")
 	if button != null:
@@ -847,8 +1068,8 @@ func _begin_fight(game: Node) -> void:
 		await process_frame
 
 
-## Presses a roster row without releasing. That starts the drag preview.
-func _press_roster(game: Node, unit_id: StringName) -> bool:
+## Presses a roster row without selecting it and without releasing.
+func _emit_roster_press(game: Node, unit_id: StringName) -> bool:
 	var row := game.find_child("RosterEntry_%s" % unit_id, true, false)
 	if row == null:
 		return false
@@ -860,17 +1081,22 @@ func _press_roster(game: Node, unit_id: StringName) -> bool:
 	return game.get_node("%BattleView").is_dragging()
 
 
-## Presses a roster row, then releases over a battlefield point. That is the drag.
+## Selects a type, then presses its roster row without releasing.
+func _press_roster(game: Node, unit_id: StringName) -> bool:
+	var view = game.get_node("%BattleView")
+	if not view.is_type_selected(unit_id):
+		view.select_type(unit_id)
+	return _emit_roster_press(game, unit_id)
+
+
+## Selects a type, presses its row, then releases over a battlefield point.
 func _drag_roster(game: Node, unit_id: StringName, drop_center: Vector2) -> bool:
 	var view = game.get_node("%BattleView")
-	var row := game.find_child("RosterEntry_%s" % unit_id, true, false)
-	if row == null:
+	if game.find_child("RosterEntry_%s" % unit_id, true, false) == null:
 		return false
-	var press := InputEventMouseButton.new()
-	press.button_index = MOUSE_BUTTON_LEFT
-	press.pressed = true
-	press.position = row.size * 0.5
-	row.gui_input.emit(press)
+	if not view.is_type_selected(unit_id):
+		view.select_type(unit_id)
+	_emit_roster_press(game, unit_id)
 	return view.pointer_up(drop_center, false)
 
 

@@ -6,8 +6,13 @@ extends Node2D
 ## committed positions into a new simulation and, after the usual one-second
 ## delay, lets that simulation run itself.
 ##
-## Placement never changes ArmyState. Friendly UnitViews exist only after Start.
-## The drag preview is drawn here and never creates simulation units.
+## Which types may take part is encounter state on _roster. Selecting a type
+## does not place it, and sending a formation back does not deselect it. The
+## roster locks when combat starts. A selected type still in reserve can then
+## be called in from the friendly edge, once, as a whole.
+##
+## Placement and reinforcements never change ArmyState. The drag preview is
+## drawn here and never creates simulation units.
 
 signal battle_ended(result: BattleSimulation.Result)
 
@@ -47,6 +52,8 @@ var _drag_has_cursor := false
 var _return_zone: Control
 ## Index == unit id. Empty during preparation.
 var _views: Array[UnitView] = []
+## Types chosen for this encounter. Cleared by restart(); not part of the army.
+var _roster := BattleRoster.new()
 
 
 func _ready() -> void:
@@ -68,10 +75,17 @@ func _update_layout() -> void:
 
 
 func _process(delta: float) -> void:
+	advance_battle(delta)
+
+
+## Feeds the pre-fight delay, then the simulation. Reinforcements are refused
+## while the delay is still counting down. A call that finishes the delay does
+## not also run a tick; the next call does.
+func advance_battle(delta: float) -> void:
 	if not _started or _simulation == null:
 		return
 	if _start_delay_remaining > 0.0:
-		_start_delay_remaining -= delta
+		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
 		return
 	_simulation.advance(delta)
 
@@ -118,12 +132,75 @@ func is_drag_preview_valid() -> bool:
 	return _preview_is_valid(unit_id, _preview_center(), _drag_cursor)
 
 
-## Starts a drag from a roster row. A type already on the field, or one the
-## player does not own, cannot be dragged out again.
+func is_type_selected(unit_id: StringName) -> bool:
+	return _roster.is_selected(unit_id)
+
+
+func has_type_entered(unit_id: StringName) -> bool:
+	return _roster.has_entered(unit_id)
+
+
+func is_roster_locked() -> bool:
+	return _roster.is_locked()
+
+
+func can_select_type(unit_id: StringName) -> bool:
+	if _started or GameManager.session == null:
+		return false
+	if not GameManager.session.army.is_available(unit_id) or GameManager.session.army.get_owned(unit_id) <= 0:
+		return false
+	return _roster.can_select(unit_id)
+
+
+## Adds an owned type to this encounter. Does not place it and does not change
+## how many soldiers are owned.
+func select_type(unit_id: StringName) -> bool:
+	if not can_select_type(unit_id):
+		return false
+	return _roster.select(unit_id)
+
+
+## Drops a type from this encounter. A formation of that type leaves the field
+## with it. Refuses once combat has started, so the locked roster stays put.
+func deselect_type(unit_id: StringName) -> bool:
+	if _started or not _roster.is_selected(unit_id):
+		return false
+	if _centers.has(unit_id):
+		_centers.erase(unit_id)
+		queue_redraw()
+	return _roster.deselect(unit_id)
+
+
+## True when this type may walk in from the friendly edge right now.
+func can_reinforce(unit_id: StringName) -> bool:
+	if not _started or _simulation == null or _start_delay_remaining > 0.0:
+		return false
+	if _simulation.result != BattleSimulation.Result.ONGOING:
+		return false
+	if GameManager.session == null or GameManager.session.army.get_owned(unit_id) <= 0:
+		return false
+	return _roster.can_enter(unit_id)
+
+
+## Brings in every owned soldier of a selected type that has not entered yet.
+## They spawn on the friendly edge. Soldiers already fighting are left alone,
+## and each new soldier gets a UnitView before this function returns.
+func reinforce(unit_id: StringName) -> bool:
+	if not can_reinforce(unit_id):
+		return false
+	var added := BattleSetup.add_reinforcements(_simulation, GameData, GameManager.session.army, unit_id)
+	if added <= 0:
+		return false
+	_attach_views_from(_simulation.units.size() - added)
+	return _roster.commit_entry(unit_id)
+
+
+## Starts a drag from a roster row. Only a selected type that is still off the
+## field can be dragged, and only during preparation.
 func begin_roster_drag(unit_id: StringName) -> bool:
 	if _started or _centers.has(unit_id) or GameManager.session == null:
 		return false
-	if GameManager.session.army.get_owned(unit_id) <= 0:
+	if not _roster.is_selected(unit_id) or GameManager.session.army.get_owned(unit_id) <= 0:
 		return false
 	_roster_drag = unit_id
 	_formation_drag = &""
@@ -181,6 +258,8 @@ func pointer_up(local_position: Vector2, over_roster: bool) -> bool:
 func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
 	if _started or _centers.has(unit_id) or GameManager.session == null:
 		return false
+	if not _roster.is_selected(unit_id):
+		return false
 	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center)
 	if not updated.has(unit_id) or updated[unit_id] != drop_center:
 		return false
@@ -203,6 +282,7 @@ func restart() -> void:
 	_started = false
 	_simulation = null
 	_centers.clear()
+	_roster.reset()
 	_clear_drag()
 	_start_delay_remaining = 0.0
 	_encounter = get_encounter()
@@ -229,11 +309,11 @@ func start_battle() -> bool:
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
 
-	for unit in _simulation.units:
-		var view: UnitView = UNIT_VIEW_SCENE.instantiate()
-		_units_root.add_child(view)
-		view.setup(unit)
-		_views.append(view)
+	var entering: Array[StringName] = []
+	for unit_id in _centers.keys():
+		entering.append(unit_id)
+	_roster.lock_in(entering)
+	_attach_views_from(0)
 	queue_redraw()
 	return true
 
@@ -344,6 +424,17 @@ func _clear_views() -> void:
 	for view in _views:
 		view.queue_free()
 	_views.clear()
+
+
+## Creates a view for every simulation unit from start_index on, in id order,
+## and connects it before the caller returns. The next tick can then address
+## _views[id] for the newcomers as well as the soldiers already fighting.
+func _attach_views_from(start_index: int) -> void:
+	for index in range(start_index, _simulation.units.size()):
+		var view: UnitView = UNIT_VIEW_SCENE.instantiate()
+		_units_root.add_child(view)
+		view.setup(_simulation.units[index])
+		_views.append(view)
 
 
 func _draw() -> void:
