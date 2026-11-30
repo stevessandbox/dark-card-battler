@@ -9,12 +9,13 @@ rank_width = 12
 front_spacing = 48.0
 depth_spacing = 48.0
 threat_radius = 70.0
-engage = 1
-lane_width = 30.0
+engage = 3
+lane_width = 0.0
+engage_radius = 180.0
 cohesion = 1.0
 engage_ranks = 1
 move_speed_scale = 1.0
 id = &"line"
 display_name = "Line"
-description = "Advantage: Broad engagement frontage, allowing more soldiers to engage across the front.
+description = "Advantage: Broad frontage with flexible engagement. Soldiers can leave their positions to engage nearby enemies, then return to formation.
 Drawback: Limited defensive depth."

@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_formation_layouts()
 	_test_prepared_formations()
 	_test_formation_combat()
+	_test_line_engagement()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -350,7 +351,7 @@ func _test_formation_combat() -> void:
 
 	var held := _form_battle(&"line", 3, Vector2(360.0, 420.0))
 	var held_sim: BattleSimulation = held["sim"]
-	var foe: BattleUnit = _add_enemy(held_sim, Vector2(900.0, 420.0))
+	var foe: BattleUnit = _add_enemy(held_sim, Vector2(520.0, 420.0))
 	for member_id in held["group"].member_ids:
 		held_sim.units[member_id].target_id = foe.id
 	var old_positions := _all_positions(held_sim)
@@ -384,6 +385,131 @@ func _test_formation_combat() -> void:
 	_tick_for(repeat_a["sim"], 4.0)
 	_tick_for(repeat_b["sim"], 4.0)
 	_check("a formed battle is deterministic", _fingerprint(repeat_a["sim"]) == _fingerprint(repeat_b["sim"]))
+
+
+func _test_line_engagement() -> void:
+	print("--- line engagement ---")
+	var line := _formation(&"line")
+	_check("line steps out to nearby fights and the others keep their modes", line.engage == FormationData.EngageMode.FLEXIBLE and line.engage_radius >= 160.0 and _formation(&"phalanx").engage == FormationData.EngageMode.FRONT and _formation(&"wedge").engage == FormationData.EngageMode.FRONT and _formation(&"wedge").engage_ranks == 2 and _formation(&"column").engage == FormationData.EngageMode.FRONT and _formation(&"column").engage_ranks == 1 and _formation(&"loose").engage == FormationData.EngageMode.LOCAL)
+
+	var crowd := _form_battle(&"line", 5, Vector2(420.0, 400.0))
+	var crowd_sim: BattleSimulation = crowd["sim"]
+	var crowd_group: FormationGroup = crowd["group"]
+	var wings: Array[BattleUnit] = []
+	var wing_span := 0.0
+	for member_id in crowd_group.member_ids:
+		var member: BattleUnit = crowd_sim.units[member_id]
+		wing_span = maxf(wing_span, absf(member.position.y - crowd_group.anchor.y))
+		if absf(member.position.y - crowd_group.anchor.y) > 70.0:
+			wings.append(member)
+	var lone := _add_statue(crowd_sim, crowd_group.anchor + Vector2(48.0, 0.0))
+	var homes := {}
+	var ranks := {}
+	var anchor_before: Vector2 = crowd_group.anchor
+	for member_id in crowd_group.member_ids:
+		var member: BattleUnit = crowd_sim.units[member_id]
+		homes[member_id] = member.home_offset
+		ranks[member_id] = member.rank
+	var wing_before := {}
+	for wing in wings:
+		wing_before[wing.id] = wing.position.distance_to(lone.position)
+	_tick_for(crowd_sim, 2.5)
+	var all_join := true
+	var wings_closed := wings.size() >= 2
+	for member_id in crowd_group.member_ids:
+		var member: BattleUnit = crowd_sim.units[member_id]
+		if member.target_id != lone.id:
+			all_join = false
+		if member.home_offset != homes[member_id] or member.rank != ranks[member_id]:
+			all_join = false
+	for wing in wings:
+		if wing.position.distance_to(lone.position) > wing_before[wing.id] - 30.0:
+			wings_closed = false
+	_check("five line soldiers all join one enemy off the outer lanes", all_join and wings_closed and wing_span > 70.0 and absf(crowd_group.anchor.y - anchor_before.y) < 20.0, "wings %d span %.0f" % [wings.size(), wing_span])
+
+	var joined := _form_battle(&"line", 3, Vector2(400.0, 380.0))
+	var joined_group: FormationGroup = joined["group"]
+	var flanker: BattleUnit = joined["sim"].units[joined_group.member_ids[0]]
+	var neighbour: BattleUnit = joined["sim"].units[joined_group.member_ids[1]]
+	var aside := _add_statue(joined["sim"], flanker.position + Vector2(36.0, 0.0))
+	var neighbour_slot: Vector2 = neighbour.position
+	_tick_for(joined["sim"], 2.0)
+	_check("an idle line soldier leaves their slot to join a nearby fight", neighbour.target_id == aside.id and neighbour.position.distance_to(neighbour_slot) > 16.0 and flanker.target_id == aside.id)
+
+	var split := _form_battle(&"line", 4, Vector2(450.0, 400.0))
+	var split_group: FormationGroup = split["group"]
+	var upper := _add_statue(split["sim"], Vector2(560.0, 360.0))
+	var lower := _add_statue(split["sim"], Vector2(560.0, 440.0))
+	_tick_for(split["sim"], 2.0)
+	var first_targets: Array[int] = []
+	var on_upper := 0
+	var on_lower := 0
+	for member_id in split_group.member_ids:
+		var chosen: int = split["sim"].units[member_id].target_id
+		first_targets.append(chosen)
+		if chosen == upper.id:
+			on_upper += 1
+		elif chosen == lower.id:
+			on_lower += 1
+	_tick_for(split["sim"], 1.5)
+	var held_targets := true
+	for index in first_targets.size():
+		if split["sim"].units[split_group.member_ids[index]].target_id != first_targets[index]:
+			held_targets = false
+	_check("line soldiers spread across nearby enemies and then keep those targets", on_upper > 0 and on_lower > 0 and on_upper < 4 and held_targets, "%d/%d" % [on_upper, on_lower])
+
+	var back := _form_battle(&"line", 5, Vector2(420.0, 400.0))
+	var back_group: FormationGroup = back["group"]
+	var marked := _add_statue(back["sim"], back_group.anchor + Vector2(70.0, 0.0))
+	_tick_for(back["sim"], 2.0)
+	var engaged_error := _mean_slot_error(back["sim"], back_group)
+	marked.alive = false
+	marked.health = 0
+	_tick_for(back["sim"], 2.0)
+	var home_error := _mean_slot_error(back["sim"], back_group)
+	var shape_kept := true
+	for member_id in back_group.member_ids:
+		var member: BattleUnit = back["sim"].units[member_id]
+		if member.target_id == marked.id:
+			shape_kept = false
+	_check("line soldiers walk back to their slots after the target dies", engaged_error > 18.0 and home_error < engaged_error * 0.6 and shape_kept, "out %.1f back %.1f" % [engaged_error, home_error])
+
+	var disciplined := _form_battle(&"phalanx", 5, Vector2(420.0, 400.0))
+	var disciplined_group: FormationGroup = disciplined["group"]
+	var off_lane := _add_statue(disciplined["sim"], disciplined_group.anchor + Vector2(48.0, 0.0))
+	var far_phalanx: BattleUnit = disciplined["sim"].units[disciplined_group.member_ids[0]]
+	for member_id in disciplined_group.member_ids:
+		var member: BattleUnit = disciplined["sim"].units[member_id]
+		if absf(member.position.y - disciplined_group.anchor.y) > absf(far_phalanx.position.y - disciplined_group.anchor.y):
+			far_phalanx = member
+	var far_before: float = far_phalanx.position.distance_to(off_lane.position)
+	_tick_for(disciplined["sim"], 2.5)
+	_check("a phalanx wing stays leashed while a line wing would close", far_phalanx.position.distance_to(off_lane.position) > far_before - 40.0 and far_phalanx.position.distance_to(disciplined_group.slot_position(far_phalanx.home_offset)) < 45.0)
+
+	var hostile := BattleSimulation.new(BattleSetup.ARENA)
+	var enemy_line := _formation(&"line")
+	var enemy_points := FormationLayout.positions(enemy_line, 5, Vector2.LEFT, Vector2(860.0, 400.0))
+	var enemy_ids: Array[int] = []
+	for point in enemy_points:
+		enemy_ids.append(hostile.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, point).id)
+	var enemy_group := hostile.add_group(enemy_line, Vector2.LEFT, enemy_ids)
+	var bait_data: UnitData = _unit(&"footman").duplicate()
+	bait_data.move_speed = 0.0
+	bait_data.max_health = 5000
+	var bait := hostile.add_unit(bait_data, _strike(), BattleUnit.Team.FRIENDLY, enemy_group.anchor + Vector2(-48.0, 0.0))
+	var enemy_wings: Array[BattleUnit] = []
+	var enemy_before := {}
+	for member_id in enemy_group.member_ids:
+		var member: BattleUnit = hostile.units[member_id]
+		if absf(member.position.y - enemy_group.anchor.y) > 70.0:
+			enemy_wings.append(member)
+			enemy_before[member.id] = member.position.distance_to(bait.position)
+	_tick_for(hostile, 2.5)
+	var enemy_joins := enemy_wings.size() >= 2
+	for wing in enemy_wings:
+		if wing.target_id != bait.id or wing.position.distance_to(bait.position) > enemy_before[wing.id] - 30.0:
+			enemy_joins = false
+	_check("an enemy line uses the same flexible engagement", enemy_joins)
 
 
 func _test_formation_identity() -> void:
@@ -924,7 +1050,7 @@ func _unit_of(unit_id: StringName) -> BattleUnit:
 
 func _formation_tips_match(picker: Node) -> bool:
 	var expected := {
-		&"line": ["Line", "Broad engagement frontage", "Limited defensive depth"],
+		&"line": ["Line", "Broad frontage with flexible engagement", "return to formation", "Limited defensive depth"],
 		&"phalanx": ["Phalanx", "15% reduced incoming damage", "45% reduced movement speed"],
 		&"wedge": ["Wedge", "Two engaging ranks", "Narrow engagement frontage"],
 		&"column": ["Column", "Narrow deployment footprint", "Limited simultaneous engagement"],
@@ -3629,7 +3755,7 @@ func _test_terrain_and_fire() -> void:
 	while dodge.bombs[0].telegraphed() and dodge.tick_count < 200:
 		dodge.tick()
 	_kill(dodge, witness)
-	dodge.units[0].position = impact
+	dodge.units[0].position = Vector2(200.0, 500.0)
 	dodge.units[0].move_speed = 0.0
 	var before_gap: float = runner.position.distance_to(group.slot_position(runner.home_offset))
 	_tick_for(dodge, 1.5)
