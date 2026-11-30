@@ -1088,9 +1088,15 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		if flexible and target_id == BattleUnit.NO_TARGET:
 			target_id = _melee_target(unit)
 			defending = target_id != BattleUnit.NO_TARGET
+		elif not flexible and target_id == BattleUnit.NO_TARGET:
+			target_id = _support_target(unit, group)
+			defending = target_id != BattleUnit.NO_TARGET
 	elif threat_id != BattleUnit.NO_TARGET:
 		target_id = threat_id
 		defending = unit.rank >= formation.engage_ranks or formation.engage == FormationData.EngageMode.LOCAL
+	elif not flexible:
+		target_id = _support_target(unit, group)
+		defending = target_id != BattleUnit.NO_TARGET
 	if target_id == BattleUnit.NO_TARGET:
 		unit.target_id = BattleUnit.NO_TARGET
 		unit.flexible_commit = false
@@ -1176,6 +1182,88 @@ func _in_melee_with_current_target(unit: BattleUnit) -> bool:
 		return false
 	var edge := unit.position.distance_to(_hostile_position(unit.target_id)) - unit.radius - _hostile_radius(unit.target_id)
 	return edge <= unit.attack_range
+
+
+## Enemies already inside a teammate's fight, a little past that teammate's own
+## threat radius. This does not widen the radius used to start a fight.
+func _support_reach(formation: FormationData) -> float:
+	return formation.threat_radius + formation.front_spacing
+
+
+func _support_eligible(unit: BattleUnit, formation: FormationData) -> bool:
+	return unit.rank < formation.engage_ranks
+
+
+## A fight the formation has already joined. Measured from members who are in
+## contact, so a distant enemy elsewhere on the field is not included.
+func _support_candidate(unit: BattleUnit, group: FormationGroup, enemy: BattleUnit) -> bool:
+	var formation := group.formation
+	if formation == null or not _support_eligible(unit, formation):
+		return false
+	if enemy == null or not enemy.alive or enemy.team == unit.team:
+		return false
+	if formation.engage == FormationData.EngageMode.LANE and not _in_engagement_lane(unit, group, enemy.position):
+		return false
+	var reach := _support_reach(formation)
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or member.rank >= formation.engage_ranks:
+			continue
+		if not _enemy_in_attack_range(member):
+			continue
+		if member.position.distance_to(enemy.position) <= reach:
+			return true
+	return false
+
+
+func _in_engagement_lane(unit: BattleUnit, group: FormationGroup, point: Vector2) -> bool:
+	var lane := group.formation.lane_width
+	if lane <= 0.0:
+		return true
+	var across := -group.facing.orthogonal()
+	var to_slot := point - group.slot_position(unit.home_offset)
+	if to_slot.dot(group.facing) < -unit.radius:
+		return false
+	return absf(to_slot.dot(across)) <= lane
+
+
+func _support_attackers(group: FormationGroup, target_id: int, except_id: int) -> int:
+	var count := 0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive and member.id != except_id and member.target_id == target_id:
+			count += 1
+	return count
+
+
+## Join an enemy the formation is already fighting. Keeps the current target
+## while it remains part of that fight, otherwise the least crowded one.
+func _support_target(unit: BattleUnit, group: FormationGroup) -> int:
+	var formation := group.formation
+	if formation == null or _uses_flexible(group) or not _support_eligible(unit, formation):
+		return BattleUnit.NO_TARGET
+	if _has_valid_target(unit) and unit.target_id != BattleUnit.OBJECTIVE_TARGET and _support_candidate(unit, group, units[unit.target_id]):
+		return unit.target_id
+	var best_id := BattleUnit.NO_TARGET
+	var best_attackers := 0
+	var best_distance := INF
+	for other in units:
+		if not _support_candidate(unit, group, other):
+			continue
+		var distance := unit.position.distance_to(other.position)
+		var attackers := _support_attackers(group, other.id, unit.id)
+		var better := best_id == BattleUnit.NO_TARGET
+		if not better and attackers != best_attackers:
+			better = attackers < best_attackers
+		elif not better and absf(distance - best_distance) > 0.5:
+			better = distance < best_distance
+		elif not better:
+			better = other.id < best_id
+		if better:
+			best_id = other.id
+			best_attackers = attackers
+			best_distance = distance
+	return best_id
 
 
 func _grouped_target(unit: BattleUnit, group: FormationGroup) -> int:
