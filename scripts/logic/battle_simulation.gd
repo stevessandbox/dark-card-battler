@@ -271,8 +271,28 @@ func _explode(bomb: FireBomb) -> void:
 	effect.remaining = bomb.profile.burn_duration
 	effect.damage_per_tick = bomb.profile.burn_damage
 	effect.active = true
+	effect.duration = effect.remaining
 	effect.born_tick = tick_count
 	effects.append(effect)
+
+
+## A Poison Cloud. Terrain shortens it. It is not a telegraphed attack, so soldiers
+## do not dodge it. Returns the effect.
+func add_poison_cloud(at: Vector2, cloud_radius: float, cloud_duration: float, damage: int, interval: float) -> EnvironmentalEffect:
+	var effect := EnvironmentalEffect.new()
+	effect.id = effects.size()
+	effect.type = EnvironmentalEffect.Type.POISON_CLOUD
+	effect.position = at
+	effect.radius = maxf(1.0, cloud_radius)
+	var scaled := maxf(0.0, cloud_duration) * terrain.duration_scale(EnvironmentalEffect.Type.POISON_CLOUD)
+	effect.remaining = scaled
+	effect.duration = scaled
+	effect.damage_per_tick = maxi(0, damage)
+	effect.damage_interval = maxf(TICK_SECONDS, interval)
+	effect.active = scaled > 0.0
+	effect.born_tick = tick_count
+	effects.append(effect)
+	return effect
 
 
 func _apply_effects() -> void:
@@ -280,12 +300,11 @@ func _apply_effects() -> void:
 		effect.apply(self)
 
 
-## Enemy soldiers inside a telegraphed burst step straight away from it.
-## Friendlies, and anyone outside the warning, are left to their normal movement.
+## Anyone inside a telegraphed burst steps away from it. The side step is fixed
+## per soldier, so a line does not stack on one ray or swap direction each tick.
+## Effects already on the ground, and ordinary attacks, are not threats.
 func _evade_destination(unit: BattleUnit) -> Vector2:
 	_has_evade = false
-	if unit.team != BattleUnit.Team.ENEMY:
-		return Vector2.ZERO
 	var best: FireBomb = null
 	var best_distance := INF
 	for bomb in bombs:
@@ -302,6 +321,8 @@ func _evade_destination(unit: BattleUnit) -> Vector2:
 		away = Vector2.from_angle(float(unit.id) * 2.399963)
 	else:
 		away = away.normalized()
+		var side := 1.0 if unit.id % 2 == 0 else -1.0
+		away = (away + away.orthogonal() * side * 0.35).normalized()
 	var clearance := best.profile.explosion_radius + best.profile.evade_margin + unit.radius + 4.0
 	_has_evade = true
 	return _clamp_to_arena(best.impact + away * clearance, unit.radius)

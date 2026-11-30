@@ -56,6 +56,10 @@ func _ready() -> void:
 	_start_button.disabled = true
 	_style_roster()
 	_build_roster()
+	if GameManager.development_trial != &"":
+		_army_button.hide()
+		$Roster.hide()
+		_battle_view.begin_trial(GameManager.development_trial)
 
 
 func _process(_delta: float) -> void:
@@ -68,10 +72,7 @@ func _process(_delta: float) -> void:
 	if simulation == null:
 		_status_label.text = "Place your army, then start the battle"
 		return
-	_status_label.text = "Your army: %d    Enemies: %d" % [
-		simulation.alive_count(BattleUnit.Team.FRIENDLY),
-		simulation.alive_count(BattleUnit.Team.ENEMY),
-	]
+	_status_label.text = _status_text(simulation)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -324,6 +325,18 @@ func _position_popover(unit_id: StringName) -> void:
 
 func _on_start_pressed() -> void:
 	_battle_view.start_battle()
+
+
+func _status_text(simulation: BattleSimulation) -> String:
+	var text := "Your army: %d    Enemies: %d" % [
+		simulation.alive_count(BattleUnit.Team.FRIENDLY),
+		simulation.alive_count(BattleUnit.Team.ENEMY),
+	]
+	var objective := simulation.objective
+	if objective != null and objective.kind == BattleObjectiveData.Kind.PROTECT and simulation.result == BattleSimulation.Result.ONGOING and not objective.destroyed:
+		var remaining := maxf(0.0, objective.survival_duration - simulation.elapsed)
+		text += "    Hold: %ds" % int(ceilf(remaining))
+	return text
 
 
 func _on_restart_pressed() -> void:

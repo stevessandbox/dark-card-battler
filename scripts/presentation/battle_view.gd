@@ -43,6 +43,7 @@ const PROTECT_WHEEL := Color(0.22, 0.16, 0.12)
 const SNOW_GROUND := Color(0.72, 0.8, 0.86)
 const WARNING_COLOR := Color(0.95, 0.82, 0.25, 0.9)
 const BURN_COLOR := Color(0.95, 0.42, 0.12, 0.45)
+const POISON_COLOR := Color(0.35, 0.75, 0.28, 0.4)
 const BOMB_COLOR := Color(0.35, 0.16, 0.1)
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
@@ -51,11 +52,15 @@ const CLICK_SLOP := 6.0
 ## Pause before the fight starts, so you can see the starting formations. Only
 ## delays when time is fed to the simulation; it changes nothing about the fight.
 const START_DELAY := 1.0
+## Shared impact used by both development hazard fields.
+const TRIAL_IMPACT := Vector2(760.0, 385.0)
 
 @onready var _units_root: Node2D = %Units
 
 var _simulation: BattleSimulation
 var _encounter: MapNodeData
+## Empty during a campaign fight. Set for a development hazard field.
+var _trial_id: StringName = &""
 var _start_delay_remaining := 0.0
 var _started := false
 ## unit id -> centre of that type's formation block. Empty when the fight opens.
@@ -354,6 +359,7 @@ func return_to_roster(unit_id: StringName) -> bool:
 
 ## Clears the field back to an empty preparation. Does not change the army.
 func restart() -> void:
+	var trial := _trial_id
 	_clear_views()
 	_started = false
 	_simulation = null
@@ -362,8 +368,11 @@ func restart() -> void:
 	_formation_ids.clear()
 	_clear_drag()
 	_start_delay_remaining = 0.0
+	_trial_id = &""
 	_encounter = get_encounter()
 	queue_redraw()
+	if trial != &"":
+		begin_trial(trial)
 
 
 ## Copies the prepared formations into a simulation and, after START_DELAY,
@@ -381,13 +390,7 @@ func start_battle() -> bool:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id)
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
-	_simulation.unit_attacked.connect(_on_unit_attacked)
-	_simulation.unit_damaged.connect(_on_unit_damaged)
-	_simulation.unit_died.connect(_on_unit_died)
-	_simulation.battle_ended.connect(_on_battle_ended)
-	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
-	_simulation.objective_damaged.connect(_on_objective_changed)
-	_simulation.objective_destroyed.connect(_on_objective_destroyed)
+	_connect_simulation()
 
 	var entering: Array[StringName] = []
 	for unit_id in _centers.keys():
@@ -400,6 +403,38 @@ func start_battle() -> bool:
 
 func get_simulation() -> BattleSimulation:
 	return _simulation
+
+
+## Starts one of the fixed hazard fields. Not a campaign encounter: nothing is
+## placed from the army, and restart builds the same field again.
+func begin_trial(trial_id: StringName) -> void:
+	_clear_views()
+	_started = true
+	_centers.clear()
+	_roster.reset()
+	_formation_ids.clear()
+	_clear_drag()
+	_trial_id = trial_id
+	_encounter = null
+	_start_delay_remaining = START_DELAY
+	var profile: FireBombProfile = GameData.get_ability(&"fire_bomb").fire_bomb
+	if trial_id == &"environment":
+		_simulation = BattleSetup.create_environment_trial(GameData, &"dry", profile, TRIAL_IMPACT)
+	else:
+		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
+	_connect_simulation()
+	_attach_views_from(0)
+	queue_redraw()
+
+
+func _connect_simulation() -> void:
+	_simulation.unit_attacked.connect(_on_unit_attacked)
+	_simulation.unit_damaged.connect(_on_unit_damaged)
+	_simulation.unit_died.connect(_on_unit_died)
+	_simulation.battle_ended.connect(_on_battle_ended)
+	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
+	_simulation.objective_damaged.connect(_on_objective_changed)
+	_simulation.objective_destroyed.connect(_on_objective_destroyed)
 
 
 ## The campaign encounter being fought, or null when this battle is not part of
@@ -647,10 +682,17 @@ func _draw_hazards() -> void:
 	if _simulation == null:
 		return
 	for effect in _simulation.effects:
-		if not effect.active or effect.type != EnvironmentalEffect.Type.BURNING_GROUND:
+		if not effect.active:
 			continue
-		draw_circle(effect.position, effect.radius, BURN_COLOR)
-		draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
+		if effect.type == EnvironmentalEffect.Type.BURNING_GROUND:
+			draw_circle(effect.position, effect.radius, BURN_COLOR)
+			draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
+		elif effect.type == EnvironmentalEffect.Type.POISON_CLOUD:
+			var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
+			var tint := POISON_COLOR
+			tint.a = 0.18 + 0.28 * life
+			draw_circle(effect.position, effect.radius, tint)
+			draw_arc(effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
 	for bomb in _simulation.bombs:
 		if bomb.telegraphed():
 			draw_arc(bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, WARNING_COLOR, 2.5)

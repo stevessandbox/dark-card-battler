@@ -19,11 +19,14 @@ const FIRST_REGION_ID := &"region_1"
 var state: State = State.MAIN_MENU
 ## Active playthrough; null while in the main menu.
 var session: GameSession = null
+## Set only while a development trial is open. Empty during a campaign battle.
+var development_trial: StringName = &""
 
 
 ## Starts a fresh run (a fresh starting army and a fresh region 1 map) and opens
 ## the campaign map.
 func start_new_game() -> void:
+	development_trial = &""
 	if _change_scene(MAP_SCENE):
 		session = GameSession.new()
 		session.campaign.enter_region(GameData.get_region(FIRST_REGION_ID))
@@ -58,6 +61,7 @@ func open_army_screen() -> void:
 ## nodes, the camp screen for Camp nodes. Does nothing if the campaign does not
 ## allow that node (not connected, already completed, region finished).
 func select_node(node_id: StringName) -> void:
+	development_trial = &""
 	var campaign := ensure_session().campaign
 	if not campaign.can_select(node_id):
 		return
@@ -106,7 +110,18 @@ func ensure_session() -> GameSession:
 	return session
 
 
+## Opens a fixed hazard field. The campaign is not entered and no node is selected.
+func start_development_trial(trial_id: StringName) -> void:
+	if trial_id != &"hazard" and trial_id != &"environment":
+		return
+	session = GameSession.new()
+	development_trial = trial_id
+	if _change_scene(GAME_SCENE):
+		state = State.IN_GAME
+
+
 func return_to_main_menu() -> void:
+	development_trial = &""
 	if _change_scene(MAIN_MENU_SCENE):
 		session = null
 		state = State.MAIN_MENU

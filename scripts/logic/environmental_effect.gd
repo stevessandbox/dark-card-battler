@@ -2,20 +2,25 @@ class_name EnvironmentalEffect
 extends RefCounted
 ## A temporary patch of battlefield. Not a formation and not a soldier.
 
-enum Type { BURNING_GROUND }
+enum Type { BURNING_GROUND, POISON_CLOUD }
 
 var id := 0
 var type: Type = Type.BURNING_GROUND
 var position := Vector2.ZERO
 var radius := 0.0
 var remaining := 0.0
+## Full lifetime after terrain scaling, so the view can show how much is left.
+var duration := 0.0
 var damage_per_tick := 0
+## Seconds between damage pulses. Burning ground leaves this at one tick.
+var damage_interval := 0.0
 ## Reserved for effects that slow or hasten. Burning ground leaves this at 1.
 var move_scale := 1.0
 var active := false
 ## Tick the effect was created. It does not damage on that tick.
 var born_tick := -1
 var _damaged_on: Dictionary = {}
+var _since_damage := 0.0
 
 
 func covers(point: Vector2) -> bool:
@@ -29,6 +34,25 @@ func apply(simulation: BattleSimulation) -> void:
 	if remaining <= 0.0:
 		active = false
 		return
+	if _pulse_ready():
+		_damage_inside(simulation)
+	remaining -= BattleSimulation.TICK_SECONDS
+	if remaining <= 0.0:
+		active = false
+		remaining = 0.0
+
+
+func _pulse_ready() -> bool:
+	if type != Type.POISON_CLOUD:
+		return true
+	_since_damage += BattleSimulation.TICK_SECONDS
+	if _since_damage + 0.000001 < damage_interval:
+		return false
+	_since_damage = 0.0
+	return true
+
+
+func _damage_inside(simulation: BattleSimulation) -> void:
 	for unit in simulation.units:
 		if not unit.alive:
 			continue
@@ -38,7 +62,3 @@ func apply(simulation: BattleSimulation) -> void:
 			continue
 		_damaged_on[unit.id] = simulation.tick_count
 		simulation.inflict_damage(unit, damage_per_tick)
-	remaining -= BattleSimulation.TICK_SECONDS
-	if remaining <= 0.0:
-		active = false
-		remaining = 0.0

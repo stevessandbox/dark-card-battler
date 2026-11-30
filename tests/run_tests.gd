@@ -41,6 +41,7 @@ func _run() -> void:
 	_test_battle_release()
 	_test_objective_targeting()
 	_test_terrain_and_fire()
+	_test_environment_hazards()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -63,6 +64,7 @@ func _run() -> void:
 	_test_rewards()
 	await _test_reward_flow()
 	await _test_display()
+	await _test_development_trials()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -2881,6 +2883,46 @@ func _finish(simulation: BattleSimulation, outcome: BattleSimulation.Result) -> 
 	simulation.result = outcome
 
 
+func _test_development_trials() -> void:
+	print("--- development trials ---")
+	_gm().return_to_main_menu()
+	for _frame in 3:
+		await process_frame
+	var menu := current_scene
+	_check("the main menu offers both development trials", menu.name == "MainMenu" and menu.get_node("%HazardTrialButton").text == "Dev: Hazard Trial" and menu.get_node("%EnvironmentTrialButton").text == "Dev: Environment Trial" and _gm().session == null)
+	menu.get_node("%HazardTrialButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	var sim: BattleSimulation = view.get_simulation()
+	var campaign: CampaignState = _gm().session.campaign
+	_check("the hazard trial starts with a bomb and no campaign node", game.name == "Game" and sim != null and sim.bombs.size() == 1 and sim.effects.is_empty() and campaign.get_current_node() == null and campaign.region == null and not game.get_node("%ArmyButton").visible and not game.get_node("Roster").visible)
+	var first: BattleSimulation = sim
+	game.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	var restarted: BattleSimulation = view.get_simulation()
+	_check("restart rebuilds the hazard trial without selecting a node", restarted != first and restarted.bombs.size() == 1 and restarted.tick_count == 0 and _gm().development_trial == &"hazard" and _gm().session.campaign.get_current_node() == null and not game.get_node("%ResultLabel").visible and not game.get_node("%ContinueButton").visible)
+	game.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("Main Menu leaves the trial and the campaign", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+	current_scene.get_node("%EnvironmentTrialButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	var field = current_scene.get_node("%BattleView")
+	var cloud: BattleSimulation = field.get_simulation()
+	var friendlies := 0
+	for unit in cloud.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			friendlies += 1
+	_check("the environment trial adds the friendly line and the poison cloud", current_scene.name == "Game" and cloud.bombs.size() == 1 and cloud.effects.size() == 1 and friendlies == 4 and _gm().development_trial == &"environment" and _gm().session.campaign.region == null)
+	current_scene.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("leaving the environment trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+
 func _test_army_casualties() -> void:
 	print("--- persistent army casualties ---")
 	var session := GameSession.new(1)
@@ -3290,6 +3332,22 @@ func _test_protect_objective() -> void:
 	for stack in caravan.reserve_stacks:
 		reserve_total += stack.count
 	_check("the caravan has one finite reserve stack", caravan.reserve_stacks.size() == 1 and reserve_total == 2 and caravan.counter_response_delay == 12.0)
+	var live := BattleSetup.create_prepared_battle(_content, GameSession.new().army, {&"footman": Vector2(400.0, 385.0)}, caravan.enemy_id, caravan.enemy_count, caravan.enemy_stat_multiplier, {&"footman": line}, caravan.enemy_formation_id, caravan.reinforcement_waves, caravan.reserve_stacks, caravan.counter_response_delay, caravan.objective, caravan.terrain_id)
+	var opening_size := live.units.size()
+	var spawned_at := -1.0
+	var ended: Array[int] = []
+	live.battle_ended.connect(func(result: BattleSimulation.Result) -> void: ended.append(result))
+	while live.result == BattleSimulation.Result.ONGOING and live.elapsed < 20.0:
+		live.tick()
+		if live.units.size() > opening_size and spawned_at < 0.0:
+			spawned_at = live.elapsed
+	for unit in live.units:
+		if unit.team == BattleUnit.Team.ENEMY and unit.alive:
+			_kill(live, unit)
+	var cleared := live.alive_count(BattleUnit.Team.ENEMY)
+	while live.result == BattleSimulation.Result.ONGOING and live.tick_count < MAX_TICKS:
+		live.tick()
+	_check("the prepared caravan sends its reserve at 12s and wins at 90s", is_equal_approx(spawned_at, 12.0) and cleared == 0 and live.result == BattleSimulation.Result.VICTORY and is_equal_approx(live.elapsed, 90.0) and ended.size() == 1 and ended[0] == BattleSimulation.Result.VICTORY)
 
 	var victory := GameSession.new(7)
 	var won := BattleSetup.create_encounter_battle(_content, victory.army, caravan)
@@ -3504,10 +3562,12 @@ func _test_terrain_and_fire() -> void:
 	var dodge := BattleSimulation.new(BattleSetup.ARENA)
 	var slow: UnitData = _unit(&"goblin_grunt").duplicate()
 	slow.move_speed = 0.0
-	var planted: UnitData = _unit(&"footman").duplicate()
-	planted.move_speed = 0.0
-	dodge.add_unit(planted, _strike(), BattleUnit.Team.FRIENDLY, impact + Vector2(0.0, 24.0))
-	var runner := dodge.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, impact + Vector2(8.0, 0.0))
+	var mover: UnitData = _unit(&"footman").duplicate()
+	mover.attack_range = 0.0
+	var runner_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	runner_data.attack_range = 0.0
+	dodge.add_unit(mover, _strike(), BattleUnit.Team.FRIENDLY, impact + Vector2(0.0, 22.0))
+	var runner := dodge.add_unit(runner_data, _strike(), BattleUnit.Team.ENEMY, impact + Vector2(20.0, 0.0))
 	var witness := dodge.add_unit(slow, _strike(), BattleUnit.Team.ENEMY, Vector2(200.0, 160.0))
 	var group := dodge.add_group(_content.get_formation(&"line"), Vector2.LEFT, [runner.id])
 	var anchor_before := group.anchor
@@ -3523,24 +3583,29 @@ func _test_terrain_and_fire() -> void:
 	_check("the anchor holds while a soldier is still inside the warning", group.anchor.distance_to(anchor_before) < 0.01 and runner.evading)
 	var saw_evade := false
 	var left_mark := false
-	var friend_stayed := true
+	var friend_left := false
+	var friend_evaded := false
 	for _step in 50:
 		dodge.tick()
 		if runner.evading:
 			saw_evade = true
+		if dodge.units[0].evading:
+			friend_evaded = true
 		if runner.position.distance_to(dodge.bombs[0].impact) > evade_profile.explosion_radius:
 			left_mark = true
-		if dodge.units[0].evading:
-			friend_stayed = false
-	_check("enemies leave a telegraphed burst and friendlies do not", saw_evade and left_mark and friend_stayed and not witness.evading and dodge.bombs[0].telegraphed())
+		if dodge.units[0].position.distance_to(dodge.bombs[0].impact) > evade_profile.explosion_radius:
+			friend_left = true
+	_check("both armies leave a telegraphed burst and bystanders do not", saw_evade and friend_evaded and left_mark and friend_left and not witness.evading and dodge.bombs[0].telegraphed())
 	_check("evading keeps the formation and its slots", runner.group_id == group.id and group.member_ids.has(runner.id) and dodge.groups.size() == groups_before and runner.home_offset == offset_before and runner.rank == 0)
 	while dodge.bombs[0].telegraphed() and dodge.tick_count < 200:
 		dodge.tick()
-	var slot := group.slot_position(runner.home_offset)
-	var fled: float = runner.position.distance_to(slot)
+	_kill(dodge, witness)
+	dodge.units[0].position = impact
+	dodge.units[0].move_speed = 0.0
+	var before_gap: float = runner.position.distance_to(group.slot_position(runner.home_offset))
 	_tick_for(dodge, 1.5)
-	var returned: float = runner.position.distance_to(slot)
-	_check("soldiers walk back to their slots once the burst has passed", not runner.evading and not dodge.bombs[0].telegraphed() and returned < fled)
+	var after_gap: float = runner.position.distance_to(group.slot_position(runner.home_offset))
+	_check("soldiers walk back to their slots once the burst has passed", not runner.evading and not dodge.bombs[0].telegraphed() and before_gap > 12.0 and after_gap < before_gap)
 
 	var melee := BattleSimulation.new(BattleSetup.ARENA)
 	var attacker := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(500.0, 385.0))
@@ -3553,4 +3618,102 @@ func _test_terrain_and_fire() -> void:
 	var snow_trial := BattleSetup.create_hazard_trial(_content, &"snow", _content.get_ability(&"fire_bomb").fire_bomb, Vector2(760.0, 385.0))
 	_check("the dry trial arms a rolling bomb over both armies", dry_trial.terrain_at(Vector2(760.0, 385.0)) == TerrainData.Kind.DRY and dry_trial.bombs.size() == 1 and dry_trial.bombs[0].persistent_fire and dry_trial.alive_count(BattleUnit.Team.FRIENDLY) == 1 and dry_trial.alive_count(BattleUnit.Team.ENEMY) == 2)
 	_check("the snow trial arms a fusing bomb and no campaign node changed", snow_trial.terrain.data.kind == TerrainData.Kind.SNOW and not snow_trial.bombs[0].persistent_fire and start.enemy_count == 2 and lich.enemy_count == 4)
+
+
+func _test_environment_hazards() -> void:
+	print("--- environmental hazards ---")
+	var step := BattleSimulation.TICK_SECONDS
+	var at := Vector2(640.0, 385.0)
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var line: FormationData = _content.get_formation(&"line")
+	var ids: Array[int] = []
+	for index in 3:
+		var soldier := field.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, at + Vector2(-16.0, (index - 1) * 20.0))
+		ids.append(soldier.id)
+	var group := field.add_group(line, Vector2.RIGHT, ids)
+	var lone := field.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, at + Vector2(18.0, 6.0))
+	var offsets: Array[Vector2] = []
+	for member_id in group.member_ids:
+		offsets.append(field.get_unit(member_id).home_offset)
+	var profile := _timed_bomb()
+	profile.fuse_duration = 1.0
+	profile.explosion_damage = 1
+	profile.explosion_radius = 48.0
+	profile.evade_margin = 20.0
+	field.terrain.data = _content.get_terrain(&"snow")
+	field.launch_fire_bomb(at + Vector2(-80.0, 0.0), at, profile)
+	var anchor_before := group.anchor
+	field.tick()
+	var spread := false
+	var fleeing := true
+	for member_id in ids:
+		var member := field.get_unit(member_id)
+		if not member.evading or member.group_id != group.id or member.home_offset != offsets[member_id]:
+			fleeing = false
+	if field.get_unit(ids[0]).position.distance_to(field.get_unit(ids[1]).position) > 18.0:
+		spread = true
+	_check("grouped friendlies and an ungrouped enemy evade a telegraphed bomb", fleeing and lone.evading and lone.group_id == BattleUnit.NO_GROUP and spread)
+	_check("the anchor holds and membership stays put while they evade", group.anchor.distance_to(anchor_before) < 0.01 and group.member_ids.size() == 3)
+	var frozen := field.get_unit(ids[0]).position
+	field.result = BattleSimulation.Result.VICTORY
+	field.tick()
+	_check("a finished battle does not keep dodging", field.get_unit(ids[0]).position == frozen and field.tick_count == 1)
+	field.result = BattleSimulation.Result.ONGOING
+	while field.bombs[0].telegraphed() and field.tick_count < 120:
+		field.tick()
+	var before_return: float = field.get_unit(ids[0]).position.distance_to(group.slot_position(offsets[0]))
+	_tick_for(field, 1.5)
+	var after_return: float = field.get_unit(ids[0]).position.distance_to(group.slot_position(offsets[0]))
+	_check("the line walks back toward its slots after the bomb resolves", not field.get_unit(ids[0]).evading and not field.bombs[0].telegraphed() and after_return < before_return)
+
+	var cloud_at := Vector2(500.0, 300.0)
+	var dry := BattleSimulation.new(BattleSetup.ARENA)
+	var poison := dry.add_poison_cloud(cloud_at, 80.0, 1.0, 6, step * 2.0)
+	var still: UnitData = _unit(&"footman").duplicate()
+	still.move_speed = 0.0
+	still.attack = 0
+	still.attack_range = 0.0
+	var still_enemy: UnitData = _unit(&"goblin_grunt").duplicate()
+	still_enemy.move_speed = 0.0
+	still_enemy.attack = 0
+	still_enemy.attack_range = 0.0
+	var inside_friend := dry.add_unit(still, null, BattleUnit.Team.FRIENDLY, cloud_at)
+	var inside_enemy := dry.add_unit(still_enemy, null, BattleUnit.Team.ENEMY, cloud_at + Vector2(50.0, 0.0))
+	var outside := dry.add_unit(still_enemy, null, BattleUnit.Team.ENEMY, cloud_at + Vector2(200.0, 0.0))
+	var hurt: Array[int] = []
+	var died: Array[int] = []
+	dry.unit_damaged.connect(func(unit_id, _amount): hurt.append(unit_id))
+	dry.unit_died.connect(func(unit_id): died.append(unit_id))
+	_check("a poison cloud spawns with its area and pulse", poison.type == EnvironmentalEffect.Type.POISON_CLOUD and poison.active and poison.radius == 80.0 and is_equal_approx(poison.duration, 1.0) and is_equal_approx(poison.damage_interval, step * 2.0))
+	dry.tick()
+	_check("the cloud waits out its damage interval", inside_friend.health == inside_friend.max_health and hurt.is_empty() and not inside_friend.evading)
+	dry.tick()
+	_check("both armies inside the cloud take damage and outsiders do not", inside_friend.health == inside_friend.max_health - 6 and inside_enemy.health == inside_enemy.max_health - 6 and outside.health == outside.max_health and hurt.size() == 2)
+	inside_friend.position = cloud_at + Vector2(0.0, 220.0)
+	var left_health: int = inside_friend.health
+	dry.tick()
+	dry.tick()
+	_check("leaving the cloud stops the damage", inside_friend.health == left_health and inside_enemy.health == inside_enemy.max_health - 12)
+	var frail := dry.add_unit(still, null, BattleUnit.Team.FRIENDLY, cloud_at)
+	frail.health = 6
+	dry.tick()
+	dry.tick()
+	_check("a lethal pulse kills through the normal death signal", not frail.alive and died.has(frail.id))
+	while poison.active and dry.tick_count < 200:
+		dry.tick()
+	var settled: int = inside_enemy.health
+	dry.tick()
+	_check("an expired cloud deals nothing more", not poison.active and inside_enemy.health == settled)
+
+	var snow := BattleSimulation.new(BattleSetup.ARENA)
+	snow.terrain.data = _content.get_terrain(&"snow")
+	var shortened := snow.add_poison_cloud(cloud_at, 40.0, 1.0, 4, 1.0)
+	_check("snow shortens the poison cloud", is_equal_approx(shortened.duration, 0.5) and is_equal_approx(shortened.remaining, 0.5) and dry.terrain.duration_scale(EnvironmentalEffect.Type.POISON_CLOUD) == 1.0)
+
+	var trial := BattleSetup.create_environment_trial(_content, &"dry", _content.get_ability(&"fire_bomb").fire_bomb, Vector2(760.0, 385.0))
+	var has_poison := false
+	for effect in trial.effects:
+		if effect.type == EnvironmentalEffect.Type.POISON_CLOUD and effect.active:
+			has_poison = true
+	_check("the environment trial fields a bomb, a cloud and both armies without a campaign node", has_poison and trial.bombs.size() == 1 and trial.bombs[0].telegraphed() and trial.alive_count(BattleUnit.Team.FRIENDLY) == 4 and trial.alive_count(BattleUnit.Team.ENEMY) == 2 and trial.groups.size() == 2 and _content.get_region(&"region_1").nodes.size() == 13)
 

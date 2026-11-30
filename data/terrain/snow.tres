@@ -8,3 +8,4 @@ id = &"snow"
 display_name = "Snow"
 description = "Snow. A fire bomb stops, waits, and the snow smothers the fire."
 kind = 1
+poison_duration_scale = 0.5

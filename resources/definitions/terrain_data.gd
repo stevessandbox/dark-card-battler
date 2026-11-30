@@ -6,3 +6,5 @@ extends GameDefinition
 enum Kind { DRY, SNOW }
 
 @export var kind: Kind = Kind.DRY
+## Multiplies how long a Poison Cloud lasts. Snow is shorter. Other effects ignore this.
+@export var poison_duration_scale: float = 1.0

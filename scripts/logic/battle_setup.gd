@@ -454,6 +454,23 @@ static func create_hazard_trial(content: Object, terrain_id: StringName, profile
 	return simulation
 
 
+## The hazard trial plus a Poison Cloud and a friendly line beside it.
+## Still not a campaign node. The cloud is off the bomb so the two can be watched apart.
+static func create_environment_trial(content: Object, terrain_id: StringName, profile: FireBombProfile, impact: Vector2) -> BattleSimulation:
+	var simulation := create_hazard_trial(content, terrain_id, profile, impact)
+	var footman: UnitData = content.get_unit(&"footman")
+	var strike: AbilityData = content.get_ability(&"strike")
+	var line: FormationData = content.get_formation(&"line")
+	var cloud_at := Vector2(420.0, 220.0)
+	var ids: Array[int] = []
+	for index in 3:
+		var unit := simulation.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, cloud_at + Vector2(0.0, (index - 1) * 36.0))
+		ids.append(unit.id)
+	simulation.add_group(line, Vector2.RIGHT, ids)
+	simulation.add_poison_cloud(cloud_at, 48.0, 4.0, 4, 0.5)
+	return simulation
+
+
 static func attach_objective(simulation: BattleSimulation, data: BattleObjectiveData) -> void:
 	if simulation == null or data == null:
 		return
