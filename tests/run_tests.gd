@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_enemy_waves()
 	_test_enemy_counters()
 	_test_battle_objectives()
+	_test_objective_targeting()
 	_test_terrain_and_fire()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
@@ -2905,7 +2906,7 @@ func _test_battle_objectives() -> void:
 
 	var watcher := BattleSimulation.new(BattleSetup.ARENA)
 	BattleSetup.attach_objective(watcher, _objective_data(80, Vector2(1100, 385)))
-	watcher.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(450, 385))
+	watcher.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(440, 385))
 	var friendly := watcher.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400, 385))
 	watcher.tick()
 	var enemy_unit: BattleUnit = watcher.units[0]
@@ -3021,6 +3022,69 @@ func _test_battle_objectives() -> void:
 	var paid: int = payer.resolve_current_encounter()
 	var again: int = payer.resolve_current_encounter()
 	_check("the Lich pays its battle reward exactly once", payer.reward_for(lich) == 15 and paid == 15 and again == 0 and payer.campaign.resolved)
+
+
+func _test_objective_targeting() -> void:
+	print("--- objective targeting ---")
+	var at := Vector2(980.0, 380.0)
+	var march := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(march, _objective_data(200, at))
+	var walker := march.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 380.0))
+	var march_group := march.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [walker.id])
+	var march_anchor := march_group.anchor
+	var march_offset := walker.home_offset
+	_tick_for(march, 1.0)
+	_check("a formation advances on the objective when no enemy is close", march_group.anchor.x > march_anchor.x and march_group.anchor.distance_to(at) < march_anchor.distance_to(at))
+	_check("that soldier keeps the objective as the march target", walker.target_id == BattleUnit.OBJECTIVE_TARGET and walker.group_id == march_group.id and walker.home_offset == march_offset)
+
+	var split := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(split, _objective_data(400, at))
+	var threatened := split.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 280.0))
+	var steady := split.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 480.0))
+	var parked: UnitData = _unit(&"goblin_grunt").duplicate()
+	parked.move_speed = 0.0
+	var blocker := split.add_unit(parked, _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 280.0))
+	var split_group := split.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [threatened.id, steady.id])
+	var split_anchor := split_group.anchor
+	var threatened_offset := threatened.home_offset
+	var steady_offset := steady.home_offset
+	split.tick()
+	_check("a soldier engages an enemy inside threat range", threatened.target_id == blocker.id and threatened.target_id != BattleUnit.OBJECTIVE_TARGET)
+	_check("another soldier in the same formation keeps marching", steady.target_id == BattleUnit.OBJECTIVE_TARGET)
+	var switched := false
+	for _step in 40:
+		split.tick()
+		if threatened.target_id != blocker.id or steady.target_id != BattleUnit.OBJECTIVE_TARGET:
+			switched = true
+	_check("they do not swap between the enemy and the objective while the threat remains", not switched and blocker.alive)
+	_check("the formation keeps moving toward the objective during that fight", split_group.anchor.x > split_anchor.x and split_group.anchor.distance_to(at) < split_anchor.distance_to(at))
+	threatened.health = 500
+	steady.health = 500
+	blocker.health = 1
+	while blocker.alive and split.tick_count < 400:
+		split.tick()
+	split.tick()
+	_check("the soldier resumes the objective after the threat is gone", not blocker.alive and threatened.alive and threatened.target_id == BattleUnit.OBJECTIVE_TARGET and steady.target_id == BattleUnit.OBJECTIVE_TARGET)
+	var pulled: float = threatened.position.distance_to(split_group.slot_position(threatened.home_offset))
+	_tick_for(split, 2.0)
+	var settled: float = threatened.position.distance_to(split_group.slot_position(threatened.home_offset))
+	_check("the formation stays intact and the fighter comes back toward the slot", threatened.group_id == split_group.id and steady.group_id == split_group.id and split_group.member_ids.size() == 2 and split_group.member_ids.has(threatened.id) and split_group.member_ids.has(steady.id) and threatened.home_offset == threatened_offset and steady.home_offset == steady_offset and settled < pulled)
+
+	var strike_at := Vector2(700.0, 385.0)
+	var reach := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(reach, _objective_data(80, strike_at))
+	var striker := reach.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, strike_at + Vector2(-50.0, 0.0))
+	reach.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [striker.id])
+	var before: int = reach.objective.health
+	reach.tick()
+	_check("a soldier attacks the objective once it is in range", striker.target_id == BattleUnit.OBJECTIVE_TARGET and reach.objective.health < before)
+
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var ordinary := plain.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 385.0))
+	var quarry := plain.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 385.0))
+	var plain_group := plain.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [ordinary.id])
+	plain.tick()
+	_check("an elimination fight still targets the enemy", plain.objective == null and ordinary.target_id == quarry.id and ordinary.group_id == plain_group.id)
 
 
 func _timed_bomb() -> FireBombProfile:

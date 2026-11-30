@@ -344,12 +344,14 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
 		return
 
-	if not _has_valid_target(unit):
+	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+		_refresh_objective_target(unit)
+	elif not _has_valid_target(unit):
 		unit.target_id = _find_nearest_enemy(unit)
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
-		if unit.target_id == BattleUnit.NO_TARGET:
-			return
+	if unit.target_id == BattleUnit.NO_TARGET:
+		return
 
 	var target_position := _hostile_position(unit.target_id)
 	var target_radius := _hostile_radius(unit.target_id)
@@ -542,6 +544,59 @@ func _consider_objective(origin: Vector2, best_id: int, best_sq: float, team: Ba
 	if distance_sq < best_sq:
 		return BattleUnit.OBJECTIVE_TARGET
 	return best_id
+
+
+## Centre distance at which a nearby soldier counts as an immediate fight.
+## Formations use their threat radius. Ungrouped soldiers use attack reach.
+func _engagement_limit(unit: BattleUnit) -> float:
+	var melee := unit.attack_range + unit.radius + BattleUnit.DEFAULT_RADIUS
+	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
+		return melee
+	var formation := groups[unit.group_id].formation
+	if formation == null:
+		return melee
+	return maxf(formation.threat_radius, melee)
+
+
+## A little past the engagement limit, so a soldier on the boundary does not
+## swap between the objective and the same enemy every tick.
+func _release_limit(unit: BattleUnit) -> float:
+	return _engagement_limit(unit) + 12.0
+
+
+func _sticky_enemy(unit: BattleUnit) -> bool:
+	if unit.target_id < 0 or unit.target_id >= units.size():
+		return false
+	var current := units[unit.target_id]
+	if not current.alive or current.team == unit.team:
+		return false
+	return unit.position.distance_to(current.position) <= _release_limit(unit)
+
+
+func _nearest_engaged_enemy(unit: BattleUnit) -> int:
+	var limit := _engagement_limit(unit)
+	var best_id := BattleUnit.NO_TARGET
+	var best_distance := limit
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var distance := unit.position.distance_to(other.position)
+		if distance <= limit and (best_id == BattleUnit.NO_TARGET or distance < best_distance):
+			best_distance = distance
+			best_id = other.id
+	return best_id
+
+
+## The objective is the march. A living enemy inside engagement range replaces it
+## until that enemy is gone or steps back past the release limit.
+func _refresh_objective_target(unit: BattleUnit) -> void:
+	if _sticky_enemy(unit):
+		return
+	var engaged := _nearest_engaged_enemy(unit)
+	if engaged != BattleUnit.NO_TARGET:
+		unit.target_id = engaged
+		return
+	unit.target_id = BattleUnit.OBJECTIVE_TARGET
 
 
 func _damage_objective(attacker: BattleUnit) -> void:
@@ -760,21 +815,29 @@ func _update_groups(dt: float) -> void:
 			continue
 		var focus := _counter_focus(group)
 		var ahead := BattleUnit.NO_TARGET
+		var marching := sample.team == BattleUnit.Team.FRIENDLY and _objective_alive() and not _counter_focus_valid
 		if not _counter_focus_valid:
-			ahead = _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
-			if ahead == BattleUnit.NO_TARGET:
-				ahead = _nearest_enemy_from_point(group.anchor, sample.team)
-			if ahead == BattleUnit.NO_TARGET:
-				continue
-			focus = units[ahead].position
+			if marching:
+				focus = objective.position
+			else:
+				ahead = _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
+				if ahead == BattleUnit.NO_TARGET:
+					ahead = _nearest_enemy_from_point(group.anchor, sample.team)
+				if ahead == BattleUnit.NO_TARGET:
+					continue
+				focus = _hostile_position(ahead)
 		var desired := focus - group.anchor
 		if desired.length_squared() > 0.0001:
 			group.facing = _rotate_toward(group.facing, desired.normalized(), GROUP_TURN_RATE * dt)
-		if _front_in_contact(group):
+		if _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
 			continue
 		var pace := 1.0
 		if _front_is_trailing(group):
 			pace = clampf(group.formation.cohesion, 0.2, 1.0)
+		# A line's cohesion does not wait, so an objective march slows while a
+		# soldier is still out of their slot. Elimination marches are unchanged.
+		if marching and _member_outside_leash(group):
+			pace = minf(pace, 0.35)
 		var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
 		group.anchor = _clamp_to_arena(group.anchor + group.facing * speed * dt, BattleUnit.DEFAULT_RADIUS)
 
@@ -799,7 +862,11 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var may_chase := unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL
 	var target_id := BattleUnit.NO_TARGET
 	var defending := false
-	if may_chase and _has_valid_target(unit):
+	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+		_refresh_objective_target(unit)
+		target_id = unit.target_id
+		defending = target_id != BattleUnit.OBJECTIVE_TARGET
+	elif may_chase and _has_valid_target(unit):
 		target_id = unit.target_id
 	elif may_chase:
 		target_id = _grouped_target(unit, group)
@@ -935,6 +1002,31 @@ func _enemy_in_attack_range(unit: BattleUnit) -> bool:
 	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
 		var objective_edge := unit.position.distance_to(objective.position) - unit.radius - objective.radius
 		if objective_edge <= unit.attack_range:
+			return true
+	return false
+
+
+func _member_outside_leash(group: FormationGroup) -> bool:
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		var slot := group.slot_position(member.home_offset)
+		if member.position.distance_to(slot) > _engage_leash(member, group) + 4.0:
+			return true
+	return false
+
+
+func _objective_blocks_front(group: FormationGroup) -> bool:
+	if not _objective_alive() or group.formation == null:
+		return false
+	var ranks := maxi(1, group.formation.engage_ranks)
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or member.rank >= ranks:
+			continue
+		var edge := member.position.distance_to(objective.position) - member.radius - objective.radius
+		if edge <= member.attack_range:
 			return true
 	return false
 
