@@ -37,6 +37,7 @@ func _run() -> void:
 	_test_enemy_counters()
 	_test_battle_objectives()
 	_test_army_casualties()
+	_test_battle_release()
 	_test_objective_targeting()
 	_test_terrain_and_fire()
 	_test_victory_and_events()
@@ -578,12 +579,13 @@ func _test_enemy_waves() -> void:
 	bruiser_data.max_health = 400
 	var bruiser := fighter.add_unit(bruiser_data, _strike(), BattleUnit.Team.FRIENDLY, entry + Vector2(-40.0, 0.0))
 	var views: Array[UnitView] = []
+	var fielded: Array[BattleUnit] = fighter.units
 	fighter.enemy_wave_arrived.connect(func(start_index: int) -> void:
-		for index in range(start_index, fighter.units.size()):
+		for index in range(start_index, fielded.size()):
 			var view := UnitView.new()
 			view.name = "WaveView_%d" % index
 			root.add_child(view)
-			view.setup(fighter.units[index])
+			view.setup(fielded[index])
 			views.append(view)
 	)
 	fighter.tick()
@@ -1255,7 +1257,10 @@ func _test_spacing_and_balance() -> void:
 	var sim := BattleSetup.create_first_battle(_content)
 	var overlapping_ticks := 0
 	var deaths := {BattleUnit.Team.FRIENDLY: 0, BattleUnit.Team.ENEMY: 0}
-	sim.unit_died.connect(func(unit_id): deaths[sim.units[unit_id].team] += 1)
+	var team_of := {}
+	for unit in sim.units:
+		team_of[unit.id] = unit.team
+	sim.unit_died.connect(func(unit_id): deaths[team_of[unit_id]] += 1)
 	while sim.result == BattleSimulation.Result.ONGOING and sim.tick_count < MAX_TICKS:
 		sim.tick()
 		if _has_overlap(sim):
@@ -3003,6 +3008,21 @@ func _test_army_casualties() -> void:
 	gm.session = paid
 	_check("a campaign victory records casualties and still pays once", gm.commit_finished_battle(won) and paid.army.get_owned(&"footman") == 2 and paid.resolve_current_encounter() == 15 and paid.resolve_current_encounter() == 0 and paid.provisions == 75)
 	gm.session = saved_session
+
+
+func _test_battle_release() -> void:
+	print("--- battle release ---")
+	var released := 0
+	for _i in 20:
+		var sim := BattleSetup.create_first_battle(_content)
+		var seen := {}
+		sim.unit_died.connect(func(unit_id): seen[unit_id] = true)
+		sim.tick()
+		var watcher: WeakRef = weakref(sim)
+		sim = null
+		if watcher.get_ref() == null:
+			released += 1
+	_check("finished battle objects are released after the simulation is dropped", released == 20)
 
 
 func _test_battle_objectives() -> void:
