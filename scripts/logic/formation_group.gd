@@ -11,6 +11,9 @@ var formation: FormationData
 var facing := Vector2.RIGHT
 var anchor := Vector2.ZERO
 var member_ids: Array[int] = []
+## Friendly group this body was sent to answer. -1 means none.
+## Cleared when that group is wiped, and never replaced.
+var objective_group_id := -1
 
 
 ## `home_offset.x` is along the facing, `.y` is across the rank.

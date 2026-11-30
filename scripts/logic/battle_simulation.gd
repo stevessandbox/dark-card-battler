@@ -65,6 +65,11 @@ var _grid: Dictionary = {}
 ## Index == FormationGroup.id.
 var groups: Array[FormationGroup] = []
 var _enemy_waves: Array[PendingEnemyWave] = []
+var _enemy_reserves: Array[PendingEnemyReserve] = []
+var _counter_formations: Dictionary = {}
+var _counter_delay := 0.0
+## Stays unreachable until an encounter actually configures reserves.
+var _next_counter_time := INF
 
 ## How fast a formation may wheel toward an enemy, in radians per second.
 const GROUP_TURN_RATE := 1.5
@@ -191,6 +196,7 @@ func tick() -> void:
 
 	_pending_attacks.clear()
 	release_due_waves()
+	release_counter_reinforcement()
 	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
@@ -375,6 +381,17 @@ func add_enemy_wave(wave: PendingEnemyWave) -> void:
 		_enemy_waves.append(wave)
 
 
+func configure_enemy_reserves(response_delay: float, formations: Dictionary) -> void:
+	_counter_delay = maxf(0.0, response_delay)
+	_next_counter_time = _counter_delay
+	_counter_formations = formations
+
+
+func add_enemy_reserve(reserve: PendingEnemyReserve) -> void:
+	if reserve != null and reserve.count > 0:
+		_enemy_reserves.append(reserve)
+
+
 ## Spawns every wave whose arrival time has been reached, in list order.
 ## Does nothing once the battle is over, and does not touch soldiers already fielded.
 ## Returns how many soldiers were added.
@@ -407,6 +424,42 @@ func _enemy_waves_pending() -> bool:
 	return false
 
 
+## Sends at most one reserve stack. The matchup table picks the formation;
+## the largest living friendly group picks the lane. A miss does not spend a stack.
+func release_counter_reinforcement() -> int:
+	if result != Result.ONGOING:
+		return 0
+	var reserve := _next_enemy_reserve()
+	if reserve == null or elapsed + 0.000001 < _next_counter_time:
+		return 0
+	var target_id := _preferred_friendly_group()
+	if target_id < 0:
+		return 0
+	var player_formation := groups[target_id].formation
+	if player_formation == null:
+		return 0
+	var counter_id := FormationMatchups.counter_for(player_formation.id)
+	var formation: FormationData = _counter_formations.get(counter_id)
+	if formation == null:
+		return 0
+	var lane_y: float = _living_centroid(groups[target_id]).y
+	var offset := Vector2(0.0, lane_y - arena.get_center().y)
+	var positions := BattleSetup.enemy_entry_positions(formation, reserve.count, offset)
+	if positions.size() != reserve.count:
+		return 0
+	reserve.spent = true
+	_next_counter_time = elapsed + _counter_delay
+	var start := units.size()
+	var ids: Array[int] = []
+	for point in positions:
+		ids.append(add_unit(reserve.unit_data, reserve.ability, BattleUnit.Team.ENEMY, point, reserve.multiplier).id)
+	var group := add_group(formation, Vector2.LEFT, ids)
+	if group != null:
+		group.objective_group_id = target_id
+	enemy_wave_arrived.emit(start)
+	return ids.size()
+
+
 class PendingEnemyWave extends RefCounted:
 	var arrival_time := 0.0
 	var formation: FormationData
@@ -415,6 +468,74 @@ class PendingEnemyWave extends RefCounted:
 	var abilities: Array[AbilityData] = []
 	var multipliers: Array[float] = []
 	var spawned := false
+
+
+func _next_enemy_reserve() -> PendingEnemyReserve:
+	for reserve in _enemy_reserves:
+		if not reserve.spent:
+			return reserve
+	return null
+
+
+## Largest living friendly formation. Equal sizes keep the lower group id.
+func _preferred_friendly_group() -> int:
+	var best_id := -1
+	var best_count := 0
+	for group in groups:
+		if group.member_ids.is_empty():
+			continue
+		if units[group.member_ids[0]].team != BattleUnit.Team.FRIENDLY:
+			continue
+		var living := _living_count(group)
+		if living > best_count or (living == best_count and living > 0 and (best_id < 0 or group.id < best_id)):
+			best_count = living
+			best_id = group.id
+	return best_id
+
+
+func _living_count(group: FormationGroup) -> int:
+	var count := 0
+	for member_id in group.member_ids:
+		if units[member_id].alive:
+			count += 1
+	return count
+
+
+func _living_centroid(group: FormationGroup) -> Vector2:
+	var total := Vector2.ZERO
+	var count := 0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		total += member.position
+		count += 1
+	if count == 0:
+		return group.anchor
+	return total / float(count)
+
+
+var _counter_focus_valid := false
+
+
+func _counter_focus(group: FormationGroup) -> Vector2:
+	_counter_focus_valid = false
+	if group.objective_group_id < 0 or group.objective_group_id >= groups.size():
+		return Vector2.ZERO
+	var target := groups[group.objective_group_id]
+	if _living_count(target) <= 0:
+		group.objective_group_id = -1
+		return Vector2.ZERO
+	_counter_focus_valid = true
+	return _living_centroid(target)
+
+
+class PendingEnemyReserve extends RefCounted:
+	var unit_data: UnitData
+	var ability: AbilityData
+	var count := 0
+	var multiplier := 1.0
+	var spent := false
 
 
 func _clamp_to_arena(point: Vector2, radius: float) -> Vector2:
@@ -440,12 +561,16 @@ func _update_groups(dt: float) -> void:
 		var sample := _living_member(group)
 		if sample == null:
 			continue
-		var ahead := _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
-		if ahead == BattleUnit.NO_TARGET:
-			ahead = _nearest_enemy_from_point(group.anchor, sample.team)
-		if ahead == BattleUnit.NO_TARGET:
-			continue
-		var desired := units[ahead].position - group.anchor
+		var focus := _counter_focus(group)
+		var ahead := BattleUnit.NO_TARGET
+		if not _counter_focus_valid:
+			ahead = _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
+			if ahead == BattleUnit.NO_TARGET:
+				ahead = _nearest_enemy_from_point(group.anchor, sample.team)
+			if ahead == BattleUnit.NO_TARGET:
+				continue
+			focus = units[ahead].position
+		var desired := focus - group.anchor
 		if desired.length_squared() > 0.0001:
 			group.facing = _rotate_toward(group.facing, desired.normalized(), GROUP_TURN_RATE * dt)
 		if _front_in_contact(group):

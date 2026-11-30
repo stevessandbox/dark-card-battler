@@ -96,6 +96,7 @@ static func create_encounter_battle(
 	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id))
 	if encounter != null:
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier)
+		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay)
 	return simulation
 
 
@@ -280,7 +281,9 @@ static func create_prepared_battle(
 	enemy_stat_multiplier: float = 1.0,
 	formations: Dictionary = {},
 	enemy_formation_id: StringName = &"",
-	reinforcement_waves: Array = []
+	reinforcement_waves: Array = [],
+	reserve_stacks: Array = [],
+	counter_response_delay: float = 8.0
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 	var layout := _layout_from_centers(army, centers, formations)
@@ -310,6 +313,7 @@ static func create_prepared_battle(
 		return simulation
 	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id))
 	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier)
+	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay)
 	return simulation
 
 
@@ -415,6 +419,35 @@ static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, 
 			continue
 		pending.positions = enemy_entry_positions(formation, pending.unit_data.size(), wave.entry_offset)
 		simulation.add_enemy_wave(pending)
+
+
+## Loads the finite reserve pool and the formations the matchup table can ask for.
+## Dispatch itself happens later, from simulation ticks. An empty pool does nothing.
+static func schedule_enemy_reserves(simulation: BattleSimulation, content: Object, stacks: Array, encounter_multiplier: float, response_delay: float) -> void:
+	if simulation == null or content == null or stacks.is_empty():
+		return
+	var table := {}
+	for player_id in FormationMatchups.player_ids():
+		var counter_id := FormationMatchups.counter_for(player_id)
+		table[counter_id] = resolve_enemy_formation(content, counter_id)
+	simulation.configure_enemy_reserves(response_delay, table)
+	for stack in stacks:
+		if stack == null or stack.count <= 0:
+			continue
+		var enemy: EnemyData = content.get_enemy(stack.enemy_id)
+		if enemy == null:
+			push_error("BattleSetup: reserve enemy '%s' has no definition." % stack.enemy_id)
+			continue
+		var unit_data: UnitData = content.get_unit(enemy.unit_id)
+		if unit_data == null:
+			push_error("BattleSetup: reserve enemy '%s' has no unit." % stack.enemy_id)
+			continue
+		var reserve := BattleSimulation.PendingEnemyReserve.new()
+		reserve.unit_data = unit_data
+		reserve.ability = _basic_ability(content, unit_data)
+		reserve.count = stack.count
+		reserve.multiplier = enemy.stat_multiplier * encounter_multiplier
+		simulation.add_enemy_reserve(reserve)
 
 
 static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData) -> void:

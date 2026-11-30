@@ -30,3 +30,8 @@ enum Type { BATTLE, CAMP, BOSS }
 @export var enemy_formation_id: StringName = &""
 ## Later enemy groups. Empty means this encounter has no reinforcement waves.
 @export var reinforcement_waves: Array[ReinforcementWaveData] = []
+## Finite counter-reinforcement pool. Empty means the enemy never counters.
+## Separate from the opening army and from timed waves. Each stack is spent once.
+@export var reserve_stacks: Array[ReinforcementStack] = []
+## Simulation seconds between counter-reinforcements, and before the first one.
+@export var counter_response_delay: float = 8.0

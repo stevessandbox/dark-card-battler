@@ -34,6 +34,7 @@ func _run() -> void:
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
+	_test_enemy_counters()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -617,6 +618,194 @@ func _test_enemy_waves() -> void:
 	_tick_for(left, 3.0)
 	_tick_for(right, 3.0)
 	_check("two battles with the same waves stay identical", _fingerprint(left) == _fingerprint(right))
+
+
+func _test_enemy_counters() -> void:
+	print("--- enemy counter reserves ---")
+	var army := GameSession.new().army
+	var quiet := MapNodeData.new()
+	quiet.enemy_id = &"goblin"
+	quiet.enemy_count = 2
+	quiet.counter_response_delay = 1.0
+	var with_delay := BattleSetup.create_encounter_battle(_content, army, quiet)
+	var without := BattleSetup.create_battle(_content, army, &"goblin", 2, 1.0, {}, BattleSetup.resolve_enemy_formation(_content, &""))
+	_tick_for(with_delay, 1.5)
+	_tick_for(without, 1.5)
+	_check("an encounter without reserves matches a battle with none", quiet.reserve_stacks.is_empty() and _fingerprint(with_delay) == _fingerprint(without))
+
+	var table_ok := true
+	var expected_counters := {
+		&"phalanx": &"loose",
+		&"wedge": &"line",
+		&"column": &"line",
+		&"line": &"wedge",
+		&"loose": &"phalanx",
+	}
+	for formation_id in expected_counters:
+		if FormationMatchups.counter_for(formation_id) != expected_counters[formation_id]:
+			table_ok = false
+		var trial := _counter_encounter(1, [_reserve_stack(1)], 0.0)
+		_player_group(trial, formation_id, 2, Vector2(320.0, 400.0))
+		trial.elapsed = 0.0
+		var spawned: int = trial.release_counter_reinforcement()
+		var counter: FormationGroup = trial.groups[trial.groups.size() - 1]
+		if spawned != 1 or counter.formation.id != expected_counters[formation_id] or counter.facing != Vector2.LEFT or counter.objective_group_id < 0:
+			table_ok = false
+		if trial.release_counter_reinforcement() != 0:
+			table_ok = false
+	_check("each player formation draws its counter once", table_ok)
+
+	var largest := _counter_encounter(1, [_reserve_stack(2)], 1.0)
+	var small := _player_group(largest, &"line", 2, Vector2(280.0, 300.0))
+	var big := _player_group(largest, &"phalanx", 5, Vector2(280.0, 520.0))
+	largest.elapsed = 1.0
+	largest.release_counter_reinforcement()
+	_check("the largest living formation is the one answered", largest.groups[largest.groups.size() - 1].objective_group_id == big.id and largest.groups[largest.groups.size() - 1].formation.id == &"loose")
+
+	var tied := _counter_encounter(1, [_reserve_stack(2)], 1.0)
+	var earlier := _player_group(tied, &"column", 3, Vector2(300.0, 260.0))
+	var later := _player_group(tied, &"column", 3, Vector2(300.0, 560.0))
+	tied.elapsed = 1.0
+	tied.release_counter_reinforcement()
+	_check("equal formations keep the lower group id", tied.groups[tied.groups.size() - 1].objective_group_id == earlier.id and earlier.id < later.id)
+
+	var skipped := _counter_encounter(1, [_reserve_stack(2)], 1.0)
+	var gone := _player_group(skipped, &"wedge", 4, Vector2(300.0, 300.0))
+	var remains := _player_group(skipped, &"line", 2, Vector2(300.0, 500.0))
+	for member_id in gone.member_ids:
+		skipped.units[member_id].alive = false
+	skipped.elapsed = 1.0
+	skipped.release_counter_reinforcement()
+	_check("a wiped formation is not answered", skipped.groups[skipped.groups.size() - 1].objective_group_id == remains.id and skipped.groups[skipped.groups.size() - 1].formation.id == &"wedge")
+
+	var aimed := _counter_encounter(1, [_reserve_stack(4)], 1.0)
+	var marked := _player_group(aimed, &"line", 4, Vector2(260.0, 530.0))
+	var bystander := aimed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 180.0))
+	var before_anchor: Vector2 = marked.anchor
+	var before_positions: PackedVector2Array = _all_positions(aimed)
+	var opening_anchor: Vector2 = aimed.groups[0].anchor
+	aimed.elapsed = 1.0
+	var arrived: int = aimed.release_counter_reinforcement()
+	var answer: FormationGroup = aimed.groups[aimed.groups.size() - 1]
+	var lane := BattleSetup.enemy_entry_positions(_formation(&"wedge"), 4, Vector2(0.0, marked.anchor.y - BattleSetup.ARENA.get_center().y))
+	var placed: bool = arrived == 4 and answer.objective_group_id == marked.id and answer.facing == Vector2.LEFT
+	var mean_y := 0.0
+	var nearest: float = INF
+	for index in answer.member_ids.size():
+		var member: BattleUnit = aimed.units[answer.member_ids[index]]
+		mean_y += member.position.y
+		if member.data.id != &"goblin_grunt" or member.position.distance_to(lane[index]) > 0.1 or member.position.x < BattleSetup.ARENA.get_center().x + 200.0:
+			placed = false
+		nearest = minf(nearest, member.position.distance_to(marked.anchor))
+	mean_y /= float(answer.member_ids.size())
+	var tip := _member_of_rank(aimed, answer, 0)
+	var tail := _member_of_rank(aimed, answer, 2)
+	var undisturbed: bool = aimed.groups[0].anchor == opening_anchor and marked.anchor == before_anchor and bystander.group_id == BattleUnit.NO_GROUP and bystander.position == before_positions[bystander.id]
+	for member_id in marked.member_ids:
+		if aimed.units[member_id].position != before_positions[member_id]:
+			undisturbed = false
+	_check("the counter enters from the enemy edge in the target's lane", placed and tip != null and tail != null and tip.position.x < tail.position.x and absf(mean_y - marked.anchor.y) < 30.0 and nearest > 200.0)
+	_check("spawning a counter leaves the units already there untouched", undisturbed and aimed.release_counter_reinforcement() == 0)
+
+	var loyal := _counter_encounter(1, [_reserve_stack(3), _reserve_stack(2)], 1.0)
+	var first_mark := _player_group(loyal, &"phalanx", 3, Vector2(300.0, 360.0))
+	loyal.elapsed = 1.0
+	loyal.release_counter_reinforcement()
+	var rival := _player_group(loyal, &"line", 8, Vector2(300.0, 600.0))
+	_tick_for(loyal, 0.4)
+	var posted_group: FormationGroup = loyal.groups[loyal.groups.size() - 2]
+	_check("a counter keeps its target while that formation lives", posted_group.objective_group_id == first_mark.id and first_mark.id != rival.id)
+	for member_id in first_mark.member_ids:
+		loyal.units[member_id].alive = false
+	loyal.tick()
+	var aim_before: float = posted_group.anchor.y
+	_tick_for(loyal, 1.0)
+	_check("a lost target is dropped and not replaced", posted_group.objective_group_id == -1 and posted_group.anchor.y > aim_before + 4.0)
+
+	var waiting := _counter_encounter(1, [_reserve_stack(2), _reserve_stack(1)], 1.0)
+	_player_group(waiting, &"loose", 3, Vector2(300.0, 400.0))
+	var start_size: int = waiting.units.size()
+	waiting.elapsed = 1.0
+	var first_drop: int = waiting.release_counter_reinforcement()
+	waiting.elapsed = 1.5
+	var early_second: int = waiting.release_counter_reinforcement()
+	waiting.elapsed = 2.0
+	var second_drop: int = waiting.release_counter_reinforcement()
+	waiting.elapsed = 6.0
+	var third_drop: int = waiting.release_counter_reinforcement()
+	var enemy_total := 0
+	for unit in waiting.units:
+		if unit.team == BattleUnit.Team.ENEMY:
+			enemy_total += 1
+	_check("reserves are spent once, on the response interval, and never past the pool", first_drop == 2 and early_second == 0 and second_drop == 1 and third_drop == 0 and enemy_total == 1 + 2 + 1 and waiting.units.size() == start_size + 3)
+
+	var idle := _counter_encounter(1, [_reserve_stack(4)], 1.0)
+	var idle_size: int = idle.units.size()
+	idle.elapsed = 5.0
+	_check("no counter is sent when no player formation remains", idle.release_counter_reinforcement() == 0 and idle.units.size() == idle_size)
+	_player_group(idle, &"column", 2, Vector2(300.0, 400.0))
+	_check("the same reserve is still available once a formation exists", idle.release_counter_reinforcement() == 4)
+
+	var doomed := _counter_encounter(1, [_reserve_stack(5)], 2.0)
+	var sacrifice := doomed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, doomed.units[0].position + Vector2(-40.0, 0.0))
+	sacrifice.health = 1
+	var doomed_size: int = doomed.units.size()
+	doomed.tick()
+	doomed.elapsed = 10.0
+	_check("a finished battle does not spend reserves", doomed.result == BattleSimulation.Result.DEFEAT and doomed.release_counter_reinforcement() == 0 and doomed.units.size() == doomed_size)
+
+	var mixed := _counter_encounter(2, [_reserve_stack(3)], 3.0, [_enemy_wave(0.5, &"column", 2, Vector2(0, -50))])
+	var friendly := _player_group(mixed, &"wedge", 3, Vector2(280.0, 420.0))
+	var friendly_anchor: Vector2 = friendly.anchor
+	_keep_alive(mixed)
+	_tick_for(mixed, 0.5)
+	var wave_group: FormationGroup = mixed.groups[mixed.groups.size() - 1]
+	var wave_only: bool = wave_group.formation.id == &"column" and wave_group.member_ids.size() == 2 and wave_group.objective_group_id == -1 and mixed.alive_count(BattleUnit.Team.ENEMY) == 4
+	_check("a timed wave still arrives on its own and is not a counter", wave_only and friendly.anchor.distance_to(friendly_anchor) < 80.0)
+
+	var again_a := _counter_encounter(1, [_reserve_stack(2)], 0.5)
+	var again_b := _counter_encounter(1, [_reserve_stack(2)], 0.5)
+	_player_group(again_a, &"loose", 3, Vector2(300.0, 450.0))
+	_player_group(again_b, &"loose", 3, Vector2(300.0, 450.0))
+	_tick_for(again_a, 1.5)
+	_tick_for(again_b, 1.5)
+	var first_battle := BattleSetup.create_first_battle(_content)
+	var ungrouped := true
+	for unit in first_battle.units:
+		if unit.group_id != BattleUnit.NO_GROUP:
+			ungrouped = false
+	_check("the same reserves produce the same battle, and ungrouped fights stay ungrouped", _fingerprint(again_a) == _fingerprint(again_b) and ungrouped and first_battle.groups.is_empty())
+
+
+func _counter_encounter(opening: int, stacks: Array, delay: float, waves: Array = []) -> BattleSimulation:
+	var node := MapNodeData.new()
+	node.enemy_id = &"goblin"
+	node.enemy_count = opening
+	node.counter_response_delay = delay
+	var typed_stacks: Array[ReinforcementStack] = []
+	for stack in stacks:
+		typed_stacks.append(stack)
+	node.reserve_stacks = typed_stacks
+	var typed_waves: Array[ReinforcementWaveData] = []
+	for wave in waves:
+		typed_waves.append(wave)
+	node.reinforcement_waves = typed_waves
+	return BattleSetup.create_encounter_battle(_content, ArmyState.new(), node)
+
+
+func _player_group(sim: BattleSimulation, formation_id: StringName, count: int, centre: Vector2) -> FormationGroup:
+	var formation := _formation(formation_id)
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(formation, count, Vector2.RIGHT, centre):
+		ids.append(sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, point).id)
+	return sim.add_group(formation, Vector2.RIGHT, ids)
+
+
+func _reserve_stack(count: int) -> ReinforcementStack:
+	var stack := ReinforcementStack.new()
+	stack.enemy_id = &"goblin"
+	stack.count = count
+	return stack
 
 
 func _waved_battle(opening: int, waves: Array) -> BattleSimulation:
