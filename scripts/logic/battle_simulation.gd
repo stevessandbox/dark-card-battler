@@ -80,8 +80,11 @@ var _counter_delay := 0.0
 ## Stays unreachable until an encounter actually configures reserves.
 var _next_counter_time := INF
 
-## How fast a formation may wheel toward an enemy, in radians per second.
+## Cap on how fast a formation may wheel, in radians per second.
+## Wide ranks turn slower, so the outer slots stay within walking speed.
 const GROUP_TURN_RATE := 1.5
+## A protecting formation is on station once the objective is this close.
+const DEFEND_STANDOFF := 120.0
 ## One token per battle, so a finished population can be committed once.
 static var _next_population_token := 1
 var population_token := 0
@@ -303,20 +306,39 @@ func _apply_effects() -> void:
 
 ## Anyone inside a telegraphed burst steps away from it. The side step is fixed
 ## per soldier, so a line does not stack on one ray or swap direction each tick.
+## A soldier who has started keeps walking to the clearance point. Dropping the
+## threat the instant they cross the warning ring sent them back toward home or
+## a fight, which put them inside again on the next tick.
 ## Effects already on the ground, and ordinary attacks, are not threats.
-func _evade_destination(unit: BattleUnit) -> Vector2:
-	_has_evade = false
-	var best: FireBomb = null
-	var best_distance := INF
+func _evade_clearance(bomb: FireBomb, unit: BattleUnit) -> float:
+	return bomb.profile.explosion_radius + bomb.profile.evade_margin + unit.radius + 4.0
+
+
+func _evade_bomb(unit: BattleUnit) -> FireBomb:
+	var entered: FireBomb = null
+	var entered_distance := INF
+	var held: FireBomb = null
 	for bomb in bombs:
-		if not bomb.telegraphed():
+		if not bomb.telegraphed() or bomb.profile == null:
 			continue
 		var distance := unit.position.distance_to(bomb.impact)
-		if distance <= bomb.danger_radius() and distance < best_distance:
-			best_distance = distance
-			best = bomb
+		if distance <= bomb.danger_radius() and distance < entered_distance:
+			entered_distance = distance
+			entered = bomb
+		if bomb.id == unit.evade_bomb_id and distance <= _evade_clearance(bomb, unit):
+			held = bomb
+	if entered != null:
+		return entered
+	return held
+
+
+func _evade_destination(unit: BattleUnit) -> Vector2:
+	_has_evade = false
+	var best := _evade_bomb(unit)
 	if best == null:
+		unit.evade_bomb_id = -1
 		return Vector2.ZERO
+	unit.evade_bomb_id = best.id
 	var away := unit.position - best.impact
 	if away.length_squared() < 1.0:
 		away = Vector2.from_angle(float(unit.id) * 2.399963)
@@ -324,9 +346,8 @@ func _evade_destination(unit: BattleUnit) -> Vector2:
 		away = away.normalized()
 		var side := 1.0 if unit.id % 2 == 0 else -1.0
 		away = (away + away.orthogonal() * side * 0.35).normalized()
-	var clearance := best.profile.explosion_radius + best.profile.evade_margin + unit.radius + 4.0
 	_has_evade = true
-	return _clamp_to_arena(best.impact + away * clearance, unit.radius)
+	return _clamp_to_arena(best.impact + away * _evade_clearance(best, unit), unit.radius)
 
 
 func _group_member_evading(group: FormationGroup) -> bool:
@@ -392,10 +413,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.move_step_requested = 0.0
-	unit.evading = false
 	var flee := _evade_destination(unit)
-	if _has_evade:
-		unit.evading = true
+	unit.evading = _has_evade
+	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
 		return
 
@@ -838,19 +858,133 @@ func _living_centroid(group: FormationGroup) -> Vector2:
 	return total / float(count)
 
 
-var _counter_focus_valid := false
+func _clear_strategic_lock(group: FormationGroup) -> void:
+	group.strategic_group_id = -1
+	group.strategic_unit_id = -1
+	group.strategic_objective = false
+	group.strategic_defend = false
+	group.strategic_active = false
 
 
-func _counter_focus(group: FormationGroup) -> Vector2:
-	_counter_focus_valid = false
-	if group.objective_group_id < 0 or group.objective_group_id >= groups.size():
-		return Vector2.ZERO
-	var target := groups[group.objective_group_id]
-	if _living_count(target) <= 0:
+## The body's destination for this tick. An assigned counter target, then a
+## battle objective, then the enemy formation already chosen. A nearer soldier
+## does not replace a destination that is still there.
+func _strategic_focus(group: FormationGroup) -> void:
+	var sample := _living_member(group)
+	if sample == null:
+		_clear_strategic_lock(group)
+		return
+	if group.objective_group_id >= 0 and group.objective_group_id < groups.size():
+		var assigned := groups[group.objective_group_id]
+		if _living_count(assigned) > 0:
+			_clear_strategic_lock(group)
+			group.strategic_group_id = assigned.id
+			group.strategic_active = true
+			group.strategic_point = _living_centroid(assigned)
+			return
 		group.objective_group_id = -1
-		return Vector2.ZERO
-	_counter_focus_valid = true
-	return _living_centroid(target)
+	if _objective_for(sample.team):
+		_clear_strategic_lock(group)
+		group.strategic_objective = true
+		group.strategic_active = true
+		group.strategic_point = objective.position
+		return
+	if sample.team == BattleUnit.Team.FRIENDLY and _objective_alive() and objective.kind == BattleObjectiveData.Kind.PROTECT:
+		_clear_strategic_lock(group)
+		group.strategic_defend = true
+		group.strategic_active = true
+		group.strategic_point = objective.position
+		return
+	if _strategic_group_alive(group, sample.team):
+		group.strategic_unit_id = -1
+		group.strategic_objective = false
+		group.strategic_defend = false
+		group.strategic_active = true
+		group.strategic_point = _living_centroid(groups[group.strategic_group_id])
+		return
+	group.strategic_group_id = -1
+	if _strategic_unit_alive(group, sample.team):
+		group.strategic_objective = false
+		group.strategic_defend = false
+		group.strategic_active = true
+		group.strategic_point = units[group.strategic_unit_id].position
+		return
+	group.strategic_unit_id = -1
+	_choose_strategic_enemy(group, sample.team)
+
+
+func _strategic_group_alive(group: FormationGroup, team: BattleUnit.Team) -> bool:
+	if group.strategic_group_id < 0 or group.strategic_group_id >= groups.size():
+		return false
+	var target := groups[group.strategic_group_id]
+	var member := _living_member(target)
+	return member != null and member.team != team
+
+
+func _strategic_unit_alive(group: FormationGroup, team: BattleUnit.Team) -> bool:
+	if group.strategic_unit_id < 0 or group.strategic_unit_id >= units.size():
+		return false
+	var target := units[group.strategic_unit_id]
+	return target.alive and target.team != team and target.group_id == BattleUnit.NO_GROUP
+
+
+func _choose_strategic_enemy(group: FormationGroup, team: BattleUnit.Team) -> void:
+	var best_group := -1
+	var best_group_distance := INF
+	var best_group_point := Vector2.ZERO
+	for other in groups:
+		if other.id == group.id:
+			continue
+		var member := _living_member(other)
+		if member == null or member.team == team:
+			continue
+		var centre := _living_centroid(other)
+		var distance := group.anchor.distance_to(centre)
+		if best_group < 0 or distance < best_group_distance - 0.5 or (absf(distance - best_group_distance) <= 0.5 and other.id < best_group):
+			best_group = other.id
+			best_group_distance = distance
+			best_group_point = centre
+	var best_unit := BattleUnit.NO_TARGET
+	var best_unit_distance := INF
+	for other in units:
+		if not other.alive or other.team == team or other.group_id != BattleUnit.NO_GROUP:
+			continue
+		var distance := group.anchor.distance_to(other.position)
+		if best_unit == BattleUnit.NO_TARGET or distance < best_unit_distance - 0.5 or (absf(distance - best_unit_distance) <= 0.5 and other.id < best_unit):
+			best_unit = other.id
+			best_unit_distance = distance
+	group.strategic_objective = false
+	group.strategic_defend = false
+	if best_group >= 0 and (best_unit == BattleUnit.NO_TARGET or best_group_distance <= best_unit_distance):
+		group.strategic_group_id = best_group
+		group.strategic_unit_id = -1
+		group.strategic_active = true
+		group.strategic_point = best_group_point
+		return
+	if best_unit != BattleUnit.NO_TARGET:
+		group.strategic_group_id = -1
+		group.strategic_unit_id = best_unit
+		group.strategic_active = true
+		group.strategic_point = units[best_unit].position
+		return
+	group.strategic_active = false
+
+
+func _rank_extent(group: FormationGroup) -> float:
+	var extent := 0.0
+	for member_id in group.member_ids:
+		extent = maxf(extent, absf(units[member_id].home_offset.y))
+	return extent
+
+
+## Outer ranks must be able to walk with a turn. Only a wide rank is slowed;
+## a short file keeps the normal wheel speed.
+func _orientation_rate(group: FormationGroup) -> float:
+	var extent := _rank_extent(group)
+	var walk := _slowest_speed(group) * group.formation.move_speed_scale * clampf(group.formation.cohesion, 0.2, 1.0)
+	if extent <= 140.0 or walk <= 0.0:
+		return GROUP_TURN_RATE
+	return minf(GROUP_TURN_RATE, walk * 0.45 / extent)
 
 
 class PendingEnemyReserve extends RefCounted:
@@ -885,36 +1019,37 @@ func _update_groups(dt: float) -> void:
 		var sample := _living_member(group)
 		if sample == null:
 			continue
+		_strategic_focus(group)
 		if _group_member_evading(group):
 			continue
-		var focus := _counter_focus(group)
-		var ahead := BattleUnit.NO_TARGET
-		var marching := sample.team == BattleUnit.Team.FRIENDLY and _objective_for(sample.team) and not _counter_focus_valid
-		if not _counter_focus_valid:
-			if marching:
-				focus = objective.position
-			else:
-				ahead = _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
-				if ahead == BattleUnit.NO_TARGET:
-					ahead = _nearest_enemy_from_point(group.anchor, sample.team)
-				if ahead == BattleUnit.NO_TARGET:
-					continue
-				focus = _hostile_position(ahead)
-		# Nearby fighting is the whole formation's business. Hold the slots
-		# while that fight lasts, and until soldiers have walked home, then
-		# march on. A distant enemy does not keep the group waiting.
-		if _uses_flexible(group) and not _counter_focus_valid and not marching and _flexible_group_holding(group):
+		if not group.strategic_active:
 			continue
-		var desired := focus - group.anchor
-		if desired.length_squared() > 0.0001:
-			group.facing = _rotate_toward(group.facing, desired.normalized(), GROUP_TURN_RATE * dt)
-		if _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
+		var offset := group.strategic_point - group.anchor
+		var distance := offset.length()
+		var direction := offset / distance if distance > 0.0001 else group.facing
+		var on_station := group.strategic_defend and objective != null and (distance <= objective.radius + DEFEND_STANDOFF or group.facing.dot(direction) <= 0.2)
+		var marching := group.strategic_objective and _objective_for(sample.team)
+		# A nearby fight holds the slots. It does not retarget the march, and it
+		# does not wheel the formation toward whichever soldier is closest.
+		var tactical_hold := false
+		if _uses_flexible(group) and group.objective_group_id < 0 and _flexible_group_holding(group):
+			tactical_hold = true
+		elif _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
+			tactical_hold = true
+		if on_station or tactical_hold:
 			continue
+		var heading := 0.0
+		if distance > 8.0:
+			heading = absf(group.facing.angle_to(direction))
+			group.facing = _rotate_toward(group.facing, direction, _orientation_rate(group) * dt)
 		var pace := 1.0
-		if _front_is_trailing(group):
+		if _rank_extent(group) > 140.0 and (heading > 0.2 or _member_outside_leash(group)):
+			# A wide rank swings its outer slots forward as it turns. Stay slower
+			# than the soldiers' walk home until those slots are caught up.
+			pace = clampf(group.formation.cohesion, 0.2, 1.0) * 0.5
+		elif _front_is_trailing(group):
 			pace = clampf(group.formation.cohesion, 0.2, 1.0)
-		# A line's cohesion does not wait, so an objective march slows while a
-		# soldier is still out of their slot. Elimination marches are unchanged.
+		# An objective march slows while a soldier is still out of their slot.
 		if marching and _member_outside_leash(group):
 			pace = minf(pace, 0.35)
 		var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
@@ -926,10 +1061,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.move_step_requested = 0.0
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
-	unit.evading = false
 	var flee := _evade_destination(unit)
-	if _has_evade:
-		unit.evading = true
+	unit.evading = _has_evade
+	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
 		return
 	var group := groups[unit.group_id]
@@ -959,10 +1093,16 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		defending = unit.rank >= formation.engage_ranks or formation.engage == FormationData.EngageMode.LOCAL
 	if target_id == BattleUnit.NO_TARGET:
 		unit.target_id = BattleUnit.NO_TARGET
+		unit.flexible_commit = false
 		_move_toward(unit, slot, dt, formation.move_speed_scale, formation.cohesion)
 		unit.facing = group.facing
 		return
+	var previous_target := unit.target_id
 	unit.target_id = target_id
+	if flexible:
+		if target_id != previous_target:
+			unit.flexible_commit = false
+		unit.flexible_commit = _flexible_fight(unit, group)
 	var target_position := _hostile_position(target_id)
 	var target_radius := _hostile_radius(target_id)
 	var offset := target_position - unit.position
@@ -971,16 +1111,28 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
 	var reach := _attack_reach(unit)
+	# A leftover shorter than the movement snap never closes, so the soldier
+	# would stand just outside range until the enemy stepped in.
+	var gap := edge_distance - reach
+	if gap > 0.0 and gap <= 0.01:
+		unit.position = _clamp_to_arena(unit.position + direction * gap, unit.radius)
+		edge_distance = reach
 	if edge_distance <= reach:
 		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
 			_pending_attacks.append(Vector2i(unit.id, target_id))
 		return
 	var desired := unit.position + direction * maxf(0.0, edge_distance - reach)
-	if not defending:
-		var leash := _engage_leash(unit, group)
+	# A committed Flexible soldier may cross the old per-slot radius to reach
+	# the formation's fight. A Disciplined soldier may take one spacing step
+	# past the leash when that is enough to reach the assigned target.
+	if not defending and not unit.flexible_commit:
+		var leash := _slot_leash(unit, group)
 		var from_slot := desired - slot
-		if from_slot.length() > leash:
-			desired = slot + from_slot.limit_length(leash)
+		var limit := leash
+		if not flexible and from_slot.length() <= leash + formation.front_spacing:
+			limit = leash + formation.front_spacing
+		if from_slot.length() > limit:
+			desired = slot + from_slot.limit_length(limit)
 	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
 
 
@@ -998,32 +1150,23 @@ func _slot_leash(unit: BattleUnit, group: FormationGroup) -> float:
 	return unit.radius + unit.attack_range + float(unit.rank) * group.formation.depth_spacing
 
 
-func _engage_leash(unit: BattleUnit, group: FormationGroup) -> float:
-	if _flexible_fight(unit, group):
-		return EngagementDoctrine.ENGAGE_RADIUS
-	return _slot_leash(unit, group)
-
-
 func _uses_flexible(group: FormationGroup) -> bool:
 	return group != null and group.doctrine == EngagementDoctrine.Kind.FLEXIBLE
 
 
-## True while a nearby fight is in melee, or soldiers are still walking home
-## and are not committed to another nearby fight. An approach toward a fight
-## does not hold the anchor, so deeper ranks can come into range.
+## Hold the anchor for the whole local fight, including the walk in, and while
+## soldiers are still returning to their slots. A distant march does not hold it.
 func _flexible_group_holding(group: FormationGroup) -> bool:
-	var in_melee := false
 	var coming_home := false
 	for member_id in group.member_ids:
 		var member := units[member_id]
 		if not member.alive:
 			continue
-		var fighting := _flexible_fight(member, group)
-		if fighting and _in_melee_with_current_target(member):
-			in_melee = true
-		elif not fighting and _outside_home(member, group):
+		if _flexible_fight(member, group):
+			return true
+		if _outside_home(member, group):
 			coming_home = true
-	return in_melee or coming_home
+	return coming_home
 
 
 func _in_melee_with_current_target(unit: BattleUnit) -> bool:
@@ -1069,8 +1212,8 @@ func _flexible_reaches(unit: BattleUnit, _releasing: bool) -> bool:
 	return nearby == 0
 
 
-## True when the current target is a nearby fight, so the soldier may leave
-## the slot. A far target is only a march marker and keeps the short leash.
+## True when the current target is the group's fight, so the soldier may leave
+## the slot. A far march marker keeps the short leash.
 func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 	if not _uses_flexible(group):
 		return false
@@ -1079,8 +1222,12 @@ func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 	if unit.target_id != BattleUnit.OBJECTIVE_TARGET and (unit.target_id < 0 or unit.target_id >= units.size() or not units[unit.target_id].alive):
 		return false
 	var point := _hostile_position(unit.target_id)
-	var slot := group.slot_position(unit.home_offset)
-	if slot.distance_to(point) <= EngagementDoctrine.ENGAGE_RADIUS + FLEXIBLE_RELEASE:
+	if group.anchor.distance_to(point) <= EngagementDoctrine.ENGAGE_RADIUS + FLEXIBLE_RELEASE:
+		return true
+	# Already joined: finish this target even after it leaves the anchor radius.
+	if unit.flexible_commit:
+		return true
+	if _formation_already_fighting(group, unit.target_id):
 		return true
 	var edge := unit.position.distance_to(point) - unit.radius - _hostile_radius(unit.target_id)
 	return edge <= unit.attack_range
@@ -1089,26 +1236,22 @@ func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
 	if not _uses_flexible(group):
 		return BattleUnit.NO_TARGET
-	var radius := EngagementDoctrine.ENGAGE_RADIUS
-	var slot := group.slot_position(unit.home_offset)
+	var origin := group.anchor
 	var best_id := BattleUnit.NO_TARGET
 	var best_attackers := 0
 	var best_distance := INF
-	var candidates := 0
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
-		if not _flexible_candidate(unit, slot, other.position, other.radius, radius):
+		if not _flexible_candidate(group, other.position, other.id):
 			continue
-		candidates += 1
-		var distance := slot.distance_to(other.position)
+		var distance := origin.distance_to(other.position)
 		if _flexible_prefers(unit, other.id, distance, best_id, best_attackers, best_distance):
 			best_id = other.id
 			best_attackers = _flexible_attackers(unit.team, other.id, unit.id)
 			best_distance = distance
-	if _objective_for(unit.team) and _flexible_candidate(unit, slot, objective.position, objective.radius, radius):
-		candidates += 1
-		var objective_distance := slot.distance_to(objective.position)
+	if _objective_for(unit.team) and _flexible_candidate(group, objective.position, BattleUnit.OBJECTIVE_TARGET):
+		var objective_distance := origin.distance_to(objective.position)
 		if _flexible_prefers(unit, BattleUnit.OBJECTIVE_TARGET, objective_distance, best_id, best_attackers, best_distance):
 			best_id = BattleUnit.OBJECTIVE_TARGET
 			best_attackers = _flexible_attackers(unit.team, BattleUnit.OBJECTIVE_TARGET, unit.id)
@@ -1118,24 +1261,35 @@ func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
 func _flexible_candidate_count(unit: BattleUnit, group: FormationGroup) -> int:
 	if not _uses_flexible(group):
 		return 0
-	var radius := EngagementDoctrine.ENGAGE_RADIUS
-	var slot := group.slot_position(unit.home_offset)
 	var count := 0
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
-		if _flexible_candidate(unit, slot, other.position, other.radius, radius):
+		if _flexible_candidate(group, other.position, other.id):
 			count += 1
-	if _objective_for(unit.team) and _flexible_candidate(unit, slot, objective.position, objective.radius, radius):
+	if _objective_for(unit.team) and _flexible_candidate(group, objective.position, BattleUnit.OBJECTIVE_TARGET):
 		count += 1
 	return count
 
 
-func _flexible_candidate(unit: BattleUnit, slot: Vector2, point: Vector2, point_radius: float, radius: float) -> bool:
-	if slot.distance_to(point) <= radius:
+## Nearby means near the group anchor, or already the group's current fight.
+## A soldier's own home slot does not have to reach the enemy.
+func _flexible_candidate(group: FormationGroup, point: Vector2, target_id: int) -> bool:
+	if group.anchor.distance_to(point) <= EngagementDoctrine.ENGAGE_RADIUS:
 		return true
-	var edge := unit.position.distance_to(point) - unit.radius - point_radius
-	return edge <= unit.attack_range
+	return _formation_already_fighting(group, target_id)
+
+
+func _formation_already_fighting(group: FormationGroup, target_id: int) -> bool:
+	if target_id == BattleUnit.NO_TARGET:
+		return false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member == null or not member.alive or member.target_id != target_id:
+			continue
+		if member.flexible_commit or _in_melee_with_current_target(member):
+			return true
+	return false
 
 
 func _flexible_prefers(unit: BattleUnit, candidate_id: int, distance: float, best_id: int, best_attackers: int, best_distance: float) -> bool:

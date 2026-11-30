@@ -57,6 +57,12 @@ var rank := 0
 var home_offset := Vector2.ZERO
 ## Set by the simulation while a telegraphed area is being avoided.
 var evading := false
+## Bomb currently being avoided, or -1. Kept until the soldier is clear of it
+## so a step outside the warning does not turn them back into it.
+var evade_bomb_id := -1
+## This soldier has joined a fight the formation judged to be nearby.
+## Kept until that target dies, so they can finish it past the anchor radius.
+var flexible_commit := false
 
 
 func _init(

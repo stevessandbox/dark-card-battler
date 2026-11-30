@@ -5,7 +5,7 @@ extends RefCounted
 
 enum Kind { FLEXIBLE, DISCIPLINED }
 
-## How far from its home slot a Flexible soldier will step toward a nearby fight.
+## A fight inside this distance of a Flexible group's anchor is that whole group's fight.
 const ENGAGE_RADIUS := 180.0
 
 

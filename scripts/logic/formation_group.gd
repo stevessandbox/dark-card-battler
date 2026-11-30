@@ -17,6 +17,15 @@ var objective_group_id := -1
 ## Copied from the army or the encounter when the group is formed.
 ## Disciplined keeps this formation's own engagement rules.
 var doctrine := EngagementDoctrine.Kind.DISCIPLINED
+## Where the body is trying to go. Tactical fights do not replace this.
+## A group id is an enemy formation. A unit id is one ungrouped soldier.
+var strategic_group_id := -1
+var strategic_unit_id := -1
+var strategic_objective := false
+## Friendly bodies on a Protect objective hold near it instead of chasing.
+var strategic_defend := false
+var strategic_active := false
+var strategic_point := Vector2.ZERO
 
 
 ## `home_offset.x` is along the facing, `.y` is across the rank.

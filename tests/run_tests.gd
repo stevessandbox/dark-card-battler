@@ -33,6 +33,9 @@ func _run() -> void:
 	_test_formation_combat()
 	_test_line_engagement()
 	_test_engagement_doctrine()
+	_test_formation_engagement()
+	_test_disciplined_adjustment()
+	_test_strategic_movement()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -44,6 +47,7 @@ func _run() -> void:
 	_test_objective_targeting()
 	_test_terrain_and_fire()
 	_test_environment_hazards()
+	_test_evasion_recovery()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -485,7 +489,8 @@ func _test_line_engagement() -> void:
 			far_phalanx = member
 	var far_before: float = far_phalanx.position.distance_to(off_lane.position)
 	_tick_for(disciplined["sim"], 2.5)
-	_check("a phalanx wing stays leashed while a line wing would close", far_phalanx.position.distance_to(off_lane.position) > far_before - 40.0 and far_phalanx.position.distance_to(disciplined_group.slot_position(far_phalanx.home_offset)) < 45.0)
+	var wing_allowance: float = far_phalanx.radius + far_phalanx.attack_range + disciplined_group.formation.front_spacing
+	_check("a phalanx wing makes a short adjustment and stays on the front", far_phalanx.position.distance_to(off_lane.position) < far_before - 20.0 and far_phalanx.position.distance_to(disciplined_group.slot_position(far_phalanx.home_offset)) <= wing_allowance + 6.0 and far_phalanx.rank == 0 and disciplined_group.formation.move_speed_scale == 0.55)
 
 	var hostile := BattleSimulation.new(BattleSetup.ARENA)
 	var enemy_line := _formation(&"line")
@@ -741,6 +746,531 @@ func _test_engagement_doctrine() -> void:
 	_check("encounters default to Disciplined and an explicit doctrine is kept", plain_fight.groups.size() == 1 and plain_fight.groups[0].doctrine == EngagementDoctrine.Kind.DISCIPLINED and opening_flexible)
 	_check("reinforcements inherit the encounter doctrine unless a wave sets its own", wave_flexible and wave_disciplined)
 	_check("counter-reserves use the encounter doctrine", reserve_flexible)
+
+
+func _test_formation_engagement() -> void:
+	print("--- formation engagement ---")
+	var wedge := _form_battle(&"wedge", 10, Vector2(360.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var wedge_group: FormationGroup = wedge["group"]
+	var wedge_back := _member_of_rank(wedge["sim"], wedge_group, 3)
+	var wedge_enemy_at := wedge_group.anchor + Vector2(170.0, 0.0)
+	var wedge_slot: Vector2 = wedge_group.slot_position(wedge_back.home_offset)
+	var wedge_enemy := _add_statue(wedge["sim"], wedge_enemy_at)
+	wedge_enemy.attack = 0
+	var wedge_homes := {}
+	for member_id in wedge_group.member_ids:
+		wedge_homes[member_id] = wedge["sim"].units[member_id].home_offset
+	_check("the wedge rear slot is outside the old per-soldier radius while the group anchor is inside it", wedge_group.anchor.distance_to(wedge_enemy_at) < EngagementDoctrine.ENGAGE_RADIUS and wedge_slot.distance_to(wedge_enemy_at) > EngagementDoctrine.ENGAGE_RADIUS)
+	_tick_for(wedge["sim"], 1.2)
+	var ranks_join := true
+	var front_fighting := false
+	for rank in [0, 1, 2, 3]:
+		var ranked := _member_of_rank(wedge["sim"], wedge_group, rank)
+		if ranked == null or ranked.target_id != wedge_enemy.id or ranked.home_offset != wedge_homes[ranked.id]:
+			ranks_join = false
+		if rank == 0 and ranked != null and ranked.position.distance_to(wedge_enemy.position) < ranked.position.distance_to(wedge_group.slot_position(ranked.home_offset)):
+			front_fighting = true
+	_check("every rank of a flexible wedge joins a fight near the group", ranks_join and front_fighting and wedge_back.flexible_commit)
+	var deep := _form_battle(&"column", 12, Vector2(340.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var deep_group: FormationGroup = deep["group"]
+	var deep_rear := _member_of_rank(deep["sim"], deep_group, 5)
+	var deep_enemy := _add_statue(deep["sim"], deep_group.anchor + Vector2(160.0, 0.0))
+	deep_enemy.attack = 0
+	var deep_slot: Vector2 = deep_group.slot_position(deep_rear.home_offset)
+	var deep_before: float = deep_rear.position.distance_to(deep_enemy.position)
+	_tick_for(deep["sim"], 3.6)
+	_check("a rear soldier travels past the old home-slot radius to reach that fight", deep_slot.distance_to(deep_enemy.position) > EngagementDoctrine.ENGAGE_RADIUS + 46.0 and deep_rear.target_id == deep_enemy.id and deep_rear.position.distance_to(deep_slot) > EngagementDoctrine.ENGAGE_RADIUS and deep_rear.position.distance_to(deep_enemy.position) < deep_before - 80.0)
+
+	var far := _form_battle(&"line", 4, Vector2(280.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var far_group: FormationGroup = far["group"]
+	var distant := _add_statue(far["sim"], far_group.anchor + Vector2(460.0, 0.0))
+	distant.attack = 0
+	var far_anchor: float = far_group.anchor.x
+	_tick_for(far["sim"], 1.6)
+	_check("a distant enemy does not pull flexible soldiers out of the group", far_group.anchor.distance_to(distant.position) > EngagementDoctrine.ENGAGE_RADIUS and _mean_slot_error(far["sim"], far_group) < 36.0 and far_group.anchor.x > far_anchor)
+
+	var chase := _form_battle(&"column", 6, Vector2(340.0, 420.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var chase_group: FormationGroup = chase["group"]
+	var quarry := _add_statue(chase["sim"], chase_group.anchor + Vector2(120.0, 0.0))
+	quarry.attack = 0
+	_tick_for(chase["sim"], 0.6)
+	var chased := true
+	for member_id in chase_group.member_ids:
+		if chase["sim"].units[member_id].target_id != quarry.id:
+			chased = false
+	quarry.position = chase_group.anchor + Vector2(420.0, 40.0)
+	var jumped: float = chase["sim"].units[chase_group.member_ids[chase_group.member_ids.size() - 1]].position.distance_to(quarry.position)
+	_tick_for(chase["sim"], 1.4)
+	var still_on_it := true
+	var closed := false
+	for member_id in chase_group.member_ids:
+		var member: BattleUnit = chase["sim"].units[member_id]
+		if member.target_id != quarry.id or not member.flexible_commit:
+			still_on_it = false
+		if member.position.distance_to(quarry.position) < jumped - 30.0:
+			closed = true
+	_check("flexible soldiers finish a fight after it leaves the anchor radius", chased and still_on_it and closed and chase_group.anchor.distance_to(quarry.position) > EngagementDoctrine.ENGAGE_RADIUS)
+
+	var spread := _form_battle(&"wedge", 6, Vector2(400.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var spread_group: FormationGroup = spread["group"]
+	var upper := _add_statue(spread["sim"], spread_group.anchor + Vector2(90.0, -50.0))
+	var lower := _add_statue(spread["sim"], spread_group.anchor + Vector2(90.0, 50.0))
+	upper.attack = 0
+	lower.attack = 0
+	_tick_for(spread["sim"], 1.5)
+	var on_upper := 0
+	var on_lower := 0
+	var spread_targets: Array[int] = []
+	for member_id in spread_group.member_ids:
+		var chosen: int = spread["sim"].units[member_id].target_id
+		spread_targets.append(chosen)
+		if chosen == upper.id:
+			on_upper += 1
+		elif chosen == lower.id:
+			on_lower += 1
+	_tick_for(spread["sim"], 1.0)
+	var spread_held := true
+	for index in spread_targets.size():
+		if spread["sim"].units[spread_group.member_ids[index]].target_id != spread_targets[index]:
+			spread_held = false
+	_check("a flexible formation spreads across nearby enemies and keeps those targets", on_upper > 0 and on_lower > 0 and spread_held)
+
+	var reform := _form_battle(&"line", 5, Vector2(320.0, 360.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var reform_group: FormationGroup = reform["group"]
+	var reform_homes := {}
+	var reform_ranks := {}
+	for member_id in reform_group.member_ids:
+		var member: BattleUnit = reform["sim"].units[member_id]
+		reform_homes[member_id] = member.home_offset
+		reform_ranks[member_id] = member.rank
+	var local := _add_statue(reform["sim"], reform_group.anchor + Vector2(80.0, 0.0))
+	local.attack = 0
+	var beyond := _add_statue(reform["sim"], Vector2(1080.0, 360.0))
+	beyond.attack = 0
+	_tick_for(reform["sim"], 1.2)
+	var anchor_during: float = reform_group.anchor.x
+	var fighting_error := _mean_slot_error(reform["sim"], reform_group)
+	local.alive = false
+	local.health = 0
+	_tick_for(reform["sim"], 2.2)
+	var home_error := _mean_slot_error(reform["sim"], reform_group)
+	var shape_kept := true
+	for member_id in reform_group.member_ids:
+		var member: BattleUnit = reform["sim"].units[member_id]
+		if member.home_offset != reform_homes[member_id] or member.rank != reform_ranks[member_id] or member.flexible_commit or member.target_id == local.id:
+			shape_kept = false
+	var anchor_home: float = reform_group.anchor.x
+	_tick_for(reform["sim"], 1.6)
+	_check("flexible soldiers return to their home slots after the local fight", fighting_error > 16.0 and home_error < fighting_error * 0.55 and shape_kept and anchor_during < reform_group.anchor.x + 1.0)
+	_check("the group advances again after it regroups, without chasing forever first", reform_group.anchor.x > anchor_home + 30.0 and _mean_slot_error(reform["sim"], reform_group) < 40.0 and beyond.alive)
+
+	var disc := _form_battle(&"wedge", 6, Vector2(400.0, 300.0))
+	var disc_group: FormationGroup = disc["group"]
+	var disc_tip := _member_of_rank(disc["sim"], disc_group, 0)
+	var disc_second := _member_of_rank(disc["sim"], disc_group, 1)
+	var disc_back := _member_of_rank(disc["sim"], disc_group, 2)
+	var disc_enemy := _add_statue(disc["sim"], disc_tip.position + Vector2(80.0, 0.0))
+	disc_enemy.attack = 0
+	_tick_for(disc["sim"], 1.4)
+	_check("a disciplined wedge still uses two ranks", disc_group.doctrine == EngagementDoctrine.Kind.DISCIPLINED and disc_group.formation.engage_ranks == 2 and disc_tip.target_id == disc_enemy.id and disc_second.target_id == disc_enemy.id and disc_back.target_id != disc_enemy.id and not disc_back.flexible_commit)
+
+	var phalanx := _form_battle(&"phalanx", 9, Vector2(380.0, 460.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var phalanx_group: FormationGroup = phalanx["group"]
+	var phalanx_rear := _member_of_rank(phalanx["sim"], phalanx_group, 1)
+	var phalanx_enemy := _add_statue(phalanx["sim"], phalanx_group.anchor + Vector2(70.0, 0.0))
+	phalanx_enemy.attack = 0
+	_tick_for(phalanx["sim"], 1.0)
+	_check("a flexible phalanx keeps its slow advance and still sends the rear rank", phalanx_rear.target_id == phalanx_enemy.id and phalanx_rear.rank > 0 and phalanx_group.formation.move_speed_scale == 0.55 and phalanx_group.formation.engage_ranks == 1)
+
+	var column := _form_battle(&"column", 8, Vector2(300.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var column_group: FormationGroup = column["group"]
+	var column_rear := _member_of_rank(column["sim"], column_group, 3)
+	var column_slot: Vector2 = column_group.slot_position(column_rear.home_offset)
+	var column_enemy := _add_statue(column["sim"], column_group.anchor + Vector2(150.0, 0.0))
+	column_enemy.attack = 0
+	var column_gap: float = column_slot.distance_to(column_enemy.position)
+	_tick_for(column["sim"], 0.8)
+	_check("a flexible column keeps its narrow file and the rear joins the file's fight", column_group.formation.rank_width == 2 and column_rear.rank == 3 and column_gap > EngagementDoctrine.ENGAGE_RADIUS and column_rear.target_id == column_enemy.id and column_rear.position.distance_to(column_enemy.position) < column_gap - 15.0)
+
+	var loose := _form_battle(&"loose", 4, Vector2(300.0, 520.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var loose_group: FormationGroup = loose["group"]
+	var skirmisher: BattleUnit = loose["sim"].units[loose_group.member_ids[0]]
+	var loose_enemy := _add_statue(loose["sim"], loose_group.anchor + Vector2(140.0, 0.0))
+	loose_enemy.attack = 0
+	_tick_for(loose["sim"], 0.5)
+	_check("flexible loose keeps its wide spacing and still steps off its slot", loose_group.formation.cohesion == 0.35 and loose_group.formation.engage == FormationData.EngageMode.LOCAL and skirmisher.target_id == loose_enemy.id and skirmisher.position.distance_to(loose_group.slot_position(skirmisher.home_offset)) > 12.0)
+
+	var line := _form_battle(&"line", 6, Vector2(420.0, 240.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var line_group: FormationGroup = line["group"]
+	var line_enemy := _add_statue(line["sim"], line_group.anchor + Vector2(60.0, 0.0))
+	line_enemy.attack = 0
+	_tick_for(line["sim"], 0.8)
+	var line_joins := true
+	for member_id in line_group.member_ids:
+		if line["sim"].units[member_id].target_id != line_enemy.id:
+			line_joins = false
+	_check("a flexible line keeps its lanes and still commits the whole rank", line_group.formation.lane_width == 30.0 and line_group.formation.engage == FormationData.EngageMode.LANE and line_joins)
+
+	var enemy_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var enemy_formation := _formation(&"column")
+	var enemy_points := FormationLayout.positions(enemy_formation, 8, Vector2.LEFT, Vector2(980.0, 400.0))
+	var enemy_ids: Array[int] = []
+	for point in enemy_points:
+		enemy_ids.append(enemy_sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, point).id)
+	var enemy_group := enemy_sim.add_group(enemy_formation, Vector2.LEFT, enemy_ids, EngagementDoctrine.Kind.FLEXIBLE)
+	var enemy_rear := _member_of_rank(enemy_sim, enemy_group, 3)
+	var bait_data: UnitData = _unit(&"footman").duplicate()
+	bait_data.move_speed = 0.0
+	bait_data.max_health = 5000
+	bait_data.attack = 0
+	var bait := enemy_sim.add_unit(bait_data, _strike(), BattleUnit.Team.FRIENDLY, enemy_group.anchor + Vector2(-150.0, 0.0))
+	var enemy_gap: float = enemy_group.slot_position(enemy_rear.home_offset).distance_to(bait.position)
+	_tick_for(enemy_sim, 0.8)
+	_check("an enemy flexible formation sends its rear rank into the same nearby fight", enemy_rear.team == BattleUnit.Team.ENEMY and enemy_gap > EngagementDoctrine.ENGAGE_RADIUS and enemy_rear.target_id == bait.id and enemy_rear.flexible_commit)
+
+	var hazard := _form_battle(&"wedge", 6, Vector2(520.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var hazard_group: FormationGroup = hazard["group"]
+	hazard["sim"].terrain.data = _content.get_terrain(&"snow")
+	var hazard_enemy := _add_statue(hazard["sim"], hazard_group.anchor + Vector2(100.0, 0.0))
+	hazard_enemy.attack = 0
+	_tick_for(hazard["sim"], 0.4)
+	var hazard_back := _member_of_rank(hazard["sim"], hazard_group, 2)
+	var bomb_at := hazard_group.anchor + Vector2(0.0, -30.0)
+	hazard["sim"].launch_fire_bomb(bomb_at + Vector2(-40.0, 0.0), bomb_at, _warning_bomb())
+	var saw_evade := false
+	while hazard["sim"].bombs[0].telegraphed() and hazard["sim"].tick_count < 200:
+		hazard["sim"].tick()
+		if hazard_back.evading:
+			saw_evade = true
+	_check("a flexible soldier still evades a bomb and then returns to the fight", saw_evade and not hazard_back.evading and hazard_back.evade_bomb_id == -1 and hazard_back.target_id == hazard_enemy.id)
+	var second_at := hazard_back.position
+	hazard["sim"].launch_fire_bomb(second_at + Vector2(-30.0, 0.0), second_at, _warning_bomb())
+	var second_evade := false
+	while hazard["sim"].bombs[1].telegraphed() and hazard["sim"].tick_count < 400:
+		hazard["sim"].tick()
+		if hazard_back.evading:
+			second_evade = true
+	_check("a second bomb is evaded while the formation is still in that fight", second_evade and not hazard["sim"].bombs[1].telegraphed() and not hazard_back.evading and hazard_back.target_id == hazard_enemy.id and hazard_enemy.alive)
+
+
+func _outer_member(sim: BattleSimulation, group: FormationGroup) -> BattleUnit:
+	var outer: BattleUnit = sim.units[group.member_ids[0]]
+	for member_id in group.member_ids:
+		var member: BattleUnit = sim.units[member_id]
+		if absf(member.home_offset.y) > absf(outer.home_offset.y):
+			outer = member
+	return outer
+
+
+func _test_disciplined_adjustment() -> void:
+	print("--- disciplined adjustment ---")
+	var phalanx := _form_battle(&"phalanx", 6, Vector2(420.0, 400.0))
+	var phalanx_group: FormationGroup = phalanx["group"]
+	var outer := _outer_member(phalanx["sim"], phalanx_group)
+	var outer_home: Vector2 = outer.home_offset
+	var outer_rank: int = outer.rank
+	var anchor_before := phalanx_group.anchor
+	var foe := _add_statue(phalanx["sim"], phalanx_group.anchor + Vector2(50.0, 0.0))
+	foe.attack = 0
+	var distant := _add_statue(phalanx["sim"], phalanx_group.anchor + Vector2(520.0, 0.0))
+	distant.attack = 0
+	var slot: Vector2 = phalanx_group.slot_position(outer.home_offset)
+	var leash: float = outer.radius + outer.attack_range
+	var reach: float = outer.radius + foe.radius + outer.attack_range
+	_check("the outer phalanx slot is just past the old leash", slot.distance_to(foe.position) - reach > leash and slot.distance_to(foe.position) - reach <= leash + phalanx_group.formation.front_spacing)
+	var reversals := 0
+	var previous := outer.position
+	var previous_delta := Vector2.ZERO
+	var toward_slot := 0
+	_tick_for(phalanx["sim"], 0.4)
+	for _step in 320:
+		phalanx["sim"].tick()
+		var delta := outer.position - previous
+		if previous_delta.length_squared() > 0.25 and delta.length_squared() > 0.25 and previous_delta.dot(delta) < 0.0:
+			reversals += 1
+		if delta.length_squared() > 4.0 and delta.dot(slot - outer.position) > 0.0 and foe.alive:
+			toward_slot += 1
+		previous_delta = delta
+		previous = outer.position
+	var edge: float = outer.position.distance_to(foe.position) - outer.radius - foe.radius
+	_check("an outer disciplined phalanx soldier reaches an enemy just beyond the slot leash", outer.target_id == foe.id and edge <= outer.attack_range + 0.5 and outer.position.distance_to(slot) > leash and outer.home_offset == outer_home and outer.rank == outer_rank and phalanx_group.anchor.distance_to(anchor_before) < 45.0 and phalanx_group.formation.move_speed_scale == 0.55)
+	_check("the adjustment does not oscillate back to the home slot", reversals <= 3 and toward_slot == 0 and outer.position.distance_to(slot) <= leash + phalanx_group.formation.front_spacing + 6.0)
+	var spread := 0.0
+	for member_id in phalanx_group.member_ids:
+		var member: BattleUnit = phalanx["sim"].units[member_id]
+		spread = maxf(spread, absf(member.home_offset.y))
+	foe.alive = false
+	foe.health = 0
+	var out_during: float = outer.position.distance_to(phalanx_group.slot_position(outer.home_offset))
+	var anchor_contact := phalanx_group.anchor
+	_tick_for(phalanx["sim"], 2.4)
+	_check("the phalanx soldier returns to the original slot and the anchor then advances", outer.position.distance_to(phalanx_group.slot_position(outer.home_offset)) < out_during * 0.45 and outer.home_offset == outer_home and spread == 100.0 and phalanx_group.anchor.x > anchor_contact.x + 20.0 and distant.alive)
+
+	var deep := _form_battle(&"phalanx", 9, Vector2(400.0, 240.0))
+	var deep_group: FormationGroup = deep["group"]
+	var rear := _member_of_rank(deep["sim"], deep_group, 1)
+	var ahead := _add_statue(deep["sim"], deep_group.anchor + Vector2(90.0, 0.0))
+	ahead.attack = 0
+	_tick_for(deep["sim"], 1.6)
+	_check("a disciplined phalanx rear rank does not chase", rear.rank >= deep_group.formation.engage_ranks and rear.target_id != ahead.id and rear.position.distance_to(deep_group.slot_position(rear.home_offset)) < 20.0 and deep_group.formation.engage_ranks == 1)
+
+	var wedge := _form_battle(&"wedge", 6, Vector2(400.0, 300.0))
+	var wedge_group: FormationGroup = wedge["group"]
+	var wedge_back := _member_of_rank(wedge["sim"], wedge_group, 2)
+	var wedge_tip := _member_of_rank(wedge["sim"], wedge_group, 0)
+	var wedge_second := _member_of_rank(wedge["sim"], wedge_group, 1)
+	var wedge_foe := _add_statue(wedge["sim"], wedge_tip.position + Vector2(70.0, 0.0))
+	wedge_foe.attack = 0
+	_tick_for(wedge["sim"], 1.2)
+	_check("a disciplined wedge still engages with only two ranks", wedge_group.formation.engage_ranks == 2 and wedge_tip.target_id == wedge_foe.id and wedge_second.target_id == wedge_foe.id and wedge_back.target_id != wedge_foe.id and wedge_back.position.distance_to(wedge_group.slot_position(wedge_back.home_offset)) < 20.0)
+
+	var line := _form_battle(&"line", 5, Vector2(360.0, 400.0))
+	var line_group: FormationGroup = line["group"]
+	var wing := _outer_member(line["sim"], line_group)
+	var off_lane := _add_statue(line["sim"], line_group.anchor + Vector2(60.0, 0.0))
+	off_lane.attack = 0
+	_tick_for(line["sim"], 1.4)
+	_check("a disciplined line wing stays in its lane", line_group.formation.lane_width == 30.0 and line_group.formation.engage == FormationData.EngageMode.LANE and wing.target_id != off_lane.id and wing.position.distance_to(line_group.slot_position(wing.home_offset)) < 20.0)
+
+	var column := _form_battle(&"column", 6, Vector2(340.0, 460.0))
+	var column_group: FormationGroup = column["group"]
+	var column_rear := _member_of_rank(column["sim"], column_group, 2)
+	var column_front := _member_of_rank(column["sim"], column_group, 0)
+	var flank := _add_statue(column["sim"], column_front.position + Vector2(30.0, 160.0))
+	flank.attack = 0
+	_tick_for(column["sim"], 1.2)
+	_check("a disciplined column keeps its narrow file", column_group.formation.rank_width == 2 and column_group.formation.engage_ranks == 1 and column_rear.target_id != flank.id and column_front.position.distance_to(column_group.slot_position(column_front.home_offset)) <= column_front.radius + column_front.attack_range + column_group.formation.front_spacing + 6.0)
+
+	var loose := _form_battle(&"loose", 3, Vector2(300.0, 520.0))
+	var loose_group: FormationGroup = loose["group"]
+	var skirmisher: BattleUnit = loose["sim"].units[loose_group.member_ids[0]]
+	var loose_foe := _add_statue(loose["sim"], skirmisher.position + Vector2(150.0, 0.0))
+	loose_foe.attack = 0
+	_tick_for(loose["sim"], 0.6)
+	_check("disciplined loose still answers only its own threat radius", loose_group.formation.cohesion == 0.35 and loose_group.formation.engage == FormationData.EngageMode.LOCAL and loose_group.formation.threat_radius == 120.0 and skirmisher.target_id != loose_foe.id and skirmisher.position.distance_to(loose_group.slot_position(skirmisher.home_offset)) < 12.0)
+
+	var flex := _form_battle(&"wedge", 6, Vector2(400.0, 180.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_group: FormationGroup = flex["group"]
+	var flex_back := _member_of_rank(flex["sim"], flex_group, 2)
+	var flex_foe := _add_statue(flex["sim"], flex_group.anchor + Vector2(130.0, 0.0))
+	flex_foe.attack = 0
+	_tick_for(flex["sim"], 1.5)
+	_check("flexible soldiers still leave the formation for a nearby fight", flex_back.flexible_commit and flex_back.target_id == flex_foe.id and flex_back.position.distance_to(flex_group.slot_position(flex_back.home_offset)) > flex_group.formation.front_spacing)
+
+	var enemy_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var enemy_formation := _formation(&"phalanx")
+	var enemy_points := FormationLayout.positions(enemy_formation, 6, Vector2.LEFT, Vector2(900.0, 400.0))
+	var enemy_ids: Array[int] = []
+	for point in enemy_points:
+		enemy_ids.append(enemy_sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, point).id)
+	var enemy_group := enemy_sim.add_group(enemy_formation, Vector2.LEFT, enemy_ids)
+	var enemy_outer := _outer_member(enemy_sim, enemy_group)
+	var bait_data: UnitData = _unit(&"footman").duplicate()
+	bait_data.move_speed = 0.0
+	bait_data.max_health = 5000
+	bait_data.attack = 0
+	var bait := enemy_sim.add_unit(bait_data, _strike(), BattleUnit.Team.FRIENDLY, enemy_group.anchor + Vector2(-50.0, 0.0))
+	var enemy_slot: Vector2 = enemy_group.slot_position(enemy_outer.home_offset)
+	var enemy_leash: float = enemy_outer.radius + enemy_outer.attack_range
+	var enemy_reach: float = enemy_outer.radius + bait.radius + enemy_outer.attack_range
+	_tick_for(enemy_sim, 4.8)
+	var enemy_edge: float = enemy_outer.position.distance_to(bait.position) - enemy_outer.radius - bait.radius
+	_check("an enemy phalanx wing uses the same short adjustment", enemy_group.doctrine == EngagementDoctrine.Kind.DISCIPLINED and enemy_slot.distance_to(bait.position) - enemy_reach > enemy_leash and enemy_outer.target_id == bait.id and enemy_edge <= enemy_outer.attack_range + 0.5 and enemy_outer.home_offset.y != 0.0)
+
+
+func _test_strategic_movement() -> void:
+	print("--- strategic movement ---")
+	var march := _form_battle(&"line", 4, Vector2(280.0, 400.0))
+	var march_group: FormationGroup = march["group"]
+	var march_enemy := _enemy_body(march["sim"], &"line", 4, Vector2(860.0, 400.0))
+	var march_start: float = march_group.anchor.x
+	_tick_for(march["sim"], 1.2)
+	_check("a formation advances toward the enemy formation it selected", march_group.strategic_group_id == march_enemy.id and march_group.anchor.x > march_start + 30.0 and march_group.strategic_point.distance_to(march_enemy.anchor) < 80.0)
+
+	var nearer := _form_battle(&"column", 4, Vector2(300.0, 360.0))
+	var near_group: FormationGroup = nearer["group"]
+	var kept := _enemy_body(nearer["sim"], &"line", 3, Vector2(780.0, 360.0))
+	var other := _enemy_body(nearer["sim"], &"wedge", 3, Vector2(980.0, 560.0))
+	nearer["sim"].tick()
+	var locked: int = near_group.strategic_group_id
+	var passerby := _add_statue(nearer["sim"], near_group.anchor + Vector2(40.0, 0.0))
+	_tick_for(nearer["sim"], 1.0)
+	_check("a nearer soldier does not replace the chosen enemy formation", locked == kept.id and locked != other.id and near_group.strategic_group_id == locked and near_group.strategic_unit_id != passerby.id)
+
+	var at := Vector2(1000.0, 400.0)
+	var objective_sim := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(objective_sim, _objective_data(400, at))
+	var objective_group := _friendly_body(objective_sim, &"line", 4, Vector2(340.0, 400.0))
+	var blocker := _enemy_body(objective_sim, &"column", 3, Vector2(520.0, 400.0))
+	var objective_start: float = objective_group.anchor.x
+	_tick_for(objective_sim, 1.0)
+	_check("an explicit objective stays the destination while enemies are closer", objective_group.strategic_objective and objective_group.strategic_point == at and objective_group.strategic_group_id != blocker.id and objective_group.anchor.x > objective_start + 20.0 and objective_group.facing.dot(Vector2.RIGHT) > 0.95)
+
+	var resume := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(resume, _objective_data(400, Vector2(980.0, 380.0)))
+	var resume_soldier := resume.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 380.0))
+	var resume_group := resume.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [resume_soldier.id])
+	var threat := _add_statue(resume, Vector2(450.0, 380.0))
+	threat.attack = 0
+	resume.tick()
+	var held_objective: bool = resume_group.strategic_objective and resume_soldier.target_id == threat.id
+	threat.health = 1
+	while threat.alive and resume.result == BattleSimulation.Result.ONGOING and resume.tick_count < 300:
+		resume.tick()
+	resume.tick()
+	_check("soldiers resume the objective after the tactical threat dies", held_objective and not threat.alive and resume_soldier.target_id == BattleUnit.OBJECTIVE_TARGET and resume_group.strategic_objective and resume_group.strategic_point == resume.objective.position)
+
+	var guard_at := Vector2(240.0, 385.0)
+	var guard := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(guard, _protect_data(200, guard_at, 30.0))
+	var escort := _friendly_body(guard, &"line", 4, Vector2(420.0, 385.0))
+	var escort_start: float = escort.anchor.x
+	var raider := _enemy_body(guard, &"line", 4, Vector2(980.0, 385.0))
+	var decoy := guard.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(980.0, 180.0))
+	var raider_start: float = raider.anchor.x
+	_tick_for(guard, 1.2)
+	_check("a protecting formation keeps its ground and the enemy still marches on the objective", escort.strategic_defend and escort.strategic_point == guard_at and absf(escort.anchor.x - escort_start) < 12.0 and raider.strategic_objective and raider.strategic_point == guard_at and raider.strategic_unit_id != decoy.id and raider.anchor.x < raider_start - 20.0 and raider.facing.dot(Vector2.LEFT) > 0.95)
+
+	var flex := _form_battle(&"line", 5, Vector2(320.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_group: FormationGroup = flex["group"]
+	var local := _add_statue(flex["sim"], flex_group.anchor + Vector2(70.0, 0.0))
+	local.attack = 0
+	var beyond := _add_statue(flex["sim"], Vector2(1100.0, 400.0))
+	beyond.attack = 0
+	var flex_start: float = flex_group.anchor.x
+	_tick_for(flex["sim"], 1.0)
+	var flex_during: float = flex_group.anchor.x
+	var fighting_error := _mean_slot_error(flex["sim"], flex_group)
+	local.alive = false
+	local.health = 0
+	_tick_for(flex["sim"], 2.2)
+	var home_error := _mean_slot_error(flex["sim"], flex_group)
+	var flex_home: float = flex_group.anchor.x
+	_tick_for(flex["sim"], 1.4)
+	_check("flexible soldiers leave their slots for a nearby fight and then regroup", fighting_error > 16.0 and home_error < fighting_error * 0.6 and flex_during < flex_start + 40.0)
+	_check("the group resumes its march once it has regrouped", flex_group.anchor.x > flex_home + 25.0 and flex_group.strategic_unit_id == beyond.id and beyond.alive and _mean_slot_error(flex["sim"], flex_group) < 40.0)
+
+	var wedge := _form_battle(&"wedge", 6, Vector2(300.0, 300.0))
+	var wedge_group: FormationGroup = wedge["group"]
+	var wedge_back := _member_of_rank(wedge["sim"], wedge_group, 2)
+	var wedge_far := _add_statue(wedge["sim"], wedge_group.anchor + Vector2(360.0, 0.0))
+	wedge_far.attack = 0
+	var wedge_start: float = wedge_group.anchor.x
+	_tick_for(wedge["sim"], 1.0)
+	_check("a disciplined wedge keeps its rear rank home while the formation advances", wedge_group.formation.engage_ranks == 2 and wedge_group.anchor.x > wedge_start + 20.0 and wedge_back.rank == 2 and wedge_back.target_id != wedge_far.id and wedge_back.position.distance_to(wedge_group.slot_position(wedge_back.home_offset)) < 20.0)
+
+	var steady := _form_battle(&"line", 5, Vector2(400.0, 420.0))
+	var steady_group: FormationGroup = steady["group"]
+	var steady_facing := steady_group.facing
+	var ahead := _add_statue(steady["sim"], steady_group.anchor + Vector2(46.0, 0.0))
+	ahead.attack = 0
+	var flank := _add_statue(steady["sim"], steady_group.anchor + Vector2(0.0, 80.0))
+	flank.attack = 0
+	_tick_for(steady["sim"], 2.0)
+	_check("a tactical target does not wheel the formation", steady_group.facing.dot(steady_facing) > 0.98 and flank.alive and ahead.alive)
+
+	var loose := _form_battle(&"loose", 8, Vector2(640.0, 400.0))
+	var loose_group: FormationGroup = loose["group"]
+	var loose_outer := _outer_member(loose["sim"], loose_group)
+	var loose_home: Vector2 = loose_outer.home_offset
+	var loose_core: BattleUnit = loose["sim"].units[loose_group.member_ids[0]]
+	for member_id in loose_group.member_ids:
+		var member: BattleUnit = loose["sim"].units[member_id]
+		if absf(member.home_offset.y) < absf(loose_core.home_offset.y):
+			loose_core = member
+	var loose_facing := loose_group.facing
+	var loose_slot: Vector2 = loose_group.slot_position(loose_outer.home_offset)
+	var loose_melee := _add_statue(loose["sim"], loose_core.position + Vector2(0.0, 36.0))
+	loose_melee.attack = 0
+	_tick_for(loose["sim"], 2.5)
+	var loose_slot_now: Vector2 = loose_group.slot_position(loose_outer.home_offset)
+	_check("a nearby melee does not swing a loose formation off its wings", loose_core.target_id == loose_melee.id and loose_group.facing.dot(loose_facing) > 0.98 and loose_slot.distance_to(loose_slot_now) < 36.0 and loose_outer.position.distance_to(loose_slot_now) < 40.0 and loose_outer.home_offset == loose_home)
+
+	var wheel := _form_battle(&"loose", 6, Vector2(400.0, 385.0))
+	var wheel_group: FormationGroup = wheel["group"]
+	var wheel_outer := _outer_member(wheel["sim"], wheel_group)
+	var wheel_facing := wheel_group.facing
+	var wheel_far := _add_statue(wheel["sim"], Vector2(1050.0, 620.0))
+	wheel_far.attack = 0
+	_tick_for(wheel["sim"], 5.0)
+	_check("a loose formation can turn toward its destination without leaving its wings behind", wheel_group.facing.dot(wheel_facing) < 0.99 and wheel_outer.position.distance_to(wheel_group.slot_position(wheel_outer.home_offset)) < 48.0 and wheel_outer.home_offset.y != 0.0)
+
+	var homecoming := _form_battle(&"phalanx", 6, Vector2(360.0, 460.0))
+	var home_group: FormationGroup = homecoming["group"]
+	var home_soldier: BattleUnit = homecoming["sim"].units[home_group.member_ids[0]]
+	var home_offset: Vector2 = home_soldier.home_offset
+	var home_fight := _add_statue(homecoming["sim"], home_group.anchor + Vector2(48.0, 0.0))
+	home_fight.attack = 0
+	var home_far := _add_statue(homecoming["sim"], Vector2(1080.0, 460.0))
+	home_far.attack = 0
+	_tick_for(homecoming["sim"], 1.2)
+	var pulled: float = home_soldier.position.distance_to(home_group.slot_position(home_soldier.home_offset))
+	home_fight.alive = false
+	home_fight.health = 0
+	_tick_for(homecoming["sim"], 2.0)
+	_check("soldiers return to stable home slots while a distant enemy remains", home_soldier.home_offset == home_offset and home_soldier.position.distance_to(home_group.slot_position(home_offset)) < 24.0 and pulled >= 0.0 and home_far.alive and home_group.strategic_unit_id == home_far.id)
+
+	var wave_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var wave_player := _friendly_body(wave_sim, &"line", 4, Vector2(280.0, 420.0))
+	var wave := BattleSimulation.PendingEnemyWave.new()
+	wave.arrival_time = 0.0
+	wave.formation = _formation(&"column")
+	wave.doctrine = EngagementDoctrine.Kind.DISCIPLINED
+	for point in FormationLayout.positions(wave.formation, 4, Vector2.LEFT, Vector2(1040.0, 420.0)):
+		wave.positions.append(point)
+		wave.unit_data.append(_unit(&"goblin_grunt"))
+		wave.abilities.append(_strike())
+		wave.multipliers.append(1.0)
+	wave_sim.add_enemy_wave(wave)
+	wave_sim.tick()
+	var arrived: FormationGroup = wave_sim.groups[wave_sim.groups.size() - 1]
+	var arrived_start: Vector2 = arrived.anchor
+	_tick_for(wave_sim, 1.0)
+	_check("a reinforcement group is given the friendly formation as its destination", arrived.strategic_group_id == wave_player.id and arrived.anchor.distance_to(wave_player.anchor) < arrived_start.distance_to(wave_player.anchor) - 20.0)
+
+	var counter_sim := _counter_encounter(1, [_reserve_stack(3)], 0.0)
+	var marked := _player_group(counter_sim, &"line", 4, Vector2(300.0, 520.0))
+	_player_group(counter_sim, &"line", 2, Vector2(300.0, 220.0))
+	counter_sim.elapsed = 0.0
+	counter_sim.release_counter_reinforcement()
+	var answer: FormationGroup = counter_sim.groups[counter_sim.groups.size() - 1]
+	var answer_gap: float = answer.anchor.distance_to(marked.anchor)
+	_tick_for(counter_sim, 0.8)
+	_check("a counter reserve keeps its assigned formation and advances on it", answer.objective_group_id == marked.id and answer.strategic_group_id == marked.id and answer.anchor.distance_to(marked.anchor) < answer_gap - 15.0)
+
+	var hazard := _form_battle(&"line", 4, Vector2(360.0, 300.0))
+	var hazard_group: FormationGroup = hazard["group"]
+	var hazard_enemy := _add_statue(hazard["sim"], Vector2(980.0, 300.0))
+	hazard_enemy.attack = 0
+	_tick_for(hazard["sim"], 0.4)
+	var hazard_destination: int = hazard_group.strategic_unit_id
+	var bomb_at: Vector2 = hazard_group.anchor
+	hazard["sim"].launch_fire_bomb(bomb_at + Vector2(-30.0, 0.0), bomb_at, _warning_bomb())
+	var saw_evade := false
+	var anchor_at_warning: float = hazard_group.anchor.x
+	while hazard["sim"].bombs[0].telegraphed() and hazard["sim"].result == BattleSimulation.Result.ONGOING and hazard["sim"].tick_count < 400:
+		hazard["sim"].tick()
+		if hazard["sim"].units[hazard_group.member_ids[0]].evading:
+			saw_evade = true
+	var anchor_after_warning: float = hazard_group.anchor.x
+	_tick_for(hazard["sim"], 0.8)
+	_check("a bomb pauses the march without replacing its destination", saw_evade and hazard_group.strategic_unit_id == hazard_destination and hazard_destination == hazard_enemy.id and anchor_after_warning < anchor_at_warning + 12.0 and hazard_group.anchor.x > anchor_after_warning + 15.0)
+
+
+func _enemy_body(sim: BattleSimulation, formation_id: StringName, count: int, centre: Vector2) -> FormationGroup:
+	var formation := _formation(formation_id)
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(formation, count, Vector2.LEFT, centre):
+		ids.append(sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, point).id)
+	return sim.add_group(formation, Vector2.LEFT, ids)
+
+
+func _friendly_body(sim: BattleSimulation, formation_id: StringName, count: int, centre: Vector2) -> FormationGroup:
+	var formation := _formation(formation_id)
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(formation, count, Vector2.RIGHT, centre):
+		ids.append(sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, point).id)
+	return sim.add_group(formation, Vector2.RIGHT, ids)
 
 
 func _test_formation_identity() -> void:
@@ -4202,4 +4732,236 @@ func _test_environment_hazards() -> void:
 		if effect.type == EnvironmentalEffect.Type.POISON_CLOUD and effect.active:
 			has_poison = true
 	_check("the environment trial fields a bomb, a cloud and both armies without a campaign node", has_poison and trial.bombs.size() == 1 and trial.bombs[0].telegraphed() and trial.alive_count(BattleUnit.Team.FRIENDLY) == 4 and trial.alive_count(BattleUnit.Team.ENEMY) == 2 and trial.groups.size() == 2 and _content.get_region(&"region_1").nodes.size() == 13)
+
+
+func _warning_bomb() -> FireBombProfile:
+	var profile := _timed_bomb()
+	profile.roll_distance = 0.0
+	profile.roll_speed = 3600.0
+	profile.snow_slide_distance = 0.0
+	profile.fuse_duration = 1.2
+	profile.explosion_radius = 70.0
+	profile.explosion_damage = 0
+	profile.burn_radius = 70.0
+	profile.burn_duration = 2.0
+	profile.burn_damage = 0
+	profile.evade_margin = 24.0
+	return profile
+
+
+func _test_evasion_recovery() -> void:
+	print("--- evasion recovery ---")
+	var line: FormationData = _content.get_formation(&"line")
+	var impact := Vector2(640.0, 400.0)
+	var profile := _warning_bomb()
+	var danger := profile.explosion_radius + profile.evade_margin
+	var rim := BattleSimulation.new(BattleSetup.ARENA)
+	rim.terrain.data = _content.get_terrain(&"snow")
+	var rim_soldier := rim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, impact + Vector2(danger - 10.0, 0.0))
+	var bystander := rim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, impact + Vector2(0.0, -(danger + 90.0)))
+	bystander.move_speed = 0.0
+	var rim_group := rim.add_group(line, Vector2.RIGHT, [rim_soldier.id], EngagementDoctrine.Kind.FLEXIBLE)
+	var rim_offset := rim_soldier.home_offset
+	var rim_anchor := rim_group.anchor
+	var bystander_start := bystander.position
+	rim.launch_fire_bomb(impact + Vector2(-40.0, 0.0), impact, profile)
+	var reversals := 0
+	var previous := rim_soldier.position
+	var previous_delta := Vector2.ZERO
+	var saw_evade := false
+	var left_warning := false
+	while rim.bombs[0].telegraphed() and rim.bombs[0].phase != FireBomb.Phase.FUSE and rim.tick_count < 30:
+		rim.tick()
+	while rim.bombs[0].phase == FireBomb.Phase.FUSE and rim.tick_count < 200:
+		rim.tick()
+		if rim_soldier.evading:
+			saw_evade = true
+		if rim_soldier.position.distance_to(rim.bombs[0].impact) > danger:
+			left_warning = true
+		var delta := rim_soldier.position - previous
+		if previous_delta.length_squared() > 0.25 and delta.length_squared() > 0.25 and previous_delta.dot(delta) < 0.0:
+			reversals += 1
+		previous_delta = delta
+		previous = rim_soldier.position
+		if left_warning and rim.bombs[0].fuse_remaining > 0.4:
+			break
+	_check("a soldier evades an active fire bomb without reversing on the warning edge", saw_evade and left_warning and reversals <= 2 and rim_soldier.evading and rim_soldier.evade_bomb_id == rim.bombs[0].id)
+	_check("soldiers outside the warning stay put and the formation keeps its slot", not bystander.evading and bystander.position.distance_to(bystander_start) < 0.01 and rim_group.anchor.distance_to(rim_anchor) < 0.01 and rim_soldier.home_offset == rim_offset and rim_soldier.rank == 0 and rim_soldier.group_id == rim_group.id)
+	while rim.bombs[0].telegraphed() and rim.tick_count < 400:
+		rim.tick()
+	_check("evasion stops when the bomb detonates", not rim.bombs[0].telegraphed() and not rim_soldier.evading and rim_soldier.evade_bomb_id == -1 and rim.effects.is_empty())
+
+	for doctrine in [EngagementDoctrine.Kind.FLEXIBLE, EngagementDoctrine.Kind.DISCIPLINED]:
+		for team in [BattleUnit.Team.FRIENDLY, BattleUnit.Team.ENEMY]:
+			var sim := BattleSimulation.new(BattleSetup.ARENA)
+			sim.terrain.data = _content.get_terrain(&"snow")
+			var facing := Vector2.RIGHT if team == BattleUnit.Team.FRIENDLY else Vector2.LEFT
+			var origin := Vector2(520.0, 420.0)
+			var evader := sim.add_unit(_unit(&"footman"), _strike(), team, origin)
+			var foe_team := BattleUnit.Team.ENEMY if team == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
+			var foe := sim.add_unit(_unit(&"goblin_grunt"), _strike(), foe_team, origin + facing * 170.0)
+			foe.move_speed = 0.0
+			foe.attack = 0
+			var group := sim.add_group(line, facing, [evader.id], doctrine)
+			var offset := evader.home_offset
+			var bomb_at := origin + Vector2(0.0, -50.0)
+			sim.launch_fire_bomb(bomb_at + Vector2(-30.0, 0.0), bomb_at, _warning_bomb())
+			while sim.bombs[0].telegraphed() and sim.tick_count < 250:
+				sim.tick()
+			var foe_start := foe.position
+			var gap_after := evader.position.distance_to(foe.position)
+			var anchor_after := group.anchor
+			var acquired_far := false
+			var approached := false
+			var foe_held := true
+			var steps := 0
+			while steps < 360 and foe.health == foe.max_health and sim.result == BattleSimulation.Result.ONGOING:
+				sim.tick()
+				steps += 1
+				var edge := evader.position.distance_to(foe.position) - evader.radius - foe.radius
+				if evader.target_id == foe.id and not acquired_far:
+					acquired_far = edge > evader.attack_range
+				if evader.target_id == foe.id and evader.position.distance_to(foe.position) < gap_after - 4.0:
+					approached = true
+				if foe.position.distance_to(foe_start) > 0.01 and edge > evader.attack_range:
+					foe_held = false
+			var doctrine_name := "flexible" if doctrine == EngagementDoctrine.Kind.FLEXIBLE else "disciplined"
+			var team_name := "friendly" if team == BattleUnit.Team.FRIENDLY else "enemy"
+			var anchor_shift: float = group.anchor.distance_to(anchor_after)
+			# A nearby fight holds a Flexible anchor. Disciplined formations keep marching.
+			var anchor_ok := anchor_shift > 1.0 if doctrine == EngagementDoctrine.Kind.DISCIPLINED else anchor_shift < 1.0
+			_check("%s %s soldiers resume the fight after the warning without waiting for melee" % [team_name, doctrine_name], not evader.evading and evader.evade_bomb_id == -1 and acquired_far and approached and foe.health < foe.max_health and foe_held and evader.home_offset == offset and anchor_ok)
+
+	var home := BattleSimulation.new(BattleSetup.ARENA)
+	home.terrain.data = _content.get_terrain(&"snow")
+	var home_soldier := home.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, impact + Vector2(36.0, 0.0))
+	var watcher := home.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(200.0, 180.0))
+	watcher.move_speed = 0.0
+	watcher.attack = 0
+	var watcher_start := watcher.position
+	var home_group := home.add_group(line, Vector2.RIGHT, [home_soldier.id], EngagementDoctrine.Kind.FLEXIBLE)
+	home.launch_fire_bomb(impact + Vector2(-30.0, 0.0), impact, _warning_bomb())
+	while home.result == BattleSimulation.Result.ONGOING and home.bombs[0].telegraphed() and home.tick_count < 250:
+		home.tick()
+	var home_gap: float = home_soldier.position.distance_to(home_group.slot_position(home_soldier.home_offset))
+	_tick_for(home, 1.2)
+	var home_after: float = home_soldier.position.distance_to(home_group.slot_position(home_soldier.home_offset))
+	_check("soldiers return toward their home slots when no nearby enemy remains", not home_soldier.evading and watcher.position.distance_to(watcher_start) < 0.01 and home_gap > 12.0 and home_after < home_gap - 6.0)
+
+	var march := BattleSimulation.new(BattleSetup.ARENA)
+	march.terrain.data = _content.get_terrain(&"snow")
+	var marcher := march.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 400.0))
+	var distant := march.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 400.0))
+	distant.move_speed = 0.0
+	distant.attack = 0
+	var march_group := march.add_group(line, Vector2.RIGHT, [marcher.id], EngagementDoctrine.Kind.FLEXIBLE)
+	var march_bomb := Vector2(420.0, 340.0)
+	march.launch_fire_bomb(march_bomb + Vector2(-30.0, 0.0), march_bomb, _warning_bomb())
+	while march.bombs[0].phase != FireBomb.Phase.FUSE and march.tick_count < 30:
+		march.tick()
+	var anchor_during := march_group.anchor
+	_tick_for(march, 0.4)
+	_check("the anchor stays put while the warning is still active", march.bombs[0].telegraphed() and marcher.evading and march_group.anchor.distance_to(anchor_during) < 0.01)
+	while march.bombs[0].telegraphed() and march.tick_count < 300:
+		march.tick()
+	var returning := march_group.anchor
+	var slot_gap: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
+	_tick_for(march, 0.3)
+	var still_out: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
+	_check("a flexible anchor waits while soldiers are still walking home", slot_gap > 20.0 and still_out > 12.0 and march_group.anchor.distance_to(returning) < 0.01 and not marcher.evading)
+	_tick_for(march, 0.8)
+	var nearer: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
+	var before_resume := march_group.anchor
+	_tick_for(march, 0.5)
+	_check("the anchor resumes once the formation has regrouped", nearer < slot_gap - 8.0 and march_group.anchor.x > before_resume.x + 1.0 and distant.alive and not marcher.evading)
+
+	var column := BattleSimulation.new(BattleSetup.ARENA)
+	column.terrain.data = _content.get_terrain(&"snow")
+	var holder := column.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(860.0, 400.0))
+	var quarry := column.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(620.0, 400.0))
+	quarry.move_speed = 0.0
+	quarry.attack = 0
+	var column_group := column.add_group(line, Vector2.LEFT, [holder.id], EngagementDoctrine.Kind.DISCIPLINED)
+	var column_bomb := Vector2(860.0, 340.0)
+	column.launch_fire_bomb(column_bomb + Vector2(30.0, 0.0), column_bomb, _warning_bomb())
+	while column.bombs[0].phase != FireBomb.Phase.FUSE and column.tick_count < 30:
+		column.tick()
+	var column_anchor := column_group.anchor
+	_tick_for(column, 0.35)
+	var held_during := column_group.anchor.distance_to(column_anchor) < 0.01 and column.bombs[0].telegraphed() and holder.evading
+	while column.bombs[0].telegraphed() and column.tick_count < 300:
+		if column.bombs[0].phase == FireBomb.Phase.FUSE and column.bombs[0].fuse_remaining <= BattleSimulation.TICK_SECONDS:
+			break
+		column.tick()
+	var column_after := column_group.anchor
+	while column.bombs[0].telegraphed() and column.tick_count < 360:
+		column.tick()
+	_tick_for(column, 0.5)
+	_check("a disciplined anchor holds through the warning and then marches again", held_during and column_after.distance_to(column_anchor) < 0.01 and column_group.anchor.x < column_after.x - 1.0 and not holder.evading)
+
+	var burn := BattleSimulation.new(BattleSetup.ARENA)
+	burn.terrain.data = _content.get_terrain(&"dry")
+	var burn_profile := _warning_bomb()
+	burn_profile.travel_speed = 240.0
+	burn_profile.roll_distance = 48.0
+	burn_profile.roll_speed = 120.0
+	var burn_impact := Vector2(700.0, 400.0)
+	var burn_soldier := burn.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, burn_impact + Vector2(-20.0, 30.0))
+	var burn_witness := burn.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(220.0, 180.0))
+	burn_witness.move_speed = 0.0
+	burn_witness.attack = 0
+	burn.add_group(line, Vector2.RIGHT, [burn_soldier.id], EngagementDoctrine.Kind.DISCIPLINED)
+	burn.launch_fire_bomb(burn_impact + Vector2(-180.0, 0.0), burn_impact + Vector2(-48.0, 0.0), burn_profile)
+	var saw_burn_evade := false
+	while burn.result == BattleSimulation.Result.ONGOING and burn.bombs[0].telegraphed() and burn.tick_count < 400:
+		burn.tick()
+		if burn_soldier.evading:
+			saw_burn_evade = true
+	var burning := false
+	for effect in burn.effects:
+		if effect.type == EnvironmentalEffect.Type.BURNING_GROUND and effect.active and effect.radius == burn_profile.burn_radius:
+			burning = true
+	_check("burning ground stays after the incoming threat is cleared", saw_burn_evade and not burn_soldier.evading and burn_soldier.evade_bomb_id == -1 and burning and burn.bombs[0].phase == FireBomb.Phase.EXPLODED)
+
+	var chain := BattleSimulation.new(BattleSetup.ARENA)
+	chain.terrain.data = _content.get_terrain(&"snow")
+	var first := chain.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 280.0))
+	var second := chain.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 520.0))
+	first.attack = 0
+	second.attack = 0
+	chain.add_group(line, Vector2.RIGHT, [first.id], EngagementDoctrine.Kind.FLEXIBLE)
+	chain.add_group(line, Vector2.LEFT, [second.id], EngagementDoctrine.Kind.DISCIPLINED)
+	var early := _warning_bomb()
+	early.fuse_duration = 0.4
+	var later := _warning_bomb()
+	later.travel_speed = 160.0
+	later.fuse_duration = 0.3
+	chain.launch_fire_bomb(Vector2(380.0, 280.0), Vector2(420.0, 280.0), early)
+	chain.launch_fire_bomb(Vector2(300.0, 520.0), Vector2(980.0, 520.0), later)
+	while chain.bombs[0].telegraphed() and chain.tick_count < 200:
+		chain.tick()
+	var stale := false
+	var second_evaded := false
+	while chain.result == BattleSimulation.Result.ONGOING and chain.bombs[1].telegraphed() and chain.tick_count < 900:
+		chain.tick()
+		if first.evading or first.evade_bomb_id != -1:
+			stale = true
+		if second.evading:
+			second_evaded = true
+	_check("a later fire bomb does not leave the earlier soldiers evading", not stale and second_evaded and not chain.bombs[1].telegraphed() and not first.evading and not second.evading and first.evade_bomb_id == -1 and second.evade_bomb_id == -1)
+
+	var cloud := BattleSimulation.new(BattleSetup.ARENA)
+	var cloud_at := Vector2(500.0, 300.0)
+	var poison := cloud.add_poison_cloud(cloud_at, 80.0, 1.0, 6, BattleSimulation.TICK_SECONDS * 2.0)
+	var still: UnitData = _unit(&"footman").duplicate()
+	still.move_speed = 0.0
+	still.attack = 0
+	var poisoned := cloud.add_unit(still, null, BattleUnit.Team.FRIENDLY, cloud_at)
+	var cloud_enemy: UnitData = _unit(&"goblin_grunt").duplicate()
+	cloud_enemy.move_speed = 0.0
+	cloud_enemy.attack = 0
+	cloud.add_unit(cloud_enemy, null, BattleUnit.Team.ENEMY, cloud_at + Vector2(220.0, 0.0))
+	cloud.tick()
+	cloud.tick()
+	_check("a poison cloud still damages without making soldiers evade", poison.active and poisoned.health == poisoned.max_health - 6 and not poisoned.evading and poisoned.evade_bomb_id == -1 and cloud.bombs.is_empty())
 
