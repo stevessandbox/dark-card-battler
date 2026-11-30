@@ -11,8 +11,8 @@ enum Shape { LINE, PHALANX, WEDGE, COLUMN, LOOSE }
 ## FRONT: nearest enemy ahead of the soldier.
 ## LANE: nearest enemy ahead inside this soldier's lateral band.
 ## LOCAL: no forward chase; a nearby enemy pulls that soldier off their slot.
-## FLEXIBLE: any enemy near the home slot. Prefer the one with fewer
-## friendly attackers. The soldier keeps that target, then walks back.
+## FLEXIBLE remains so older resources still load. Combat no longer reads it.
+## Leaving the slots to join a nearby fight is EngagementDoctrine on the group.
 enum EngageMode { FRONT, LANE, LOCAL, FLEXIBLE }
 
 @export_group("Geometry")
@@ -37,6 +37,5 @@ enum EngageMode { FRONT, LANE, LOCAL, FLEXIBLE }
 @export var lane_width: float = 0.0
 ## Distance at which a soldier who is holding still will turn and fight.
 @export var threat_radius: float = 0.0
-## How far from the home slot a FLEXIBLE soldier will step to reach a fight.
-## 0 on every other engagement mode.
+## Kept so older formation files still load. Combat uses EngagementDoctrine.ENGAGE_RADIUS.
 @export var engage_radius: float = 0.0

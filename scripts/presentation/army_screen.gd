@@ -21,6 +21,7 @@ var _status_labels := {}
 var _deploy_buttons := {}
 var _forward_buttons := {}
 var _back_buttons := {}
+var _doctrine_buttons := {}
 
 
 func _ready() -> void:
@@ -63,6 +64,13 @@ func _build_unit_row(unit_id: StringName) -> void:
 	_back_buttons[unit_id] = back
 	row.add_child(back)
 
+	var doctrine := Button.new()
+	doctrine.name = "DoctrineButton_%s" % unit_id
+	doctrine.custom_minimum_size = Vector2(180, 0)
+	doctrine.pressed.connect(_on_doctrine_pressed.bind(unit_id))
+	_doctrine_buttons[unit_id] = doctrine
+	row.add_child(doctrine)
+
 	var button := Button.new()
 	button.name = "DeployButton_%s" % unit_id
 	button.custom_minimum_size = Vector2(110, 0)
@@ -88,6 +96,12 @@ func _on_deploy_pressed(unit_id: StringName) -> void:
 		_army.undeploy(unit_id)
 	else:
 		_army.deploy(unit_id)
+	_refresh()
+
+
+func _on_doctrine_pressed(unit_id: StringName) -> void:
+	var next := EngagementDoctrine.Kind.DISCIPLINED if _army.get_doctrine(unit_id) == EngagementDoctrine.Kind.FLEXIBLE else EngagementDoctrine.Kind.FLEXIBLE
+	_army.set_doctrine(unit_id, next)
 	_refresh()
 
 
@@ -130,6 +144,15 @@ func _refresh() -> void:
 		var back: Button = _back_buttons[unit_id]
 		back.disabled = rank < 0 or rank >= deployed_ids.size() - 1
 		back.tooltip_text = "" if not back.disabled else "Already at the back, or not deployed."
+
+		var doctrine: Button = _doctrine_buttons[unit_id]
+		var flexible := _army.get_doctrine(unit_id) == EngagementDoctrine.Kind.FLEXIBLE
+		doctrine.text = "Doctrine: Flexible" if flexible else "Doctrine: Disciplined"
+		doctrine.disabled = owned <= 0
+		if flexible:
+			doctrine.tooltip_text = "Soldiers can leave their positions to engage nearby enemies, then return to formation."
+		else:
+			doctrine.tooltip_text = "Soldiers hold their positions and engage only within the formation's existing rules."
 
 	_order_rows()
 	var deployed := _army.get_total_deployed()

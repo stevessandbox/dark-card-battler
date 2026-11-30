@@ -26,6 +26,8 @@ var _owned: Dictionary = {}
 ## (closest to the enemy); later indexes stand further back. deploy() appends,
 ## so a newly deployed type starts at the rear. move_deployed() reorders this.
 var _deployed: Array[StringName] = []
+## unit id -> EngagementDoctrine.Kind. Absent means Flexible.
+var _doctrines: Dictionary = {}
 
 
 func _init(slots: int = DEFAULT_SLOT_COUNT) -> void:
@@ -129,6 +131,21 @@ func get_total_deployed() -> int:
 	return total
 
 
+## Flexible unless this type was explicitly set to Disciplined.
+## Unknown types report Flexible and are not stored.
+func get_doctrine(unit_id: StringName) -> int:
+	return int(_doctrines.get(unit_id, EngagementDoctrine.Kind.FLEXIBLE))
+
+
+## Remembers the doctrine for this type, deployed or in reserve.
+## Does not change ownership, quantities, or which slots are filled.
+func set_doctrine(unit_id: StringName, doctrine: int) -> bool:
+	if not is_available(unit_id):
+		return false
+	_doctrines[unit_id] = EngagementDoctrine.Kind.DISCIPLINED if doctrine == EngagementDoctrine.Kind.DISCIPLINED else EngagementDoctrine.Kind.FLEXIBLE
+	return true
+
+
 ## Owned types that are not deployed.
 func get_reserve_ids() -> Array[StringName]:
 	var result: Array[StringName] = []
@@ -146,7 +163,10 @@ func to_dict() -> Dictionary:
 	var deployed: Array = []
 	for unit_id in _deployed:
 		deployed.append(String(unit_id))
-	return {"slot_count": slot_count, "owned": owned, "deployed": deployed}
+	var doctrines := {}
+	for unit_id: StringName in AVAILABLE_UNIT_IDS:
+		doctrines[String(unit_id)] = EngagementDoctrine.label(get_doctrine(unit_id))
+	return {"slot_count": slot_count, "owned": owned, "deployed": deployed, "doctrines": doctrines}
 
 
 ## Rebuilds an army from to_dict() output. Anything invalid (unknown types,
@@ -165,6 +185,10 @@ static func from_dict(data: Dictionary) -> ArmyState:
 	if deployed_value is Array:
 		for entry in deployed_value:
 			army.deploy(StringName(str(entry)))
+	var doctrine_value: Variant = data.get("doctrines", {})
+	if doctrine_value is Dictionary:
+		for key in doctrine_value:
+			army.set_doctrine(StringName(str(key)), EngagementDoctrine.parse(doctrine_value[key], EngagementDoctrine.Kind.FLEXIBLE))
 	return army
 
 

@@ -139,7 +139,7 @@ func add_unit(
 ## Builds a formation around soldiers that are already on the field.
 ## Home offsets are taken from where they stand now, so this does not move them.
 ## Later deaths do not reassign those offsets.
-func add_group(formation: FormationData, facing: Vector2, member_ids: Array) -> FormationGroup:
+func add_group(formation: FormationData, facing: Vector2, member_ids: Array, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED) -> FormationGroup:
 	if formation == null or member_ids.is_empty():
 		return null
 	var forward := facing
@@ -164,6 +164,7 @@ func add_group(formation: FormationData, facing: Vector2, member_ids: Array) -> 
 	group.formation = formation
 	group.facing = forward
 	group.anchor = anchor
+	group.doctrine = EngagementDoctrine.Kind.DISCIPLINED if doctrine == EngagementDoctrine.Kind.DISCIPLINED else EngagementDoctrine.Kind.FLEXIBLE
 	var ranks := FormationLayout.rank_widths(formation, member_ids.size())
 	var rank_of: Array[int] = []
 	for rank_index in ranks.size():
@@ -733,7 +734,7 @@ func release_due_waves() -> int:
 			ids.append(unit.id)
 			added += 1
 		if wave.formation != null and not ids.is_empty():
-			add_group(wave.formation, Vector2.LEFT, ids)
+			add_group(wave.formation, Vector2.LEFT, ids, wave.doctrine)
 		enemy_wave_arrived.emit(start)
 	return added
 
@@ -774,7 +775,7 @@ func release_counter_reinforcement() -> int:
 	var ids: Array[int] = []
 	for point in positions:
 		ids.append(add_unit(reserve.unit_data, reserve.ability, BattleUnit.Team.ENEMY, point, reserve.multiplier).id)
-	var group := add_group(formation, Vector2.LEFT, ids)
+	var group := add_group(formation, Vector2.LEFT, ids, reserve.doctrine)
 	if group != null:
 		group.objective_group_id = target_id
 	enemy_wave_arrived.emit(start)
@@ -788,6 +789,7 @@ class PendingEnemyWave extends RefCounted:
 	var unit_data: Array[UnitData] = []
 	var abilities: Array[AbilityData] = []
 	var multipliers: Array[float] = []
+	var doctrine := EngagementDoctrine.Kind.DISCIPLINED
 	var spawned := false
 
 
@@ -856,6 +858,7 @@ class PendingEnemyReserve extends RefCounted:
 	var ability: AbilityData
 	var count := 0
 	var multiplier := 1.0
+	var doctrine := EngagementDoctrine.Kind.DISCIPLINED
 	var spent := false
 
 
@@ -897,6 +900,11 @@ func _update_groups(dt: float) -> void:
 				if ahead == BattleUnit.NO_TARGET:
 					continue
 				focus = _hostile_position(ahead)
+		# Nearby fighting is the whole formation's business. Hold the slots
+		# while that fight lasts, and until soldiers have walked home, then
+		# march on. A distant enemy does not keep the group waiting.
+		if _uses_flexible(group) and not _counter_focus_valid and not marching and _flexible_group_holding(group):
+			continue
 		var desired := focus - group.anchor
 		if desired.length_squared() > 0.0001:
 			group.facing = _rotate_toward(group.facing, desired.normalized(), GROUP_TURN_RATE * dt)
@@ -930,7 +938,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	var slot := group.slot_position(unit.home_offset)
 	var threat_id := _nearest_enemy_within(unit, formation.threat_radius)
-	var may_chase := unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL
+	var flexible := _uses_flexible(group)
+	# Flexible ignores the formation's engaging-rank limit. Disciplined does not.
+	var may_chase := flexible or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
 	var target_id := BattleUnit.NO_TARGET
 	var defending := false
 	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
@@ -941,7 +951,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		target_id = unit.target_id
 	elif may_chase:
 		target_id = _grouped_target(unit, group)
-		if target_id == BattleUnit.NO_TARGET:
+		if flexible and target_id == BattleUnit.NO_TARGET:
 			target_id = _melee_target(unit)
 			defending = target_id != BattleUnit.NO_TARGET
 	elif threat_id != BattleUnit.NO_TARGET:
@@ -990,13 +1000,52 @@ func _slot_leash(unit: BattleUnit, group: FormationGroup) -> float:
 
 func _engage_leash(unit: BattleUnit, group: FormationGroup) -> float:
 	if _flexible_fight(unit, group):
-		return group.formation.engage_radius
+		return EngagementDoctrine.ENGAGE_RADIUS
 	return _slot_leash(unit, group)
 
 
+func _uses_flexible(group: FormationGroup) -> bool:
+	return group != null and group.doctrine == EngagementDoctrine.Kind.FLEXIBLE
+
+
+## True while a nearby fight is in melee, or soldiers are still walking home
+## and are not committed to another nearby fight. An approach toward a fight
+## does not hold the anchor, so deeper ranks can come into range.
+func _flexible_group_holding(group: FormationGroup) -> bool:
+	var in_melee := false
+	var coming_home := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		var fighting := _flexible_fight(member, group)
+		if fighting and _in_melee_with_current_target(member):
+			in_melee = true
+		elif not fighting and _outside_home(member, group):
+			coming_home = true
+	return in_melee or coming_home
+
+
+func _in_melee_with_current_target(unit: BattleUnit) -> bool:
+	if unit.target_id == BattleUnit.NO_TARGET:
+		return false
+	if unit.target_id != BattleUnit.OBJECTIVE_TARGET and (unit.target_id < 0 or unit.target_id >= units.size() or not units[unit.target_id].alive):
+		return false
+	var edge := unit.position.distance_to(_hostile_position(unit.target_id)) - unit.radius - _hostile_radius(unit.target_id)
+	return edge <= unit.attack_range
+
+
 func _grouped_target(unit: BattleUnit, group: FormationGroup) -> int:
-	if group.formation.engage == FormationData.EngageMode.FLEXIBLE:
-		return _flexible_target(unit, group)
+	if _uses_flexible(group):
+		var nearby := _flexible_nearby(unit, group)
+		if nearby != BattleUnit.NO_TARGET:
+			return nearby
+		# Taken or out-of-reach nearby fights are not a distant chase. A soldier
+		# still walking home finishes that before picking up a far march target.
+		if _flexible_candidate_count(unit, group) > 0 or group.formation.engage == FormationData.EngageMode.LOCAL:
+			return BattleUnit.NO_TARGET
+		if _outside_home(unit, group):
+			return BattleUnit.NO_TARGET
 	if group.formation.engage == FormationData.EngageMode.LANE:
 		return _nearest_in_lane(unit, group)
 	return _nearest_ahead_of(unit, group.facing)
@@ -1011,21 +1060,11 @@ func _flexible_reaches(unit: BattleUnit, _releasing: bool) -> bool:
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return true
 	var group := groups[unit.group_id]
-	var formation := group.formation
-	if formation == null or formation.engage != FormationData.EngageMode.FLEXIBLE or formation.engage_radius <= 0.0:
+	if not _uses_flexible(group):
 		return true
 	var nearby := _flexible_candidate_count(unit, group)
 	if _flexible_fight(unit, group):
-		# Hold a taken fight when it is the only one nearby. Drop it when other
-		# enemies are available and someone else is already on this one, so the
-		# soldier can spread out or fall back into the line.
-		if nearby <= 1:
-			return true
-		if _flexible_attackers(unit.team, unit.target_id, unit.id) == 0:
-			return true
-		# Already trading blows: keep the target. Someone only walking past a
-		# taken fight drops it and stays with the line.
-		return _melee_target(unit) == unit.target_id
+		return true
 	# A distant march target is kept only while nothing nearby needs them.
 	return nearby == 0
 
@@ -1033,8 +1072,7 @@ func _flexible_reaches(unit: BattleUnit, _releasing: bool) -> bool:
 ## True when the current target is a nearby fight, so the soldier may leave
 ## the slot. A far target is only a march marker and keeps the short leash.
 func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
-	var formation := group.formation
-	if formation == null or formation.engage != FormationData.EngageMode.FLEXIBLE or formation.engage_radius <= 0.0:
+	if not _uses_flexible(group):
 		return false
 	if unit.target_id == BattleUnit.NO_TARGET:
 		return false
@@ -1042,26 +1080,16 @@ func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 		return false
 	var point := _hostile_position(unit.target_id)
 	var slot := group.slot_position(unit.home_offset)
-	if slot.distance_to(point) <= formation.engage_radius + FLEXIBLE_RELEASE:
+	if slot.distance_to(point) <= EngagementDoctrine.ENGAGE_RADIUS + FLEXIBLE_RELEASE:
 		return true
 	var edge := unit.position.distance_to(point) - unit.radius - _hostile_radius(unit.target_id)
 	return edge <= unit.attack_range
 
 
-func _flexible_target(unit: BattleUnit, group: FormationGroup) -> int:
-	var nearby := _flexible_nearby(unit, group)
-	if nearby != BattleUnit.NO_TARGET:
-		return nearby
-	# Nearby enemies that are already spoken for are not a reason to chase one.
-	if _flexible_candidate_count(unit, group) > 0:
-		return BattleUnit.NO_TARGET
-	return _nearest_ahead_of(unit, group.facing)
-
-
 func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
-	var radius := group.formation.engage_radius
-	if radius <= 0.0:
+	if not _uses_flexible(group):
 		return BattleUnit.NO_TARGET
+	var radius := EngagementDoctrine.ENGAGE_RADIUS
 	var slot := group.slot_position(unit.home_offset)
 	var best_id := BattleUnit.NO_TARGET
 	var best_attackers := 0
@@ -1084,25 +1112,21 @@ func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
 		if _flexible_prefers(unit, BattleUnit.OBJECTIVE_TARGET, objective_distance, best_id, best_attackers, best_distance):
 			best_id = BattleUnit.OBJECTIVE_TARGET
 			best_attackers = _flexible_attackers(unit.team, BattleUnit.OBJECTIVE_TARGET, unit.id)
-	# Several nearby fights that are already taken: stay in formation instead of
-	# crowding one. A lone nearby enemy is joined even when someone else has it.
-	if candidates > 1 and best_id != BattleUnit.NO_TARGET and best_attackers > 0:
-		return BattleUnit.NO_TARGET
 	return best_id
 
 
 func _flexible_candidate_count(unit: BattleUnit, group: FormationGroup) -> int:
-	var formation := group.formation
-	if formation == null or formation.engage_radius <= 0.0:
+	if not _uses_flexible(group):
 		return 0
+	var radius := EngagementDoctrine.ENGAGE_RADIUS
 	var slot := group.slot_position(unit.home_offset)
 	var count := 0
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
-		if _flexible_candidate(unit, slot, other.position, other.radius, formation.engage_radius):
+		if _flexible_candidate(unit, slot, other.position, other.radius, radius):
 			count += 1
-	if _objective_for(unit.team) and _flexible_candidate(unit, slot, objective.position, objective.radius, formation.engage_radius):
+	if _objective_for(unit.team) and _flexible_candidate(unit, slot, objective.position, objective.radius, radius):
 		count += 1
 	return count
 
@@ -1237,6 +1261,10 @@ func _enemy_in_attack_range(unit: BattleUnit) -> bool:
 		if objective_edge <= unit.attack_range:
 			return true
 	return false
+
+
+func _outside_home(unit: BattleUnit, group: FormationGroup) -> bool:
+	return unit.position.distance_to(group.slot_position(unit.home_offset)) > _slot_leash(unit, group) + 4.0
 
 
 func _member_outside_leash(group: FormationGroup) -> bool:

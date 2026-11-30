@@ -14,6 +14,9 @@ var member_ids: Array[int] = []
 ## Friendly group this body was sent to answer. -1 means none.
 ## Cleared when that group is wiped, and never replaced.
 var objective_group_id := -1
+## Copied from the army or the encounter when the group is formed.
+## Disciplined keeps this formation's own engagement rules.
+var doctrine := EngagementDoctrine.Kind.DISCIPLINED
 
 
 ## `home_offset.x` is along the facing, `.y` is across the rank.

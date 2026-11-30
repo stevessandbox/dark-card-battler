@@ -57,7 +57,8 @@ static func create_battle(
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
 	enemy_stat_multiplier: float = 1.0,
 	formation_offsets: Dictionary = {},
-	enemy_formation: FormationData = null
+	enemy_formation: FormationData = null,
+	enemy_doctrine: String = ""
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 
@@ -78,7 +79,7 @@ static func create_battle(
 	if enemy_unit == null:
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, enemy_formation)
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, enemy_formation, EngagementDoctrine.parse(enemy_doctrine, EngagementDoctrine.Kind.DISCIPLINED))
 	return simulation
 
 
@@ -93,10 +94,12 @@ static func create_encounter_battle(
 	formation_offsets: Dictionary = {}
 ) -> BattleSimulation:
 	var formation_id := &"" if encounter == null else encounter.enemy_formation_id
-	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id))
+	var doctrine_text := "" if encounter == null else encounter.enemy_doctrine
+	var doctrine := EngagementDoctrine.parse(doctrine_text, EngagementDoctrine.Kind.DISCIPLINED)
+	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id), doctrine_text)
 	if encounter != null:
-		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier)
-		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay)
+		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier, doctrine)
+		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay, doctrine)
 		attach_objective(simulation, encounter.objective)
 		apply_terrain(simulation, content, encounter.terrain_id)
 	return simulation
@@ -287,7 +290,8 @@ static func create_prepared_battle(
 	reserve_stacks: Array = [],
 	counter_response_delay: float = 8.0,
 	objective: BattleObjectiveData = null,
-	terrain_id: StringName = &""
+	terrain_id: StringName = &"",
+	enemy_doctrine: String = ""
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 	var layout := _layout_from_centers(army, centers, formations)
@@ -306,7 +310,7 @@ static func create_prepared_battle(
 			ids.append(unit.id)
 		var formation: FormationData = formations.get(unit_id)
 		if formation != null and not ids.is_empty():
-			simulation.add_group(formation, Vector2.RIGHT, ids)
+			simulation.add_group(formation, Vector2.RIGHT, ids, army.get_doctrine(unit_id))
 
 	var enemy: EnemyData = content.get_enemy(enemy_id)
 	var enemy_unit: UnitData = null
@@ -315,9 +319,10 @@ static func create_prepared_battle(
 	if enemy_unit == null:
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id))
-	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier)
-	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay)
+	var doctrine := EngagementDoctrine.parse(enemy_doctrine, EngagementDoctrine.Kind.DISCIPLINED)
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id), doctrine)
+	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier, doctrine)
+	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay, doctrine)
 	attach_objective(simulation, objective)
 	apply_terrain(simulation, content, terrain_id)
 	return simulation
@@ -394,7 +399,7 @@ static func enemy_entry_positions(formation: FormationData, count: int, entry_of
 
 ## Copies wave data onto the simulation. Spawning happens later, from ticks.
 ## An empty list leaves the battle unchanged.
-static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, waves: Array, encounter_multiplier: float) -> void:
+static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, waves: Array, encounter_multiplier: float, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED) -> void:
 	if simulation == null or content == null:
 		return
 	for wave in waves:
@@ -404,6 +409,7 @@ static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, 
 		var pending := BattleSimulation.PendingEnemyWave.new()
 		pending.arrival_time = wave.arrival_time
 		pending.formation = formation
+		pending.doctrine = EngagementDoctrine.parse(wave.doctrine, doctrine)
 		for stack in wave.stacks:
 			if stack == null or stack.count <= 0:
 				continue
@@ -479,7 +485,7 @@ static func attach_objective(simulation: BattleSimulation, data: BattleObjective
 	simulation.objective = BattleObjective.from_data(data)
 
 
-static func schedule_enemy_reserves(simulation: BattleSimulation, content: Object, stacks: Array, encounter_multiplier: float, response_delay: float) -> void:
+static func schedule_enemy_reserves(simulation: BattleSimulation, content: Object, stacks: Array, encounter_multiplier: float, response_delay: float, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED) -> void:
 	if simulation == null or content == null or stacks.is_empty():
 		return
 	var table := {}
@@ -503,10 +509,11 @@ static func schedule_enemy_reserves(simulation: BattleSimulation, content: Objec
 		reserve.ability = _basic_ability(content, unit_data)
 		reserve.count = stack.count
 		reserve.multiplier = enemy.stat_multiplier * encounter_multiplier
+		reserve.doctrine = doctrine
 		simulation.add_enemy_reserve(reserve)
 
 
-static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData) -> void:
+static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED) -> void:
 	if formation == null:
 		spawn_group(simulation, unit_data, ability, BattleUnit.Team.ENEMY, count, stat_multiplier)
 		return
@@ -514,7 +521,7 @@ static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ab
 	for point in enemy_formation_positions(formation, count):
 		ids.append(simulation.add_unit(unit_data, ability, BattleUnit.Team.ENEMY, point, stat_multiplier).id)
 	if not ids.is_empty():
-		simulation.add_group(formation, Vector2.LEFT, ids)
+		simulation.add_group(formation, Vector2.LEFT, ids, doctrine)
 
 
 static func _centroid(points: PackedVector2Array) -> Vector2:

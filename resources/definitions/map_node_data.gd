@@ -29,6 +29,9 @@ enum Type { BATTLE, CAMP, BOSS }
 @export var enemy_stat_multiplier: float = 1.0
 ## A FormationData id. Empty means the enemy army uses the Line.
 @export var enemy_formation_id: StringName = &""
+## "flexible" or "disciplined". Empty means Disciplined, so existing encounters
+## keep each formation's own engagement rules.
+@export var enemy_doctrine: String = ""
 ## Later enemy groups. Empty means this encounter has no reinforcement waves.
 @export var reinforcement_waves: Array[ReinforcementWaveData] = []
 ## Finite counter-reinforcement pool. Empty means the enemy never counters.
