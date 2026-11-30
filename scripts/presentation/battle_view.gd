@@ -38,6 +38,11 @@ const PREVIEW_VALID_RING := Color(0.75, 1.0, 0.8, 0.95)
 const OBJECTIVE_COLOR := Color(0.72, 0.55, 0.9)
 const OBJECTIVE_BROKEN_COLOR := Color(0.28, 0.24, 0.32)
 const OBJECTIVE_RING_COLOR := Color(0.9, 0.85, 0.55)
+const SNOW_GROUND := Color(0.72, 0.8, 0.86)
+const WARNING_COLOR := Color(0.95, 0.82, 0.25, 0.9)
+const BURN_COLOR := Color(0.95, 0.42, 0.12, 0.45)
+const BOMB_COLOR := Color(0.35, 0.16, 0.1)
+const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
 
@@ -104,7 +109,7 @@ func advance_battle(delta: float) -> void:
 		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
 		return
 	_simulation.advance(delta)
-	if _simulation.objective != null:
+	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty():
 		queue_redraw()
 
 
@@ -371,7 +376,7 @@ func start_battle() -> bool:
 
 	var session := GameManager.session
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id)
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
 	_simulation.unit_attacked.connect(_on_unit_attacked)
@@ -519,11 +524,12 @@ func _attach_views_from(start_index: int) -> void:
 
 func _draw() -> void:
 	var arena := BattleSetup.ARENA
-	draw_rect(arena, GROUND_COLOR)
+	draw_rect(arena, _ground_color())
 	draw_rect(arena, BORDER_COLOR, false, 2.0)
 	var center_x := arena.get_center().x
 	draw_line(Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
 	_draw_objective()
+	_draw_hazards()
 	if _started:
 		return
 	var session := GameManager.session
@@ -625,6 +631,32 @@ func _on_unit_died(unit_id: int) -> void:
 
 func _on_enemy_wave_arrived(start_index: int) -> void:
 	_attach_views_from(start_index)
+
+
+func _ground_color() -> Color:
+	if _simulation != null and _simulation.terrain.data != null and _simulation.terrain.data.kind == TerrainData.Kind.SNOW:
+		return SNOW_GROUND
+	if _encounter != null and _encounter.terrain_id == &"snow":
+		return SNOW_GROUND
+	return GROUND_COLOR
+
+
+func _draw_hazards() -> void:
+	if _simulation == null:
+		return
+	for effect in _simulation.effects:
+		if not effect.active or effect.type != EnvironmentalEffect.Type.BURNING_GROUND:
+			continue
+		draw_circle(effect.position, effect.radius, BURN_COLOR)
+		draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
+	for bomb in _simulation.bombs:
+		if bomb.telegraphed():
+			draw_arc(bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, WARNING_COLOR, 2.5)
+			draw_circle(bomb.position, 6.0, BOMB_COLOR)
+			if bomb.phase == FireBomb.Phase.FUSE:
+				draw_arc(bomb.position, 10.0, 0.0, TAU, 12, WARNING_COLOR, 2.0)
+		elif bomb.exploded_at >= 0.0 and _simulation.elapsed - bomb.exploded_at < 0.25:
+			draw_circle(bomb.impact, bomb.profile.explosion_radius, BLAST_COLOR)
 
 
 func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:

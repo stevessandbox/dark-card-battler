@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TerrainData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/terrain_data.gd" id="1_terrain"]
+
+[resource]
+script = ExtResource("1_terrain")
+id = &"snow"
+display_name = "Snow"
+description = "Snow. A fire bomb stops, waits, and the snow smothers the fire."
+kind = 1

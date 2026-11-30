@@ -57,6 +57,11 @@ var tick_count := 0
 var elapsed := 0.0
 ## Null when the battle is won by eliminating every enemy soldier.
 var objective: BattleObjective
+## Empty data means the encounter did not configure terrain.
+var terrain := BattlefieldTerrain.new()
+var bombs: Array[FireBomb] = []
+var effects: Array[EnvironmentalEffect] = []
+var _has_evade := false
 
 var _accumulator := 0.0
 var _alive_counts: Array[int] = [0, 0]
@@ -167,6 +172,119 @@ static func calculate_damage(attacker: BattleUnit, target: BattleUnit, incoming_
 	return maxi(MIN_DAMAGE, dealt)
 
 
+## Health, the damage signal, and death. Callers decide the amount.
+func inflict_damage(unit: BattleUnit, amount: int) -> void:
+	if unit == null or not unit.alive or amount <= 0:
+		return
+	unit.health = maxi(0, unit.health - amount)
+	unit_damaged.emit(unit.id, amount)
+	if unit.health == 0:
+		unit.alive = false
+		_alive_counts[unit.team] -= 1
+		unit_died.emit(unit.id)
+
+
+func terrain_at(point: Vector2) -> TerrainData.Kind:
+	return terrain.terrain_at(point)
+
+
+func launch_fire_bomb(from: Vector2, target: Vector2, profile: FireBombProfile) -> FireBomb:
+	if profile == null:
+		return null
+	var bomb := FireBomb.launch(bombs.size(), from, target, profile, terrain_at(target))
+	bombs.append(bomb)
+	return bomb
+
+
+func _attack_reach(unit: BattleUnit) -> float:
+	if unit.ability_kind == AbilityData.Kind.FIRE_BOMB and unit.fire_bomb != null:
+		return unit.fire_bomb.cast_range
+	return unit.attack_range
+
+
+func _throw_fire_bomb(unit: BattleUnit, target_position: Vector2) -> bool:
+	if unit.ability_kind != AbilityData.Kind.FIRE_BOMB or unit.fire_bomb == null:
+		return false
+	launch_fire_bomb(unit.position, target_position, unit.fire_bomb)
+	unit.cooldown_remaining = unit.attack_cooldown
+	unit_attacked.emit(unit.id, unit.target_id)
+	return true
+
+
+func _advance_bombs() -> void:
+	for bomb in bombs:
+		if bomb.phase == FireBomb.Phase.EXPLODED:
+			continue
+		if bomb.advance(TICK_SECONDS):
+			bomb.exploded_at = elapsed
+			_explode(bomb)
+
+
+func _explode(bomb: FireBomb) -> void:
+	var radius := bomb.profile.explosion_radius
+	for unit in units:
+		if not unit.alive:
+			continue
+		if unit.position.distance_to(bomb.impact) > radius:
+			continue
+		inflict_damage(unit, bomb.profile.explosion_damage)
+	if not bomb.persistent_fire:
+		return
+	var effect := EnvironmentalEffect.new()
+	effect.id = effects.size()
+	effect.type = EnvironmentalEffect.Type.BURNING_GROUND
+	effect.position = bomb.impact
+	effect.radius = bomb.profile.burn_radius
+	effect.remaining = bomb.profile.burn_duration
+	effect.damage_per_tick = bomb.profile.burn_damage
+	effect.active = true
+	effect.born_tick = tick_count
+	effects.append(effect)
+
+
+func _apply_effects() -> void:
+	for effect in effects:
+		effect.apply(self)
+
+
+## Enemy soldiers inside a telegraphed burst step straight away from it.
+## Friendlies, and anyone outside the warning, are left to their normal movement.
+func _evade_destination(unit: BattleUnit) -> Vector2:
+	_has_evade = false
+	if unit.team != BattleUnit.Team.ENEMY:
+		return Vector2.ZERO
+	var best: FireBomb = null
+	var best_distance := INF
+	for bomb in bombs:
+		if not bomb.telegraphed():
+			continue
+		var distance := unit.position.distance_to(bomb.impact)
+		if distance <= bomb.danger_radius() and distance < best_distance:
+			best_distance = distance
+			best = bomb
+	if best == null:
+		return Vector2.ZERO
+	var away := unit.position - best.impact
+	if away.length_squared() < 1.0:
+		away = Vector2.from_angle(float(unit.id) * 2.399963)
+	else:
+		away = away.normalized()
+	var clearance := best.profile.explosion_radius + best.profile.evade_margin + unit.radius + 4.0
+	_has_evade = true
+	return _clamp_to_arena(best.impact + away * clearance, unit.radius)
+
+
+func _group_member_evading(group: FormationGroup) -> bool:
+	for member_id in group.member_ids:
+		var member := get_unit(member_id)
+		if member == null or not member.alive:
+			continue
+		_evade_destination(member)
+		if _has_evade:
+			return true
+	return false
+
+
 func _incoming_damage_scale(unit: BattleUnit) -> float:
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return 1.0
@@ -201,11 +319,13 @@ func tick() -> void:
 	_pending_attacks.clear()
 	release_due_waves()
 	release_counter_reinforcement()
+	_advance_bombs()
 	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
 			_update_unit(unit, TICK_SECONDS)
 	_apply_attacks()
+	_apply_effects()
 	_separate_units()
 	_update_stuck_state(TICK_SECONDS)
 	_check_result()
@@ -217,6 +337,12 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.move_step_requested = 0.0
+	unit.evading = false
+	var flee := _evade_destination(unit)
+	if _has_evade:
+		unit.evading = true
+		_move_toward(unit, flee, dt, 1.0, 1.0)
+		return
 
 	if not _has_valid_target(unit):
 		unit.target_id = _find_nearest_enemy(unit)
@@ -234,10 +360,11 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var edge_distance := distance - unit.radius - target_radius
 
 	# In range: stand still and attack whenever the cooldown allows.
-	if edge_distance <= unit.attack_range:
+	var reach := _attack_reach(unit)
+	if edge_distance <= reach:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
-		if unit.cooldown_remaining <= 0.0:
+		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
 			_pending_attacks.append(Vector2i(unit.id, unit.target_id))
 		return
 
@@ -249,7 +376,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 
 	# Walk toward the target, never overshooting the point where it is in range.
-	var step := minf(unit.move_speed * dt, edge_distance - unit.attack_range)
+	var step := minf(unit.move_speed * dt, edge_distance - reach)
 	unit.position += direction * step
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
@@ -270,13 +397,8 @@ func _apply_attacks() -> void:
 			continue
 		attacker.cooldown_remaining = attacker.attack_cooldown
 		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
-		target.health = maxi(0, target.health - damage)
 		unit_attacked.emit(attacker.id, target.id)
-		unit_damaged.emit(target.id, damage)
-		if target.health == 0:
-			target.alive = false
-			_alive_counts[target.team] -= 1
-			unit_died.emit(target.id)
+		inflict_damage(target, damage)
 
 
 func _has_valid_target(unit: BattleUnit) -> bool:
@@ -634,6 +756,8 @@ func _update_groups(dt: float) -> void:
 		var sample := _living_member(group)
 		if sample == null:
 			continue
+		if _group_member_evading(group):
+			continue
 		var focus := _counter_focus(group)
 		var ahead := BattleUnit.NO_TARGET
 		if not _counter_focus_valid:
@@ -660,6 +784,12 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.move_step_requested = 0.0
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
+	unit.evading = false
+	var flee := _evade_destination(unit)
+	if _has_evade:
+		unit.evading = true
+		_move_toward(unit, flee, dt, 1.0, 1.0)
+		return
 	var group := groups[unit.group_id]
 	var formation := group.formation
 	if formation == null:
@@ -689,11 +819,12 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var direction := offset / distance if distance > 0.0001 else group.facing
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
-	if edge_distance <= unit.attack_range:
-		if unit.cooldown_remaining <= 0.0:
+	var reach := _attack_reach(unit)
+	if edge_distance <= reach:
+		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
 			_pending_attacks.append(Vector2i(unit.id, target_id))
 		return
-	var desired := unit.position + direction * maxf(0.0, edge_distance - unit.attack_range)
+	var desired := unit.position + direction * maxf(0.0, edge_distance - reach)
 	if not defending:
 		var leash := _engage_leash(unit, group)
 		var from_slot := desired - slot

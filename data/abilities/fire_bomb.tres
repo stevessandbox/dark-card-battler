@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+[ext_resource type="Script" path="res://resources/definitions/fire_bomb_profile.gd" id="2_profile"]
+
+[sub_resource type="Resource" id="profile"]
+script = ExtResource("2_profile")
+travel_speed = 240.0
+cast_range = 180.0
+roll_distance = 48.0
+roll_speed = 120.0
+snow_slide_distance = 12.0
+fuse_duration = 0.5
+explosion_radius = 70.0
+explosion_damage = 12
+burn_radius = 70.0
+burn_duration = 2.0
+burn_damage = 2
+evade_margin = 24.0
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 4.0
+power = 0
+kind = 1
+fire_bomb = SubResource("profile")
+id = &"fire_bomb"
+display_name = "Fire Bomb"
+description = "Throws a bomb. On dry ground it rolls and burns. On snow it stops and the fire dies."

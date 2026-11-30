@@ -26,6 +26,8 @@ var max_health: int
 var attack: int
 var defense: int
 var ability_power: int
+var ability_kind: AbilityData.Kind = AbilityData.Kind.MELEE
+var fire_bomb: FireBombProfile
 var move_speed: float
 var attack_range: float
 ## Seconds between attacks: ability cooldown / attack_speed.
@@ -53,6 +55,8 @@ var group_id := NO_GROUP
 var rank := 0
 ## Local slot: x along the group's facing, y across the rank. Not a formation rule.
 var home_offset := Vector2.ZERO
+## Set by the simulation while a telegraphed area is being avoided.
+var evading := false
 
 
 func _init(
@@ -80,6 +84,8 @@ func _init(
 	if ability != null:
 		base_cooldown = ability.cooldown
 		ability_power = ability.power
+		ability_kind = ability.kind
+		fire_bomb = ability.fire_bomb
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
 
 	health = max_health

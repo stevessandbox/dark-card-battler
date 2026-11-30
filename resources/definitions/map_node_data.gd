@@ -37,3 +37,5 @@ enum Type { BATTLE, CAMP, BOSS }
 @export var counter_response_delay: float = 8.0
 ## Null means Elimination. A Destroy objective is won by breaking that entity.
 @export var objective: BattleObjectiveData
+## A TerrainData id. Empty keeps the battlefield unspecified.
+@export var terrain_id: StringName = &""

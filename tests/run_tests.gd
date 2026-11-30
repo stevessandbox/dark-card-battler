@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_enemy_waves()
 	_test_enemy_counters()
 	_test_battle_objectives()
+	_test_terrain_and_fire()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -3020,4 +3021,169 @@ func _test_battle_objectives() -> void:
 	var paid: int = payer.resolve_current_encounter()
 	var again: int = payer.resolve_current_encounter()
 	_check("the Lich pays its battle reward exactly once", payer.reward_for(lich) == 15 and paid == 15 and again == 0 and payer.campaign.resolved)
+
+
+func _timed_bomb() -> FireBombProfile:
+	var profile := FireBombProfile.new()
+	profile.travel_speed = 3600.0
+	profile.roll_distance = 48.0
+	profile.roll_speed = 2880.0
+	profile.snow_slide_distance = 0.0
+	profile.fuse_duration = 2.0 * BattleSimulation.TICK_SECONDS
+	profile.explosion_radius = 40.0
+	profile.explosion_damage = 5
+	profile.burn_radius = 40.0
+	profile.burn_duration = 2.0 * BattleSimulation.TICK_SECONDS
+	profile.burn_damage = 3
+	profile.evade_margin = 16.0
+	profile.cast_range = 180.0
+	return profile
+
+
+func _bomb_field(ground: TerrainData.Kind, profile: FireBombProfile) -> BattleSimulation:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	if ground == TerrainData.Kind.SNOW:
+		sim.terrain.data = _content.get_terrain(&"snow")
+	var landing := Vector2(700.0, 385.0)
+	var extra: float = 0.0 if ground == TerrainData.Kind.SNOW else profile.roll_distance
+	var burst := landing + Vector2(extra, 0.0)
+	var friend := _unit(&"footman").duplicate()
+	var foe := _unit(&"goblin_grunt").duplicate()
+	var watcher := _unit(&"goblin_grunt").duplicate()
+	friend.move_speed = 0.0
+	foe.move_speed = 0.0
+	watcher.move_speed = 0.0
+	friend.attack_range = 0.0
+	foe.attack_range = 0.0
+	watcher.attack_range = 0.0
+	sim.add_unit(friend, null, BattleUnit.Team.FRIENDLY, burst + Vector2(-20.0, 0.0))
+	sim.add_unit(foe, null, BattleUnit.Team.ENEMY, burst + Vector2(20.0, 0.0))
+	sim.add_unit(watcher, null, BattleUnit.Team.ENEMY, Vector2(220.0, 160.0))
+	sim.launch_fire_bomb(landing + Vector2(-60.0, 0.0), landing, profile)
+	return sim
+
+
+func _test_terrain_and_fire() -> void:
+	print("--- terrain and fire ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var dry: TerrainData = _content.get_terrain(&"dry")
+	var snow: TerrainData = _content.get_terrain(&"snow")
+	var start := region.find_node(&"start")
+	var lich := region.find_node(&"lich")
+	_check("Dry and Snow terrain load", dry != null and dry.kind == TerrainData.Kind.DRY and snow != null and snow.kind == TerrainData.Kind.SNOW)
+	_check("existing encounters leave terrain unset", start.terrain_id == &"" and lich.terrain_id == &"" and lich.objective != null)
+	var plain := MapNodeData.new()
+	plain.enemy_id = &"goblin"
+	plain.enemy_count = 2
+	var army := GameSession.new().army
+	var configured := BattleSetup.create_encounter_battle(_content, army, plain)
+	var bare := BattleSetup.create_battle(_content, army, &"goblin", 2, 1.0, {}, BattleSetup.resolve_enemy_formation(_content, &""))
+	_tick_for(configured, 0.5)
+	_tick_for(bare, 0.5)
+	_check("an encounter without terrain matches one that never mentions it", configured.terrain.data == null and configured.terrain_at(Vector2(800.0, 400.0)) == TerrainData.Kind.DRY and _fingerprint(configured) == _fingerprint(bare))
+	configured.terrain.data = snow
+	_check("a terrain query follows the battlefield", configured.terrain_at(Vector2(100.0, 100.0)) == TerrainData.Kind.SNOW and configured.terrain_at(Vector2(900.0, 500.0)) == TerrainData.Kind.SNOW)
+
+	var profile := _timed_bomb()
+	var left := _bomb_field(TerrainData.Kind.DRY, profile)
+	var right := _bomb_field(TerrainData.Kind.DRY, profile)
+	left.tick()
+	right.tick()
+	_check("bomb flight is deterministic", left.bombs[0].position == right.bombs[0].position and left.bombs[0].phase == FireBomb.Phase.ROLL)
+	left.tick()
+	var burst: FireBomb = left.bombs[0]
+	var friend: BattleUnit = left.units[0]
+	var foe: BattleUnit = left.units[1]
+	var bystander: BattleUnit = left.units[2]
+	_check("dry ground rolls, then bursts and lights a fire", burst.phase == FireBomb.Phase.EXPLODED and burst.impact == Vector2(748.0, 385.0) and left.effects.size() == 1 and left.effects[0].type == EnvironmentalEffect.Type.BURNING_GROUND and left.effects[0].active)
+	var after_burst: int = friend.health
+	_check("the burst hits both armies and misses anyone outside it", friend.health == friend.max_health - 5 and foe.health == foe.max_health - 5 and bystander.health == bystander.max_health)
+	var outside_before: int = bystander.health
+	left.tick()
+	var burned: int = friend.health
+	_check("burning ground hurts whoever is standing in it, once", after_burst - burned == 3 and foe.health == foe.max_health - 8 and bystander.health == outside_before)
+	left.tick()
+	var at_end: int = friend.health
+	_check("the fire expires on its duration", not left.effects[0].active and at_end == burned - 3)
+	left.tick()
+	_check("an expired fire deals nothing more", friend.health == at_end and bystander.health == outside_before)
+
+	var cold := _bomb_field(TerrainData.Kind.SNOW, profile)
+	cold.tick()
+	_check("snow stops the bomb instead of rolling it onward", cold.bombs[0].phase == FireBomb.Phase.SLIDE and cold.bombs[0].impact == Vector2(700.0, 385.0))
+	cold.tick()
+	_check("snow waits out a fuse", cold.bombs[0].phase == FireBomb.Phase.FUSE and cold.effects.is_empty())
+	cold.tick()
+	_check("the fuse has not burned down yet", cold.bombs[0].phase == FireBomb.Phase.FUSE)
+	cold.tick()
+	_check("snow bursts without leaving a fire", cold.bombs[0].phase == FireBomb.Phase.EXPLODED and cold.effects.is_empty() and cold.units[0].health == cold.units[0].max_health - 5)
+	cold.tick()
+	_check("snow still deals no ground damage after the burst", cold.units[0].health == cold.units[0].max_health - 5 and cold.units[2].health == cold.units[2].max_health)
+
+	var held := _bomb_field(TerrainData.Kind.DRY, profile)
+	held.tick()
+	held.result = BattleSimulation.Result.VICTORY
+	held.tick()
+	_check("a finished battle does not burst a bomb", held.bombs[0].phase == FireBomb.Phase.ROLL and held.effects.is_empty() and held.tick_count == 1)
+
+	var thrown := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := thrown.add_unit(_unit(&"footman"), _content.get_ability(&"fire_bomb"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 385.0))
+	var quarry := thrown.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 385.0))
+	var quarry_health: int = quarry.health
+	thrown.tick()
+	_check("the Fire Bomb ability launches instead of striking", caster.ability_kind == AbilityData.Kind.FIRE_BOMB and thrown.bombs.size() == 1 and thrown.bombs[0].telegraphed() and quarry.health == quarry_health)
+
+	var impact := Vector2(640.0, 385.0)
+	var dodge := BattleSimulation.new(BattleSetup.ARENA)
+	var slow: UnitData = _unit(&"goblin_grunt").duplicate()
+	slow.move_speed = 0.0
+	var planted: UnitData = _unit(&"footman").duplicate()
+	planted.move_speed = 0.0
+	dodge.add_unit(planted, _strike(), BattleUnit.Team.FRIENDLY, impact + Vector2(0.0, 24.0))
+	var runner := dodge.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, impact + Vector2(8.0, 0.0))
+	var witness := dodge.add_unit(slow, _strike(), BattleUnit.Team.ENEMY, Vector2(200.0, 160.0))
+	var group := dodge.add_group(_content.get_formation(&"line"), Vector2.LEFT, [runner.id])
+	var anchor_before := group.anchor
+	var offset_before := runner.home_offset
+	var groups_before: int = dodge.groups.size()
+	var evade_profile := _timed_bomb()
+	evade_profile.fuse_duration = 1.2
+	evade_profile.explosion_damage = 1
+	evade_profile.explosion_radius = 36.0
+	dodge.terrain.data = snow
+	dodge.launch_fire_bomb(impact + Vector2(-60.0, 0.0), impact, evade_profile)
+	dodge.tick()
+	_check("the anchor holds while a soldier is still inside the warning", group.anchor.distance_to(anchor_before) < 0.01 and runner.evading)
+	var saw_evade := false
+	var left_mark := false
+	var friend_stayed := true
+	for _step in 50:
+		dodge.tick()
+		if runner.evading:
+			saw_evade = true
+		if runner.position.distance_to(dodge.bombs[0].impact) > evade_profile.explosion_radius:
+			left_mark = true
+		if dodge.units[0].evading:
+			friend_stayed = false
+	_check("enemies leave a telegraphed burst and friendlies do not", saw_evade and left_mark and friend_stayed and not witness.evading and dodge.bombs[0].telegraphed())
+	_check("evading keeps the formation and its slots", runner.group_id == group.id and group.member_ids.has(runner.id) and dodge.groups.size() == groups_before and runner.home_offset == offset_before and runner.rank == 0)
+	while dodge.bombs[0].telegraphed() and dodge.tick_count < 200:
+		dodge.tick()
+	var slot := group.slot_position(runner.home_offset)
+	var fled: float = runner.position.distance_to(slot)
+	_tick_for(dodge, 1.5)
+	var returned: float = runner.position.distance_to(slot)
+	_check("soldiers walk back to their slots once the burst has passed", not runner.evading and not dodge.bombs[0].telegraphed() and returned < fled)
+
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(500.0, 385.0))
+	var defender := melee.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 385.0))
+	var gap_before: float = attacker.position.distance_to(defender.position)
+	_tick_for(melee, 0.3)
+	_check("ordinary attacks are not telegraphed and nobody dodges them", not attacker.evading and not defender.evading and melee.bombs.is_empty() and attacker.position.distance_to(defender.position) < gap_before)
+
+	var dry_trial := BattleSetup.create_hazard_trial(_content, &"dry", _content.get_ability(&"fire_bomb").fire_bomb, Vector2(760.0, 385.0))
+	var snow_trial := BattleSetup.create_hazard_trial(_content, &"snow", _content.get_ability(&"fire_bomb").fire_bomb, Vector2(760.0, 385.0))
+	_check("the dry trial arms a rolling bomb over both armies", dry_trial.terrain_at(Vector2(760.0, 385.0)) == TerrainData.Kind.DRY and dry_trial.bombs.size() == 1 and dry_trial.bombs[0].persistent_fire and dry_trial.alive_count(BattleUnit.Team.FRIENDLY) == 1 and dry_trial.alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("the snow trial arms a fusing bomb and no campaign node changed", snow_trial.terrain.data.kind == TerrainData.Kind.SNOW and not snow_trial.bombs[0].persistent_fire and start.enemy_count == 2 and lich.enemy_count == 4)
 

@@ -98,6 +98,7 @@ static func create_encounter_battle(
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier)
 		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay)
 		attach_objective(simulation, encounter.objective)
+		apply_terrain(simulation, content, encounter.terrain_id)
 	return simulation
 
 
@@ -285,7 +286,8 @@ static func create_prepared_battle(
 	reinforcement_waves: Array = [],
 	reserve_stacks: Array = [],
 	counter_response_delay: float = 8.0,
-	objective: BattleObjectiveData = null
+	objective: BattleObjectiveData = null,
+	terrain_id: StringName = &""
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 	var layout := _layout_from_centers(army, centers, formations)
@@ -317,6 +319,7 @@ static func create_prepared_battle(
 	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier)
 	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay)
 	attach_objective(simulation, objective)
+	apply_terrain(simulation, content, terrain_id)
 	return simulation
 
 
@@ -426,6 +429,31 @@ static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, 
 
 ## Loads the finite reserve pool and the formations the matchup table can ask for.
 ## Dispatch itself happens later, from simulation ticks. An empty pool does nothing.
+static func apply_terrain(simulation: BattleSimulation, content: Object, terrain_id: StringName) -> void:
+	if simulation == null or content == null or terrain_id == &"":
+		return
+	var data: TerrainData = content.get_terrain(terrain_id)
+	if data != null:
+		simulation.terrain.data = data
+
+
+## A small field with one friendly, one enemy in the burst, and one enemy in a
+## formation who can see the warning. Not a campaign node.
+static func create_hazard_trial(content: Object, terrain_id: StringName, profile: FireBombProfile, impact: Vector2) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, terrain_id)
+	var footman: UnitData = content.get_unit(&"footman")
+	var goblin: UnitData = content.get_unit(&"goblin_grunt")
+	var strike: AbilityData = content.get_ability(&"strike")
+	simulation.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, impact)
+	var defender := simulation.add_unit(goblin, strike, BattleUnit.Team.ENEMY, impact + Vector2(8.0, 0.0))
+	simulation.add_unit(goblin, strike, BattleUnit.Team.ENEMY, Vector2(220.0, 180.0))
+	var line: FormationData = content.get_formation(&"line")
+	simulation.add_group(line, Vector2.LEFT, [defender.id])
+	simulation.launch_fire_bomb(impact + Vector2(-180.0, 0.0), impact, profile)
+	return simulation
+
+
 static func attach_objective(simulation: BattleSimulation, data: BattleObjectiveData) -> void:
 	if simulation == null or data == null or data.kind != BattleObjectiveData.Kind.DESTROY:
 		return
