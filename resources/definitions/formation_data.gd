@@ -3,7 +3,8 @@ extends GameDefinition
 ## How a group of soldiers arranges itself.
 ##
 ## Geometry is used by FormationLayout. The combat fields steer FormationGroup
-## movement. They do not change damage or defense. No art or unit affinity lives here.
+## movement. A Phalanx also reduces incoming damage; no other formation changes
+## damage or defense. No art or unit affinity lives here.
 
 enum Shape { LINE, PHALANX, WEDGE, COLUMN, LOOSE }
 ## How soldiers who are allowed to leave their slots pick enemies.

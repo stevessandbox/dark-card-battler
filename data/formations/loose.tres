@@ -16,4 +16,5 @@ engage_ranks = 1
 move_speed_scale = 1.0
 id = &"loose"
 display_name = "Loose"
-description = "Soldiers stand further apart than in a line, leaving wider gaps in the group."
+description = "Advantage: Greater spacing and individual independence.
+Drawback: Reduced cohesion."

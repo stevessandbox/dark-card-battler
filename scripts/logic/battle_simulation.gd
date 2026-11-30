@@ -24,6 +24,8 @@ const MAX_TICKS_PER_ADVANCE := 10
 
 ## Every hit does at least this much, so a fight can never stall on high defense.
 const MIN_DAMAGE := 1
+## Incoming hits against a Phalanx member are reduced by 15 percent.
+const PHALANX_INCOMING_SCALE := 0.85
 
 # Separation: units closer than (radii + PERSONAL_SPACE) are pushed apart, so
 # soldiers keep a small visible gap instead of touching. It never needs to be
@@ -143,8 +145,22 @@ func alive_count(team: BattleUnit.Team) -> int:
 
 
 ## The one place that decides how much damage a hit does. Rebalance here.
-static func calculate_damage(attacker: BattleUnit, target: BattleUnit) -> int:
-	return maxi(MIN_DAMAGE, attacker.attack + attacker.ability_power - target.defense)
+## `incoming_scale` is 1 for every target except a Phalanx member.
+static func calculate_damage(attacker: BattleUnit, target: BattleUnit, incoming_scale: float = 1.0) -> int:
+	var raw := attacker.attack + attacker.ability_power - target.defense
+	var dealt := raw
+	if not is_equal_approx(incoming_scale, 1.0):
+		dealt = roundi(float(raw) * incoming_scale)
+	return maxi(MIN_DAMAGE, dealt)
+
+
+func _incoming_damage_scale(unit: BattleUnit) -> float:
+	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
+		return 1.0
+	var formation := groups[unit.group_id].formation
+	if formation != null and formation.shape == FormationData.Shape.PHALANX:
+		return PHALANX_INCOMING_SCALE
+	return 1.0
 
 
 ## Feed real elapsed time in; runs as many fixed ticks as that time covers.
@@ -232,7 +248,7 @@ func _apply_attacks() -> void:
 		if not target.alive:
 			continue
 		attacker.cooldown_remaining = attacker.attack_cooldown
-		var damage := calculate_damage(attacker, target)
+		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
 		target.health = maxi(0, target.health - damage)
 		unit_attacked.emit(attacker.id, target.id)
 		unit_damaged.emit(target.id, damage)

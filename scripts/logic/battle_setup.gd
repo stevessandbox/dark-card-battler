@@ -162,10 +162,13 @@ static func reinforcement_positions(count: int) -> PackedVector2Array:
 
 
 ## The same edge entry, using a chosen formation's shape. Null keeps the default block.
+## The shape is the normal layout, facing the enemy, centred on the arena's
+## vertical middle, then shifted so the rearmost soldier stands on the left edge.
 static func reinforcement_positions_for(formation: FormationData, count: int) -> PackedVector2Array:
 	if formation == null:
 		return reinforcement_positions(count)
-	return _shift_to_friendly_edge(FormationLayout.positions(formation, count, Vector2.RIGHT, Vector2.ZERO))
+	var centre := Vector2(ARENA.get_center().x, ARENA.get_center().y)
+	return _shift_to_friendly_edge(FormationLayout.positions(formation, count, Vector2.RIGHT, centre))
 
 
 static func _shift_to_friendly_edge(placed: PackedVector2Array) -> PackedVector2Array:

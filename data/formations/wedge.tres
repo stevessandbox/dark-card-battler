@@ -16,4 +16,5 @@ engage_ranks = 2
 move_speed_scale = 1.0
 id = &"wedge"
 display_name = "Wedge"
-description = "One soldier at the tip, with each rank behind him wider than the one in front."
+description = "Advantage: Two engaging ranks, concentrating frontline pressure.
+Drawback: Narrow engagement frontage."

@@ -16,4 +16,5 @@ engage_ranks = 1
 move_speed_scale = 0.55
 id = &"phalanx"
 display_name = "Phalanx"
-description = "A compact block. Ranks are shorter and closer together than a line."
+description = "Advantage: 15% reduced incoming damage.
+Drawback: 45% reduced movement speed."

@@ -16,4 +16,5 @@ engage_ranks = 1
 move_speed_scale = 1.0
 id = &"column"
 display_name = "Column"
-description = "A narrow file. Only two soldiers stand abreast, and the rest form up behind them."
+description = "Advantage: Narrow deployment footprint.
+Drawback: Limited simultaneous engagement due to its narrow frontage."

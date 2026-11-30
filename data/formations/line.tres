@@ -16,4 +16,5 @@ engage_ranks = 1
 move_speed_scale = 1.0
 id = &"line"
 display_name = "Line"
-description = "A wide, shallow front. The soldiers stand abreast, with little depth behind them."
+description = "Advantage: Broad engagement frontage, allowing more soldiers to engage across the front.
+Drawback: Limited defensive depth."

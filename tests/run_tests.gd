@@ -31,6 +31,7 @@ func _run() -> void:
 	_test_formation_layouts()
 	_test_prepared_formations()
 	_test_formation_combat()
+	_test_formation_identity()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -371,6 +372,108 @@ func _test_formation_combat() -> void:
 	_tick_for(repeat_a["sim"], 4.0)
 	_tick_for(repeat_b["sim"], 4.0)
 	_check("a formed battle is deterministic", _fingerprint(repeat_a["sim"]) == _fingerprint(repeat_b["sim"]))
+
+
+func _test_formation_identity() -> void:
+	print("--- formation identity ---")
+	var plain := _hit_damage(&"", &"goblin_grunt")
+	var phalanx := _hit_damage(&"phalanx", &"goblin_grunt")
+	var full := BattleSimulation.calculate_damage(_unit_of(&"footman"), _unit_of(&"goblin_grunt"))
+	_check("a phalanx takes 15 percent less damage", plain == full and phalanx == roundi(float(full) * BattleSimulation.PHALANX_INCOMING_SCALE), "plain %d phalanx %d" % [plain, phalanx])
+	var others_full := true
+	for formation_id in [&"line", &"wedge", &"column", &"loose"]:
+		if _hit_damage(formation_id, &"goblin_grunt") != plain:
+			others_full = false
+	_check("other formations and ungrouped units take full damage", _hit_damage(&"", &"goblin_grunt") == plain and others_full)
+	var foot_plain := _hit_damage(&"", &"footman")
+	var foot_phalanx := _hit_damage(&"phalanx", &"footman")
+	_check("phalanx reduction applies to every unit family", foot_phalanx == roundi(float(foot_plain) * BattleSimulation.PHALANX_INCOMING_SCALE) and foot_phalanx < foot_plain)
+	_check("a phalanx does not reduce the damage it deals", _outgoing_damage() == full)
+	_check("phalanx reduction never goes below minimum damage", _hit_damage(&"phalanx", &"goblin_grunt", 9999) == BattleSimulation.MIN_DAMAGE and _hit_damage(&"", &"goblin_grunt", 9999) == BattleSimulation.MIN_DAMAGE)
+	_check("phalanx still moves at 55 percent speed and wedge still engages two ranks", is_equal_approx(_formation(&"phalanx").move_speed_scale, 0.55) and _formation(&"wedge").engage_ranks == 2 and is_equal_approx(_formation(&"loose").cohesion, 0.35))
+
+	var wedge := _formation(&"wedge")
+	var brought := BattleSetup.reinforcement_positions_for(wedge, 5)
+	var centre := Vector2(BattleSetup.ARENA.get_center().x, BattleSetup.ARENA.get_center().y)
+	var normal := FormationLayout.positions(wedge, 5, Vector2.RIGHT, centre)
+	var shift := brought[0] - normal[0]
+	var same_shape := is_zero_approx(shift.y)
+	var min_x := brought[0].x
+	var max_x := brought[0].x
+	for index in brought.size():
+		if brought[index] != normal[index] + shift:
+			same_shape = false
+		min_x = minf(min_x, brought[index].x)
+		max_x = maxf(max_x, brought[index].x)
+	var edge_x := BattleSetup.ARENA.position.x + BattleUnit.DEFAULT_RADIUS
+	var tip_leads := brought[0].x == max_x and brought[0].x > brought[4].x
+	var centred := _centroid_is(brought, Vector2(shift.x + centre.x, centre.y))
+	_check("a reinforcing wedge keeps its shape, faces the enemy, and enters from the edge", same_shape and is_equal_approx(min_x, edge_x) and tip_leads and centred and is_equal_approx(brought[1].distance_to(brought[2]), wedge.front_spacing))
+
+	var held := _form_battle(&"line", 3, Vector2(360.0, 420.0))
+	var foe := _add_enemy(held["sim"], Vector2(900.0, 420.0))
+	for member_id in held["group"].member_ids:
+		held["sim"].units[member_id].target_id = foe.id
+	var old_positions: PackedVector2Array = _all_positions(held["sim"])
+	var old_anchor: Vector2 = held["group"].anchor
+	var army := ArmyState.new()
+	army.set_owned(&"goblin_grunt", 5)
+	BattleSetup.add_reinforcements(held["sim"], _content, army, &"goblin_grunt", wedge)
+	var kept: bool = held["sim"].groups[0].anchor == old_anchor and held["sim"].groups[0].member_ids.size() == 3
+	for member_id in held["group"].member_ids:
+		if held["sim"].units[member_id].position != old_positions[member_id] or held["sim"].units[member_id].target_id != foe.id:
+			kept = false
+	if held["sim"].units[foe.id].position != old_positions[foe.id]:
+		kept = false
+	var newcomers: FormationGroup = held["sim"].groups[1]
+	_check("a reinforcing wedge is its own group and leaves the fight in place", kept and newcomers.formation.id == &"wedge" and newcomers.facing == Vector2.RIGHT and newcomers.member_ids.size() == 5)
+
+
+func _hit_damage(formation_id: StringName, target_id: StringName, defense_override: int = -1) -> int:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var target := sim.add_unit(_unit(target_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(240.0, 400.0))
+	if defense_override >= 0:
+		target.defense = defense_override
+	if formation_id != &"":
+		sim.add_group(_formation(formation_id), Vector2.RIGHT, [target.id])
+	var before := target.health
+	sim.tick()
+	return before - target.health
+
+
+func _outgoing_damage() -> int:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	sim.add_group(_formation(&"phalanx"), Vector2.RIGHT, [sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0)).id])
+	var target := sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(240.0, 400.0))
+	var before := target.health
+	sim.tick()
+	return before - target.health
+
+
+func _unit_of(unit_id: StringName) -> BattleUnit:
+	return BattleUnit.new(0, _unit(unit_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2.ZERO)
+
+
+func _formation_tips_match(picker: Node) -> bool:
+	var expected := {
+		&"line": ["Line", "Broad engagement frontage", "Limited defensive depth"],
+		&"phalanx": ["Phalanx", "15% reduced incoming damage", "45% reduced movement speed"],
+		&"wedge": ["Wedge", "Two engaging ranks", "Narrow engagement frontage"],
+		&"column": ["Column", "Narrow deployment footprint", "Limited simultaneous engagement"],
+		&"loose": ["Loose", "Greater spacing and individual independence", "Reduced cohesion"],
+	}
+	for formation_id in expected:
+		var glyph := picker.get_node_or_null("FormationGlyph_%s" % formation_id)
+		if glyph == null:
+			return false
+		var tip: String = glyph.tooltip_text
+		if tip.find("Advantage:") == -1 or tip.find("Drawback:") == -1:
+			return false
+		for phrase in expected[formation_id]:
+			if tip.find(phrase) == -1:
+				return false
+	return true
 
 
 func _form_battle(formation_id: StringName, count: int, centre: Vector2) -> Dictionary:
@@ -1048,9 +1151,8 @@ func _test_game_scene() -> void:
 		var glyph = picker.get_node_or_null("FormationGlyph_%s" % shape)
 		if glyph == null or not glyph.visible:
 			shapes_shown = false
-	var line_tip: String = picker.get_node("FormationGlyph_line").tooltip_text
 	_check("pinning a selected type opens every formation", view.formation_of(&"footman") == &"line" and picker.visible and shapes_shown and picker.highlighted() == &"line" and not goblin_picker.visible and game.find_child("SelectButton_footman", true, false) == null)
-	_check("formation tips describe the shape", line_tip.find("wide") != -1 and line_tip.find("Line") != -1 and line_tip.find("damage") == -1 and line_tip.find("speed") == -1)
+	_check("formation tips state each shape's advantage and drawback", _formation_tips_match(picker))
 	var wedge_press := InputEventMouseButton.new()
 	wedge_press.button_index = MOUSE_BUTTON_LEFT
 	wedge_press.pressed = true
