@@ -27,6 +27,9 @@ var army := ArmyState.new()
 var campaign := CampaignState.new()
 ## Provisions to trade with vendors. Never negative.
 var provisions: int = STARTING_PROVISIONS
+## Highest battle token already written into this army. A repeat, or any older
+## battle, changes nothing. Tokens increase as battles are created.
+var _committed_population_token := -1
 
 
 func _init(seed_value: int = 0) -> void:
@@ -86,6 +89,24 @@ func reward_for(map_node: MapNodeData) -> int:
 ## move from unresolved to resolved once, a reward can never be granted twice, no
 ## matter how often this is called or how the encounter is retried or revisited.
 ## Defeat never calls this, so a lost battle pays nothing.
+## Writes one finished battle's friendly survivors into the army. Types that
+## never entered are left alone. The same token, and any older battle, is
+## ignored. Returns false when nothing was written.
+func commit_battle_population(token: int, survivors: Dictionary, entered: Dictionary) -> bool:
+	if token < 0 or token <= _committed_population_token:
+		return false
+	_committed_population_token = token
+	for key in entered.keys():
+		var unit_id := StringName(key)
+		var sent: int = int(entered[key])
+		var lived: int = int(survivors.get(key, 0))
+		var casualties: int = maxi(0, sent - lived)
+		if casualties <= 0:
+			continue
+		army.set_owned(unit_id, army.get_owned(unit_id) - casualties)
+	return true
+
+
 func resolve_current_encounter() -> int:
 	var map_node := campaign.get_current_node()
 	if map_node == null or not campaign.resolve_current():

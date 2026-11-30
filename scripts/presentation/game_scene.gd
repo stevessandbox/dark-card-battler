@@ -6,7 +6,8 @@ extends Control
 ## selects that type and places its formation. Releasing the drag back on the
 ## roster holds the type in reserve. Dragging a formation back here deselects
 ## it. Once the fight is running, a selected type still in reserve can be
-## called in from the edge. Nothing here changes how many soldiers are owned.
+## called in from the edge. A finished battle asks GameManager to record
+## survivors. This scene does not edit the army itself.
 ##
 ## The formation selector is UI state. Opening or closing it does not change
 ## the formation the encounter has stored.
@@ -334,12 +335,12 @@ func _on_restart_pressed() -> void:
 
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:
+	GameManager.commit_finished_battle(_battle_view.get_simulation())
 	if result == BattleSimulation.Result.VICTORY:
 		_result_label.text = "VICTORY"
 		_result_label.add_theme_color_override("font_color", VICTORY_COLOR)
-		# A won campaign encounter is finished: GameSession records it and pays its
-		# reward (once only), and we offer the way back to the map. (Defeat records
-		# nothing and pays nothing, so Restart / Army retry the same node.)
+		# A won campaign encounter is finished and paid once. Defeat pays nothing
+		# and leaves the node open, so Restart fights it again with the survivors.
 		if _battle_view.get_encounter() != null:
 			var reward := GameManager.resolve_current_node()
 			if reward > 0:

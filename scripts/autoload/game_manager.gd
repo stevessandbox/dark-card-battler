@@ -81,6 +81,15 @@ func resolve_current_node() -> int:
 	return session.resolve_current_encounter()
 
 
+## The one place a finished battle's survivors are written into the army.
+## Ongoing fights, a missing session, and a repeated or stale result do nothing.
+## Does not pay rewards or resolve the campaign node.
+func commit_finished_battle(simulation: BattleSimulation) -> bool:
+	if session == null or simulation == null or simulation.result == BattleSimulation.Result.ONGOING:
+		return false
+	return session.commit_battle_population(simulation.population_token, simulation.friendly_survivors(), simulation.friendly_entered())
+
+
 ## Opens the battle for the current session's army. The army is not changed. When
 ## the campaign has a current Battle/Boss node, the battle uses that node's enemies.
 func start_battle() -> void:

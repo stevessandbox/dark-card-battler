@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_enemy_waves()
 	_test_enemy_counters()
 	_test_battle_objectives()
+	_test_army_casualties()
 	_test_objective_targeting()
 	_test_terrain_and_fire()
 	_test_victory_and_events()
@@ -2140,11 +2141,14 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 		guard += 1
 	_check("reinforcement is refused after victory", simulation.result == BattleSimulation.Result.VICTORY and not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt"))
 
+	var committed_victory: Dictionary = _gm().session.army.to_dict()
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
 	await process_frame
+	_check("restart after victory clears the roster and does not apply casualties again", view.get_simulation() == null and not view.is_roster_locked() and not view.is_type_selected(&"footman") and not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == committed_victory)
+	_gm().session.army = ArmyState.from_dict(army_before)
 	_gm().session.army.set_owned(&"goblin_grunt", goblin_owned)
-	_check("restart clears the encounter roster and restores nothing in the army", view.get_simulation() == null and not view.is_roster_locked() and not view.is_type_selected(&"footman") and not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == army_at_start and army_at_start == army_before)
+	_check("the pre-fight army can be restored for the rest of this screen test", _gm().session.army.to_dict() == army_at_start and army_at_start == army_before)
 
 	_check("a weakened force can be lined up", view.select_type(&"goblin_grunt") and _drag_roster(game, &"footman", drop))
 	var footman := _unit(&"footman")
@@ -2165,10 +2169,12 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	footman.attack = saved_attack
 	_check("reinforcement is refused after defeat", simulation != null and simulation.result == BattleSimulation.Result.DEFEAT and not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt") and simulation.units.size() == defeat_size)
 
+	var committed_defeat: Dictionary = _gm().session.army.to_dict()
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
 	await process_frame
-	_check("another restart clears the roster again", not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+	_check("restart after defeat does not apply the loss again", not view.is_type_selected(&"goblin_grunt") and not view.has_placements() and _gm().session.army.to_dict() == committed_defeat and _gm().session.army.get_owned(&"footman") == 0)
+	_gm().session.army = ArmyState.from_dict(army_before)
 	view.select_type(&"footman")
 	_gm().open_army_screen()
 	for _i in 3:
@@ -2275,7 +2281,8 @@ func _test_campaign_flow() -> void:
 	await process_frame
 	_check("victory pays 15 Provisions and shows it", game.get_node("%ResultLabel").text == "VICTORY  +15 Provisions" and session.provisions == 75, "%s / %d" % [game.get_node("%ResultLabel").text, session.provisions])
 	_check("victory resolves the node and offers Continue", game.get_node("%ResultLabel").text.begins_with("VICTORY") and session.campaign.resolved and game.get_node("%ContinueButton").visible and not game.get_node("%RestartButton").visible)
-	_check("winning never changes the army", session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
+	var lived_footmen: int = int(view.get_simulation().friendly_survivors().get(&"footman", 0))
+	_check("winning keeps the survivors and the units that never fought", lived_footmen > 0 and session.army.get_owned(&"footman") == lived_footmen and session.army.get_owned(&"goblin_grunt") == 5)
 	await _goto(game.get_node("%ContinueButton"))
 	map = current_scene
 	_check("Continue returns to the map with the three routes open", map.name == "CampaignMap" and _enabled_nodes(map, session) == ["a1", "b1", "c1"], str(_enabled_nodes(map, session)))
@@ -2857,6 +2864,145 @@ func _objective_battle(health: int, at: Vector2, enemy_count: int) -> BattleSimu
 	node.enemy_count = enemy_count
 	node.objective = _objective_data(health, at)
 	return BattleSetup.create_encounter_battle(_content, GameSession.new().army, node)
+
+
+func _kill(simulation: BattleSimulation, unit: BattleUnit) -> void:
+	if unit != null and unit.alive:
+		simulation.inflict_damage(unit, unit.health)
+
+
+func _finish(simulation: BattleSimulation, outcome: BattleSimulation.Result) -> void:
+	simulation.result = outcome
+
+
+func _test_army_casualties() -> void:
+	print("--- persistent army casualties ---")
+	var session := GameSession.new(1)
+	var before := session.army.to_dict()
+	var preview := BattleSetup.create_battle(_content, session.army, &"goblin", 2)
+	_check("building a battle does not change the army", session.army.to_dict() == before and preview.friendly_survivors().get(&"footman", 0) == 3 and not preview.friendly_survivors().has(&"goblin_grunt"))
+
+	var footmen: Array[BattleUnit] = []
+	var enemies: Array[BattleUnit] = []
+	for unit in preview.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			footmen.append(unit)
+		else:
+			enemies.append(unit)
+	_kill(preview, footmen[0])
+	for enemy in enemies:
+		_kill(preview, enemy)
+	_finish(preview, BattleSimulation.Result.VICTORY)
+	var survivors: Dictionary = preview.friendly_survivors()
+	var entered: Dictionary = preview.friendly_entered()
+	_check("the report counts living friendlies and keeps a wiped type's key only when that type fought", survivors[&"footman"] == 2 and entered[&"footman"] == 3 and not survivors.has(&"goblin_grunt"))
+	_check("enemy soldiers are absent from the friendly report", enemies.size() == 2 and not survivors.has(&"goblin"))
+	var gm = _gm()
+	var saved_session: GameSession = gm.session
+	gm.session = session
+	_check("an ongoing battle is not committed", not gm.commit_finished_battle(BattleSetup.create_battle(_content, session.army, &"goblin", 1)) and session.army.get_owned(&"footman") == 3)
+	_check("victory writes the survivors once", gm.commit_finished_battle(preview) and session.army.get_owned(&"footman") == 2 and session.army.get_owned(&"goblin_grunt") == 5 and session.army.is_deployed(&"footman"))
+	_check("a repeated completion does not subtract again", not gm.commit_finished_battle(preview) and session.army.get_owned(&"footman") == 2)
+	var next := BattleSetup.create_battle(_content, session.army, &"goblin", 1)
+	var full_health := true
+	for unit in next.units:
+		if unit.team == BattleUnit.Team.FRIENDLY and (unit.health != unit.max_health or unit.data.id != &"footman"):
+			full_health = false
+	_check("the next battle fields the reconciled army at full health", next.alive_count(BattleUnit.Team.FRIENDLY) == 2 and full_health)
+	_kill(next, next.units[0])
+	_finish(next, BattleSimulation.Result.VICTORY)
+	_check("a later battle commits only its own losses", gm.commit_finished_battle(next) and session.army.get_owned(&"footman") == 1)
+	_check("the earlier battle cannot change the army again", not gm.commit_finished_battle(preview) and session.army.get_owned(&"footman") == 1 and session.army.get_owned(&"goblin_grunt") == 5)
+
+	var mixed := GameSession.new(2)
+	mixed.army.deploy(&"goblin_grunt")
+	var both := BattleSetup.create_battle(_content, mixed.army, &"goblin", 1)
+	var killed_foot := false
+	var killed_goblins := 0
+	for unit in both.units:
+		if unit.team == BattleUnit.Team.ENEMY:
+			_kill(both, unit)
+		elif unit.data.id == &"footman" and not killed_foot:
+			_kill(both, unit)
+			killed_foot = true
+		elif unit.data.id == &"goblin_grunt" and killed_goblins < 2:
+			_kill(both, unit)
+			killed_goblins += 1
+	_finish(both, BattleSimulation.Result.VICTORY)
+	gm.session = mixed
+	_check("each type loses only its own dead", gm.commit_finished_battle(both) and mixed.army.get_owned(&"footman") == 2 and mixed.army.get_owned(&"goblin_grunt") == 3)
+
+	var wiped := GameSession.new(3)
+	wiped.army.set_owned(&"goblin_grunt", 4)
+	var wipe := BattleSetup.create_battle(_content, wiped.army, &"goblin", 1)
+	for unit in wipe.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			_kill(wipe, unit)
+		else:
+			_kill(wipe, unit)
+	_check("a wiped friendly side is still reported, at zero", wipe.friendly_survivors()[&"footman"] == 0 and wipe.friendly_entered()[&"footman"] == 3 and not wipe.friendly_survivors().has(&"goblin_grunt"))
+	_finish(wipe, BattleSimulation.Result.DEFEAT)
+	gm.session = wiped
+	_check("defeat removes the dead and leaves the reserve", gm.commit_finished_battle(wipe) and wiped.army.get_owned(&"footman") == 0 and not wiped.army.is_deployed(&"footman") and wiped.army.get_owned(&"goblin_grunt") == 4)
+	_check("defeat does not pay or close the node", wiped.provisions == GameSession.STARTING_PROVISIONS and not wiped.campaign.resolved)
+	_check("committing that defeat again changes nothing", not gm.commit_finished_battle(wipe) and wiped.army.get_owned(&"goblin_grunt") == 4)
+
+	var reinforced := GameSession.new(4)
+	reinforced.army.set_owned(&"goblin_grunt", 3)
+	var field := BattleSetup.create_battle(_content, reinforced.army, &"goblin", 1)
+	var added: int = BattleSetup.add_reinforcements(field, _content, reinforced.army, &"goblin_grunt")
+	var dropped := 0
+	for unit in field.units:
+		if unit.team == BattleUnit.Team.ENEMY:
+			_kill(field, unit)
+		elif unit.data.id == &"goblin_grunt" and dropped < 1:
+			_kill(field, unit)
+			dropped += 1
+	_finish(field, BattleSimulation.Result.VICTORY)
+	_check("reinforcements are part of who entered", added == 3 and field.friendly_entered()[&"goblin_grunt"] == 3 and field.friendly_survivors()[&"goblin_grunt"] == 2)
+	gm.session = reinforced
+	var owned_before_commit := reinforced.army.get_owned(&"goblin_grunt")
+	_check("reinforcement casualties reduce only the soldiers who entered", owned_before_commit == 3 and gm.commit_finished_battle(field) and reinforced.army.get_owned(&"goblin_grunt") == 2 and reinforced.army.get_owned(&"footman") == 3)
+
+	var hiring := GameSession.new(5)
+	hiring.provisions = 100
+	var hire_fight := BattleSetup.create_battle(_content, hiring.army, &"goblin", 1)
+	var hire_dead := 0
+	for unit in hire_fight.units:
+		if unit.team == BattleUnit.Team.ENEMY:
+			_kill(hire_fight, unit)
+		elif unit.data.id == &"goblin_grunt" and hire_dead < 2:
+			_kill(hire_fight, unit)
+			hire_dead += 1
+	# Goblins are the reserve, so put two of them on the field as reinforcements.
+	_check("the hiring fight has not touched the army yet", hiring.army.get_owned(&"goblin_grunt") == 5)
+	var hire_added: int = BattleSetup.add_reinforcements(hire_fight, _content, hiring.army, &"goblin_grunt")
+	hire_dead = 0
+	for unit in hire_fight.units:
+		if unit.data.id == &"goblin_grunt" and unit.alive and hire_dead < 2:
+			_kill(hire_fight, unit)
+			hire_dead += 1
+	_finish(hire_fight, BattleSimulation.Result.VICTORY)
+	gm.session = hiring
+	_check("two dead recruits-to-be leave three goblins", hire_added == 5 and gm.commit_finished_battle(hire_fight) and hiring.army.get_owned(&"goblin_grunt") == 3)
+	var bought: GameSession.TradeResult = hiring.trade(_offer(&"goblin_grunt", 2, 10))
+	_check("recruiting two after the loss returns the population to five", bought == GameSession.TradeResult.OK and hiring.army.get_owned(&"goblin_grunt") == 5 and hiring.provisions == 90)
+	var refused: GameSession.TradeResult = hiring.trade(_offer(&"goblin_grunt", 40, 10))
+	_check("the population cap still rejects a bundle that would not fit", refused == GameSession.TradeResult.WOULD_EXCEED_CAP and hiring.army.get_owned(&"goblin_grunt") == 5 and hiring.provisions == 90)
+
+	var paid := GameSession.new(6)
+	var start := _map_node(&"start", MapNodeData.Type.BATTLE, [])
+	start.enemy_count = 1
+	paid.campaign.enter_region(_region(&"start", [start]))
+	paid.campaign.select_node(&"start")
+	var won := BattleSetup.create_encounter_battle(_content, paid.army, paid.campaign.get_current_node())
+	for unit in won.units:
+		if unit.team == BattleUnit.Team.ENEMY or unit.id == 0:
+			_kill(won, unit)
+	_finish(won, BattleSimulation.Result.VICTORY)
+	gm.session = paid
+	_check("a campaign victory records casualties and still pays once", gm.commit_finished_battle(won) and paid.army.get_owned(&"footman") == 2 and paid.resolve_current_encounter() == 15 and paid.resolve_current_encounter() == 0 and paid.provisions == 75)
+	gm.session = saved_session
 
 
 func _test_battle_objectives() -> void:

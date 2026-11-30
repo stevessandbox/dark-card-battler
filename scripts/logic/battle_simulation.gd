@@ -82,10 +82,43 @@ var _next_counter_time := INF
 
 ## How fast a formation may wheel toward an enemy, in radians per second.
 const GROUP_TURN_RATE := 1.5
+## One token per battle, so a finished population can be committed once.
+static var _next_population_token := 1
+var population_token := 0
 
 
 func _init(battle_arena: Rect2) -> void:
 	arena = battle_arena
+	population_token = _next_population_token
+	_next_population_token += 1
+
+
+## Living friendlies by unit id. A type that fought and was wiped is present at 0.
+## Types that never entered, and every enemy, are absent.
+func friendly_survivors() -> Dictionary:
+	var counts := {}
+	for unit in units:
+		if unit.team != BattleUnit.Team.FRIENDLY or unit.data == null:
+			continue
+		var unit_id: StringName = unit.data.id
+		if not counts.has(unit_id):
+			counts[unit_id] = 0
+		if unit.alive:
+			counts[unit_id] += 1
+	return counts
+
+
+## Friendlies that entered this battle, alive or dead, by unit id. Same keys as
+## friendly_survivors(). Reinforcements are included. Reserves that stayed off
+## the field are not.
+func friendly_entered() -> Dictionary:
+	var counts := {}
+	for unit in units:
+		if unit.team != BattleUnit.Team.FRIENDLY or unit.data == null:
+			continue
+		var unit_id: StringName = unit.data.id
+		counts[unit_id] = int(counts.get(unit_id, 0)) + 1
+	return counts
 
 
 ## Adds a unit and returns it. Ids are assigned in order, starting at 0.
