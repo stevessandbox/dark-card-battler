@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="FormationData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/formation_data.gd" id="1_formation"]
+
+[resource]
+script = ExtResource("1_formation")
+shape = 4
+rank_width = 8
+front_spacing = 72.0
+depth_spacing = 72.0
+move_speed_scale = 1.0
+cohesion = 1.0
+engage_ranks = 1
+lane_width = 0.0
+threat_radius = 0.0
+id = &"loose"
+display_name = "Loose"
+description = "Soldiers stand further apart than in a line, leaving wider gaps in the group."

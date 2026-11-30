@@ -156,8 +156,19 @@ static func block_center(count: int) -> Vector2:
 
 ## A friendly column shifted so its leftmost soldier stands on the left edge.
 ## Reinforcements spawn here and walk in. They are not moved to the centre.
+## Passing no formation keeps this default block.
 static func reinforcement_positions(count: int) -> PackedVector2Array:
-	var placed := formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY)
+	return _shift_to_friendly_edge(formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY))
+
+
+## The same edge entry, using a chosen formation's shape. Null keeps the default block.
+static func reinforcement_positions_for(formation: FormationData, count: int) -> PackedVector2Array:
+	if formation == null:
+		return reinforcement_positions(count)
+	return _shift_to_friendly_edge(FormationLayout.positions(formation, count, Vector2.RIGHT, Vector2.ZERO))
+
+
+static func _shift_to_friendly_edge(placed: PackedVector2Array) -> PackedVector2Array:
 	if placed.is_empty():
 		return placed
 	var min_x := placed[0].x
@@ -172,7 +183,8 @@ static func reinforcement_positions(count: int) -> PackedVector2Array:
 
 ## Appends every owned soldier of one type along the friendly edge. Returns how
 ## many were added. Does nothing when the type has no definition or no soldiers.
-static func add_reinforcements(simulation: BattleSimulation, content: Object, army: ArmyState, unit_id: StringName) -> int:
+## A null formation keeps the default block.
+static func add_reinforcements(simulation: BattleSimulation, content: Object, army: ArmyState, unit_id: StringName, formation: FormationData = null) -> int:
 	if simulation == null or army == null or content == null:
 		return 0
 	var count := army.get_owned(unit_id)
@@ -183,7 +195,7 @@ static func add_reinforcements(simulation: BattleSimulation, content: Object, ar
 		return 0
 	var ability := _basic_ability(content, unit_data)
 	var before := simulation.units.size()
-	for point in reinforcement_positions(count):
+	for point in reinforcement_positions_for(formation, count):
 		simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
 	return simulation.units.size() - before
 
@@ -200,31 +212,46 @@ static func positions_around(count: int, center: Vector2) -> PackedVector2Array:
 ## Moves or adds one type's formation centre. Rejects anything that leaves the
 ## friendly half or overlaps another placed type. Does not read or change which
 ## types ArmyState has marked deployed.
-static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2) -> Dictionary:
+static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2, formations: Dictionary = {}) -> Dictionary:
 	if army == null or not army.is_available(unit_id) or army.get_owned(unit_id) <= 0:
 		return centers
 	var trial := centers.duplicate()
 	trial[unit_id] = center
-	var layout := _layout_from_centers(army, trial)
-	if not layout.has(unit_id):
-		return centers
-	for id in layout:
-		var points: PackedVector2Array = layout[id]
-		for point in points:
-			if not _in_friendly_half(point):
-				return centers
-	if _blocks_overlap(layout):
+	if not layout_fits(army, trial, formations):
 		return centers
 	return trial
 
 
-static func _layout_from_centers(army: ArmyState, centers: Dictionary) -> Dictionary:
+## True when every soldier of these centres, drawn with the given formations,
+## stays in the friendly half and the groups do not overlap. A type with no
+## formation entry keeps the default block.
+static func layout_fits(army: ArmyState, centers: Dictionary, formations: Dictionary = {}) -> bool:
+	if army == null:
+		return false
+	var layout := _layout_from_centers(army, centers, formations)
+	for unit_id in centers:
+		if army.get_owned(unit_id) <= 0:
+			continue
+		if not layout.has(unit_id):
+			return false
+		var points: PackedVector2Array = layout[unit_id]
+		for point in points:
+			if not _in_friendly_half(point):
+				return false
+	return not _blocks_overlap(layout)
+
+
+static func _layout_from_centers(army: ArmyState, centers: Dictionary, formations: Dictionary = {}) -> Dictionary:
 	var layout := {}
 	for unit_id in centers:
 		var count := army.get_owned(unit_id)
 		if count <= 0:
 			continue
-		layout[unit_id] = positions_around(count, centers[unit_id])
+		var formation: FormationData = formations.get(unit_id)
+		if formation == null:
+			layout[unit_id] = positions_around(count, centers[unit_id])
+		else:
+			layout[unit_id] = FormationLayout.positions(formation, count, Vector2.RIGHT, centers[unit_id])
 	return layout
 
 
@@ -236,10 +263,11 @@ static func create_prepared_battle(
 	centers: Dictionary,
 	enemy_id: StringName = &"goblin",
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
-	enemy_stat_multiplier: float = 1.0
+	enemy_stat_multiplier: float = 1.0,
+	formations: Dictionary = {}
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
-	var layout := _layout_from_centers(army, centers)
+	var layout := _layout_from_centers(army, centers, formations)
 	for unit_id in centers:
 		if not layout.has(unit_id):
 			continue

@@ -28,6 +28,8 @@ func _run() -> void:
 	await process_frame
 	_content = root.get_node("GameData")
 	_test_data()
+	_test_formation_layouts()
+	_test_prepared_formations()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -87,6 +89,232 @@ func _test_data() -> void:
 	_check("goblin_grunt loads", _unit(&"goblin_grunt") != null)
 	_check("strike loads", _strike() != null)
 	_check("goblin enemy points at goblin_grunt", _content.get_enemy(&"goblin").unit_id == &"goblin_grunt")
+
+
+func _formation(id: StringName) -> FormationData:
+	return _content.get_formation(id)
+
+
+func _test_formation_layouts() -> void:
+	print("--- formation layouts ---")
+	var ids: Array[StringName] = [&"line", &"phalanx", &"wedge", &"column", &"loose"]
+	var loaded := true
+	for id in ids:
+		var formation := _formation(id)
+		if formation == null or formation.id != id:
+			loaded = false
+	_check("the five formations load", loaded and _content.get_all(_content.CATEGORY_FORMATIONS).size() == 5)
+
+	var counts: Array[int] = [1, 3, 12, 40]
+	var centre := Vector2(250.0, 410.0)
+	var friendly := Vector2.RIGHT
+	var enemy := Vector2.LEFT
+	for id in ids:
+		var formation := _formation(id)
+		for count in counts:
+			var first := FormationLayout.positions(formation, count, friendly, centre)
+			var second := FormationLayout.positions(formation, count, friendly, centre)
+			_check("%s x%d is deterministic" % [id, count], first.size() == count and _same_positions(first, second))
+			_check("%s x%d sits on the requested centre" % [id, count], _centroid_is(first, centre))
+			var mirrored := FormationLayout.positions(formation, count, enemy, centre)
+			_check("%s x%d faces both ways" % [id, count], _is_facing_mirror(first, mirrored, centre))
+
+	var single_ok := true
+	for id in ids:
+		var alone := FormationLayout.positions(_formation(id), 1, friendly, centre)
+		if alone.size() != 1 or alone[0] != centre:
+			single_ok = false
+	_check("every formation places its one soldier on the centre", single_ok)
+
+	for count in [3, 12, 40]:
+		var line := FormationLayout.positions(_formation(&"line"), count, friendly, centre)
+		var column := FormationLayout.positions(_formation(&"column"), count, friendly, centre)
+		_check("line is wider than column at %d" % count, _across_extent(line, friendly) > _across_extent(column, friendly) + 1.0)
+
+	var legal := BattleUnit.DEFAULT_RADIUS * 2.0 + BattleSimulation.PERSONAL_SPACE
+	var phalanx_ok := true
+	var phalanx_gap := INF
+	for count in counts:
+		var points := FormationLayout.positions(_formation(&"phalanx"), count, friendly, centre)
+		var gap := _min_separation(points)
+		phalanx_gap = minf(phalanx_gap, gap)
+		if count > 1 and gap + 0.001 < legal:
+			phalanx_ok = false
+	_check("phalanx keeps legal spacing", phalanx_ok, "min gap %.1f legal %.1f" % [phalanx_gap, legal])
+
+	var loose_ok := true
+	for count in [3, 12, 40]:
+		var loose_gap := _min_separation(FormationLayout.positions(_formation(&"loose"), count, friendly, centre))
+		var line_gap := _min_separation(FormationLayout.positions(_formation(&"line"), count, friendly, centre))
+		if loose_gap <= line_gap:
+			loose_ok = false
+	_check("loose spacing is wider than line spacing", loose_ok)
+
+	var wedge_ok := true
+	for count in counts:
+		if not _wedge_is_progressive(_formation(&"wedge"), count, friendly, centre):
+			wedge_ok = false
+		if not _wedge_is_progressive(_formation(&"wedge"), count, enemy, centre):
+			wedge_ok = false
+	_check("a wedge has one tip and wider ranks behind it", wedge_ok)
+
+	var diagonal := Vector2(1, 1)
+	var tipped := FormationLayout.positions(_formation(&"wedge"), 12, diagonal, centre)
+	_check("the wedge tip is the foremost soldier along any facing", _is_foremost(tipped[0], tipped, diagonal.normalized()))
+
+	var default_three := BattleSetup.formation_positions(3, BattleSetup.ARENA, BattleUnit.Team.FRIENDLY)
+	var expected_three := PackedVector2Array([Vector2(400, 337), Vector2(400, 385), Vector2(400, 433)])
+	var default_forty := BattleSetup.formation_positions(40, BattleSetup.ARENA, BattleUnit.Team.FRIENDLY)
+	var distinct_x: Dictionary = {}
+	for point in default_forty:
+		distinct_x[point.x] = true
+	_check("the default formation block is unchanged", _same_positions(default_three, expected_three) and default_forty.size() == 40 and distinct_x.size() == 4 and default_forty[0] == Vector2(400, 121) and default_forty[39].x == 256.0)
+
+
+func _test_prepared_formations() -> void:
+	print("--- formation selection layouts ---")
+	var army := ArmyState.new()
+	army.set_owned(&"footman", 3)
+	army.set_owned(&"goblin_grunt", 5)
+	var before := army.to_dict()
+	var foot_centre := Vector2(300.0, 400.0)
+	var goblin_centre := Vector2(180.0, 480.0)
+	var line := _formation(&"line")
+	var wedge := _formation(&"wedge")
+	var column := _formation(&"column")
+	_check("three soldiers in a line match the default block", _same_positions(BattleSetup.positions_around(3, foot_centre), FormationLayout.positions(line, 3, Vector2.RIGHT, foot_centre)))
+	var plain_centers := {&"footman": foot_centre}
+	var plain := BattleSetup.create_prepared_battle(_content, army, plain_centers)
+	var plain_friendly := _team_positions(plain, BattleUnit.Team.FRIENDLY, &"footman")
+	_check("a prepared battle with no formation keeps the default block", _same_positions(plain_friendly, BattleSetup.positions_around(3, foot_centre)) and army.to_dict() == before)
+
+	var chosen := {&"footman": wedge, &"goblin_grunt": column}
+	var centers := {&"footman": foot_centre, &"goblin_grunt": goblin_centre}
+	var shaped := BattleSetup.create_prepared_battle(_content, army, centers, &"goblin", 5, 1.0, chosen)
+	var foot_spawn := _team_positions(shaped, BattleUnit.Team.FRIENDLY, &"footman")
+	var goblin_spawn := _team_positions(shaped, BattleUnit.Team.FRIENDLY, &"goblin_grunt")
+	_check("each type spawns in its own formation", _same_positions(foot_spawn, FormationLayout.positions(wedge, 3, Vector2.RIGHT, foot_centre)) and _same_positions(goblin_spawn, FormationLayout.positions(column, 5, Vector2.RIGHT, goblin_centre)))
+	_check("choosing a formation does not change the army", army.to_dict() == before)
+
+	var edge := {&"footman": Vector2(70.0, 400.0)}
+	_check("a line can stand near the friendly edge", BattleSetup.layout_fits(army, edge, {&"footman": line}))
+	_check("a column that would leave the friendly half is rejected", not BattleSetup.layout_fits(army, edge, {&"footman": column}))
+	var rejected: Dictionary = BattleSetup.try_place_center(army, edge, &"footman", edge[&"footman"], {&"footman": column})
+	_check("a rejected shape leaves the centre untouched", rejected[&"footman"] == edge[&"footman"] and army.to_dict() == before)
+
+	var held := BattleSimulation.new(BattleSetup.ARENA)
+	var strike: AbilityData = _content.get_ability(&"strike")
+	var occupied := Vector2(220.0, 360.0)
+	held.add_unit(_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, occupied)
+	var added := BattleSetup.add_reinforcements(held, _content, army, &"goblin_grunt", wedge)
+	var edge_points := BattleSetup.reinforcement_positions_for(wedge, 5)
+	var arrived := added == 5 and held.units[0].position == occupied and held.units[0].target_id == BattleUnit.NO_TARGET
+	for index in edge_points.size():
+		if held.units[index + 1].position != edge_points[index]:
+			arrived = false
+	_check("reinforcements use the selected formation and leave the field alone", arrived and army.to_dict() == before)
+	var unshaped := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.add_reinforcements(unshaped, _content, army, &"goblin_grunt")
+	_check("reinforcements with no formation keep the default block", _same_positions(_all_positions(unshaped), BattleSetup.reinforcement_positions(5)))
+
+
+func _all_positions(simulation: BattleSimulation) -> PackedVector2Array:
+	var points := PackedVector2Array()
+	for unit in simulation.units:
+		points.append(unit.position)
+	return points
+
+
+func _centroid_is(points: PackedVector2Array, centre: Vector2) -> bool:
+	if points.is_empty():
+		return false
+	var total := Vector2.ZERO
+	for point in points:
+		total += point
+	return (total / float(points.size())).distance_to(centre) < 0.01
+
+
+func _is_facing_mirror(friendly: PackedVector2Array, enemy: PackedVector2Array, centre: Vector2) -> bool:
+	if friendly.size() != enemy.size() or friendly.is_empty():
+		return false
+	for point in friendly:
+		var reflected := centre * 2.0 - point
+		var found := false
+		for other in enemy:
+			if other.distance_to(reflected) < 0.01:
+				found = true
+				break
+		if not found:
+			return false
+	return true
+
+
+func _across_extent(points: PackedVector2Array, facing: Vector2) -> float:
+	var across := facing.normalized().orthogonal()
+	var low := points[0].dot(across)
+	var high := low
+	for point in points:
+		var projected := point.dot(across)
+		low = minf(low, projected)
+		high = maxf(high, projected)
+	return high - low
+
+
+func _min_separation(points: PackedVector2Array) -> float:
+	if points.size() < 2:
+		return INF
+	var best := INF
+	for i in points.size():
+		for j in range(i + 1, points.size()):
+			best = minf(best, points[i].distance_to(points[j]))
+	return best
+
+
+func _is_foremost(tip: Vector2, points: PackedVector2Array, forward: Vector2) -> bool:
+	var tip_dot := tip.dot(forward)
+	for point in points:
+		if point == tip:
+			continue
+		if point.dot(forward) >= tip_dot:
+			return false
+	return true
+
+
+## Groups a wedge by depth. The front group is one soldier. Every complete rank
+## is wider than the rank in front of it. A partial last rank stays behind.
+func _wedge_is_progressive(formation: FormationData, count: int, facing: Vector2, centre: Vector2) -> bool:
+	var points := FormationLayout.positions(formation, count, facing, centre)
+	if points.size() != count or points.is_empty():
+		return false
+	var forward := facing.normalized()
+	if not _is_foremost(points[0], points, forward):
+		return false
+	var depths: Array[float] = []
+	var buckets: Array = []
+	for point in points:
+		var depth := snappedf(point.dot(forward), 0.01)
+		var bucket := depths.find(depth)
+		if bucket == -1:
+			depths.append(depth)
+			buckets.append([point])
+		else:
+			buckets[bucket].append(point)
+	var order: Array[int] = []
+	for index in depths.size():
+		order.append(index)
+	order.sort_custom(func(a: int, b: int) -> bool: return depths[a] > depths[b])
+	if buckets[order[0]].size() != 1:
+		return false
+	var expected_width := 1
+	for step in order.size():
+		if step > 0 and depths[order[step]] >= depths[order[step - 1]]:
+			return false
+		var width: int = buckets[order[step]].size()
+		var partial_tail := step == order.size() - 1 and width < expected_width
+		if not partial_tail and width != expected_width:
+			return false
+		expected_width += 1
+	return true
 
 
 func _test_victory_and_events() -> void:
@@ -505,24 +733,46 @@ func _test_game_scene() -> void:
 	var drop := BattleSetup.block_center(_gm().session.army.get_owned(&"footman"))
 	var outside := BattleSetup.ARENA.get_center() + Vector2(120, 0)
 	var foot_count: int = _gm().session.army.get_owned(&"footman")
-	_check("an unselected roster row cannot be dragged", not _emit_roster_press(game, &"footman") and not view.is_dragging() and not view.is_placed(&"footman"))
-	var select_button := game.find_child("SelectButton_footman", true, false) as Button
-	select_button.pressed.emit()
-	_check("selecting a type leaves it in reserve", view.is_type_selected(&"footman") and not view.is_placed(&"footman") and game.find_child("RosterStatus_footman", true, false).text == "In reserve" and _gm().session.army.to_dict() == army_before)
-	_check("pressing a roster row starts a drag without placing anyone", _press_roster(game, &"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty())
+	_check("an unselected roster row can be dragged", _emit_roster_press(game, &"footman") and view.is_dragging() and not view.is_placed(&"footman") and not view.is_type_selected(&"footman"))
+	view.pointer_move(outside)
+	_check("releasing an unselected drag outside changes nothing", not view.pointer_up(outside, false) and not view.is_placed(&"footman") and not view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
+	_check("pressing a roster row starts a drag without placing anyone", _emit_roster_press(game, &"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty())
 	view.pointer_move(drop)
 	_check("the drag preview follows the cursor with the owned formation", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop)) and view.drag_preview_positions().size() == foot_count)
 	_check("a preview creates no simulation units", view.get_simulation() == null and units_node.get_child_count() == 0 and _gm().session.army.to_dict() == army_before)
-	_check("releasing over the roster cancels the drag", not view.pointer_up(drop, true) and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty() and _gm().session.army.to_dict() == army_before)
+	_check("releasing over the roster holds the type in reserve", view.pointer_up(drop, true) and view.is_type_selected(&"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty() and _gm().session.army.to_dict() == army_before)
+	await process_frame
+	var foot_row: Control = game.find_child("RosterEntry_footman", true, false)
+	_check("a reserved type is marked without a permanent formation row", game.find_child("RosterStatus_footman", true, false).text == "Reserve" and foot_row.tooltip_text.find("Footman") != -1 and foot_row.tooltip_text.find("In reserve") != -1 and game.find_child("UnitSymbol_footman", true, false) != null and game.find_child("RosterCount_footman", true, false).text.begins_with("×") and not game.find_child("FormationPicker_footman", true, false).visible)
+	game.open_formation_selector(&"footman", true)
+	var picker = game.find_child("FormationPicker_footman", true, false)
+	var goblin_picker = game.find_child("FormationPicker_goblin_grunt", true, false)
+	var shapes_shown := true
+	for shape in ["line", "phalanx", "wedge", "column", "loose"]:
+		var glyph = picker.get_node_or_null("FormationGlyph_%s" % shape)
+		if glyph == null or not glyph.visible:
+			shapes_shown = false
+	var line_tip: String = picker.get_node("FormationGlyph_line").tooltip_text
+	_check("pinning a selected type opens every formation", view.formation_of(&"footman") == &"line" and picker.visible and shapes_shown and picker.highlighted() == &"line" and not goblin_picker.visible and game.find_child("SelectButton_footman", true, false) == null)
+	_check("formation tips describe the shape", line_tip.find("wide") != -1 and line_tip.find("Line") != -1 and line_tip.find("damage") == -1 and line_tip.find("speed") == -1)
+	var wedge_press := InputEventMouseButton.new()
+	wedge_press.button_index = MOUSE_BUTTON_LEFT
+	wedge_press.pressed = true
+	picker.get_node("FormationGlyph_wedge")._gui_input(wedge_press)
+	_check("choosing a formation before placement is remembered", view.formation_of(&"footman") == &"wedge" and not view.is_placed(&"footman") and _gm().session.army.to_dict() == army_before)
+	picker.get_node("FormationGlyph_line")._gui_input(wedge_press)
+	_check("the line can be chosen again", view.formation_of(&"footman") == &"line")
+	game.close_formation_selector()
+	_check("closing the selector keeps the chosen formation", not picker.visible and view.formation_of(&"footman") == &"line" and not view.is_placed(&"footman"))
 	_check("pressing the roster row again", _press_roster(game, &"footman"))
 	view.pointer_move(outside)
 	_check("an outside cursor shows the formation but is not a valid drop", not view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, outside)) and not view.is_placed(&"footman"))
-	_check("releasing outside cancels without deploying", not view.pointer_up(outside, false) and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+	_check("releasing outside leaves the reserve selection unplaced", not view.pointer_up(outside, false) and not view.has_placements() and view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
 
 	_check("dragging a roster entry onto the battlefield deploys it", _drag_roster(game, &"footman", drop))
 	_check("the formation appears at the drop", _same_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(_gm().session.army.get_owned(&"footman"), drop)))
 	await process_frame
-	_check("a deployed type leaves the available roster", game.find_child("RosterStatus_footman", true, false).text == "On the field" and not _drag_roster(game, &"footman", drop))
+	_check("a deployed type leaves the available roster", game.find_child("RosterStatus_footman", true, false).text == "Field" and foot_row.tooltip_text.find("On the field") != -1 and not _drag_roster(game, &"footman", drop))
 	_check("deployment does not change ownership", _gm().session.army.to_dict() == army_before and not game.get_node("%StartBattleButton").disabled)
 
 	var placed_points: PackedVector2Array = view.preview_positions(&"footman")
@@ -556,13 +806,23 @@ func _test_game_scene() -> void:
 			break
 	_check("a second formation has a valid preview", goblin_drop != Vector2.ZERO and view.is_drag_preview_valid())
 	_check("dropping the second formation keeps the first one", view.pointer_up(goblin_drop, false) and view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
+	game.open_formation_selector(&"footman", true)
+	var both_picker = game.find_child("FormationPicker_footman", true, false)
+	var both_shapes := true
+	for shape in ["line", "phalanx", "wedge", "column", "loose"]:
+		var both_glyph = both_picker.get_node_or_null("FormationGlyph_%s" % shape)
+		if both_glyph == null or not both_glyph.visible:
+			both_shapes = false
+	var shape_before: StringName = view.formation_of(&"footman")
+	game.close_formation_selector()
+	_check("a second deployed type still offers all five formations", both_shapes and not both_picker.visible and view.formation_of(&"footman") == shape_before and _same_positions(view.preview_positions(&"footman"), placed_points))
 	var goblin_points: PackedVector2Array = view.preview_positions(&"goblin_grunt")
 	view.pointer_down(grabbed)
 	view.pointer_move(grabbed + Vector2(0, -16))
 	_check("dragging one formation leaves the other where it was committed", _same_positions(view.preview_positions(&"goblin_grunt"), goblin_points) and view.get_simulation() == null)
 	view.pointer_up(grabbed, false)
 	view.pointer_down(goblin_points[0])
-	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and view.is_type_selected(&"goblin_grunt") and view.is_type_selected(&"footman") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and not view.is_type_selected(&"goblin_grunt") and view.is_type_selected(&"footman") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
 
 	game = await _exercise_reinforcements(game, drop, army_before)
 	view = game.get_node("%BattleView")
@@ -906,9 +1166,20 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	print("--- reinforcements during combat ---")
 	var view = game.get_node("%BattleView")
 	var units_node: Node = view.get_node("%Units")
-	_check("removing a placed formation keeps the type selected", view.return_to_roster(&"footman") and not view.is_placed(&"footman") and view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
-	_check("deselecting takes the type off the encounter", view.deselect_type(&"footman") and not view.is_type_selected(&"footman") and not view.drop_from_roster(&"footman", drop))
-	_check("the type can be selected and placed again", view.select_type(&"footman") and _drag_roster(game, &"footman", drop) and view.is_placed(&"footman"))
+	var foot_count: int = _gm().session.army.get_owned(&"footman")
+	var wedge: FormationData = _content.get_formation(&"wedge")
+	_check("changing a placed formation redraws it at the same centre", view.set_formation(&"footman", &"wedge") and _same_positions(view.preview_positions(&"footman"), FormationLayout.positions(wedge, foot_count, Vector2.RIGHT, drop)))
+	_check("each selected type keeps its own formation", view.select_type(&"goblin_grunt") and view.set_formation(&"goblin_grunt", &"column") and view.formation_of(&"goblin_grunt") == &"column" and view.formation_of(&"footman") == &"wedge" and not view.is_placed(&"goblin_grunt"))
+	_check("the line can be restored", view.set_formation(&"footman", &"line"))
+	view.return_to_roster(&"footman")
+	var edge_centre := Vector2(70.0, drop.y)
+	_check("a line can be placed near the friendly edge", view.drop_from_roster(&"footman", edge_centre))
+	var kept_edge: PackedVector2Array = view.preview_positions(&"footman")
+	_check("an illegal shape keeps the previous formation and layout", not view.set_formation(&"footman", &"column") and view.formation_of(&"footman") == &"line" and _same_positions(view.preview_positions(&"footman"), kept_edge) and _gm().session.army.to_dict() == army_before)
+	view.return_to_roster(&"footman")
+	_check("the opening centre can be restored", view.drop_from_roster(&"footman", drop) and view.formation_of(&"footman") == &"line")
+	_check("removing a placed formation deselects it and frees the slot", view.return_to_roster(&"footman") and not view.is_placed(&"footman") and not view.is_type_selected(&"footman") and view.can_select_type(&"footman") and _gm().session.army.to_dict() == army_before)
+	_check("dragging it out again selects and places it", view.drop_from_roster(&"footman", drop) and view.is_placed(&"footman") and view.is_type_selected(&"footman"))
 
 	var moved := false
 	for delta_x in [-320.0, -280.0, -240.0, -200.0]:
@@ -923,11 +1194,14 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	_check("the placed formation can stand in the reinforcement lane", moved and view.is_placed(&"footman"))
 	if not view.is_type_selected(&"goblin_grunt"):
 		view.select_type(&"goblin_grunt")
+	_check("the reserve keeps the formation chosen for it", view.set_formation(&"goblin_grunt", &"wedge"))
 
 	var army_at_start: Dictionary = _gm().session.army.to_dict()
 	var friendly_before := 0
+	var placed_footmen: PackedVector2Array = view.preview_positions(&"footman")
 	view.start_battle()
 	var simulation = view.get_simulation()
+	_check("spawned soldiers match the preparation preview", _same_positions(_team_positions(simulation, BattleUnit.Team.FRIENDLY, &"footman"), placed_footmen))
 	friendly_before = simulation.alive_count(BattleUnit.Team.FRIENDLY)
 	var views_before := units_node.get_child_count()
 	_check("reinforcement is refused during the opening delay", not view.can_reinforce(&"goblin_grunt") and not view.reinforce(&"goblin_grunt") and simulation.units.size() == views_before)
@@ -957,7 +1231,7 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 		call_button.pressed.emit()
 		called = view.has_type_entered(&"goblin_grunt")
 	_check("a full reserve can be called onto an occupied field", called)
-	var expected := BattleSetup.reinforcement_positions(ArmyState.MAX_POPULATION)
+	var expected := BattleSetup.reinforcement_positions_for(_content.get_formation(&"wedge"), ArmyState.MAX_POPULATION)
 	var arrived: bool = simulation.units.size() == size_before + ArmyState.MAX_POPULATION and view.has_type_entered(&"goblin_grunt")
 	var unmoved := true
 	var targets_kept := true

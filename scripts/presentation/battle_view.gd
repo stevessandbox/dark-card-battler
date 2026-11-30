@@ -6,15 +6,22 @@ extends Node2D
 ## committed positions into a new simulation and, after the usual one-second
 ## delay, lets that simulation run itself.
 ##
-## Which types may take part is encounter state on _roster. Selecting a type
-## does not place it, and sending a formation back does not deselect it. The
-## roster locks when combat starts. A selected type still in reserve can then
-## be called in from the friendly edge, once, as a whole.
+## Which types may take part is encounter state on _roster. A type becomes
+## selected when it is placed, or when a roster drag is released back on the
+## roster to hold it in reserve. Pulling a formation back off the field
+## deselects it. The roster locks when combat starts. A selected type still in
+## reserve can then be called in from the friendly edge, once, as a whole.
 ##
 ## Placement and reinforcements never change ArmyState. The drag preview is
 ## drawn here and never creates simulation units.
 
 signal battle_ended(result: BattleSimulation.Result)
+## Presentation only. Empty when the pointer leaves every deployed soldier.
+signal formation_hovered(unit_id: StringName)
+## A click on a deployed formation that did not move it.
+signal formation_clicked(unit_id: StringName)
+## A roster press that was released without moving, still over the roster.
+signal roster_clicked(unit_id: StringName)
 
 const UNIT_VIEW_SCENE: PackedScene = preload("res://scenes/battle/unit_view.tscn")
 
@@ -28,6 +35,8 @@ const PREVIEW_GHOST_ALPHA := 0.28
 const PREVIEW_INVALID_ALPHA := 0.32
 ## Ring around a drop BattleSetup would accept.
 const PREVIEW_VALID_RING := Color(0.75, 1.0, 0.8, 0.95)
+## A release this close to where the drag started is a click, not a move.
+const CLICK_SLOP := 6.0
 
 ## Pause before the fight starts, so you can see the starting formations. Only
 ## delays when time is fed to the simulation; it changes nothing about the fight.
@@ -54,6 +63,10 @@ var _return_zone: Control
 var _views: Array[UnitView] = []
 ## Types chosen for this encounter. Cleared by restart(); not part of the army.
 var _roster := BattleRoster.new()
+## unit id -> formation id. Encounter only. A newly selected type starts on Line.
+const DEFAULT_FORMATION := &"line"
+var _formation_ids: Dictionary = {}
+var _hovered_type: StringName = &""
 
 
 func _ready() -> void:
@@ -103,20 +116,18 @@ func is_placed(unit_id: StringName) -> bool:
 
 
 func preview_positions(unit_id: StringName) -> PackedVector2Array:
-	var session := GameManager.session
-	if session == null or not _centers.has(unit_id):
+	if not _centers.has(unit_id):
 		return PackedVector2Array()
-	return BattleSetup.positions_around(session.army.get_owned(unit_id), _centers[unit_id])
+	return _points_for(unit_id, _centers[unit_id])
 
 
 ## Soldier positions of the formation following the cursor. Empty when nothing
 ## is being dragged. Does not read or write the committed layout.
 func drag_preview_positions() -> PackedVector2Array:
 	var unit_id := _drag_unit_id()
-	var session := GameManager.session
-	if not _drag_has_cursor or unit_id == &"" or session == null:
+	if not _drag_has_cursor or unit_id == &"":
 		return PackedVector2Array()
-	return BattleSetup.positions_around(session.army.get_owned(unit_id), _preview_center())
+	return _points_for(unit_id, _preview_center())
 
 
 func is_dragging() -> bool:
@@ -157,7 +168,37 @@ func can_select_type(unit_id: StringName) -> bool:
 func select_type(unit_id: StringName) -> bool:
 	if not can_select_type(unit_id):
 		return false
-	return _roster.select(unit_id)
+	if not _roster.select(unit_id):
+		return false
+	if not _formation_ids.has(unit_id):
+		_formation_ids[unit_id] = DEFAULT_FORMATION
+	return true
+
+
+func formation_of(unit_id: StringName) -> StringName:
+	return _formation_ids.get(unit_id, &"")
+
+
+## Remembers a formation for a selected type. A type already on the field keeps
+## its previous shape when the new one would leave the friendly half or overlap.
+func set_formation(unit_id: StringName, formation_id: StringName) -> bool:
+	if _started or not _roster.is_selected(unit_id) or GameManager.session == null:
+		return false
+	var chosen := GameData.get_formation(formation_id)
+	if chosen == null:
+		return false
+	if _formation_ids.get(unit_id) == formation_id:
+		return true
+	var previous: StringName = _formation_ids.get(unit_id, &"")
+	_formation_ids[unit_id] = formation_id
+	if _centers.has(unit_id) and not BattleSetup.layout_fits(GameManager.session.army, _centers, _formation_resources()):
+		if previous == &"":
+			_formation_ids.erase(unit_id)
+		else:
+			_formation_ids[unit_id] = previous
+		return false
+	queue_redraw()
+	return true
 
 
 ## Drops a type from this encounter. A formation of that type leaves the field
@@ -188,19 +229,21 @@ func can_reinforce(unit_id: StringName) -> bool:
 func reinforce(unit_id: StringName) -> bool:
 	if not can_reinforce(unit_id):
 		return false
-	var added := BattleSetup.add_reinforcements(_simulation, GameData, GameManager.session.army, unit_id)
+	var added := BattleSetup.add_reinforcements(_simulation, GameData, GameManager.session.army, unit_id, _formation_data(unit_id))
 	if added <= 0:
 		return false
 	_attach_views_from(_simulation.units.size() - added)
 	return _roster.commit_entry(unit_id)
 
 
-## Starts a drag from a roster row. Only a selected type that is still off the
-## field can be dragged, and only during preparation.
+## Starts a drag from a roster row. An unselected type can be dragged when the
+## encounter still has a free type slot. A type already on the field cannot.
 func begin_roster_drag(unit_id: StringName) -> bool:
 	if _started or _centers.has(unit_id) or GameManager.session == null:
 		return false
-	if not _roster.is_selected(unit_id) or GameManager.session.army.get_owned(unit_id) <= 0:
+	if GameManager.session.army.get_owned(unit_id) <= 0:
+		return false
+	if not _roster.is_selected(unit_id) and not can_select_type(unit_id):
 		return false
 	_roster_drag = unit_id
 	_formation_drag = &""
@@ -236,42 +279,63 @@ func pointer_up(local_position: Vector2, over_roster: bool) -> bool:
 	var changed := false
 	if _roster_drag != &"":
 		var unit_id := _roster_drag
+		var stationary := not _drag_has_cursor
 		if not over_roster and _preview_is_valid(unit_id, local_position, local_position):
 			changed = drop_from_roster(unit_id, local_position)
+		elif over_roster:
+			changed = hold_in_reserve(unit_id)
 		_clear_drag()
+		if stationary and over_roster:
+			roster_clicked.emit(unit_id)
 		return changed
 	if _formation_drag != &"":
 		var unit_id := _formation_drag
+		var moved := local_position.distance_to(_drag_origin) > CLICK_SLOP
 		if over_roster:
 			changed = return_to_roster(unit_id)
-		else:
+		elif moved:
 			var center := _center_origin + (local_position - _drag_origin)
 			if _preview_is_valid(unit_id, center, local_position):
 				changed = _move_formation(unit_id, center)
+		else:
+			formation_clicked.emit(unit_id)
 		_clear_drag()
 		return changed
 	return false
 
 
 ## Places an owned type that is not yet on the field. The formation is centred
-## on `drop_center`. Ownership is not changed.
+## on `drop_center`. A successful drop selects the type. A drop that does not
+## fit leaves selection as it was. Ownership is not changed.
 func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
 	if _started or _centers.has(unit_id) or GameManager.session == null:
 		return false
-	if not _roster.is_selected(unit_id):
+	var already_selected := _roster.is_selected(unit_id)
+	if not already_selected and not select_type(unit_id):
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center)
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center, _formation_resources())
 	if not updated.has(unit_id) or updated[unit_id] != drop_center:
+		if not already_selected:
+			deselect_type(unit_id)
 		return false
 	_centers = updated
 	queue_redraw()
 	return true
 
 
+## Selects a type that is not on the field, so it can be called in later.
+## A type that is already selected stays selected. Does not place anyone.
+func hold_in_reserve(unit_id: StringName) -> bool:
+	if _started or _centers.has(unit_id) or _roster.is_selected(unit_id):
+		return false
+	return select_type(unit_id)
+
+
 func return_to_roster(unit_id: StringName) -> bool:
 	if _started or not _centers.has(unit_id):
 		return false
 	_centers.erase(unit_id)
+	_roster.deselect(unit_id)
 	queue_redraw()
 	return true
 
@@ -283,6 +347,7 @@ func restart() -> void:
 	_simulation = null
 	_centers.clear()
 	_roster.reset()
+	_formation_ids.clear()
 	_clear_drag()
 	_start_delay_remaining = 0.0
 	_encounter = get_encounter()
@@ -301,9 +366,9 @@ func start_battle() -> bool:
 
 	var session := GameManager.session
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources())
 	else:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.unit_died.connect(_on_unit_died)
@@ -349,6 +414,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if not _started and _roster_drag == &"" and _formation_drag == &"" and event is InputEventMouseMotion:
+		var hover_event := make_input_local(event) as InputEventMouse
+		if hover_event != null:
+			var hovered := _type_at(hover_event.position)
+			if hovered != _hovered_type:
+				_hovered_type = hovered
+				formation_hovered.emit(hovered)
 	if _started or (_roster_drag == &"" and _formation_drag == &""):
 		return
 	if not (event is InputEventMouseButton or event is InputEventMouseMotion):
@@ -387,7 +459,7 @@ func _preview_center() -> Vector2:
 func _preview_is_valid(unit_id: StringName, center: Vector2, cursor: Vector2) -> bool:
 	if GameManager.session == null or not BattleSetup.in_friendly_half(cursor):
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center)
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources())
 	return updated.has(unit_id) and updated[unit_id] == center
 
 
@@ -401,7 +473,7 @@ func _clear_drag() -> void:
 func _move_formation(unit_id: StringName, center: Vector2) -> bool:
 	if _started or not _centers.has(unit_id) or GameManager.session == null:
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center)
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources())
 	if not updated.has(unit_id) or updated[unit_id] != center:
 		return false
 	_centers = updated
@@ -458,9 +530,34 @@ func _draw() -> void:
 		_draw_drag_preview(dragging)
 
 
-func _draw_drag_preview(unit_id: StringName) -> void:
+func _points_for(unit_id: StringName, center: Vector2) -> PackedVector2Array:
 	var session := GameManager.session
-	var points := BattleSetup.positions_around(session.army.get_owned(unit_id), _preview_center())
+	if session == null:
+		return PackedVector2Array()
+	var formation := _formation_data(unit_id)
+	if formation == null:
+		return BattleSetup.positions_around(session.army.get_owned(unit_id), center)
+	return FormationLayout.positions(formation, session.army.get_owned(unit_id), Vector2.RIGHT, center)
+
+
+func _formation_data(unit_id: StringName) -> FormationData:
+	var formation_id: StringName = _formation_ids.get(unit_id, &"")
+	if formation_id == &"":
+		return null
+	return GameData.get_formation(formation_id)
+
+
+func _formation_resources() -> Dictionary:
+	var resources := {}
+	for unit_id in _formation_ids:
+		var data := _formation_data(unit_id)
+		if data != null:
+			resources[unit_id] = data
+	return resources
+
+
+func _draw_drag_preview(unit_id: StringName) -> void:
+	var points := _points_for(unit_id, _preview_center())
 	var color := _unit_color(unit_id)
 	if _preview_is_valid(unit_id, _preview_center(), _drag_cursor):
 		_draw_points(points, color)
