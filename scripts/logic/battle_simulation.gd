@@ -14,6 +14,9 @@ signal unit_attacked(attacker_id: int, target_id: int)
 signal unit_damaged(unit_id: int, amount: int)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
+## Fired when an enemy wave has been added, before those soldiers act.
+## start_index is the first new unit's id.
+signal enemy_wave_arrived(start_index: int)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
 
@@ -61,6 +64,7 @@ var _grid: Dictionary = {}
 ## Formed bodies. Empty for a battle that never assigned a formation.
 ## Index == FormationGroup.id.
 var groups: Array[FormationGroup] = []
+var _enemy_waves: Array[PendingEnemyWave] = []
 
 ## How fast a formation may wheel toward an enemy, in radians per second.
 const GROUP_TURN_RATE := 1.5
@@ -186,6 +190,7 @@ func tick() -> void:
 	elapsed += TICK_SECONDS
 
 	_pending_attacks.clear()
+	release_due_waves()
 	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
@@ -354,14 +359,62 @@ func _update_stuck_state(dt: float) -> void:
 
 
 ## Defeat is checked first, so if both sides die on the same tick it is a defeat.
+## A pending reinforcement wave keeps the battle going after the field is cleared.
 func _check_result() -> void:
 	if _alive_counts[BattleUnit.Team.FRIENDLY] == 0:
 		result = Result.DEFEAT
-	elif _alive_counts[BattleUnit.Team.ENEMY] == 0:
+	elif _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending():
 		result = Result.VICTORY
 	else:
 		return
 	battle_ended.emit(result)
+
+
+func add_enemy_wave(wave: PendingEnemyWave) -> void:
+	if wave != null:
+		_enemy_waves.append(wave)
+
+
+## Spawns every wave whose arrival time has been reached, in list order.
+## Does nothing once the battle is over, and does not touch soldiers already fielded.
+## Returns how many soldiers were added.
+func release_due_waves() -> int:
+	if result != Result.ONGOING:
+		return 0
+	var added := 0
+	for wave in _enemy_waves:
+		if wave.spawned or elapsed + 0.000001 < wave.arrival_time:
+			continue
+		wave.spawned = true
+		if wave.positions.is_empty():
+			continue
+		var start := units.size()
+		var ids: Array[int] = []
+		for index in wave.positions.size():
+			var unit := add_unit(wave.unit_data[index], wave.abilities[index], BattleUnit.Team.ENEMY, wave.positions[index], wave.multipliers[index])
+			ids.append(unit.id)
+			added += 1
+		if wave.formation != null and not ids.is_empty():
+			add_group(wave.formation, Vector2.LEFT, ids)
+		enemy_wave_arrived.emit(start)
+	return added
+
+
+func _enemy_waves_pending() -> bool:
+	for wave in _enemy_waves:
+		if not wave.spawned:
+			return true
+	return false
+
+
+class PendingEnemyWave extends RefCounted:
+	var arrival_time := 0.0
+	var formation: FormationData
+	var positions := PackedVector2Array()
+	var unit_data: Array[UnitData] = []
+	var abilities: Array[AbilityData] = []
+	var multipliers: Array[float] = []
+	var spawned := false
 
 
 func _clamp_to_arena(point: Vector2, radius: float) -> Vector2:

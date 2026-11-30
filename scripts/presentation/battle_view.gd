@@ -366,13 +366,14 @@ func start_battle() -> bool:
 
 	var session := GameManager.session
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources())
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves)
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
+	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
 
 	var entering: Array[StringName] = []
 	for unit_id in _centers.keys():
@@ -525,7 +526,7 @@ func _draw() -> void:
 			if unit_id == dragging:
 				color.a = PREVIEW_GHOST_ALPHA
 			_draw_points(preview_positions(unit_id), color)
-	_draw_points(BattleSetup.formation_positions(_enemy_count(), arena, BattleUnit.Team.ENEMY), _enemy_color())
+	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count()), _enemy_color())
 	if dragging != &"" and _drag_has_cursor and session != null:
 		_draw_drag_preview(dragging)
 
@@ -580,6 +581,11 @@ func _enemy_count() -> int:
 	return BattleSetup.FIRST_BATTLE_GOBLINS
 
 
+func _enemy_formation() -> FormationData:
+	var formation_id := &"" if _encounter == null else _encounter.enemy_formation_id
+	return BattleSetup.resolve_enemy_formation(GameData, formation_id)
+
+
 func _enemy_color() -> Color:
 	var enemy_id := &"goblin" if _encounter == null else _encounter.enemy_id
 	var enemy := GameData.get_enemy(enemy_id)
@@ -605,6 +611,10 @@ func _on_unit_damaged(unit_id: int, amount: int) -> void:
 
 func _on_unit_died(unit_id: int) -> void:
 	_views[unit_id].play_death()
+
+
+func _on_enemy_wave_arrived(start_index: int) -> void:
+	_attach_views_from(start_index)
 
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:

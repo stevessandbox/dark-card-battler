@@ -26,3 +26,7 @@ enum Type { BATTLE, CAMP, BOSS }
 ## Multiplies the enemy definition's own stat_multiplier. Used to make a boss
 ## tougher without needing a new enemy definition.
 @export var enemy_stat_multiplier: float = 1.0
+## A FormationData id. Empty means the enemy army uses the Line.
+@export var enemy_formation_id: StringName = &""
+## Later enemy groups. Empty means this encounter has no reinforcement waves.
+@export var reinforcement_waves: Array[ReinforcementWaveData] = []

@@ -32,6 +32,8 @@ func _run() -> void:
 	_test_prepared_formations()
 	_test_formation_combat()
 	_test_formation_identity()
+	_test_enemy_formations()
+	_test_enemy_waves()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -427,6 +429,272 @@ func _test_formation_identity() -> void:
 		kept = false
 	var newcomers: FormationGroup = held["sim"].groups[1]
 	_check("a reinforcing wedge is its own group and leaves the fight in place", kept and newcomers.formation.id == &"wedge" and newcomers.facing == Vector2.RIGHT and newcomers.member_ids.size() == 5)
+
+
+func _test_enemy_formations() -> void:
+	print("--- enemy formations ---")
+	var line := _formation(&"line")
+	var line_slots := true
+	for count in [1, 5, 12, 13, 40]:
+		var formed := BattleSetup.enemy_formation_positions(line, count)
+		var legacy := BattleSetup.formation_positions(count, BattleSetup.ARENA, BattleUnit.Team.ENEMY)
+		if not _same_point_set(formed, legacy):
+			line_slots = false
+	var unspecified := MapNodeData.new()
+	unspecified.enemy_id = &"goblin"
+	unspecified.enemy_count = 5
+	var default_sim := BattleSetup.create_encounter_battle(_content, ArmyState.new(), unspecified)
+	var default_group: FormationGroup = default_sim.groups[0]
+	_check("an encounter with no formation deploys an enemy line on the old slots", line_slots and default_sim.groups.size() == 1 and default_group.formation.id == &"line" and default_group.facing == Vector2.LEFT and _same_point_set(_team_positions(default_sim, BattleUnit.Team.ENEMY, &"goblin_grunt"), BattleSetup.formation_positions(5, BattleSetup.ARENA, BattleUnit.Team.ENEMY)))
+
+	var shapes_ok := true
+	var facing_ok := true
+	for formation_id in [&"line", &"phalanx", &"wedge", &"column", &"loose"]:
+		var node := MapNodeData.new()
+		node.enemy_id = &"goblin"
+		node.enemy_count = 6
+		node.enemy_formation_id = formation_id
+		var sim := BattleSetup.create_encounter_battle(_content, ArmyState.new(), node)
+		var expected := BattleSetup.enemy_formation_positions(_formation(formation_id), 6)
+		var group: FormationGroup = sim.groups[0]
+		if sim.groups.size() != 1 or group.formation.id != formation_id or group.facing != Vector2.LEFT or not _same_positions(_team_positions(sim, BattleUnit.Team.ENEMY, &"goblin_grunt"), expected):
+			shapes_ok = false
+		if group.facing.dot(Vector2.LEFT) < 0.99:
+			facing_ok = false
+		for member_id in group.member_ids:
+			var member: BattleUnit = sim.units[member_id]
+			if member.team != BattleUnit.Team.ENEMY or member.position.distance_to(group.slot_position(member.home_offset)) > 0.1 or not _in_enemy_half(member.position):
+				shapes_ok = false
+		if formation_id == &"wedge":
+			var tip := _member_of_rank(sim, group, 0)
+			var rear := _member_of_rank(sim, group, 2)
+			if tip == null or rear == null or tip.position.x >= rear.position.x:
+				facing_ok = false
+	_check("each enemy formation uses its layout inside the enemy half", shapes_ok)
+	_check("enemy formations face the player", facing_ok)
+
+	var line_gain := _enemy_advance(&"line")
+	var phalanx_gain := _enemy_advance(&"phalanx")
+	_check("an enemy phalanx advances more slowly than an enemy line", phalanx_gain > 10.0 and phalanx_gain < line_gain * 0.75, "phalanx %.1f line %.1f" % [phalanx_gain, line_gain])
+	var enemy_plain := _enemy_hit(&"")
+	var enemy_phalanx := _enemy_hit(&"phalanx")
+	var enemy_line := _enemy_hit(&"line")
+	_check("phalanx damage reduction applies to enemy soldiers", enemy_phalanx == roundi(float(enemy_plain) * BattleSimulation.PHALANX_INCOMING_SCALE) and enemy_line == enemy_plain and enemy_phalanx < enemy_plain)
+
+	var army := ArmyState.new()
+	army.set_owned(&"footman", 3)
+	var centre := Vector2(300.0, 400.0)
+	var wedge := _formation(&"wedge")
+	var player := BattleSetup.create_prepared_battle(_content, army, {&"footman": centre}, &"goblin", 5, 1.0, {&"footman": wedge})
+	var player_group: FormationGroup = player.groups[0]
+	var enemy_group: FormationGroup = player.groups[1]
+	_check("player formations are unchanged by enemy formations", player_group.formation.id == &"wedge" and player_group.facing == Vector2.RIGHT and _same_positions(_team_positions(player, BattleUnit.Team.FRIENDLY, &"footman"), FormationLayout.positions(wedge, 3, Vector2.RIGHT, centre)) and enemy_group.formation.id == &"line" and enemy_group.facing == Vector2.LEFT)
+	var ungrouped := BattleSetup.create_battle(_content, army)
+	var still_loose := true
+	for unit in ungrouped.units:
+		if unit.group_id != BattleUnit.NO_GROUP:
+			still_loose = false
+	var first := BattleSetup.create_first_battle(_content)
+	for unit in first.units:
+		if unit.group_id != BattleUnit.NO_GROUP:
+			still_loose = false
+	_check("ungrouped battles and the first battle stay ungrouped", still_loose and first.groups.is_empty() and ungrouped.groups.is_empty())
+
+
+func _test_enemy_waves() -> void:
+	print("--- enemy reinforcement waves ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var start: MapNodeData = region.find_node(&"start")
+	var army := GameSession.new().army
+	var encounter := BattleSetup.create_encounter_battle(_content, army, start)
+	var plain := BattleSetup.create_battle(_content, army, start.enemy_id, start.enemy_count, start.enemy_stat_multiplier, {}, BattleSetup.resolve_enemy_formation(_content, start.enemy_formation_id))
+	_tick_for(encounter, 2.0)
+	_tick_for(plain, 2.0)
+	_check("an encounter without waves matches a battle with no waves", start.reinforcement_waves.is_empty() and _fingerprint(encounter) == _fingerprint(plain))
+
+	var mixed := _enemy_wave(1.0, &"wedge", 2, Vector2.ZERO)
+	var extra := ReinforcementStack.new()
+	extra.enemy_id = &"goblin"
+	extra.count = 2
+	mixed.stacks.append(extra)
+	var held := _waved_battle(1, [mixed])
+	var before_ids: Array[int] = []
+	var before_positions: PackedVector2Array = _all_positions(held)
+	var before_targets: Array[int] = []
+	var before_health: Array[int] = []
+	var before_cooldowns: Array[float] = []
+	for unit in held.units:
+		before_ids.append(unit.id)
+		before_targets.append(unit.target_id)
+		before_health.append(unit.health)
+		before_cooldowns.append(unit.cooldown_remaining)
+	var before_anchor: Vector2 = held.groups[0].anchor
+	var before_members: int = held.groups[0].member_ids.size()
+	held.elapsed = 1.0
+	var added: int = held.release_due_waves()
+	var untouched: bool = added == 4 and held.groups.size() == 2 and held.groups[0].anchor == before_anchor and held.groups[0].member_ids.size() == before_members
+	for index in before_ids.size():
+		var unit: BattleUnit = held.units[index]
+		if unit.position != before_positions[index] or unit.target_id != before_targets[index] or unit.health != before_health[index] or unit.cooldown_remaining != before_cooldowns[index]:
+			untouched = false
+	var wave_group: FormationGroup = held.groups[1]
+	var expected := BattleSetup.enemy_entry_positions(_formation(&"wedge"), 4, Vector2.ZERO)
+	var geometry: bool = wave_group.facing == Vector2.LEFT and wave_group.member_ids.size() == 4 and wave_group.formation.id == &"wedge"
+	for member_id in wave_group.member_ids:
+		var member: BattleUnit = held.units[member_id]
+		if member.data.id != &"goblin_grunt" or member.position.distance_to(expected[member_id - before_ids.size()]) > 0.1:
+			geometry = false
+	var tip := _member_of_rank(held, wave_group, 0)
+	var rear := _member_of_rank(held, wave_group, 2)
+	_check("a wave spawns its soldiers without touching the soldiers already there", untouched)
+	_check("a reinforcement wave keeps the formation, facing the player", geometry and tip != null and rear != null and tip.position.x < rear.position.x)
+	_check("releasing the same wave again adds nothing", held.release_due_waves() == 0 and held.units.size() == before_ids.size() + 4)
+
+	var ordered := _waved_battle(2, [_enemy_wave(1.0, &"column", 2, Vector2.ZERO), _enemy_wave(1.0, &"line", 3, Vector2(0, 160)), _enemy_wave(2.0, &"phalanx", 1, Vector2.ZERO)])
+	_keep_alive(ordered)
+	var early: int = ordered.units.size()
+	_tick_for(ordered, 0.5)
+	var at_half: int = ordered.units.size()
+	_tick_for(ordered, 0.5)
+	var first_two: bool = ordered.groups.size() == 3 and ordered.groups[1].formation.id == &"column" and ordered.groups[1].member_ids.size() == 2 and ordered.groups[2].formation.id == &"line" and ordered.groups[2].member_ids.size() == 3
+	var shifted: float = ordered.groups[2].anchor.y - ordered.groups[1].anchor.y
+	var after_pair: int = ordered.units.size()
+	_tick_for(ordered, 1.0)
+	var compositions: bool = true
+	for index in range(early, ordered.units.size()):
+		if ordered.units[index].data.id != &"goblin_grunt" or ordered.units[index].team != BattleUnit.Team.ENEMY:
+			compositions = false
+	_check("waves wait for their time, then arrive once and in order", at_half == early and first_two and after_pair == early + 5 and ordered.units.size() == early + 6 and ordered.groups[3].formation.id == &"phalanx" and ordered.groups[3].member_ids.size() == 1 and compositions and shifted > 40.0)
+
+	var fighter := _waved_battle(1, [_enemy_wave(0.0, &"line", 1, Vector2.ZERO)])
+	var entry := BattleSetup.enemy_entry_positions(_formation(&"line"), 1, Vector2.ZERO)[0]
+	var bruiser_data: UnitData = _unit(&"footman").duplicate()
+	bruiser_data.attack = 40
+	bruiser_data.max_health = 400
+	var bruiser := fighter.add_unit(bruiser_data, _strike(), BattleUnit.Team.FRIENDLY, entry + Vector2(-40.0, 0.0))
+	var views: Array[UnitView] = []
+	fighter.enemy_wave_arrived.connect(func(start_index: int) -> void:
+		for index in range(start_index, fighter.units.size()):
+			var view := UnitView.new()
+			view.name = "WaveView_%d" % index
+			root.add_child(view)
+			view.setup(fighter.units[index])
+			views.append(view)
+	)
+	fighter.tick()
+	var newcomer: BattleUnit = fighter.units[fighter.units.size() - 1]
+	var view_ok: bool = views.size() == 1 and views[0].position == newcomer.position
+	_check("a wave joins the fight on its arrival tick and gets a unit view", newcomer.group_id != BattleUnit.NO_GROUP and newcomer.target_id == bruiser.id and bruiser.health < bruiser.max_health and view_ok)
+	for view in views:
+		view.queue_free()
+
+	var holding := _waved_battle(1, [_enemy_wave(1.0, &"line", 1, Vector2.ZERO)])
+	var opener: BattleUnit = holding.units[0]
+	var killer_data: UnitData = _unit(&"footman").duplicate()
+	killer_data.attack = 500
+	killer_data.max_health = 500
+	holding.add_unit(killer_data, _strike(), BattleUnit.Team.FRIENDLY, opener.position + Vector2(-40.0, 0.0))
+	holding.tick()
+	_check("the battle does not end while a wave is still scheduled", holding.result == BattleSimulation.Result.ONGOING and not opener.alive and holding.units.size() == 2)
+	_tick_for(holding, 1.0)
+	_check("the scheduled wave still arrives", holding.units.size() == 3 and holding.alive_count(BattleUnit.Team.ENEMY) == 1 and holding.result == BattleSimulation.Result.ONGOING)
+	_run_to_end(holding)
+	_check("victory comes after every wave has arrived and every enemy is dead", holding.result == BattleSimulation.Result.VICTORY and holding.alive_count(BattleUnit.Team.ENEMY) == 0)
+
+	var doomed := _waved_battle(1, [_enemy_wave(3.0, &"line", 4, Vector2.ZERO)])
+	var sacrifice := doomed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, doomed.units[0].position + Vector2(-40.0, 0.0))
+	sacrifice.health = 1
+	var size_at_end: int = doomed.units.size()
+	doomed.tick()
+	for _i in 120:
+		doomed.tick()
+	_check("a finished battle does not spawn later waves", doomed.result == BattleSimulation.Result.DEFEAT and doomed.units.size() == size_at_end and doomed.release_due_waves() == 0)
+
+	var left := _waved_battle(2, [_enemy_wave(0.75, &"wedge", 3, Vector2.ZERO), _enemy_wave(1.5, &"column", 2, Vector2(0, -60))])
+	var right := _waved_battle(2, [_enemy_wave(0.75, &"wedge", 3, Vector2.ZERO), _enemy_wave(1.5, &"column", 2, Vector2(0, -60))])
+	_keep_alive(left)
+	_keep_alive(right)
+	_tick_for(left, 3.0)
+	_tick_for(right, 3.0)
+	_check("two battles with the same waves stay identical", _fingerprint(left) == _fingerprint(right))
+
+
+func _waved_battle(opening: int, waves: Array) -> BattleSimulation:
+	var node := MapNodeData.new()
+	node.enemy_id = &"goblin"
+	node.enemy_count = opening
+	var typed: Array[ReinforcementWaveData] = []
+	for wave in waves:
+		typed.append(wave)
+	node.reinforcement_waves = typed
+	return BattleSetup.create_encounter_battle(_content, ArmyState.new(), node)
+
+
+func _enemy_wave(arrival: float, formation_id: StringName, count: int, offset: Vector2) -> ReinforcementWaveData:
+	var stack := ReinforcementStack.new()
+	stack.enemy_id = &"goblin"
+	stack.count = count
+	var wave := ReinforcementWaveData.new()
+	wave.arrival_time = arrival
+	wave.formation_id = formation_id
+	wave.entry_offset = offset
+	wave.stacks = [stack]
+	return wave
+
+
+func _keep_alive(sim: BattleSimulation) -> void:
+	var sturdy: UnitData = _unit(&"footman").duplicate()
+	sturdy.max_health = 800
+	sim.add_unit(sturdy, _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 200.0))
+
+
+func _enemy_advance(formation_id: StringName) -> float:
+	var node := MapNodeData.new()
+	node.enemy_id = &"goblin"
+	node.enemy_count = 4
+	node.enemy_formation_id = formation_id
+	var sim := BattleSetup.create_encounter_battle(_content, ArmyState.new(), node)
+	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 385.0))
+	var start_x: float = sim.groups[0].anchor.x
+	_tick_for(sim, 2.0)
+	return start_x - sim.groups[0].anchor.x
+
+
+func _enemy_hit(formation_id: StringName) -> int:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var target := sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(880.0, 385.0))
+	if formation_id != &"":
+		sim.add_group(_formation(formation_id), Vector2.LEFT, [target.id])
+	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, target.position + Vector2(-40.0, 0.0))
+	var before := target.health
+	sim.tick()
+	return before - target.health
+
+
+func _in_enemy_half(point: Vector2) -> bool:
+	var radius := BattleUnit.DEFAULT_RADIUS
+	return point.x >= BattleSetup.ARENA.get_center().x + radius - 0.1 \
+		and point.x <= BattleSetup.ARENA.end.x - radius + 0.1 \
+		and point.y >= BattleSetup.ARENA.position.y + radius - 0.1 \
+		and point.y <= BattleSetup.ARENA.end.y - radius + 0.1
+
+
+func _same_point_set(actual: PackedVector2Array, expected: PackedVector2Array) -> bool:
+	if actual.size() != expected.size():
+		return false
+	var used := {}
+	for point in actual:
+		var found := false
+		for index in expected.size():
+			if used.has(index):
+				continue
+			if point.distance_to(expected[index]) < 0.1:
+				used[index] = true
+				found = true
+				break
+		if not found:
+			return false
+	return true
 
 
 func _hit_damage(formation_id: StringName, target_id: StringName, defense_override: int = -1) -> int:

@@ -56,7 +56,8 @@ static func create_battle(
 	enemy_id: StringName = &"goblin",
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
 	enemy_stat_multiplier: float = 1.0,
-	formation_offsets: Dictionary = {}
+	formation_offsets: Dictionary = {},
+	enemy_formation: FormationData = null
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 
@@ -77,19 +78,25 @@ static func create_battle(
 	if enemy_unit == null:
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	spawn_group(simulation, enemy_unit, _basic_ability(content, enemy_unit), BattleUnit.Team.ENEMY, enemy_count, enemy.stat_multiplier * enemy_stat_multiplier)
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, enemy_formation)
 	return simulation
 
 
 ## Builds the battle for a campaign encounter (a Battle or Boss map node). The
 ## node decides the enemy side; the army is only read, as in create_battle().
+## An empty enemy formation id deploys the Line. create_battle() without a
+## formation, and the first battle, stay ungrouped.
 static func create_encounter_battle(
 	content: Object,
 	army: ArmyState,
 	encounter: MapNodeData,
 	formation_offsets: Dictionary = {}
 ) -> BattleSimulation:
-	return create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets)
+	var formation_id := &"" if encounter == null else encounter.enemy_formation_id
+	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id))
+	if encounter != null:
+		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier)
+	return simulation
 
 
 ## Default friendly blocks plus any per-type offset. Keys are unit ids, values
@@ -271,7 +278,9 @@ static func create_prepared_battle(
 	enemy_id: StringName = &"goblin",
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
 	enemy_stat_multiplier: float = 1.0,
-	formations: Dictionary = {}
+	formations: Dictionary = {},
+	enemy_formation_id: StringName = &"",
+	reinforcement_waves: Array = []
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 	var layout := _layout_from_centers(army, centers, formations)
@@ -299,7 +308,8 @@ static func create_prepared_battle(
 	if enemy_unit == null:
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	spawn_group(simulation, enemy_unit, _basic_ability(content, enemy_unit), BattleUnit.Team.ENEMY, enemy_count, enemy.stat_multiplier * enemy_stat_multiplier)
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id))
+	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier)
 	return simulation
 
 
@@ -329,6 +339,137 @@ static func _blocks_overlap(layout: Dictionary) -> bool:
 					if pa.distance_squared_to(pb) < min_distance_sq:
 						return true
 	return false
+
+
+## Empty, or an unknown id, resolves to the Line. A missing Line resource
+## returns null and the caller keeps the ungrouped column.
+static func resolve_enemy_formation(content: Object, formation_id: StringName) -> FormationData:
+	if content == null:
+		return null
+	var id := formation_id if formation_id != &"" else &"line"
+	var formation: FormationData = content.get_formation(id)
+	if formation == null and id != &"line":
+		formation = content.get_formation(&"line")
+	return formation
+
+
+## Enemy soldiers in `formation`, facing the player. A Line is centred on the
+## old enemy column, so its slots match that column. Other shapes use the same
+## centre, then shift inward if they would leave the enemy half or the arena.
+static func enemy_formation_positions(formation: FormationData, count: int) -> PackedVector2Array:
+	if formation == null or count <= 0:
+		return PackedVector2Array()
+	var legacy := formation_positions(count, ARENA, BattleUnit.Team.ENEMY)
+	return _fit_enemy_half(FormationLayout.positions(formation, count, Vector2.LEFT, _centroid(legacy)))
+
+
+## A reinforcement block on the enemy edge, facing the player.
+## entry_offset.y moves it off the vertical centre. entry_offset.x pulls it
+## in from the edge (negative) or toward it (positive) before the half is fitted.
+static func enemy_entry_positions(formation: FormationData, count: int, entry_offset: Vector2 = Vector2.ZERO) -> PackedVector2Array:
+	if formation == null or count <= 0:
+		return PackedVector2Array()
+	var centre := Vector2(0.0, ARENA.get_center().y + entry_offset.y)
+	var placed := FormationLayout.positions(formation, count, Vector2.LEFT, centre)
+	var high_x := placed[0].x
+	for point in placed:
+		high_x = maxf(high_x, point.x)
+	var edge_x := ARENA.end.x - BattleUnit.DEFAULT_RADIUS + entry_offset.x
+	var shift := Vector2(edge_x - high_x, 0.0)
+	var shifted := PackedVector2Array()
+	for point in placed:
+		shifted.append(point + shift)
+	return _fit_enemy_half(shifted)
+
+
+## Copies wave data onto the simulation. Spawning happens later, from ticks.
+## An empty list leaves the battle unchanged.
+static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, waves: Array, encounter_multiplier: float) -> void:
+	if simulation == null or content == null:
+		return
+	for wave in waves:
+		if wave == null or wave.entry_side != ReinforcementWaveData.EntrySide.ENEMY_EDGE:
+			continue
+		var formation := resolve_enemy_formation(content, wave.formation_id)
+		var pending := BattleSimulation.PendingEnemyWave.new()
+		pending.arrival_time = wave.arrival_time
+		pending.formation = formation
+		for stack in wave.stacks:
+			if stack == null or stack.count <= 0:
+				continue
+			var enemy: EnemyData = content.get_enemy(stack.enemy_id)
+			if enemy == null:
+				push_error("BattleSetup: reinforcement enemy '%s' has no definition." % stack.enemy_id)
+				continue
+			var unit_data: UnitData = content.get_unit(enemy.unit_id)
+			if unit_data == null:
+				push_error("BattleSetup: reinforcement enemy '%s' has no unit." % stack.enemy_id)
+				continue
+			var ability := _basic_ability(content, unit_data)
+			var multiplier := enemy.stat_multiplier * encounter_multiplier
+			for _i in stack.count:
+				pending.unit_data.append(unit_data)
+				pending.abilities.append(ability)
+				pending.multipliers.append(multiplier)
+		if pending.unit_data.is_empty():
+			continue
+		pending.positions = enemy_entry_positions(formation, pending.unit_data.size(), wave.entry_offset)
+		simulation.add_enemy_wave(pending)
+
+
+static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData) -> void:
+	if formation == null:
+		spawn_group(simulation, unit_data, ability, BattleUnit.Team.ENEMY, count, stat_multiplier)
+		return
+	var ids: Array[int] = []
+	for point in enemy_formation_positions(formation, count):
+		ids.append(simulation.add_unit(unit_data, ability, BattleUnit.Team.ENEMY, point, stat_multiplier).id)
+	if not ids.is_empty():
+		simulation.add_group(formation, Vector2.LEFT, ids)
+
+
+static func _centroid(points: PackedVector2Array) -> Vector2:
+	if points.is_empty():
+		return ARENA.get_center()
+	var total := Vector2.ZERO
+	for point in points:
+		total += point
+	return total / float(points.size())
+
+
+## Slides a block into the enemy half. Points that still stick out of a block
+## larger than that half are pulled to the boundary.
+static func _fit_enemy_half(placed: PackedVector2Array) -> PackedVector2Array:
+	if placed.is_empty():
+		return placed
+	var radius := BattleUnit.DEFAULT_RADIUS
+	var min_x := ARENA.get_center().x + radius
+	var max_x := ARENA.end.x - radius
+	var min_y := ARENA.position.y + radius
+	var max_y := ARENA.end.y - radius
+	var low_x := placed[0].x
+	var high_x := placed[0].x
+	var low_y := placed[0].y
+	var high_y := placed[0].y
+	for point in placed:
+		low_x = minf(low_x, point.x)
+		high_x = maxf(high_x, point.x)
+		low_y = minf(low_y, point.y)
+		high_y = maxf(high_y, point.y)
+	var shift := Vector2.ZERO
+	if low_x < min_x:
+		shift.x = min_x - low_x
+	elif high_x > max_x:
+		shift.x = max_x - high_x
+	if low_y < min_y:
+		shift.y = min_y - low_y
+	elif high_y > max_y:
+		shift.y = max_y - high_y
+	var fitted := PackedVector2Array()
+	for point in placed:
+		var moved := point + shift
+		fitted.append(Vector2(clampf(moved.x, min_x, max_x), clampf(moved.y, min_y, max_y)))
+	return fitted
 
 
 ## Adds `count` copies of a unit in a formation. Any count is accepted and extra
