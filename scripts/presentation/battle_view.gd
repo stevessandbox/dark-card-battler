@@ -1,10 +1,13 @@
 class_name BattleView
 extends Node2D
-## Shows a BattleSimulation: owns it, feeds it time, and mirrors it on screen.
+## Battlefield. Preparation keeps its own placed formations and only draws
+## previews. A drag draws the formation under the cursor and commits it on
+## release when BattleSetup would accept that centre. Start Battle copies the
+## committed positions into a new simulation and, after the usual one-second
+## delay, lets that simulation run itself.
 ##
-## Display only. It never decides anything about the fight; it creates one
-## UnitView per simulated soldier and plays cosmetic effects when the simulation
-## reports attacks, hits and deaths.
+## Placement never changes ArmyState. Friendly UnitViews exist only after Start.
+## The drag preview is drawn here and never creates simulation units.
 
 signal battle_ended(result: BattleSimulation.Result)
 
@@ -13,6 +16,13 @@ const UNIT_VIEW_SCENE: PackedScene = preload("res://scenes/battle/unit_view.tscn
 const GROUND_COLOR := Color(0.17, 0.22, 0.17)
 const BORDER_COLOR := Color(0.32, 0.4, 0.32)
 const CENTER_LINE_COLOR := Color(1.0, 1.0, 1.0, 0.08)
+const PREVIEW_ENEMY := Color(0.85, 0.35, 0.3)
+## Resting copy of a formation while it is being moved.
+const PREVIEW_GHOST_ALPHA := 0.28
+## Follows the cursor when the drop would be rejected.
+const PREVIEW_INVALID_ALPHA := 0.32
+## Ring around a drop BattleSetup would accept.
+const PREVIEW_VALID_RING := Color(0.75, 1.0, 0.8, 0.95)
 
 ## Pause before the fight starts, so you can see the starting formations. Only
 ## delays when time is fed to the simulation; it changes nothing about the fight.
@@ -23,7 +33,19 @@ const START_DELAY := 1.0
 var _simulation: BattleSimulation
 var _encounter: MapNodeData
 var _start_delay_remaining := 0.0
-## Index == unit id.
+var _started := false
+## unit id -> centre of that type's formation block. Empty when the fight opens.
+var _centers: Dictionary = {}
+var _roster_drag: StringName = &""
+var _formation_drag: StringName = &""
+var _drag_origin := Vector2.ZERO
+var _center_origin := Vector2.ZERO
+## Latest cursor position in this view's coordinates. The preview is not drawn
+## until the pointer has moved (or an existing formation has been grabbed).
+var _drag_cursor := Vector2.ZERO
+var _drag_has_cursor := false
+var _return_zone: Control
+## Index == unit id. Empty during preparation.
 var _views: Array[UnitView] = []
 
 
@@ -31,6 +53,10 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	restart()
+
+
+func set_return_zone(zone: Control) -> void:
+	_return_zone = zone
 
 
 ## Keeps the fixed 1280x720 design area (and so the arena) centred when the window
@@ -42,7 +68,7 @@ func _update_layout() -> void:
 
 
 func _process(delta: float) -> void:
-	if _simulation == null:
+	if not _started or _simulation == null:
 		return
 	if _start_delay_remaining > 0.0:
 		_start_delay_remaining -= delta
@@ -50,26 +76,154 @@ func _process(delta: float) -> void:
 	_simulation.advance(delta)
 
 
-## Throws the current battle away and starts a fresh one. Safe at any time.
-func restart() -> void:
-	for view in _views:
-		view.queue_free()
-	_views.clear()
-	_start_delay_remaining = START_DELAY
+func is_preparing() -> bool:
+	return not _started
 
-	# Restart always rebuilds from the session's current army and never changes it,
-	# so populations and deployment choices survive every restart. The enemies come
-	# from the campaign's current Battle/Boss node; without one the fixed first
-	# battle's goblins are used. With no session (the scene was opened on its own)
-	# fall back to the fixed first battle.
+
+func has_placements() -> bool:
+	return not _centers.is_empty()
+
+
+func is_placed(unit_id: StringName) -> bool:
+	return _centers.has(unit_id)
+
+
+func preview_positions(unit_id: StringName) -> PackedVector2Array:
 	var session := GameManager.session
+	if session == null or not _centers.has(unit_id):
+		return PackedVector2Array()
+	return BattleSetup.positions_around(session.army.get_owned(unit_id), _centers[unit_id])
+
+
+## Soldier positions of the formation following the cursor. Empty when nothing
+## is being dragged. Does not read or write the committed layout.
+func drag_preview_positions() -> PackedVector2Array:
+	var unit_id := _drag_unit_id()
+	var session := GameManager.session
+	if not _drag_has_cursor or unit_id == &"" or session == null:
+		return PackedVector2Array()
+	return BattleSetup.positions_around(session.army.get_owned(unit_id), _preview_center())
+
+
+func is_dragging() -> bool:
+	return _drag_unit_id() != &""
+
+
+## True when releasing now would commit the preview. False outside the friendly
+## half, when the block would overlap, or when nothing is being dragged.
+func is_drag_preview_valid() -> bool:
+	var unit_id := _drag_unit_id()
+	if not _drag_has_cursor or unit_id == &"":
+		return false
+	return _preview_is_valid(unit_id, _preview_center(), _drag_cursor)
+
+
+## Starts a drag from a roster row. A type already on the field, or one the
+## player does not own, cannot be dragged out again.
+func begin_roster_drag(unit_id: StringName) -> bool:
+	if _started or _centers.has(unit_id) or GameManager.session == null:
+		return false
+	if GameManager.session.army.get_owned(unit_id) <= 0:
+		return false
+	_roster_drag = unit_id
+	_formation_drag = &""
+	_drag_has_cursor = false
+	queue_redraw()
+	return true
+
+
+func pointer_down(local_position: Vector2) -> void:
+	if _started or _roster_drag != &"":
+		return
+	_formation_drag = _type_at(local_position)
+	_drag_origin = local_position
+	_center_origin = _centers.get(_formation_drag, Vector2.ZERO)
+	if _formation_drag != &"":
+		_drag_cursor = local_position
+		_drag_has_cursor = true
+		queue_redraw()
+
+
+func pointer_move(local_position: Vector2) -> void:
+	if _started or _drag_unit_id() == &"":
+		return
+	_drag_cursor = local_position
+	_drag_has_cursor = true
+	queue_redraw()
+
+
+## Ends the active drag. A roster drop on the friendly half places that type.
+## Releasing a formation over the roster sends it back. Returns true when the
+## preparation layout changed.
+func pointer_up(local_position: Vector2, over_roster: bool) -> bool:
+	var changed := false
+	if _roster_drag != &"":
+		var unit_id := _roster_drag
+		if not over_roster and _preview_is_valid(unit_id, local_position, local_position):
+			changed = drop_from_roster(unit_id, local_position)
+		_clear_drag()
+		return changed
+	if _formation_drag != &"":
+		var unit_id := _formation_drag
+		if over_roster:
+			changed = return_to_roster(unit_id)
+		else:
+			var center := _center_origin + (local_position - _drag_origin)
+			if _preview_is_valid(unit_id, center, local_position):
+				changed = _move_formation(unit_id, center)
+		_clear_drag()
+		return changed
+	return false
+
+
+## Places an owned type that is not yet on the field. The formation is centred
+## on `drop_center`. Ownership is not changed.
+func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
+	if _started or _centers.has(unit_id) or GameManager.session == null:
+		return false
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center)
+	if not updated.has(unit_id) or updated[unit_id] != drop_center:
+		return false
+	_centers = updated
+	queue_redraw()
+	return true
+
+
+func return_to_roster(unit_id: StringName) -> bool:
+	if _started or not _centers.has(unit_id):
+		return false
+	_centers.erase(unit_id)
+	queue_redraw()
+	return true
+
+
+## Clears the field back to an empty preparation. Does not change the army.
+func restart() -> void:
+	_clear_views()
+	_started = false
+	_simulation = null
+	_centers.clear()
+	_clear_drag()
+	_start_delay_remaining = 0.0
 	_encounter = get_encounter()
-	if session != null and _encounter != null:
-		_simulation = BattleSetup.create_encounter_battle(GameData, session.army, _encounter)
-	elif session != null:
-		_simulation = BattleSetup.create_battle(GameData, session.army)
+	queue_redraw()
+
+
+## Copies the prepared formations into a simulation and, after START_DELAY,
+## lets it run. Refuses to start with nobody on the field.
+func start_battle() -> bool:
+	if _started or _centers.is_empty() or GameManager.session == null:
+		return false
+	_started = true
+	_clear_drag()
+	_start_delay_remaining = START_DELAY
+	_encounter = get_encounter()
+
+	var session := GameManager.session
+	if _encounter != null:
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier)
 	else:
-		_simulation = BattleSetup.create_first_battle(GameData)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers)
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.unit_died.connect(_on_unit_died)
@@ -81,6 +235,7 @@ func restart() -> void:
 		view.setup(unit)
 		_views.append(view)
 	queue_redraw()
+	return true
 
 
 func get_simulation() -> BattleSimulation:
@@ -99,20 +254,159 @@ func get_encounter() -> MapNodeData:
 	return current
 
 
-func _draw() -> void:
-	if _simulation == null:
+func _unhandled_input(event: InputEvent) -> void:
+	if _started or _roster_drag != &"" or not event is InputEventMouseButton:
 		return
-	var arena := _simulation.arena
+	var mouse := event as InputEventMouseButton
+	if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var local_event := make_input_local(event) as InputEventMouse
+	if local_event == null:
+		return
+	pointer_down(local_event.position)
+	if _formation_drag != &"":
+		get_viewport().set_input_as_handled()
+
+
+func _input(event: InputEvent) -> void:
+	if _started or (_roster_drag == &"" and _formation_drag == &""):
+		return
+	if not (event is InputEventMouseButton or event is InputEventMouseMotion):
+		return
+	var local_event := make_input_local(event) as InputEventMouse
+	if local_event == null:
+		return
+	if event is InputEventMouseMotion:
+		pointer_move(local_event.position)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		pointer_up(local_event.position, _over_return_zone())
+		get_viewport().set_input_as_handled()
+
+
+func _over_return_zone() -> bool:
+	if _return_zone == null:
+		return false
+	return _return_zone.get_global_rect().has_point(get_global_mouse_position())
+
+
+func _drag_unit_id() -> StringName:
+	if _roster_drag != &"":
+		return _roster_drag
+	return _formation_drag
+
+
+func _preview_center() -> Vector2:
+	if _formation_drag != &"":
+		return _center_origin + (_drag_cursor - _drag_origin)
+	return _drag_cursor
+
+
+## A drop is valid when the cursor is in the friendly half and BattleSetup would
+## keep this centre. The check only reads the committed layout.
+func _preview_is_valid(unit_id: StringName, center: Vector2, cursor: Vector2) -> bool:
+	if GameManager.session == null or not BattleSetup.in_friendly_half(cursor):
+		return false
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center)
+	return updated.has(unit_id) and updated[unit_id] == center
+
+
+func _clear_drag() -> void:
+	_roster_drag = &""
+	_formation_drag = &""
+	_drag_has_cursor = false
+	queue_redraw()
+
+
+func _move_formation(unit_id: StringName, center: Vector2) -> bool:
+	if _started or not _centers.has(unit_id) or GameManager.session == null:
+		return false
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center)
+	if not updated.has(unit_id) or updated[unit_id] != center:
+		return false
+	_centers = updated
+	queue_redraw()
+	return true
+
+
+func _type_at(local_position: Vector2) -> StringName:
+	var radius_sq := BattleUnit.DEFAULT_RADIUS * BattleUnit.DEFAULT_RADIUS
+	var ids: Array = _centers.keys()
+	for index in range(ids.size() - 1, -1, -1):
+		var unit_id: StringName = ids[index]
+		for point in preview_positions(unit_id):
+			if point.distance_squared_to(local_position) <= radius_sq:
+				return unit_id
+	return &""
+
+
+func _clear_views() -> void:
+	for view in _views:
+		view.queue_free()
+	_views.clear()
+
+
+func _draw() -> void:
+	var arena := BattleSetup.ARENA
 	draw_rect(arena, GROUND_COLOR)
 	draw_rect(arena, BORDER_COLOR, false, 2.0)
 	var center_x := arena.get_center().x
 	draw_line(Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
+	if _started:
+		return
+	var session := GameManager.session
+	var dragging := _drag_unit_id()
+	if session != null:
+		for unit_id in _centers:
+			var color := _unit_color(unit_id)
+			if unit_id == dragging:
+				color.a = PREVIEW_GHOST_ALPHA
+			_draw_points(preview_positions(unit_id), color)
+	_draw_points(BattleSetup.formation_positions(_enemy_count(), arena, BattleUnit.Team.ENEMY), _enemy_color())
+	if dragging != &"" and _drag_has_cursor and session != null:
+		_draw_drag_preview(dragging)
+
+
+func _draw_drag_preview(unit_id: StringName) -> void:
+	var session := GameManager.session
+	var points := BattleSetup.positions_around(session.army.get_owned(unit_id), _preview_center())
+	var color := _unit_color(unit_id)
+	if _preview_is_valid(unit_id, _preview_center(), _drag_cursor):
+		_draw_points(points, color)
+		var ring := BattleUnit.DEFAULT_RADIUS + 4.0
+		for point in points:
+			draw_arc(point, ring, 0.0, TAU, 12, PREVIEW_VALID_RING, 2.0)
+	else:
+		color.a = PREVIEW_INVALID_ALPHA
+		_draw_points(points, color)
+
+
+func _draw_points(points: PackedVector2Array, color: Color) -> void:
+	for point in points:
+		draw_circle(point, BattleUnit.DEFAULT_RADIUS, color)
+
+
+func _enemy_count() -> int:
+	if _encounter != null:
+		return _encounter.enemy_count
+	return BattleSetup.FIRST_BATTLE_GOBLINS
+
+
+func _enemy_color() -> Color:
+	var enemy_id := &"goblin" if _encounter == null else _encounter.enemy_id
+	var enemy := GameData.get_enemy(enemy_id)
+	if enemy == null:
+		return PREVIEW_ENEMY
+	return _unit_color(enemy.unit_id)
+
+
+func _unit_color(unit_id: StringName) -> Color:
+	var unit_data := GameData.get_unit(unit_id)
+	return unit_data.placeholder_color if unit_data != null else PREVIEW_ENEMY
 
 
 func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
 	_views[attacker_id].play_attack()
-	# Cosmetic only: tell the victim which way to recoil (always emitted just
-	# before unit_damaged for the same hit).
 	var away := _simulation.units[target_id].position - _simulation.units[attacker_id].position
 	_views[target_id].set_recoil_direction(away.normalized())
 

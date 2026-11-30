@@ -40,31 +40,35 @@ static func create_first_battle(content: Object) -> BattleSimulation:
 ## Builds a battle for the player's current army. It only READS the army and
 ## never changes it, so restarting a battle can never alter populations or
 ## deployment choices. Every deployed unit type brings its entire owned
-## population, laid out as one formation so different types never share a spot.
+## population. Each deployed type gets its own formation block: earlier slots
+## stand closer to the enemy, and a later type starts behind the previous
+## type's columns, so two types never share a column. A single deployed type
+## uses the same coordinates as formation_positions().
 ## The enemy side defaults to the same fixed group of Goblins as the first battle;
 ## a campaign encounter passes its own enemy definition, count and extra stat
 ## multiplier (which stacks on the enemy definition's own multiplier).
+## `formation_offsets` shifts a deployed type's whole block from its default
+## spot. An empty dictionary (the default) keeps today's coordinates. Offsets are
+## not read from the army.
 static func create_battle(
 	content: Object,
 	army: ArmyState,
 	enemy_id: StringName = &"goblin",
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
-	enemy_stat_multiplier: float = 1.0
+	enemy_stat_multiplier: float = 1.0,
+	formation_offsets: Dictionary = {}
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 
-	var soldiers: Array[Dictionary] = []
+	var layout := friendly_positions(content, army, formation_offsets)
 	for unit_id in army.get_deployed_ids():
-		var unit_data: UnitData = content.get_unit(unit_id)
-		if unit_data == null:
-			push_error("BattleSetup: deployed unit '%s' has no definition." % unit_id)
+		if not layout.has(unit_id):
 			continue
+		var unit_data: UnitData = content.get_unit(unit_id)
 		var ability := _basic_ability(content, unit_data)
-		for i in army.get_deployed_count(unit_id):
-			soldiers.append({"unit": unit_data, "ability": ability})
-	var positions := formation_positions(soldiers.size(), ARENA, BattleUnit.Team.FRIENDLY)
-	for i in soldiers.size():
-		simulation.add_unit(soldiers[i]["unit"], soldiers[i]["ability"], BattleUnit.Team.FRIENDLY, positions[i])
+		var points: PackedVector2Array = layout[unit_id]
+		for point in points:
+			simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
 
 	var enemy: EnemyData = content.get_enemy(enemy_id)
 	var enemy_unit: UnitData = null
@@ -79,8 +83,178 @@ static func create_battle(
 
 ## Builds the battle for a campaign encounter (a Battle or Boss map node). The
 ## node decides the enemy side; the army is only read, as in create_battle().
-static func create_encounter_battle(content: Object, army: ArmyState, encounter: MapNodeData) -> BattleSimulation:
-	return create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier)
+static func create_encounter_battle(
+	content: Object,
+	army: ArmyState,
+	encounter: MapNodeData,
+	formation_offsets: Dictionary = {}
+) -> BattleSimulation:
+	return create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets)
+
+
+## Default friendly blocks plus any per-type offset. Keys are unit ids, values
+## are the soldier positions. A zero offset reproduces formation_positions().
+static func friendly_positions(content: Object, army: ArmyState, offsets: Dictionary) -> Dictionary:
+	var layout := {}
+	if army == null:
+		return layout
+	var column_offset := 0
+	for unit_id in army.get_deployed_ids():
+		var unit_data: UnitData = content.get_unit(unit_id)
+		if unit_data == null:
+			push_error("BattleSetup: deployed unit '%s' has no definition." % unit_id)
+			continue
+		var count := army.get_deployed_count(unit_id)
+		if count <= 0:
+			continue
+		var extra: Vector2 = offsets.get(unit_id, Vector2.ZERO)
+		var shift := Vector2(-column_offset * FORMATION_SPACING, 0.0) + extra
+		var placed := PackedVector2Array()
+		for position in formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY):
+			placed.append(position + shift)
+		layout[unit_id] = placed
+		column_offset += _columns_for(count, ARENA)
+	return layout
+
+
+## Applies `proposed` to one deployed type when every soldier stays in the
+## friendly half and the block does not overlap another type. Otherwise the
+## offsets are returned unchanged.
+static func try_shift_formation(
+	content: Object,
+	army: ArmyState,
+	offsets: Dictionary,
+	unit_id: StringName,
+	proposed: Vector2
+) -> Dictionary:
+	if army == null or not army.is_deployed(unit_id):
+		return offsets
+	var trial := offsets.duplicate()
+	trial[unit_id] = proposed
+	var layout: Dictionary = friendly_positions(content, army, trial)
+	if not layout.has(unit_id):
+		return offsets
+	var moved: PackedVector2Array = layout[unit_id]
+	for point in moved:
+		if not _in_friendly_half(point):
+			return offsets
+	if _blocks_overlap(layout):
+		return offsets
+	return trial
+
+
+## Centre of the default friendly block for this many soldiers.
+static func block_center(count: int) -> Vector2:
+	var points := formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY)
+	if points.is_empty():
+		return ARENA.get_center()
+	var total := Vector2.ZERO
+	for point in points:
+		total += point
+	return total / float(points.size())
+
+
+## The default block translated so its centre sits on `center`.
+static func positions_around(count: int, center: Vector2) -> PackedVector2Array:
+	var delta := center - block_center(count)
+	var placed := PackedVector2Array()
+	for point in formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY):
+		placed.append(point + delta)
+	return placed
+
+
+## Moves or adds one type's formation centre. Rejects anything that leaves the
+## friendly half or overlaps another placed type. Does not read or change which
+## types ArmyState has marked deployed.
+static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2) -> Dictionary:
+	if army == null or not army.is_available(unit_id) or army.get_owned(unit_id) <= 0:
+		return centers
+	var trial := centers.duplicate()
+	trial[unit_id] = center
+	var layout := _layout_from_centers(army, trial)
+	if not layout.has(unit_id):
+		return centers
+	for id in layout:
+		var points: PackedVector2Array = layout[id]
+		for point in points:
+			if not _in_friendly_half(point):
+				return centers
+	if _blocks_overlap(layout):
+		return centers
+	return trial
+
+
+static func _layout_from_centers(army: ArmyState, centers: Dictionary) -> Dictionary:
+	var layout := {}
+	for unit_id in centers:
+		var count := army.get_owned(unit_id)
+		if count <= 0:
+			continue
+		layout[unit_id] = positions_around(count, centers[unit_id])
+	return layout
+
+
+## Builds a battle from preparation centres (unit id -> formation centre). Counts
+## come from ownership. ArmyState's deployed list is not consulted.
+static func create_prepared_battle(
+	content: Object,
+	army: ArmyState,
+	centers: Dictionary,
+	enemy_id: StringName = &"goblin",
+	enemy_count: int = FIRST_BATTLE_GOBLINS,
+	enemy_stat_multiplier: float = 1.0
+) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	var layout := _layout_from_centers(army, centers)
+	for unit_id in centers:
+		if not layout.has(unit_id):
+			continue
+		var unit_data: UnitData = content.get_unit(unit_id)
+		if unit_data == null:
+			push_error("BattleSetup: prepared unit '%s' has no definition." % unit_id)
+			continue
+		var ability := _basic_ability(content, unit_data)
+		var points: PackedVector2Array = layout[unit_id]
+		for point in points:
+			simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+
+	var enemy: EnemyData = content.get_enemy(enemy_id)
+	var enemy_unit: UnitData = null
+	if enemy != null:
+		enemy_unit = content.get_unit(enemy.unit_id)
+	if enemy_unit == null:
+		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
+		return simulation
+	spawn_group(simulation, enemy_unit, _basic_ability(content, enemy_unit), BattleUnit.Team.ENEMY, enemy_count, enemy.stat_multiplier * enemy_stat_multiplier)
+	return simulation
+
+
+## True when a soldier centre sits in the friendly half, inset by a body radius.
+static func in_friendly_half(point: Vector2) -> bool:
+	return _in_friendly_half(point)
+
+
+static func _in_friendly_half(point: Vector2) -> bool:
+	var radius := BattleUnit.DEFAULT_RADIUS
+	var center_x := ARENA.get_center().x
+	return point.x >= ARENA.position.x + radius \
+		and point.x <= center_x - radius \
+		and point.y >= ARENA.position.y + radius \
+		and point.y <= ARENA.end.y - radius
+
+
+static func _blocks_overlap(layout: Dictionary) -> bool:
+	var min_distance_sq := (BattleUnit.DEFAULT_RADIUS * 2.0) * (BattleUnit.DEFAULT_RADIUS * 2.0) - 0.01
+	var ids: Array = layout.keys()
+	for a in ids.size():
+		for b in range(a + 1, ids.size()):
+			var first: PackedVector2Array = layout[ids[a]]
+			var second: PackedVector2Array = layout[ids[b]]
+			for pa in first:
+				for pb in second:
+					if pa.distance_squared_to(pb) < min_distance_sq:
+						return true
+	return false
 
 
 ## Adds `count` copies of a unit in a formation. Any count is accepted and extra
@@ -99,6 +273,14 @@ static func spawn_group(
 	var positions := formation_positions(count, simulation.arena, team)
 	for position in positions:
 		simulation.add_unit(unit_data, ability, team, position, stat_multiplier)
+
+
+## How many columns formation_positions() uses for this many soldiers.
+static func _columns_for(count: int, arena: Rect2) -> int:
+	if count <= 0:
+		return 0
+	var rows_per_column := maxi(1, int(arena.size.y / FORMATION_SPACING))
+	return ceili(float(count) / float(rows_per_column))
 
 
 ## Friendly units form up left of centre, enemies right of centre. Units fill a

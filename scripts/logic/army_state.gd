@@ -22,7 +22,9 @@ const AVAILABLE_UNIT_IDS := [&"footman", &"goblin_grunt"]
 var slot_count: int
 ## unit id -> total owned (includes deployed soldiers).
 var _owned: Dictionary = {}
-## Unit ids occupying deployment slots, in the order they were deployed.
+## Unit ids occupying deployment slots. Index 0 is the front of the formation
+## (closest to the enemy); later indexes stand further back. deploy() appends,
+## so a newly deployed type starts at the rear. move_deployed() reorders this.
 var _deployed: Array[StringName] = []
 
 
@@ -90,6 +92,24 @@ func undeploy(unit_id: StringName) -> bool:
 	if not is_deployed(unit_id):
 		return false
 	_deployed.erase(unit_id)
+	return true
+
+
+## Moves a deployed type one slot forward (delta -1, closer to the enemy) or
+## back (delta +1). Unknown ids, types that are not deployed, a delta other than
+## -1 or +1, and a move past either end do nothing and return false.
+func move_deployed(unit_id: StringName, delta: int) -> bool:
+	if delta != -1 and delta != 1:
+		return false
+	if not is_deployed(unit_id):
+		return false
+	var index := _deployed.find(unit_id)
+	var target := index + delta
+	if target < 0 or target >= _deployed.size():
+		return false
+	var swapped: StringName = _deployed[target]
+	_deployed[index] = swapped
+	_deployed[target] = unit_id
 	return true
 
 

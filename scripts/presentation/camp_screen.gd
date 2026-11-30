@@ -1,15 +1,17 @@
 extends Control
-## Camp encounter screen: a vendor trading fixed bundles of soldiers for Provisions, and a
-## Leave Camp button that resolves the encounter and returns to the campaign map.
-## (Healing and story events are not implemented yet.)
+## Camp encounter screen: the Black Reliquary, a vendor trading fixed bundles of
+## soldiers for Provisions, and a Leave Camp button that resolves the encounter
+## and returns to the campaign map. (Healing and story events are not implemented yet.)
 ##
-## Display and input forwarding only: whether a trade is allowed, and what it
-## does to Provisions and the army, is decided by GameSession.trade().
+## Display and input forwarding only. Trades go through GameSession.trade().
+## The Reliquary view spins through Reliquary.spin(); this screen only refreshes
+## the shared Provisions label and the trade buttons afterwards.
 
 const DEFAULT_VENDOR_ID := &"camp_basic"
 
 @onready var _title_label: Label = %VendorTitle
 @onready var _provisions_label: Label = %ProvisionsLabel
+@onready var _reliquary: ReliquaryView = %ReliquaryView
 @onready var _offer_rows: VBoxContainer = %OfferRows
 @onready var _message_label: Label = %MessageLabel
 @onready var _leave_button: Button = %LeaveCampButton
@@ -24,6 +26,7 @@ func _ready() -> void:
 	_session = GameManager.ensure_session()
 	_vendor = GameData.get_vendor(_vendor_id())
 	_leave_button.pressed.connect(_on_leave_pressed)
+	_reliquary.spin_presented.connect(_refresh)
 	if _vendor == null:
 		_title_label.text = "No vendor here"
 	else:
@@ -82,6 +85,7 @@ func _on_trade_pressed(index: int) -> void:
 
 func _refresh() -> void:
 	_provisions_label.text = "Provisions: %d" % _session.provisions
+	_reliquary.refresh()
 	for row in _rows:
 		var offer: VendorOffer = row["offer"]
 		var owned := _session.army.get_owned(offer.unit_id)

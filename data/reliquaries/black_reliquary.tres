@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ReliquaryData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/reliquary_data.gd" id="1_reliquary"]
+
+[resource]
+script = ExtResource("1_reliquary")
+spin_cost = 10
+reel_count = 3
+symbol_ids = Array[StringName]([&"footman_mark", &"goblin_mark", &"supply_cache"])
+three_quantity = 6
+pair_quantity = 3
+single_quantity = 1
+id = &"black_reliquary"
+display_name = "The Black Reliquary"
+description = "Three reels, turned by Provisions."

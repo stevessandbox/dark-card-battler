@@ -1,6 +1,7 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/presentation/camp_screen.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://scenes/reliquary/reliquary_view.tscn" id="2_reliquary"]
 
 [node name="CampScreen" type="Control"]
 layout_mode = 3
@@ -30,9 +31,9 @@ grow_horizontal = 2
 grow_vertical = 2
 
 [node name="VBox" type="VBoxContainer" parent="Center"]
-custom_minimum_size = Vector2(640, 0)
+custom_minimum_size = Vector2(980, 0)
 layout_mode = 2
-theme_override_constants/separation = 20
+theme_override_constants/separation = 16
 
 [node name="Title" type="Label" parent="Center/VBox"]
 layout_mode = 2
@@ -54,19 +55,29 @@ theme_override_font_sizes/font_size = 28
 text = "Provisions: 0"
 horizontal_alignment = 1
 
-[node name="VendorPanel" type="PanelContainer" parent="Center/VBox"]
+[node name="Columns" type="HBoxContainer" parent="Center/VBox"]
 layout_mode = 2
+theme_override_constants/separation = 16
 
-[node name="VendorBox" type="VBoxContainer" parent="Center/VBox/VendorPanel"]
+[node name="ReliquaryView" parent="Center/VBox/Columns" instance=ExtResource("2_reliquary")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VendorPanel" type="PanelContainer" parent="Center/VBox/Columns"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VendorBox" type="VBoxContainer" parent="Center/VBox/Columns/VendorPanel"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="VendorTitle" type="Label" parent="Center/VBox/VendorPanel/VendorBox"]
+[node name="VendorTitle" type="Label" parent="Center/VBox/Columns/VendorPanel/VendorBox"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Vendor"
 
-[node name="OfferRows" type="VBoxContainer" parent="Center/VBox/VendorPanel/VendorBox"]
+[node name="OfferRows" type="VBoxContainer" parent="Center/VBox/Columns/VendorPanel/VendorBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 10

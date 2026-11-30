@@ -11,6 +11,8 @@ const CATEGORY_ITEMS := &"items"
 const CATEGORY_ENEMIES := &"enemies"
 const CATEGORY_REGIONS := &"regions"
 const CATEGORY_VENDORS := &"vendors"
+const CATEGORY_REEL_SYMBOLS := &"reel_symbols"
+const CATEGORY_RELIQUARIES := &"reliquaries"
 
 const DATA_ROOT := "res://data/"
 
@@ -19,7 +21,7 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
@@ -64,6 +66,14 @@ func get_region(id: StringName) -> RegionData:
 
 func get_vendor(id: StringName) -> VendorData:
 	return get_definition(CATEGORY_VENDORS, id) as VendorData
+
+
+func get_reel_symbol(id: StringName) -> ReelSymbolData:
+	return get_definition(CATEGORY_REEL_SYMBOLS, id) as ReelSymbolData
+
+
+func get_reliquary(id: StringName) -> ReliquaryData:
+	return get_definition(CATEGORY_RELIQUARIES, id) as ReliquaryData
 
 
 func _load_category(category: StringName) -> void:

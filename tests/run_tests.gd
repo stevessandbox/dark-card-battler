@@ -9,7 +9,8 @@ extends SceneTree
 ## both sides), crowd safety, ArmyState (population cap, slots, deployment,
 ## to_dict / from_dict), battles built from an army, the real game scene
 ## (restart, result label placement, real-time progress), the army screen, the
-## campaign map and, for recruitment, vendor data, trades and the camp screen.
+## campaign map and, for recruitment, vendor data, trades, the camp screen and
+## the Black Reliquary (reel rolls, payouts, cost and the population cap).
 ## Deliberately not a framework: one file, one _check() helper.
 
 const MAX_TICKS := 60 * 120
@@ -42,7 +43,9 @@ func _run() -> void:
 	await _test_army_screen()
 	await _test_campaign_flow()
 	_test_vendor_and_trades()
+	_test_reliquary()
 	await _test_vendor_screen()
+	await _test_reliquary_screen()
 	_test_rewards()
 	await _test_reward_flow()
 	await _test_display()
@@ -244,12 +247,96 @@ func _test_army_state() -> void:
 	_check("from_dict never builds an illegal army", hostile.get_owned(&"footman") == 40 and hostile.get_owned(&"goblin_grunt") == 0 and hostile.get_deployed_ids() == [&"footman"])
 	_check("from_dict tolerates empty or garbage input", ArmyState.from_dict({}).slot_count == 3 and ArmyState.from_dict({"owned": 5, "deployed": "x"}).get_total_deployed() == 0)
 
+	var order := ArmyState.new()
+	order.set_owned(&"footman", 3)
+	order.set_owned(&"goblin_grunt", 5)
+	_check("cannot reorder an undeployed type", not order.move_deployed(&"footman", -1) and order.get_deployed_ids().is_empty())
+	_check("unknown ids cannot be reordered", not order.move_deployed(&"knight", -1) and not order.move_deployed(&"dragon", 1) and order.get_deployed_ids().is_empty())
+	order.deploy(&"footman")
+	_check("the only deployed type cannot move forward or back", not order.move_deployed(&"footman", -1) and not order.move_deployed(&"footman", 1) and order.get_deployed_ids() == [&"footman"])
+	_check("a zero or multi-slot move is rejected", not order.move_deployed(&"footman", 0) and not order.move_deployed(&"footman", 2) and order.get_deployed_ids() == [&"footman"])
+	order.deploy(&"goblin_grunt")
+	_check("move forward swaps toward the front", order.move_deployed(&"goblin_grunt", -1) and order.get_deployed_ids() == [&"goblin_grunt", &"footman"])
+	_check("cannot move past the front", not order.move_deployed(&"goblin_grunt", -1) and order.get_deployed_ids() == [&"goblin_grunt", &"footman"])
+	_check("move back swaps toward the rear", order.move_deployed(&"goblin_grunt", 1) and order.get_deployed_ids() == [&"footman", &"goblin_grunt"])
+	_check("cannot move past the rear", not order.move_deployed(&"goblin_grunt", 1) and not order.move_deployed(&"footman", 5) and order.get_deployed_ids() == [&"footman", &"goblin_grunt"])
+	var ordered := ArmyState.from_dict(order.to_dict())
+	_check("serialization preserves deployment order", ordered.get_deployed_ids() == [&"footman", &"goblin_grunt"] and ordered.slot_count == 3)
+	order.move_deployed(&"goblin_grunt", -1)
+	var flipped_data: Variant = JSON.parse_string(JSON.stringify(order.to_dict()))
+	var flipped := ArmyState.from_dict(flipped_data)
+	_check("a reordered formation survives JSON", flipped.get_deployed_ids() == [&"goblin_grunt", &"footman"])
+
 	var session := GameSession.new()
 	_check("a new session starts with 3 Footmen and 5 Goblins, Footmen deployed", session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5 and session.army.get_deployed_ids() == [&"footman"])
 
 
 func _count_team_units(sim: BattleSimulation, team: BattleUnit.Team, unit_id: StringName) -> int:
 	return sim.units.filter(func(u): return u.team == team and u.data.id == unit_id).size()
+
+
+func _team_positions(sim: BattleSimulation, team: BattleUnit.Team, unit_id: StringName) -> PackedVector2Array:
+	var found := PackedVector2Array()
+	for unit in sim.units:
+		if unit.team == team and unit.data.id == unit_id:
+			found.append(unit.position)
+	return found
+
+
+func _offset_positions(points: PackedVector2Array, delta: Vector2) -> PackedVector2Array:
+	var moved := PackedVector2Array()
+	for point in points:
+		moved.append(point + delta)
+	return moved
+
+
+func _same_positions(actual: PackedVector2Array, expected: PackedVector2Array) -> bool:
+	if actual.size() != expected.size():
+		return false
+	for i in actual.size():
+		if actual[i] != expected[i]:
+			return false
+	return true
+
+
+func _distinct_xs(sim: BattleSimulation, unit_id: StringName) -> Array:
+	var xs: Array = []
+	for unit in sim.units:
+		if unit.team == BattleUnit.Team.FRIENDLY and unit.data.id == unit_id and not xs.has(unit.position.x):
+			xs.append(unit.position.x)
+	return xs
+
+
+func _front_x(sim: BattleSimulation, unit_id: StringName) -> float:
+	var xs := _distinct_xs(sim, unit_id)
+	var front := float(xs[0])
+	for x in xs:
+		front = maxf(front, float(x))
+	return front
+
+
+func _column_count(sim: BattleSimulation, unit_id: StringName) -> int:
+	return _distinct_xs(sim, unit_id).size()
+
+
+## True when each type occupies its own x columns, in the given front-to-back order.
+func _blocks_are_separate(sim: BattleSimulation, front_to_back: Array) -> bool:
+	var previous_rear := INF
+	for unit_id in front_to_back:
+		var xs := _distinct_xs(sim, unit_id)
+		if xs.is_empty():
+			return false
+		var front := float(xs[0])
+		var rear := float(xs[0])
+		for x in xs:
+			front = maxf(front, float(x))
+			rear = minf(rear, float(x))
+		if front >= previous_rear:
+			return false
+		if xs.size() > 1 and not is_equal_approx(front - rear, (xs.size() - 1) * BattleSetup.FORMATION_SPACING):
+			return false
+		previous_rear = rear
+	return true
 
 
 func _test_army_battle() -> void:
@@ -275,6 +362,23 @@ func _test_army_battle() -> void:
 	for u in mixed.units:
 		positions[u.position] = true
 	_check("every soldier starts on its own spot", positions.size() == mixed.units.size())
+	_check("each deployed type keeps its own formation block", _blocks_are_separate(mixed, [&"footman", &"goblin_grunt"]))
+	var foot_front := BattleSetup.formation_positions(3, BattleSetup.ARENA, BattleUnit.Team.FRIENDLY)
+	_check("the front type keeps the single-type coordinates", _same_positions(_team_positions(mixed, BattleUnit.Team.FRIENDLY, &"footman"), foot_front))
+	army.move_deployed(&"goblin_grunt", -1)
+	var reversed := BattleSetup.create_battle(_content, army)
+	_check("an earlier slot stands closer to the enemy", _front_x(reversed, &"goblin_grunt") > _front_x(reversed, &"footman"))
+	_check("the reversed front type uses single-type coordinates", _same_positions(_team_positions(reversed, BattleUnit.Team.FRIENDLY, &"goblin_grunt"), BattleSetup.formation_positions(5, BattleSetup.ARENA, BattleUnit.Team.FRIENDLY)))
+	army.move_deployed(&"goblin_grunt", 1)
+
+	var wide := ArmyState.new()
+	wide.set_owned(&"footman", 13)
+	wide.set_owned(&"goblin_grunt", 40)
+	wide.deploy(&"footman")
+	wide.deploy(&"goblin_grunt")
+	var wide_sim := BattleSetup.create_battle(_content, wide)
+	_check("a partial extra column does not overlap the next type", _blocks_are_separate(wide_sim, [&"footman", &"goblin_grunt"]))
+	_check("40 soldiers take further columns without sharing the type in front", _blocks_are_separate(wide_sim, [&"footman", &"goblin_grunt"]) and _column_count(wide_sim, &"footman") == 2 and _column_count(wide_sim, &"goblin_grunt") == 4)
 	var before := army.to_dict()
 	_run_to_end(mixed)
 	_check("fighting a battle never changes the army", army.to_dict() == before)
@@ -289,6 +393,34 @@ func _test_army_battle() -> void:
 	var empty := BattleSetup.create_battle(_content, ArmyState.new())
 	_check("an empty army builds a battle with no friendly soldiers", empty.alive_count(BattleUnit.Team.FRIENDLY) == 0 and empty.alive_count(BattleUnit.Team.ENEMY) == 5)
 
+	var placed := ArmyState.new()
+	placed.set_owned(&"footman", 3)
+	placed.set_owned(&"goblin_grunt", 5)
+	placed.deploy(&"footman")
+	var owned_before := placed.to_dict()
+	var default_layout: Dictionary = BattleSetup.friendly_positions(_content, placed, {})
+	_check("a single type with no offset keeps the default formation", _same_positions(default_layout[&"footman"], BattleSetup.formation_positions(3, BattleSetup.ARENA, BattleUnit.Team.FRIENDLY)))
+	var shifted: Dictionary = BattleSetup.try_shift_formation(_content, placed, {}, &"footman", Vector2(0, -20))
+	_check("a block can move inside the friendly half", shifted.get(&"footman", Vector2.ZERO) == Vector2(0, -20))
+	var shifted_layout: Dictionary = BattleSetup.friendly_positions(_content, placed, shifted)
+	_check("the whole block moves by the same offset", _same_positions(shifted_layout[&"footman"], _offset_positions(default_layout[&"footman"], Vector2(0, -20))))
+	var too_far: Dictionary = BattleSetup.try_shift_formation(_content, placed, shifted, &"footman", Vector2(227, 0))
+	_check("a block cannot cross into the enemy half", too_far.get(&"footman", Vector2.ZERO) == Vector2(0, -20))
+	var on_the_line: Dictionary = BattleSetup.try_shift_formation(_content, placed, {}, &"footman", Vector2(226, 0))
+	_check("a block may sit against the centre line", on_the_line[&"footman"] == Vector2(226, 0))
+	_check("moving a formation never changes ownership or deployment", placed.to_dict() == owned_before)
+	var with_offset := BattleSetup.create_battle(_content, placed, &"goblin", 5, 1.0, shifted)
+	var without_offset := BattleSetup.create_battle(_content, placed)
+	_check("an offset does not move the enemy formation", _same_positions(_team_positions(with_offset, BattleUnit.Team.ENEMY, &"goblin_grunt"), _team_positions(without_offset, BattleUnit.Team.ENEMY, &"goblin_grunt")))
+
+	placed.deploy(&"goblin_grunt")
+	var apart: Dictionary = BattleSetup.try_shift_formation(_content, placed, {}, &"goblin_grunt", Vector2(-30, 0))
+	_check("a second block can move further back", apart.get(&"goblin_grunt", Vector2.ZERO) == Vector2(-30, 0))
+	var overlapping: Dictionary = BattleSetup.try_shift_formation(_content, placed, apart, &"goblin_grunt", Vector2(21, 0))
+	_check("formation blocks cannot overlap", overlapping.get(&"goblin_grunt", Vector2.ZERO) == Vector2(-30, 0))
+	var touching: Dictionary = BattleSetup.try_shift_formation(_content, placed, apart, &"goblin_grunt", Vector2(20, 0))
+	_check("formation blocks may touch without overlapping", touching.get(&"goblin_grunt", Vector2.ZERO) == Vector2(20, 0))
+
 
 func _play_out(sim: BattleSimulation) -> void:
 	var guard := 0
@@ -300,6 +432,8 @@ func _play_out(sim: BattleSimulation) -> void:
 
 func _test_game_scene() -> void:
 	print("--- game scene: HUD, restart, result label, real time ---")
+	_gm().ensure_session()
+	var army_before: Dictionary = _gm().session.army.to_dict()
 	change_scene_to_file("res://scenes/game/game.tscn")
 	for i in 3:
 		await process_frame
@@ -307,9 +441,76 @@ func _test_game_scene() -> void:
 	_check("game scene loads", game != null and game.name == "Game")
 	var view = game.get_node("%BattleView")
 	var units_node: Node = view.get_node("%Units")
+	_check("result label hidden at the start", not game.get_node("%ResultLabel").visible)
+	_check("preparation does not create a simulation", view.get_simulation() == null and view.is_preparing() and units_node.get_child_count() == 0)
+	_check("saved deployment does not fill the friendly side", not view.is_placed(&"footman") and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+	_check("combat cannot start with an empty field", game.get_node("%StartBattleButton").disabled and not view.start_battle() and view.get_simulation() == null)
+	var prepared := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - prepared < 400:
+		await process_frame
+	_check("preparation does not advance combat", view.get_simulation() == null)
+
+	var drop := BattleSetup.block_center(_gm().session.army.get_owned(&"footman"))
+	var outside := BattleSetup.ARENA.get_center() + Vector2(120, 0)
+	var foot_count: int = _gm().session.army.get_owned(&"footman")
+	_check("pressing a roster row starts a drag without placing anyone", _press_roster(game, &"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty())
+	view.pointer_move(drop)
+	_check("the drag preview follows the cursor with the owned formation", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop)) and view.drag_preview_positions().size() == foot_count)
+	_check("a preview creates no simulation units", view.get_simulation() == null and units_node.get_child_count() == 0 and _gm().session.army.to_dict() == army_before)
+	_check("releasing over the roster cancels the drag", not view.pointer_up(drop, true) and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty() and _gm().session.army.to_dict() == army_before)
+	_check("pressing the roster row again", _press_roster(game, &"footman"))
+	view.pointer_move(outside)
+	_check("an outside cursor shows the formation but is not a valid drop", not view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, outside)) and not view.is_placed(&"footman"))
+	_check("releasing outside cancels without deploying", not view.pointer_up(outside, false) and not view.has_placements() and _gm().session.army.to_dict() == army_before)
+
+	_check("dragging a roster entry onto the battlefield deploys it", _drag_roster(game, &"footman", drop))
+	_check("the formation appears at the drop", _same_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(_gm().session.army.get_owned(&"footman"), drop)))
+	await process_frame
+	_check("a deployed type leaves the available roster", game.find_child("RosterStatus_footman", true, false).text == "On the field" and not _drag_roster(game, &"footman", drop))
+	_check("deployment does not change ownership", _gm().session.army.to_dict() == army_before and not game.get_node("%StartBattleButton").disabled)
+
+	var placed_points: PackedVector2Array = view.preview_positions(&"footman")
+	var grabbed: Vector2 = placed_points[0]
+	view.pointer_down(grabbed)
+	view.pointer_move(grabbed + Vector2(500, 0))
+	_check("moving a formation previews the new arrangement without committing it", not view.is_drag_preview_valid() and _same_positions(view.preview_positions(&"footman"), placed_points) and view.drag_preview_positions().size() == foot_count)
+	_check("an invalid formation drop puts it back", not view.pointer_up(grabbed + Vector2(500, 0), false) and _same_positions(view.preview_positions(&"footman"), placed_points))
+	view.pointer_down(grabbed)
+	view.pointer_move(grabbed + Vector2(0, -24))
+	_check("a formation can be previewed on a valid spot", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
+	_check("releasing on that spot commits it", view.pointer_up(grabbed + Vector2(0, -24), false) and _same_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
+	var shifted_points: PackedVector2Array = view.preview_positions(&"footman")
+	view.pointer_down(shifted_points[0])
+	view.pointer_move(shifted_points[0] + Vector2(0, 24))
+	view.pointer_up(shifted_points[0] + Vector2(0, 24), false)
+	_check("the formation can be moved back to where it was", _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+
+	_check("pressing the other roster row", _press_roster(game, &"goblin_grunt"))
+	view.pointer_move(drop)
+	_check("a preview that would overlap is invalid and does not move the other formation", not view.is_drag_preview_valid() and _same_positions(view.preview_positions(&"footman"), placed_points) and view.drag_preview_positions().size() == _gm().session.army.get_owned(&"goblin_grunt"))
+	_check("releasing an overlapping drop cancels it", not view.pointer_up(drop, false) and not view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
+	var goblin_count: int = _gm().session.army.get_owned(&"goblin_grunt")
+	var goblin_drop := Vector2.ZERO
+	_check("pressing the goblin row to place it beside the footmen", _press_roster(game, &"goblin_grunt"))
+	for step in 16:
+		var candidate := BattleSetup.block_center(goblin_count) + Vector2(-48.0 * step, 80.0)
+		view.pointer_move(candidate)
+		if view.is_drag_preview_valid():
+			goblin_drop = candidate
+			break
+	_check("a second formation has a valid preview", goblin_drop != Vector2.ZERO and view.is_drag_preview_valid())
+	_check("dropping the second formation keeps the first one", view.pointer_up(goblin_drop, false) and view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
+	var goblin_points: PackedVector2Array = view.preview_positions(&"goblin_grunt")
+	view.pointer_down(grabbed)
+	view.pointer_move(grabbed + Vector2(0, -16))
+	_check("dragging one formation leaves the other where it was committed", _same_positions(view.preview_positions(&"goblin_grunt"), goblin_points) and view.get_simulation() == null)
+	view.pointer_up(grabbed, false)
+	view.pointer_down(goblin_points[0])
+	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+
+	await _begin_fight(game)
 	_check("one view per soldier (8)", units_node.get_child_count() == 8, str(units_node.get_child_count()))
 	_check("status label shows counts", game.get_node("%StatusLabel").text == "Your army: 3    Enemies: 5", game.get_node("%StatusLabel").text)
-	_check("result label hidden at the start", not game.get_node("%ResultLabel").visible)
 
 	# Real time: no manual advance() calls. After ~2.5 s of wall-clock time the
 	# battle must have started (after its short pre-fight pause) and made progress.
@@ -330,10 +531,12 @@ func _test_game_scene() -> void:
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
 	await process_frame
-	var sim_b = view.get_simulation()
-	_check("restart creates a fresh simulation", sim_b != sim_a and sim_b.tick_count <= 2 and sim_b.result == BattleSimulation.Result.ONGOING)
+	_check("restart returns to preparation", view.get_simulation() == null and view.is_preparing() and not view.has_placements())
 	_check("restart hides the result label", not game.get_node("%ResultLabel").visible)
-	await process_frame
+	_check("dragging the roster entry back onto the field", _drag_roster(game, &"footman", drop))
+	await _begin_fight(game)
+	var sim_b = view.get_simulation()
+	_check("start after restart creates a fresh simulation", sim_b != sim_a and sim_b.tick_count <= 2 and sim_b.result == BattleSimulation.Result.ONGOING)
 	_check("restart leaves exactly 8 views", units_node.get_child_count() == 8, str(units_node.get_child_count()))
 	_check("restarted soldiers are at full health", sim_b.units.all(func(u): return u.health == u.max_health))
 
@@ -342,6 +545,9 @@ func _test_game_scene() -> void:
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
 	await process_frame
+	_check("mid-battle restart returns to preparation", view.get_simulation() == null and not view.has_placements())
+	_check("the same drop can be made again", _drag_roster(game, &"footman", drop))
+	await _begin_fight(game)
 	_check("mid-battle restart works", view.get_simulation().tick_count <= 2)
 	var sim_c = view.get_simulation()
 	await _play_out(sim_c)
@@ -364,6 +570,13 @@ func _button(screen: Node, button_name: String) -> Button:
 	return screen.find_child(button_name, true, false) as Button
 
 
+func _row_order(screen: Node) -> Array:
+	var ids: Array = []
+	for row in screen.get_node("%UnitRows").get_children():
+		ids.append(String(row.name).trim_prefix("UnitRow_"))
+	return ids
+
+
 ## Autoloads can't be referenced by name from a script run with -s, so fetch the
 ## GameManager from the scene tree (as _content does for GameData).
 func _gm() -> Node:
@@ -379,12 +592,18 @@ func _test_army_screen() -> void:
 	var footman_button := _button(screen, "DeployButton_footman")
 	var goblin_button := _button(screen, "DeployButton_goblin_grunt")
 	_check("Footmen show as deployed and Goblins as reserve", footman_button.text == "Undeploy" and goblin_button.text == "Deploy" and not goblin_button.disabled)
+	_check("a lone deployed type and a reserve type cannot be reordered", _button(screen, "MoveForward_footman").disabled and _button(screen, "MoveBack_footman").disabled and _button(screen, "MoveForward_goblin_grunt").disabled and _button(screen, "MoveBack_goblin_grunt").disabled)
 
 	goblin_button.pressed.emit()
 	_check("deploying Goblins on the screen updates the army", session.army.is_deployed(&"goblin_grunt") and goblin_button.text == "Undeploy")
 	goblin_button.pressed.emit()
 	_check("undeploying keeps the 5 Goblins owned", not session.army.is_deployed(&"goblin_grunt") and session.army.get_owned(&"goblin_grunt") == 5)
 	goblin_button.pressed.emit()
+	_button(screen, "MoveForward_goblin_grunt").pressed.emit()
+	_check("Move Forward puts Goblins in the front slot", session.army.get_deployed_ids() == [&"goblin_grunt", &"footman"] and _button(screen, "MoveForward_goblin_grunt").disabled and not _button(screen, "MoveBack_goblin_grunt").disabled)
+	_check("the army list follows formation order", _row_order(screen) == ["goblin_grunt", "footman"])
+	_button(screen, "MoveBack_goblin_grunt").pressed.emit()
+	_check("Move Back restores Footmen to the front", session.army.get_deployed_ids() == [&"footman", &"goblin_grunt"] and _row_order(screen) == ["footman", "goblin_grunt"])
 
 	_check("the temporary debug population controls are gone", screen.find_child("DebugTitle", true, false) == null and screen.find_child("DebugUp10_footman", true, false) == null and screen.find_child("DebugRows", true, false) == null)
 	_check("the army screen shows Owned labels but no way to change populations", footman_button != null and session.army.get_owned(&"footman") == 3)
@@ -404,14 +623,29 @@ func _test_army_screen() -> void:
 	var game := current_scene
 	_check("choosing the first node opens the battle", game.name == "Game" and _gm().state == _gm().State.IN_GAME)
 	var view = game.get_node("%BattleView")
+	_check("the battlefield opens in preparation", view.get_simulation() == null and not view.has_placements() and game.get_node("%StartBattleButton").disabled)
+	var goblins_owned := session.army.get_owned(&"goblin_grunt")
+	var footmen_owned := session.army.get_owned(&"footman")
+	_place_for_battle(game, [&"footman", &"goblin_grunt"])
+	var goblin_points: PackedVector2Array = view.preview_positions(&"goblin_grunt")
+	view.pointer_down(goblin_points[0])
+	_check("dragging a formation back to the roster undeploys it", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt"))
+	_check("returning a formation keeps ownership", session.army.get_owned(&"footman") == footmen_owned and session.army.get_owned(&"goblin_grunt") == goblins_owned and session.army.to_dict() == army_before)
+	_place_for_battle(game, [&"goblin_grunt"])
+	_check("repositioning does not change the army", session.army.to_dict() == army_before and view.get_simulation() == null)
+	await _begin_fight(game)
 	var sim_first = view.get_simulation()
-	_check("the battle fields the deployed army (10 Footmen + 40 Goblins) vs the node's 2 enemies", sim_first.alive_count(BattleUnit.Team.FRIENDLY) == 50 and sim_first.alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("the battle fields the prepared army (10 Footmen + 40 Goblins) vs the node's 2 enemies", sim_first.alive_count(BattleUnit.Team.FRIENDLY) == 50 and sim_first.alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("combat locks further placement", not view.drop_from_roster(&"footman", Vector2(200, 300)) and not view.begin_roster_drag(&"goblin_grunt"))
 	_check("the HUD does not assume Footmen", game.get_node("%StatusLabel").text == "Your army: 50    Enemies: 2", game.get_node("%StatusLabel").text)
 	_check("friendly and enemy Goblins are both on the field", _count_team_units(sim_first, BattleUnit.Team.FRIENDLY, &"goblin_grunt") == 40 and _count_team_units(sim_first, BattleUnit.Team.ENEMY, &"goblin_grunt") == 2)
 
 	game.get_node("%RestartButton").pressed.emit()
 	for i in 3:
 		await process_frame
+	_check("Restart during combat returns to preparation without changing the army", view.get_simulation() == null and not view.has_placements() and session.army.to_dict() == army_before)
+	_place_for_battle(game, [&"footman", &"goblin_grunt"])
+	await _begin_fight(game)
 	_check("Restart rebuilds from the same army and never changes it", view.get_simulation() != sim_first and view.get_simulation().alive_count(BattleUnit.Team.FRIENDLY) == 50 and session.army.to_dict() == army_before)
 
 	game.get_node("%ArmyButton").pressed.emit()
@@ -605,6 +839,53 @@ func _goto(button: Button) -> void:
 		await process_frame
 
 
+func _begin_fight(game: Node) -> void:
+	var button := game.get_node_or_null("%StartBattleButton")
+	if button != null:
+		button.pressed.emit()
+	for i in 3:
+		await process_frame
+
+
+## Presses a roster row without releasing. That starts the drag preview.
+func _press_roster(game: Node, unit_id: StringName) -> bool:
+	var row := game.find_child("RosterEntry_%s" % unit_id, true, false)
+	if row == null:
+		return false
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = row.size * 0.5
+	row.gui_input.emit(press)
+	return game.get_node("%BattleView").is_dragging()
+
+
+## Presses a roster row, then releases over a battlefield point. That is the drag.
+func _drag_roster(game: Node, unit_id: StringName, drop_center: Vector2) -> bool:
+	var view = game.get_node("%BattleView")
+	var row := game.find_child("RosterEntry_%s" % unit_id, true, false)
+	if row == null:
+		return false
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = row.size * 0.5
+	row.gui_input.emit(press)
+	return view.pointer_up(drop_center, false)
+
+
+func _place_for_battle(game: Node, unit_ids: Array) -> void:
+	for unit_id in unit_ids:
+		var count: int = _gm().session.army.get_owned(unit_id)
+		var center := BattleSetup.block_center(count)
+		var placed := false
+		for step in 16:
+			if _drag_roster(game, unit_id, center + Vector2(-48.0 * step, 0.0)):
+				placed = true
+				break
+		_check("placed %s on the battlefield" % unit_id, placed)
+
+
 func _test_campaign_flow() -> void:
 	print("--- campaign flow (scenes) ---")
 	var map := current_scene
@@ -616,28 +897,22 @@ func _test_campaign_flow() -> void:
 	await _goto(_button(map, "Node_start"))
 	var game := current_scene
 	var view = game.get_node("%BattleView")
-	_check("a battle node opens the battle with its own enemies", game.name == "Game" and view.get_encounter().id == &"start" and view.get_simulation().alive_count(BattleUnit.Team.ENEMY) == 2)
+	_check("a battle node opens on an empty friendly side", game.name == "Game" and view.get_encounter().id == &"start" and view.get_simulation() == null and not view.is_placed(&"footman"))
+	_check("combat cannot start until a unit is dragged out", game.get_node("%StartBattleButton").disabled and not view.start_battle() and not session.campaign.resolved)
 	_check("Continue is hidden until the node is won", not game.get_node("%ContinueButton").visible and game.get_node("%RestartButton").visible)
-
-	# Defeat: deploy nobody. The fight is lost at once, nothing is recorded and the
-	# same node can be retried.
-	session.army.undeploy(&"footman")
-	await _goto(game.get_node("%RestartButton"))
-	await _play_out(view.get_simulation())
-	await process_frame
-	_check("defeat shows DEFEAT and does not resolve the node", game.get_node("%ResultLabel").text == "DEFEAT" and not session.campaign.resolved)
-	_check("after a defeat Restart stays available and Continue does not appear", game.get_node("%RestartButton").visible and not game.get_node("%ContinueButton").visible)
 	await _goto(game.get_node("%ArmyButton"))
-	_check("the army screen can be reached from a lost battle", current_scene.name == "ArmyScreen")
-	_button(current_scene, "DeployButton_footman").pressed.emit()
+	_check("the army screen can be reached before the battle starts", current_scene.name == "ArmyScreen")
 	await _goto(current_scene.get_node("%BackToMapButton"))
 	map = current_scene
 	_check("after the detour only the unfinished node can be retried", map.name == "CampaignMap" and _enabled_nodes(map, session) == ["start"], str(_enabled_nodes(map, session)))
-	_check("the army detour kept the deployment change", session.army.is_deployed(&"footman") and session.army.get_owned(&"footman") == 3)
+	_check("the army detour kept ownership and the saved deployment", session.army.is_deployed(&"footman") and session.army.get_owned(&"footman") == 3)
 
 	await _goto(_button(map, "Node_start"))
 	game = current_scene
 	view = game.get_node("%BattleView")
+	_place_for_battle(game, [&"footman"])
+	await _begin_fight(game)
+	_check("a battle node opens the battle with its own enemies", view.get_simulation().alive_count(BattleUnit.Team.ENEMY) == 2)
 	await _play_out(view.get_simulation())
 	await process_frame
 	_check("victory pays 15 Provisions and shows it", game.get_node("%ResultLabel").text == "VICTORY  +15 Provisions" and session.provisions == 75, "%s / %d" % [game.get_node("%ResultLabel").text, session.provisions])
@@ -668,6 +943,8 @@ func _test_campaign_flow() -> void:
 	await _goto(_button(map, "Node_boss"))
 	game = current_scene
 	view = game.get_node("%BattleView")
+	_place_for_battle(game, [&"footman"])
+	await _begin_fight(game)
 	var boss_sim: BattleSimulation = view.get_simulation()
 	_check("the boss fight uses the stronger enemies", view.get_encounter().type == MapNodeData.Type.BOSS and boss_sim.alive_count(BattleUnit.Team.ENEMY) == 5 and boss_sim.units.back().max_health > _unit(&"goblin_grunt").max_health)
 	await _play_out(boss_sim)
@@ -801,6 +1078,163 @@ func _test_vendor_screen() -> void:
 	_check("a new game starts with 60 Provisions and the starting army", gm.session.provisions == 60 and gm.session.army.get_owned(&"footman") == 3 and gm.session.army.get_owned(&"goblin_grunt") == 5)
 
 
+func _machine(symbol_ids: Array[StringName], cost: int = 10) -> ReliquaryData:
+	var machine := ReliquaryData.new()
+	machine.id = &"test_reliquary"
+	machine.spin_cost = cost
+	machine.reel_count = 3
+	machine.symbol_ids = symbol_ids
+	machine.three_quantity = 6
+	machine.pair_quantity = 3
+	machine.single_quantity = 1
+	return machine
+
+
+func _test_reliquary() -> void:
+	print("--- black reliquary ---")
+	var machine: ReliquaryData = _content.get_reliquary(&"black_reliquary")
+	var footman_mark: ReelSymbolData = _content.get_reel_symbol(&"footman_mark")
+	var goblin_mark: ReelSymbolData = _content.get_reel_symbol(&"goblin_mark")
+	var cache: ReelSymbolData = _content.get_reel_symbol(&"supply_cache")
+	_check("the reliquary and its three symbols load", machine != null and machine.reel_count == 3 and footman_mark != null and goblin_mark != null and cache != null)
+	_check("a spin costs 10 and pays 6 / 3 / 1 recruits", machine.spin_cost == 10 and machine.three_quantity == 6 and machine.pair_quantity == 3 and machine.single_quantity == 1)
+	_check("the strip is Footman, Goblin and Supplies, identified by id", machine.symbol_ids == [&"footman_mark", &"goblin_mark", &"supply_cache"])
+	_check("unit symbols point at recruitable units and the cache pays 5 Provisions", footman_mark.unit_id == &"footman" and goblin_mark.unit_id == &"goblin_grunt" and cache.unit_id == &"" and cache.provisions == 5 and ArmyState.new().is_available(footman_mark.unit_id) and ArmyState.new().is_available(goblin_mark.unit_id))
+	_check("symbols carry no icon yet", footman_mark.icon == null and goblin_mark.icon == null and cache.icon == null)
+
+	var untouched := GameSession.new(7)
+	var untouched_rng := untouched.rng.state
+	var untouched_army := untouched.army.to_dict()
+	var pair := Reliquary.resolve([&"footman_mark", &"footman_mark", &"supply_cache"], machine, _content)
+	_check("a pair resolves without touching the session", pair.result == ReliquarySpin.Result.OK and pair.outcome_id == Reliquary.OUTCOME_PAIR and pair.unit_grants[&"footman"] == machine.pair_quantity and pair.provisions_gained == 5 and untouched.provisions == 60 and untouched.army.to_dict() == untouched_army and untouched.rng.state == untouched_rng)
+	var mixed := Reliquary.resolve([&"footman_mark", &"goblin_mark", &"supply_cache"], machine, _content)
+	_check("no match pays the single quantity of each unit and the cache", mixed.outcome_id == Reliquary.OUTCOME_MIXED and mixed.unit_grants[&"footman"] == machine.single_quantity and mixed.unit_grants[&"goblin_grunt"] == machine.single_quantity and mixed.provisions_gained == cache.provisions)
+	var triple := Reliquary.resolve([&"goblin_mark", &"goblin_mark", &"goblin_mark"], machine, _content)
+	_check("three of a kind pays the three-of-a-kind quantity once", triple.outcome_id == Reliquary.OUTCOME_THREE and triple.unit_grants[&"goblin_grunt"] == machine.three_quantity and triple.provisions_gained == 0 and triple.unit_grants.size() == 1)
+	var caches := Reliquary.resolve([&"supply_cache", &"supply_cache", &"supply_cache"], machine, _content)
+	_check("three caches pay Provisions and no soldiers", caches.outcome_id == Reliquary.OUTCOME_THREE and caches.unit_grants.is_empty() and caches.provisions_gained == cache.provisions * 3)
+	_check("resolving unknown symbols grants nothing", Reliquary.resolve([&"missing"], machine, _content).result == ReliquarySpin.Result.INVALID)
+	_check("resolving no symbols grants nothing", Reliquary.resolve([], machine, _content).result == ReliquarySpin.Result.INVALID)
+
+	var forced := _machine([&"footman_mark"])
+	var session := GameSession.new(99)
+	var deployed := session.army.get_deployed_ids()
+	var rng_before_check := session.rng.state
+	_check("checking a spin does not roll or spend", Reliquary.check(session, forced, _content) == ReliquarySpin.Result.OK and session.rng.state == rng_before_check and session.provisions == 60)
+	var spun := Reliquary.spin(session, forced, _content)
+	_check("a strip of one symbol always lands on that symbol", spun.result == ReliquarySpin.Result.OK and spun.symbol_ids == [&"footman_mark", &"footman_mark", &"footman_mark"] and spun.outcome_id == Reliquary.OUTCOME_THREE)
+	_check("the spin spends its cost and adds the recruits", session.provisions == 50 and session.army.get_owned(&"footman") == 9 and session.army.get_owned(&"goblin_grunt") == 5)
+	_check("recruiting does not change deployment", session.army.get_deployed_ids() == deployed and not session.army.is_deployed(&"goblin_grunt"))
+	_check("deployed Footmen bring the new population to battle", BattleSetup.create_battle(_content, session.army).alive_count(BattleUnit.Team.FRIENDLY) == 9)
+	var twin_a := GameSession.new(12345)
+	var twin_b := GameSession.new(12345)
+	var twin_rng := twin_a.rng.state
+	var spin_a := Reliquary.spin(twin_a, machine, _content)
+	var spin_b := Reliquary.spin(twin_b, machine, _content)
+	_check("the same seed spins the same reels and pays the same", spin_a.symbol_ids == spin_b.symbol_ids and spin_a.outcome_id == spin_b.outcome_id and spin_a.unit_grants == spin_b.unit_grants and spin_a.provisions_gained == spin_b.provisions_gained and twin_a.provisions == twin_b.provisions and twin_a.army.to_dict() == twin_b.army.to_dict())
+	_check("a roll with more than one possible symbol advances the rng", twin_a.rng.state != twin_rng)
+
+	var poor := GameSession.new(3)
+	poor.provisions = 9
+	var poor_rng := poor.rng.state
+	var poor_army := poor.army.to_dict()
+	var refused := Reliquary.spin(poor, machine, _content)
+	_check("a spin that cannot be paid does not roll", refused.result == ReliquarySpin.Result.NOT_ENOUGH_PROVISIONS and refused.symbol_ids.is_empty() and poor.provisions == 9 and poor.army.to_dict() == poor_army and poor.rng.state == poor_rng)
+
+	var capped := GameSession.new(3)
+	capped.provisions = 100
+	capped.army.set_owned(&"footman", 35)
+	var capped_rng := capped.rng.state
+	# Two copies, so the draw has a choice and must advance the RNG, but every
+	# result is still three Footman marks and cannot fit.
+	var blocked := Reliquary.spin(capped, _machine([&"footman_mark", &"footman_mark"]), _content)
+	_check("a result past the cap is not charged and grants nothing", blocked.result == ReliquarySpin.Result.WOULD_EXCEED_CAP and blocked.unit_grants[&"footman"] == 6 and capped.provisions == 100 and capped.army.get_owned(&"footman") == 35)
+	_check("a rejected result still consumes the roll", capped.rng.state != capped_rng and blocked.symbol_ids.size() == 3)
+	var blocked_again := Reliquary.spin(capped, forced, _content)
+	_check("the next roll is also refused while the cap still cannot hold it", blocked_again.result == ReliquarySpin.Result.WOULD_EXCEED_CAP and capped.provisions == 100 and capped.army.get_owned(&"footman") == 35)
+
+	var broken := _machine([])
+	var idle := GameSession.new(8)
+	var idle_rng := idle.rng.state
+	_check("a machine with no symbols is refused without rolling", Reliquary.spin(idle, broken, _content).result == ReliquarySpin.Result.INVALID and idle.rng.state == idle_rng and idle.provisions == 60)
+
+	var book := _SymbolBook.new()
+	var knight := ReelSymbolData.new()
+	knight.id = &"knight_mark"
+	knight.unit_id = &"knight"
+	book.symbols[knight.id] = knight
+	var knight_machine := _machine([&"knight_mark"])
+	var picky := GameSession.new(8)
+	var picky_rng := picky.rng.state
+	_check("a symbol for a unit that cannot be recruited is refused", Reliquary.spin(picky, knight_machine, book).result == ReliquarySpin.Result.INVALID and picky.rng.state == picky_rng and picky.army.get_owned(&"footman") == 3)
+
+	var paid := GameSession.new(4)
+	Reliquary.spin(paid, _machine([&"supply_cache"]), _content)
+	_check("a cache spin adds Provisions on top of paying the cost", paid.provisions == 60 - 10 + 15 and paid.army.get_owned(&"footman") == 3 and paid.army.get_owned(&"goblin_grunt") == 5)
+	var offer: VendorOffer = _content.get_vendor(&"camp_basic").offers[0]
+	_check("reliquary Provisions and vendor trades share one balance", paid.trade(offer) == GameSession.TradeResult.OK and paid.provisions == 65 - 20 and paid.army.get_owned(&"footman") == 8)
+
+
+class _SymbolBook:
+	extends RefCounted
+	var symbols := {}
+	func get_reel_symbol(symbol_id: StringName) -> ReelSymbolData:
+		return symbols.get(symbol_id) as ReelSymbolData
+
+
+func _test_reliquary_screen() -> void:
+	print("--- black reliquary screen ---")
+	var gm := _gm()
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+	await _goto(current_scene.get_node("%NewGameButton"))
+	var session: GameSession = gm.session
+	await _goto(_button(current_scene, "Node_start"))
+	session.campaign.resolve_current()
+	gm.open_map()
+	for i in 3:
+		await process_frame
+	await _goto(_button(current_scene, "Node_b1"))
+	var camp := current_scene
+	var reliquary := camp.get_node("%ReliquaryView")
+	var reels := reliquary.get_node("%Reels")
+	var spin_button := reliquary.get_node("%SpinButton")
+	_check("the camp shows the reliquary beside the vendor", camp.name == "CampScreen" and reliquary.get_node("%Title").text == "The Black Reliquary" and reels.get_child_count() == 3 and spin_button.text == "Spin" and not spin_button.disabled)
+	var blank := true
+	for reel in reels.get_children():
+		if reel.get_node("%SymbolName").text != "—":
+			blank = false
+	_check("the reels start empty", blank)
+
+	await _goto(spin_button)
+	var landed := true
+	for reel in reels.get_children():
+		var shown: String = reel.get_node("%SymbolName").text
+		if shown != "Footman" and shown != "Goblin" and shown != "Supplies":
+			landed = false
+	_check("a spin shows three symbol names and the balance matches the session", landed and camp.get_node("%ProvisionsLabel").text == "Provisions: %d" % session.provisions and session.provisions >= 50 and session.provisions <= 65, reliquary.get_node("%OutcomeLabel").text)
+	_check("the spin stays inside the population cap and does not redeploy", session.army.get_owned(&"footman") >= 3 and session.army.get_owned(&"footman") <= 9 and session.army.get_owned(&"goblin_grunt") >= 5 and session.army.get_owned(&"goblin_grunt") <= 11 and session.army.get_deployed_ids() == [&"footman"])
+	_check("the outcome line reports the spin", reliquary.get_node("%OutcomeLabel").text != "" and reliquary.get_node("%OutcomeLabel").text != "Not enough Provisions.")
+
+	var owned := session.army.get_owned(&"footman")
+	var balance := session.provisions
+	await _goto(_button(camp, "TradeButton_0"))
+	_check("a vendor trade after a spin uses the same Provisions", session.provisions == balance - 20 and session.army.get_owned(&"footman") == owned + 5 and camp.get_node("%ProvisionsLabel").text == "Provisions: %d" % session.provisions)
+
+	session.provisions = 0
+	reliquary.refresh()
+	_check("the spin button disables when Provisions run out", spin_button.disabled)
+	var frozen := session.army.to_dict()
+	spin_button.pressed.emit()
+	for i in 3:
+		await process_frame
+	_check("a spin with no Provisions changes nothing", session.provisions == 0 and session.army.to_dict() == frozen and reliquary.get_node("%OutcomeLabel").text == "Not enough Provisions.")
+	gm.return_to_main_menu()
+	for i in 3:
+		await process_frame
+
+
 func _test_rewards() -> void:
 	print("--- encounter rewards (logic) ---")
 	var region: RegionData = _content.get_region(&"region_1")
@@ -867,20 +1301,16 @@ func _test_reward_flow() -> void:
 	_check("the map labels the currency Provisions", map.get_node("%ProvisionsLabel").text == "Provisions: 60", map.get_node("%ProvisionsLabel").text)
 	_check("the map never says Gold", not _text_mentions(map, "Gold"))
 
-	# Defeat pays nothing.
+	# An empty preparation pays nothing and cannot start.
 	await _goto(_button(map, "Node_start"))
 	var game := current_scene
 	var view = game.get_node("%BattleView")
-	session.army.undeploy(&"footman")
-	await _goto(game.get_node("%RestartButton"))
-	await _play_out(view.get_simulation())
-	await process_frame
-	_check("a defeat pays no Provisions", game.get_node("%ResultLabel").text == "DEFEAT" and session.provisions == 60 and not session.campaign.resolved)
+	_check("an unstarted battle pays no Provisions", game.get_node("%StartBattleButton").disabled and view.get_simulation() == null and session.provisions == 60 and not session.campaign.resolved)
 	_check("the battle screen never says Gold", not _text_mentions(game, "Gold"))
 
 	# Victory pays once.
-	session.army.deploy(&"footman")
-	await _goto(game.get_node("%RestartButton"))
+	_place_for_battle(game, [&"footman"])
+	await _begin_fight(game)
 	await _play_out(view.get_simulation())
 	await process_frame
 	_check("victory pays 15 and says so", game.get_node("%ResultLabel").text == "VICTORY  +15 Provisions" and session.provisions == 75)
@@ -888,6 +1318,8 @@ func _test_reward_flow() -> void:
 	# Forced replay of the same encounter (the Restart button is hidden, so this
 	# is the only way to try it): the second win must pay nothing.
 	await _goto(game.get_node("%RestartButton"))
+	_place_for_battle(game, [&"footman"])
+	await _begin_fight(game)
 	await _play_out(view.get_simulation())
 	await process_frame
 	_check("winning the same encounter again pays nothing", game.get_node("%ResultLabel").text == "VICTORY" and session.provisions == 75)
@@ -914,6 +1346,8 @@ func _test_reward_flow() -> void:
 		await process_frame
 	await _goto(_button(current_scene, "Node_boss"))
 	game = current_scene
+	_place_for_battle(game, [&"footman"])
+	await _begin_fight(game)
 	await _play_out(game.get_node("%BattleView").get_simulation())
 	await process_frame
 	_check("the boss pays 30 and says so", game.get_node("%ResultLabel").text == "VICTORY  +30 Provisions" and session.provisions == 105 and session.campaign.region_complete)
