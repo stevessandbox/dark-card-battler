@@ -2,10 +2,15 @@ class_name FormationData
 extends GameDefinition
 ## How a group of soldiers arranges itself.
 ##
-## Geometry is used by FormationLayout. The movement fields are stored for later
-## combat milestones and are not read yet. No stats, art, or unit affinity live here.
+## Geometry is used by FormationLayout. The combat fields steer FormationGroup
+## movement. They do not change damage or defense. No art or unit affinity lives here.
 
 enum Shape { LINE, PHALANX, WEDGE, COLUMN, LOOSE }
+## How soldiers who are allowed to leave their slots pick enemies.
+## FRONT: nearest enemy ahead of the soldier.
+## LANE: nearest enemy ahead inside this soldier's lateral band.
+## LOCAL: no forward chase; a nearby enemy pulls that soldier off their slot.
+enum EngageMode { FRONT, LANE, LOCAL }
 
 @export_group("Geometry")
 @export var shape: Shape = Shape.LINE
@@ -17,14 +22,15 @@ enum Shape { LINE, PHALANX, WEDGE, COLUMN, LOOSE }
 ## Gap between a rank and the rank behind it, in pixels.
 @export var depth_spacing: float = 48.0
 
-@export_group("Combat (unused)")
-## Multiplier on walking speed once formations start moving. 1 leaves speed alone.
+@export_group("Combat")
+## Multiplier on the group's walking speed. 1 leaves speed alone.
 @export var move_speed_scale: float = 1.0
-## How strongly a soldier is drawn back toward his slot. Unused until combat.
+## Fraction of walking speed used to return to a slot. 1 keeps up with the anchor.
 @export var cohesion: float = 1.0
-## How many ranks, from the front, may step out to fight. Unused until combat.
+## How many ranks, from the front, may step out to fight.
 @export var engage_ranks: int = 1
-## Half-width of the band a front soldier searches for a target. Unused until combat.
+@export var engage: EngageMode = EngageMode.FRONT
+## Half-width of the band a lane soldier searches for a target.
 @export var lane_width: float = 0.0
-## Distance at which a soldier who is holding still will turn to fight. Unused until combat.
+## Distance at which a soldier who is holding still will turn and fight.
 @export var threat_radius: float = 0.0

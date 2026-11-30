@@ -56,6 +56,12 @@ var _max_radius := BattleUnit.DEFAULT_RADIUS
 var _pending_attacks: Array[Vector2i] = []
 var _separation := PackedVector2Array()
 var _grid: Dictionary = {}
+## Formed bodies. Empty for a battle that never assigned a formation.
+## Index == FormationGroup.id.
+var groups: Array[FormationGroup] = []
+
+## How fast a formation may wheel toward an enemy, in radians per second.
+const GROUP_TURN_RATE := 1.5
 
 
 func _init(battle_arena: Rect2) -> void:
@@ -75,6 +81,55 @@ func add_unit(
 	_alive_counts[team] += 1
 	_max_radius = maxf(_max_radius, unit.radius)
 	return unit
+
+
+## Builds a formation around soldiers that are already on the field.
+## Home offsets are taken from where they stand now, so this does not move them.
+## Later deaths do not reassign those offsets.
+func add_group(formation: FormationData, facing: Vector2, member_ids: Array) -> FormationGroup:
+	if formation == null or member_ids.is_empty():
+		return null
+	var forward := facing
+	if forward.length_squared() < 0.0001:
+		forward = Vector2.RIGHT
+	else:
+		forward = forward.normalized()
+	var across := -forward.orthogonal()
+	var anchor := Vector2.ZERO
+	var living := 0
+	for member_id in member_ids:
+		var member := get_unit(int(member_id))
+		if member == null:
+			continue
+		anchor += member.position
+		living += 1
+	if living == 0:
+		return null
+	anchor /= float(living)
+	var group := FormationGroup.new()
+	group.id = groups.size()
+	group.formation = formation
+	group.facing = forward
+	group.anchor = anchor
+	var ranks := FormationLayout.rank_widths(formation, member_ids.size())
+	var rank_of: Array[int] = []
+	for rank_index in ranks.size():
+		for _slot in ranks[rank_index]:
+			rank_of.append(rank_index)
+	var cursor := 0
+	for member_id in member_ids:
+		var member := get_unit(int(member_id))
+		if member == null:
+			cursor += 1
+			continue
+		var offset := member.position - anchor
+		member.group_id = group.id
+		member.rank = rank_of[cursor] if cursor < rank_of.size() else 0
+		member.home_offset = Vector2(offset.dot(forward), offset.dot(across))
+		group.member_ids.append(member.id)
+		cursor += 1
+	groups.append(group)
+	return group
 
 
 func get_unit(unit_id: int) -> BattleUnit:
@@ -115,6 +170,7 @@ func tick() -> void:
 	elapsed += TICK_SECONDS
 
 	_pending_attacks.clear()
+	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
 			_update_unit(unit, TICK_SECONDS)
@@ -125,6 +181,9 @@ func tick() -> void:
 
 
 func _update_unit(unit: BattleUnit, dt: float) -> void:
+	if unit.group_id != BattleUnit.NO_GROUP:
+		_update_grouped_unit(unit, dt)
+		return
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.move_step_requested = 0.0
 
@@ -238,6 +297,11 @@ func _separate_units() -> void:
 func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
 	var offset := b.position - a.position
 	var min_distance := a.radius + b.radius + PERSONAL_SPACE
+	if a.group_id != BattleUnit.NO_GROUP and a.group_id == b.group_id:
+		var formation := groups[a.group_id].formation
+		if formation != null:
+			var relaxed := maxf(a.radius + b.radius, formation.front_spacing * 0.9)
+			min_distance = minf(min_distance, relaxed)
 	var distance_sq := offset.length_squared()
 	if distance_sq >= min_distance * min_distance:
 		return
@@ -252,6 +316,8 @@ func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
 func _update_stuck_state(dt: float) -> void:
 	for unit in units:
 		if not unit.alive or unit.move_step_requested <= 0.0:
+			continue
+		if unit.group_id != BattleUnit.NO_GROUP:
 			continue
 		if not _has_valid_target(unit):
 			unit.stuck_time = 0.0
@@ -296,3 +362,225 @@ static func _cell_of(point: Vector2, cell_size: float) -> Vector2i:
 ## Deterministic direction for the rare case of two units on the exact same point.
 static func _fallback_direction(seed_value: int) -> Vector2:
 	return Vector2.from_angle(float(seed_value) * 2.399963)
+
+
+func _update_groups(dt: float) -> void:
+	for group in groups:
+		if group.formation == null or group.member_ids.is_empty():
+			continue
+		var sample := _living_member(group)
+		if sample == null:
+			continue
+		var ahead := _nearest_ahead_of_point(group.anchor, group.facing, sample.team)
+		if ahead == BattleUnit.NO_TARGET:
+			ahead = _nearest_enemy_from_point(group.anchor, sample.team)
+		if ahead == BattleUnit.NO_TARGET:
+			continue
+		var desired := units[ahead].position - group.anchor
+		if desired.length_squared() > 0.0001:
+			group.facing = _rotate_toward(group.facing, desired.normalized(), GROUP_TURN_RATE * dt)
+		if _front_in_contact(group):
+			continue
+		var pace := 1.0
+		if _front_is_trailing(group):
+			pace = clampf(group.formation.cohesion, 0.2, 1.0)
+		var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
+		group.anchor = _clamp_to_arena(group.anchor + group.facing * speed * dt, BattleUnit.DEFAULT_RADIUS)
+
+
+func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
+	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
+	unit.move_step_requested = 0.0
+	unit.stuck_time = 0.0
+	unit.sidestep_remaining = 0.0
+	var group := groups[unit.group_id]
+	var formation := group.formation
+	if formation == null:
+		return
+	var slot := group.slot_position(unit.home_offset)
+	var threat_id := _nearest_enemy_within(unit, formation.threat_radius)
+	var may_chase := unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL
+	var target_id := BattleUnit.NO_TARGET
+	var defending := false
+	if may_chase and _has_valid_target(unit):
+		target_id = unit.target_id
+	elif may_chase:
+		target_id = _grouped_target(unit, group)
+	elif threat_id != BattleUnit.NO_TARGET:
+		target_id = threat_id
+		defending = unit.rank >= formation.engage_ranks or formation.engage == FormationData.EngageMode.LOCAL
+	if target_id == BattleUnit.NO_TARGET:
+		unit.target_id = BattleUnit.NO_TARGET
+		_move_toward(unit, slot, dt, formation.move_speed_scale, formation.cohesion)
+		unit.facing = group.facing
+		return
+	unit.target_id = target_id
+	var target := units[target_id]
+	var offset := target.position - unit.position
+	var distance := offset.length()
+	var direction := offset / distance if distance > 0.0001 else group.facing
+	unit.facing = direction
+	var edge_distance := distance - unit.radius - target.radius
+	if edge_distance <= unit.attack_range:
+		if unit.cooldown_remaining <= 0.0:
+			_pending_attacks.append(Vector2i(unit.id, target.id))
+		return
+	var desired := unit.position + direction * maxf(0.0, edge_distance - unit.attack_range)
+	if not defending:
+		var leash := _engage_leash(unit, group)
+		var from_slot := desired - slot
+		if from_slot.length() > leash:
+			desired = slot + from_slot.limit_length(leash)
+	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
+
+
+func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale: float, pace: float) -> void:
+	var delta := destination - unit.position
+	var distance := delta.length()
+	if distance <= 0.01:
+		return
+	var step := minf(unit.move_speed * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
+	unit.position = _clamp_to_arena(unit.position + delta / distance * step, unit.radius)
+	unit.move_step_requested = step
+
+
+func _engage_leash(unit: BattleUnit, group: FormationGroup) -> float:
+	return unit.radius + unit.attack_range + float(unit.rank) * group.formation.depth_spacing
+
+
+func _grouped_target(unit: BattleUnit, group: FormationGroup) -> int:
+	if group.formation.engage == FormationData.EngageMode.LANE:
+		return _nearest_in_lane(unit, group)
+	return _nearest_ahead_of(unit, group.facing)
+
+
+func _nearest_in_lane(unit: BattleUnit, group: FormationGroup) -> int:
+	var lane := group.formation.lane_width
+	if lane <= 0.0:
+		return _nearest_ahead_of(unit, group.facing)
+	var across := -group.facing.orthogonal()
+	var slot := group.slot_position(unit.home_offset)
+	var best_id := BattleUnit.NO_TARGET
+	var best_distance_sq := INF
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var to_slot := other.position - slot
+		if to_slot.dot(group.facing) < -unit.radius:
+			continue
+		if absf(to_slot.dot(across)) > lane:
+			continue
+		var distance_sq := unit.position.distance_squared_to(other.position)
+		if distance_sq < best_distance_sq:
+			best_distance_sq = distance_sq
+			best_id = other.id
+	return best_id
+
+
+func _nearest_ahead_of(unit: BattleUnit, facing: Vector2) -> int:
+	return _nearest_ahead_of_point(unit.position, facing, unit.team)
+
+
+func _nearest_ahead_of_point(origin: Vector2, facing: Vector2, team: BattleUnit.Team) -> int:
+	var best_id := BattleUnit.NO_TARGET
+	var best_distance_sq := INF
+	for other in units:
+		if not other.alive or other.team == team:
+			continue
+		var to_other := other.position - origin
+		if to_other.dot(facing) <= 0.0:
+			continue
+		var distance_sq := to_other.length_squared()
+		if distance_sq < best_distance_sq:
+			best_distance_sq = distance_sq
+			best_id = other.id
+	return best_id
+
+
+func _nearest_enemy_from_point(origin: Vector2, team: BattleUnit.Team) -> int:
+	var best_id := BattleUnit.NO_TARGET
+	var best_distance_sq := INF
+	for other in units:
+		if not other.alive or other.team == team:
+			continue
+		var distance_sq := origin.distance_squared_to(other.position)
+		if distance_sq < best_distance_sq:
+			best_distance_sq = distance_sq
+			best_id = other.id
+	return best_id
+
+
+func _nearest_enemy_within(unit: BattleUnit, radius: float) -> int:
+	if radius <= 0.0:
+		return BattleUnit.NO_TARGET
+	var limit_sq := radius * radius
+	var best_id := BattleUnit.NO_TARGET
+	var best_distance_sq := limit_sq
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var distance_sq := unit.position.distance_squared_to(other.position)
+		if distance_sq <= limit_sq and (best_id == BattleUnit.NO_TARGET or distance_sq < best_distance_sq):
+			best_distance_sq = distance_sq
+			best_id = other.id
+	return best_id
+
+
+func _enemy_in_attack_range(unit: BattleUnit) -> bool:
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
+		if edge <= unit.attack_range:
+			return true
+	return false
+
+
+func _front_in_contact(group: FormationGroup) -> bool:
+	var ranks := maxi(1, group.formation.engage_ranks)
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or member.rank >= ranks:
+			continue
+		if _enemy_in_attack_range(member):
+			return true
+	return false
+
+
+func _front_is_trailing(group: FormationGroup) -> bool:
+	var limit := maxf(group.formation.depth_spacing, group.formation.front_spacing) * 0.75
+	var ranks := maxi(1, group.formation.engage_ranks)
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or member.rank >= ranks:
+			continue
+		var slot := group.slot_position(member.home_offset)
+		if (slot - member.position).dot(group.facing) > limit:
+			return true
+	return false
+
+
+func _slowest_speed(group: FormationGroup) -> float:
+	var speed := INF
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive:
+			speed = minf(speed, member.move_speed)
+	if speed == INF:
+		return 0.0
+	return speed
+
+
+func _living_member(group: FormationGroup) -> BattleUnit:
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive:
+			return member
+	return null
+
+
+static func _rotate_toward(current: Vector2, desired: Vector2, max_radians: float) -> Vector2:
+	if desired.length_squared() < 0.0001:
+		return current
+	var angle := current.angle_to(desired)
+	return current.rotated(clampf(angle, -max_radians, max_radians)).normalized()

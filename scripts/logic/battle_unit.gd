@@ -44,6 +44,14 @@ var edge_distance_before_move := 0.0
 var stuck_time := 0.0
 var sidestep_remaining := 0.0
 
+## Generic formation membership. NO_GROUP keeps the original chase behaviour.
+## The simulation decides what a group does; this unit only remembers its slot.
+const NO_GROUP := -1
+var group_id := NO_GROUP
+var rank := 0
+## Local slot: x along the group's facing, y across the rank. Not a formation rule.
+var home_offset := Vector2.ZERO
+
 
 func _init(
 	unit_id: int,

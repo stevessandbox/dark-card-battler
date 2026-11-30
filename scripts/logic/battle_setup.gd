@@ -195,8 +195,12 @@ static func add_reinforcements(simulation: BattleSimulation, content: Object, ar
 		return 0
 	var ability := _basic_ability(content, unit_data)
 	var before := simulation.units.size()
+	var ids: Array[int] = []
 	for point in reinforcement_positions_for(formation, count):
-		simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+		var unit := simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+		ids.append(unit.id)
+	if formation != null and not ids.is_empty():
+		simulation.add_group(formation, Vector2.RIGHT, ids)
 	return simulation.units.size() - before
 
 
@@ -277,8 +281,13 @@ static func create_prepared_battle(
 			continue
 		var ability := _basic_ability(content, unit_data)
 		var points: PackedVector2Array = layout[unit_id]
+		var ids: Array[int] = []
 		for point in points:
-			simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+			var unit := simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+			ids.append(unit.id)
+		var formation: FormationData = formations.get(unit_id)
+		if formation != null and not ids.is_empty():
+			simulation.add_group(formation, Vector2.RIGHT, ids)
 
 	var enemy: EnemyData = content.get_enemy(enemy_id)
 	var enemy_unit: UnitData = null

@@ -22,7 +22,7 @@ static func positions(formation: FormationData, count: int, facing: Vector2, cen
 	else:
 		forward = forward.normalized()
 	var across := -forward.orthogonal()
-	var ranks := _rank_widths(formation, count)
+	var ranks := rank_widths(formation, count)
 	var local := PackedVector2Array()
 	for rank_index in ranks.size():
 		var width := ranks[rank_index]
@@ -41,7 +41,7 @@ static func positions(formation: FormationData, count: int, facing: Vector2, cen
 
 ## Front rank first. A wedge grows by one soldier per rank. Every other shape
 ## fills `rank_width`, then starts the next rank behind.
-static func _rank_widths(formation: FormationData, count: int) -> Array[int]:
+static func rank_widths(formation: FormationData, count: int) -> Array[int]:
 	var ranks: Array[int] = []
 	var remaining := count
 	if formation.shape == FormationData.Shape.WEDGE:

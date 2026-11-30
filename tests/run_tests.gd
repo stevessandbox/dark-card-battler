@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_data()
 	_test_formation_layouts()
 	_test_prepared_formations()
+	_test_formation_combat()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -218,6 +219,300 @@ func _test_prepared_formations() -> void:
 	_check("reinforcements with no formation keep the default block", _same_positions(_all_positions(unshaped), BattleSetup.reinforcement_positions(5)))
 
 
+func _test_formation_combat() -> void:
+	print("--- formation combat ---")
+	var made := _form_battle(&"line", 6, Vector2(450.0, 400.0))
+	var sim: BattleSimulation = made["sim"]
+	var group: FormationGroup = made["group"]
+	_check("a formation group records its members", group != null and group.member_ids.size() == 6 and sim.groups.size() == 1 and sim.units[0].group_id == group.id)
+	var slots_match := true
+	var ranks_in_order := true
+	var previous_rank := 0
+	for member_id in group.member_ids:
+		var member: BattleUnit = sim.units[member_id]
+		if member.position.distance_to(group.slot_position(member.home_offset)) > 0.1:
+			slots_match = false
+		if member.rank < previous_rank:
+			ranks_in_order = false
+		previous_rank = member.rank
+	_check("members keep the slot and rank they were spawned with", slots_match and ranks_in_order and sim.units[0].rank == 0)
+	var loner := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	_check("a unit added on its own stays ungrouped", loner.group_id == BattleUnit.NO_GROUP)
+
+	var hold := _form_battle(&"column", 6, Vector2(420.0, 400.0))
+	_add_enemy(hold["sim"], Vector2(1100.0, 400.0))
+	for member_id in hold["group"].member_ids:
+		var member: BattleUnit = hold["sim"].units[member_id]
+		if member.rank > 0:
+			member.position += Vector2(0.0, 20.0)
+	_tick_for(hold["sim"], 1.6)
+	var returned := true
+	for member_id in hold["group"].member_ids:
+		var member: BattleUnit = hold["sim"].units[member_id]
+		if member.rank > 0 and member.position.distance_to(hold["group"].slot_position(member.home_offset)) > 12.0:
+			returned = false
+	_check("soldiers drift back toward their home slots", returned)
+
+	var line_march := _form_battle(&"line", 4, Vector2(280.0, 400.0))
+	var phalanx_march := _form_battle(&"phalanx", 4, Vector2(280.0, 400.0))
+	var loose_march := _form_battle(&"loose", 4, Vector2(280.0, 400.0))
+	_add_enemy(line_march["sim"], Vector2(1100.0, 400.0))
+	_add_enemy(phalanx_march["sim"], Vector2(1100.0, 400.0))
+	_add_enemy(loose_march["sim"], Vector2(1100.0, 400.0))
+	var line_anchor: float = line_march["group"].anchor.x
+	var phalanx_anchor: float = phalanx_march["group"].anchor.x
+	var loose_spacing := _min_member_gap(loose_march["sim"], loose_march["group"])
+	var line_spacing := _min_member_gap(line_march["sim"], line_march["group"])
+	_tick_for(line_march["sim"], 2.0)
+	_tick_for(phalanx_march["sim"], 2.0)
+	_tick_for(loose_march["sim"], 2.0)
+	var line_gain: float = line_march["group"].anchor.x - line_anchor
+	var phalanx_gain: float = phalanx_march["group"].anchor.x - phalanx_anchor
+	var line_error := _mean_slot_error(line_march["sim"], line_march["group"])
+	var loose_error := _mean_slot_error(loose_march["sim"], loose_march["group"])
+	_check("a phalanx advances more slowly than a line", phalanx_gain > 20.0 and phalanx_gain < line_gain * 0.75, "phalanx %.1f line %.1f" % [phalanx_gain, line_gain])
+	_check("a loose formation keeps wider gaps and a weaker hold on its slots", loose_spacing > line_spacing + 10.0 and loose_error > line_error + 15.0, "gap %.1f/%.1f error %.1f/%.1f" % [loose_spacing, line_spacing, loose_error, line_error])
+
+	var line_fight := _form_battle(&"line", 6, Vector2(450.0, 400.0))
+	var column_fight := _form_battle(&"column", 6, Vector2(450.0, 400.0))
+	_add_statue_rank(line_fight["sim"], 6, Vector2(580.0, 400.0), 48.0)
+	_add_statue_rank(column_fight["sim"], 6, Vector2(620.0, 400.0), 48.0)
+	_tick_for(line_fight["sim"], 3.0)
+	_tick_for(column_fight["sim"], 3.0)
+	var line_contact := _friendlies_in_contact(line_fight["sim"])
+	var column_contact := _friendlies_in_contact(column_fight["sim"])
+	var column_rear_holds := _rear_is_behind(column_fight["sim"], column_fight["group"])
+	_check("a line engages more soldiers at once than a column", line_contact >= 4 and column_contact <= 3 and line_contact > column_contact, "line %d column %d" % [line_contact, column_contact])
+	_check("column rear ranks stay behind the front rank", column_rear_holds)
+
+	var wedge_fight := _form_battle(&"wedge", 6, Vector2(420.0, 400.0))
+	var wedge_group: FormationGroup = wedge_fight["group"]
+	var tip := _member_of_rank(wedge_fight["sim"], wedge_group, 0)
+	var quarry: BattleUnit = _add_statue(wedge_fight["sim"], tip.position + Vector2(130.0, 0.0))
+	_tick_for(wedge_fight["sim"], 0.6)
+	var tip_leads := _nearest_friendly_distance(wedge_fight["sim"], quarry.id) + 4.0 < _nearest_rank_distance(wedge_fight["sim"], wedge_group, 2)
+	_tick_for(wedge_fight["sim"], 2.4)
+	var support_joins := _nearest_rank_distance(wedge_fight["sim"], wedge_group, 1) + 8.0 < _nearest_rank_distance(wedge_fight["sim"], wedge_group, 2)
+	var tip_reached := _nearest_rank_distance(wedge_fight["sim"], wedge_group, 0) < 50.0
+	_check("a wedge tip reaches the enemy first and the rank behind joins it", tip_leads and tip_reached and support_joins)
+
+	var column_guard := _form_battle(&"column", 6, Vector2(500.0, 400.0))
+	var guard_group: FormationGroup = column_guard["group"]
+	var rear: BattleUnit = _member_of_rank(column_guard["sim"], guard_group, 2)
+	for member_id in guard_group.member_ids:
+		var member: BattleUnit = column_guard["sim"].units[member_id]
+		if member.rank == 2 and member.position.y > rear.position.y:
+			rear = member
+	var flank: BattleUnit = _add_statue(column_guard["sim"], rear.position + Vector2(0.0, 65.0))
+	var front := _member_of_rank(column_guard["sim"], guard_group, 0)
+	_add_statue(column_guard["sim"], front.position + Vector2(70.0, 0.0))
+	var other_rear := _other_member_of_rank(column_guard["sim"], guard_group, 2, rear.id)
+	var flank_before: float = rear.position.distance_to(flank.position)
+	_tick_for(column_guard["sim"], 1.5)
+	var other_held: bool = other_rear.position.distance_to(guard_group.slot_position(other_rear.home_offset)) < 30.0
+	_check("a rear soldier defends against a nearby enemy while the rank holds", rear.target_id == flank.id and rear.position.distance_to(flank.position) < flank_before and other_held)
+
+	var gap_battle := _form_battle(&"line", 6, Vector2(400.0, 400.0))
+	var gap_group: FormationGroup = gap_battle["group"]
+	var removed: BattleUnit = gap_battle["sim"].units[2]
+	var home_before := {}
+	var rank_before := {}
+	for member_id in gap_group.member_ids:
+		var member: BattleUnit = gap_battle["sim"].units[member_id]
+		home_before[member_id] = member.home_offset
+		rank_before[member_id] = member.rank
+	var gap_before: float = gap_battle["sim"].units[1].position.distance_to(gap_battle["sim"].units[3].position)
+	removed.health = 0
+	removed.alive = false
+	_add_enemy(gap_battle["sim"], Vector2(1000.0, 400.0))
+	_tick_for(gap_battle["sim"], 2.0)
+	var homes_kept := true
+	for member_id in gap_group.member_ids:
+		if gap_battle["sim"].units[member_id].home_offset != home_before[member_id]:
+			homes_kept = false
+		if gap_battle["sim"].units[member_id].rank != rank_before[member_id]:
+			homes_kept = false
+	var gap_after: float = gap_battle["sim"].units[1].position.distance_to(gap_battle["sim"].units[3].position)
+	_check("a death leaves the gap and the other slots where they were", homes_kept and not removed.alive and gap_after > gap_before * 0.75 and gap_after > 80.0, "gap %.1f -> %.1f" % [gap_before, gap_after])
+
+	var held := _form_battle(&"line", 3, Vector2(360.0, 420.0))
+	var held_sim: BattleSimulation = held["sim"]
+	var foe: BattleUnit = _add_enemy(held_sim, Vector2(900.0, 420.0))
+	for member_id in held["group"].member_ids:
+		held_sim.units[member_id].target_id = foe.id
+	var old_positions := _all_positions(held_sim)
+	var old_targets: Array[int] = []
+	for member_id in held["group"].member_ids:
+		old_targets.append(held_sim.units[member_id].target_id)
+	var old_anchor: Vector2 = held["group"].anchor
+	var army := ArmyState.new()
+	army.set_owned(&"goblin_grunt", 5)
+	var owned_before: Dictionary = army.to_dict()
+	var added := BattleSetup.add_reinforcements(held_sim, _content, army, &"goblin_grunt", _formation(&"wedge"))
+	var positions_kept := _same_positions(_all_positions(held_sim).slice(0, old_positions.size()), old_positions)
+	var targets_kept := true
+	for index in old_targets.size():
+		if held_sim.units[held["group"].member_ids[index]].target_id != old_targets[index]:
+			targets_kept = false
+	var newcomers_grouped := added == 5 and held_sim.groups.size() == 2 and held_sim.groups[1].formation.id == &"wedge" and held_sim.groups[1].member_ids.size() == 5
+	var originals_untouched: bool = held["group"].member_ids.size() == 3 and held["group"].anchor == old_anchor
+	_check("reinforcements form their own group and leave the one already there", newcomers_grouped and originals_untouched and positions_kept and targets_kept and army.to_dict() == owned_before)
+	_tick_for(held_sim, 0.25)
+	var targets_survive := true
+	for index in old_targets.size():
+		if held_sim.units[held["group"].member_ids[index]].target_id != old_targets[index]:
+			targets_survive = false
+	_check("the existing group keeps its targets after reinforcements arrive", targets_survive and held["group"].id != held_sim.groups[1].id)
+
+	var repeat_a := _form_battle(&"wedge", 6, Vector2(400.0, 380.0))
+	var repeat_b := _form_battle(&"wedge", 6, Vector2(400.0, 380.0))
+	_add_enemy_rank(repeat_a["sim"], 4, Vector2(700.0, 380.0), 48.0)
+	_add_enemy_rank(repeat_b["sim"], 4, Vector2(700.0, 380.0), 48.0)
+	_tick_for(repeat_a["sim"], 4.0)
+	_tick_for(repeat_b["sim"], 4.0)
+	_check("a formed battle is deterministic", _fingerprint(repeat_a["sim"]) == _fingerprint(repeat_b["sim"]))
+
+
+func _form_battle(formation_id: StringName, count: int, centre: Vector2) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var formation := _formation(formation_id)
+	var points := FormationLayout.positions(formation, count, Vector2.RIGHT, centre)
+	var ids: Array[int] = []
+	for point in points:
+		var unit := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, point)
+		ids.append(unit.id)
+	var group := sim.add_group(formation, Vector2.RIGHT, ids)
+	return {"sim": sim, "group": group}
+
+
+func _add_enemy(sim: BattleSimulation, point: Vector2) -> BattleUnit:
+	return sim.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, point)
+
+
+func _add_statue(sim: BattleSimulation, point: Vector2) -> BattleUnit:
+	var data: UnitData = _unit(&"goblin_grunt").duplicate()
+	data.move_speed = 0.0
+	data.max_health = 5000
+	return sim.add_unit(data, _strike(), BattleUnit.Team.ENEMY, point)
+
+
+func _add_statue_rank(sim: BattleSimulation, count: int, centre: Vector2, spacing: float) -> void:
+	var origin_y := centre.y - float(count - 1) * spacing * 0.5
+	for index in count:
+		_add_statue(sim, Vector2(centre.x, origin_y + float(index) * spacing))
+
+
+func _add_enemy_rank(sim: BattleSimulation, count: int, centre: Vector2, spacing: float) -> void:
+	var origin_y := centre.y - float(count - 1) * spacing * 0.5
+	for index in count:
+		_add_enemy(sim, Vector2(centre.x, origin_y + float(index) * spacing))
+
+
+func _tick_for(sim: BattleSimulation, seconds: float) -> void:
+	var steps := int(round(seconds / BattleSimulation.TICK_SECONDS))
+	for _step in steps:
+		if sim.result != BattleSimulation.Result.ONGOING:
+			return
+		sim.tick()
+
+
+func _mean_slot_error(sim: BattleSimulation, group: FormationGroup) -> float:
+	var total := 0.0
+	var counted := 0
+	for member_id in group.member_ids:
+		var member := sim.units[member_id]
+		if not member.alive:
+			continue
+		total += member.position.distance_to(group.slot_position(member.home_offset))
+		counted += 1
+	if counted == 0:
+		return 0.0
+	return total / float(counted)
+
+
+func _min_member_gap(sim: BattleSimulation, group: FormationGroup) -> float:
+	var best := INF
+	for a in group.member_ids.size():
+		for b in range(a + 1, group.member_ids.size()):
+			var first: BattleUnit = sim.units[group.member_ids[a]]
+			var second: BattleUnit = sim.units[group.member_ids[b]]
+			best = minf(best, first.position.distance_to(second.position))
+	return best
+
+
+func _friendlies_in_contact(sim: BattleSimulation) -> int:
+	var count := 0
+	for unit in sim.units:
+		if not unit.alive or unit.team != BattleUnit.Team.FRIENDLY:
+			continue
+		for other in sim.units:
+			if not other.alive or other.team == unit.team:
+				continue
+			var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
+			if edge <= unit.attack_range + 6.0:
+				count += 1
+				break
+	return count
+
+
+func _rear_is_behind(sim: BattleSimulation, group: FormationGroup) -> bool:
+	var front := 0.0
+	var front_count := 0
+	var rear := 0.0
+	var rear_count := 0
+	for member_id in group.member_ids:
+		var member := sim.units[member_id]
+		if not member.alive:
+			continue
+		var depth: float = member.position.dot(group.facing)
+		if member.rank == 0:
+			front += depth
+			front_count += 1
+		else:
+			rear += depth
+			rear_count += 1
+	if front_count == 0 or rear_count == 0:
+		return false
+	return rear / float(rear_count) < front / float(front_count) - 20.0
+
+
+func _member_of_rank(sim: BattleSimulation, group: FormationGroup, rank: int) -> BattleUnit:
+	for member_id in group.member_ids:
+		var member := sim.units[member_id]
+		if member.rank == rank:
+			return member
+	return null
+
+
+func _other_member_of_rank(sim: BattleSimulation, group: FormationGroup, rank: int, skip_id: int) -> BattleUnit:
+	for member_id in group.member_ids:
+		var member := sim.units[member_id]
+		if member.rank == rank and member.id != skip_id:
+			return member
+	return null
+
+
+func _nearest_friendly_distance(sim: BattleSimulation, enemy_index: int) -> float:
+	var enemy := sim.units[enemy_index]
+	var best := INF
+	for unit in sim.units:
+		if unit.alive and unit.team == BattleUnit.Team.FRIENDLY:
+			best = minf(best, unit.position.distance_to(enemy.position))
+	return best
+
+
+func _nearest_rank_distance(sim: BattleSimulation, group: FormationGroup, rank: int) -> float:
+	var best := INF
+	for member_id in group.member_ids:
+		var member := sim.units[member_id]
+		if not member.alive or member.rank != rank:
+			continue
+		for other in sim.units:
+			if other.alive and other.team != member.team:
+				best = minf(best, member.position.distance_to(other.position))
+	return best
+
+
 func _all_positions(simulation: BattleSimulation) -> PackedVector2Array:
 	var points := PackedVector2Array()
 	for unit in simulation.units:
@@ -327,6 +622,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle still lasts 542 ticks", sim.tick_count == 542, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
