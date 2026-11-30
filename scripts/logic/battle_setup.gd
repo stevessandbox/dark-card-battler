@@ -97,6 +97,7 @@ static func create_encounter_battle(
 	if encounter != null:
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier)
 		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay)
+		attach_objective(simulation, encounter.objective)
 	return simulation
 
 
@@ -283,7 +284,8 @@ static func create_prepared_battle(
 	enemy_formation_id: StringName = &"",
 	reinforcement_waves: Array = [],
 	reserve_stacks: Array = [],
-	counter_response_delay: float = 8.0
+	counter_response_delay: float = 8.0,
+	objective: BattleObjectiveData = null
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(ARENA)
 	var layout := _layout_from_centers(army, centers, formations)
@@ -314,6 +316,7 @@ static func create_prepared_battle(
 	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id))
 	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier)
 	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay)
+	attach_objective(simulation, objective)
 	return simulation
 
 
@@ -423,6 +426,12 @@ static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, 
 
 ## Loads the finite reserve pool and the formations the matchup table can ask for.
 ## Dispatch itself happens later, from simulation ticks. An empty pool does nothing.
+static func attach_objective(simulation: BattleSimulation, data: BattleObjectiveData) -> void:
+	if simulation == null or data == null or data.kind != BattleObjectiveData.Kind.DESTROY:
+		return
+	simulation.objective = BattleObjective.from_data(data)
+
+
 static func schedule_enemy_reserves(simulation: BattleSimulation, content: Object, stacks: Array, encounter_multiplier: float, response_delay: float) -> void:
 	if simulation == null or content == null or stacks.is_empty():
 		return

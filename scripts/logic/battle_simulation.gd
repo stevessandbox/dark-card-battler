@@ -17,6 +17,8 @@ signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
 ## start_index is the first new unit's id.
 signal enemy_wave_arrived(start_index: int)
+signal objective_damaged(objective_id: StringName, amount: int, health: int)
+signal objective_destroyed(objective_id: StringName)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
 
@@ -53,6 +55,8 @@ var units: Array[BattleUnit] = []
 var result: Result = Result.ONGOING
 var tick_count := 0
 var elapsed := 0.0
+## Null when the battle is won by eliminating every enemy soldier.
+var objective: BattleObjective
 
 var _accumulator := 0.0
 var _alive_counts: Array[int] = [0, 0]
@@ -221,19 +225,20 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		if unit.target_id == BattleUnit.NO_TARGET:
 			return
 
-	var target := units[unit.target_id]
-	var offset := target.position - unit.position
+	var target_position := _hostile_position(unit.target_id)
+	var target_radius := _hostile_radius(unit.target_id)
+	var offset := target_position - unit.position
 	var distance := offset.length()
 	var direction := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
 	unit.facing = direction
-	var edge_distance := distance - unit.radius - target.radius
+	var edge_distance := distance - unit.radius - target_radius
 
 	# In range: stand still and attack whenever the cooldown allows.
 	if edge_distance <= unit.attack_range:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
 		if unit.cooldown_remaining <= 0.0:
-			_pending_attacks.append(Vector2i(unit.id, target.id))
+			_pending_attacks.append(Vector2i(unit.id, unit.target_id))
 		return
 
 	# Strafing out of a jam. Progress is not measured while doing this.
@@ -255,6 +260,11 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 func _apply_attacks() -> void:
 	for pair in _pending_attacks:
 		var attacker := units[pair.x]
+		if pair.y == BattleUnit.OBJECTIVE_TARGET:
+			attacker.cooldown_remaining = attacker.attack_cooldown
+			unit_attacked.emit(attacker.id, BattleUnit.OBJECTIVE_TARGET)
+			_damage_objective(attacker)
+			continue
 		var target := units[pair.y]
 		if not target.alive:
 			continue
@@ -270,7 +280,9 @@ func _apply_attacks() -> void:
 
 
 func _has_valid_target(unit: BattleUnit) -> bool:
-	return unit.target_id != BattleUnit.NO_TARGET and units[unit.target_id].alive
+	if unit.target_id == BattleUnit.OBJECTIVE_TARGET:
+		return _objective_alive()
+	return unit.target_id != BattleUnit.NO_TARGET and unit.target_id < units.size() and units[unit.target_id].alive
 
 
 ## Nearest living enemy, ties broken by lowest id so results are deterministic.
@@ -285,7 +297,7 @@ func _find_nearest_enemy(unit: BattleUnit, exclude_id: int = BattleUnit.NO_TARGE
 		if distance_sq < best_distance_sq:
 			best_distance_sq = distance_sq
 			best_id = other.id
-	return best_id
+	return _consider_objective(unit.position, best_id, best_distance_sq, unit.team, Vector2.ZERO, Vector2.INF, Vector2.ZERO, -1.0, -1.0, exclude_id)
 
 
 ## Pushes overlapping units apart using a spatial hash, so the cost grows with
@@ -349,8 +361,9 @@ func _update_stuck_state(dt: float) -> void:
 		if not _has_valid_target(unit):
 			unit.stuck_time = 0.0
 			continue
-		var target := units[unit.target_id]
-		var edge_now := unit.position.distance_to(target.position) - unit.radius - target.radius
+		var target_position := _hostile_position(unit.target_id)
+		var target_radius := _hostile_radius(unit.target_id)
+		var edge_now := unit.position.distance_to(target_position) - unit.radius - target_radius
 		var progress := unit.edge_distance_before_move - edge_now
 		if progress >= unit.move_step_requested * STUCK_PROGRESS_RATIO:
 			unit.stuck_time = 0.0
@@ -364,12 +377,72 @@ func _update_stuck_state(dt: float) -> void:
 				unit.target_id = alternative
 
 
+func _objective_alive() -> bool:
+	return objective != null and not objective.destroyed
+
+
+func _hostile_position(target_id: int) -> Vector2:
+	if target_id == BattleUnit.OBJECTIVE_TARGET and objective != null:
+		return objective.position
+	if target_id >= 0 and target_id < units.size():
+		return units[target_id].position
+	return Vector2.ZERO
+
+
+func _hostile_radius(target_id: int) -> float:
+	if target_id == BattleUnit.OBJECTIVE_TARGET and objective != null:
+		return objective.radius
+	if target_id >= 0 and target_id < units.size():
+		return units[target_id].radius
+	return 0.0
+
+
+## The objective wins only when it is strictly closer, so a distance tie keeps
+## the lowest soldier id and ungrouped fights without an objective stay identical.
+## max_sq rejects a target past a threat radius. exclude_id skips it when a stuck
+## soldier is looking for someone else.
+func _consider_objective(origin: Vector2, best_id: int, best_sq: float, team: BattleUnit.Team, facing: Vector2, slot: Vector2 = Vector2.INF, across: Vector2 = Vector2.ZERO, lane: float = -1.0, max_sq: float = -1.0, exclude_id: int = BattleUnit.NO_TARGET) -> int:
+	if team != BattleUnit.Team.FRIENDLY or not _objective_alive():
+		return best_id
+	if exclude_id == BattleUnit.OBJECTIVE_TARGET:
+		return best_id
+	if facing != Vector2.ZERO and (objective.position - origin).dot(facing) <= 0.0:
+		return best_id
+	if lane > 0.0 and slot != Vector2.INF:
+		var from_slot := objective.position - slot
+		if from_slot.dot(facing) < -14.0:
+			return best_id
+		if absf(from_slot.dot(across)) > lane:
+			return best_id
+	var distance_sq := origin.distance_squared_to(objective.position)
+	if max_sq >= 0.0 and distance_sq > max_sq:
+		return best_id
+	if distance_sq < best_sq:
+		return BattleUnit.OBJECTIVE_TARGET
+	return best_id
+
+
+func _damage_objective(attacker: BattleUnit) -> void:
+	if not _objective_alive():
+		return
+	var raw := attacker.attack + attacker.ability_power - objective.defense
+	var amount := maxi(MIN_DAMAGE, raw)
+	objective.health = maxi(0, objective.health - amount)
+	objective_damaged.emit(objective.id, amount, objective.health)
+	if objective.health == 0:
+		objective.destroyed = true
+		objective_destroyed.emit(objective.id)
+
+
 ## Defeat is checked first, so if both sides die on the same tick it is a defeat.
-## A pending reinforcement wave keeps the battle going after the field is cleared.
+## Elimination waits out reinforcement waves. Destroy Objective wins when that
+## entity breaks, even if enemy soldiers are still standing.
 func _check_result() -> void:
 	if _alive_counts[BattleUnit.Team.FRIENDLY] == 0:
 		result = Result.DEFEAT
-	elif _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending():
+	elif objective != null and objective.destroyed:
+		result = Result.VICTORY
+	elif objective == null and _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending():
 		result = Result.VICTORY
 	else:
 		return
@@ -609,15 +682,16 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		unit.facing = group.facing
 		return
 	unit.target_id = target_id
-	var target := units[target_id]
-	var offset := target.position - unit.position
+	var target_position := _hostile_position(target_id)
+	var target_radius := _hostile_radius(target_id)
+	var offset := target_position - unit.position
 	var distance := offset.length()
 	var direction := offset / distance if distance > 0.0001 else group.facing
 	unit.facing = direction
-	var edge_distance := distance - unit.radius - target.radius
+	var edge_distance := distance - unit.radius - target_radius
 	if edge_distance <= unit.attack_range:
 		if unit.cooldown_remaining <= 0.0:
-			_pending_attacks.append(Vector2i(unit.id, target.id))
+			_pending_attacks.append(Vector2i(unit.id, target_id))
 		return
 	var desired := unit.position + direction * maxf(0.0, edge_distance - unit.attack_range)
 	if not defending:
@@ -668,7 +742,7 @@ func _nearest_in_lane(unit: BattleUnit, group: FormationGroup) -> int:
 		if distance_sq < best_distance_sq:
 			best_distance_sq = distance_sq
 			best_id = other.id
-	return best_id
+	return _consider_objective(unit.position, best_id, best_distance_sq, unit.team, group.facing, slot, across, lane)
 
 
 func _nearest_ahead_of(unit: BattleUnit, facing: Vector2) -> int:
@@ -688,7 +762,7 @@ func _nearest_ahead_of_point(origin: Vector2, facing: Vector2, team: BattleUnit.
 		if distance_sq < best_distance_sq:
 			best_distance_sq = distance_sq
 			best_id = other.id
-	return best_id
+	return _consider_objective(origin, best_id, best_distance_sq, team, facing)
 
 
 func _nearest_enemy_from_point(origin: Vector2, team: BattleUnit.Team) -> int:
@@ -701,7 +775,7 @@ func _nearest_enemy_from_point(origin: Vector2, team: BattleUnit.Team) -> int:
 		if distance_sq < best_distance_sq:
 			best_distance_sq = distance_sq
 			best_id = other.id
-	return best_id
+	return _consider_objective(origin, best_id, best_distance_sq, team, Vector2.ZERO)
 
 
 func _nearest_enemy_within(unit: BattleUnit, radius: float) -> int:
@@ -717,7 +791,7 @@ func _nearest_enemy_within(unit: BattleUnit, radius: float) -> int:
 		if distance_sq <= limit_sq and (best_id == BattleUnit.NO_TARGET or distance_sq < best_distance_sq):
 			best_distance_sq = distance_sq
 			best_id = other.id
-	return best_id
+	return _consider_objective(unit.position, best_id, best_distance_sq, unit.team, Vector2.ZERO, Vector2.INF, Vector2.ZERO, -1.0, limit_sq)
 
 
 func _enemy_in_attack_range(unit: BattleUnit) -> bool:
@@ -726,6 +800,10 @@ func _enemy_in_attack_range(unit: BattleUnit) -> bool:
 			continue
 		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
 		if edge <= unit.attack_range:
+			return true
+	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+		var objective_edge := unit.position.distance_to(objective.position) - unit.radius - objective.radius
+		if objective_edge <= unit.attack_range:
 			return true
 	return false
 

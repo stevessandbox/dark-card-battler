@@ -35,6 +35,9 @@ const PREVIEW_GHOST_ALPHA := 0.28
 const PREVIEW_INVALID_ALPHA := 0.32
 ## Ring around a drop BattleSetup would accept.
 const PREVIEW_VALID_RING := Color(0.75, 1.0, 0.8, 0.95)
+const OBJECTIVE_COLOR := Color(0.72, 0.55, 0.9)
+const OBJECTIVE_BROKEN_COLOR := Color(0.28, 0.24, 0.32)
+const OBJECTIVE_RING_COLOR := Color(0.9, 0.85, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
 
@@ -101,6 +104,8 @@ func advance_battle(delta: float) -> void:
 		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
 		return
 	_simulation.advance(delta)
+	if _simulation.objective != null:
+		queue_redraw()
 
 
 func is_preparing() -> bool:
@@ -366,7 +371,7 @@ func start_battle() -> bool:
 
 	var session := GameManager.session
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective)
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
 	_simulation.unit_attacked.connect(_on_unit_attacked)
@@ -374,6 +379,8 @@ func start_battle() -> bool:
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
 	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
+	_simulation.objective_damaged.connect(_on_objective_changed)
+	_simulation.objective_destroyed.connect(_on_objective_destroyed)
 
 	var entering: Array[StringName] = []
 	for unit_id in _centers.keys():
@@ -516,6 +523,7 @@ func _draw() -> void:
 	draw_rect(arena, BORDER_COLOR, false, 2.0)
 	var center_x := arena.get_center().x
 	draw_line(Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
+	_draw_objective()
 	if _started:
 		return
 	var session := GameManager.session
@@ -601,6 +609,8 @@ func _unit_color(unit_id: StringName) -> Color:
 
 func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
 	_views[attacker_id].play_attack()
+	if target_id < 0:
+		return
 	var away := _simulation.units[target_id].position - _simulation.units[attacker_id].position
 	_views[target_id].set_recoil_direction(away.normalized())
 
@@ -615,6 +625,64 @@ func _on_unit_died(unit_id: int) -> void:
 
 func _on_enemy_wave_arrived(start_index: int) -> void:
 	_attach_views_from(start_index)
+
+
+func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:
+	queue_redraw()
+
+
+func _on_objective_destroyed(_objective_id: StringName) -> void:
+	queue_redraw()
+
+
+func _draw_objective() -> void:
+	var shown := _objective_presentation()
+	if shown.is_empty():
+		return
+	var pos: Vector2 = shown["position"]
+	var radius: float = shown["radius"]
+	var alive: bool = shown["alive"]
+	draw_circle(pos, radius, OBJECTIVE_COLOR if alive else OBJECTIVE_BROKEN_COLOR)
+	draw_arc(pos, radius + 4.0, 0.0, TAU, 24, OBJECTIVE_RING_COLOR, 2.0)
+	var font := ThemeDB.fallback_font
+	var label: String = shown["name"]
+	if not alive:
+		label += " destroyed"
+	draw_string(font, pos + Vector2(-48.0, -radius - 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, 96.0, 14, Color(0.95, 0.93, 0.88))
+	if not alive:
+		return
+	var health: int = shown["health"]
+	var max_health: int = shown["max"]
+	var bar := Rect2(pos.x - 28.0, pos.y + radius + 6.0, 56.0, 6.0)
+	draw_rect(bar, Color(0.12, 0.1, 0.1))
+	var fill := bar
+	fill.size.x = 56.0 * float(health) / float(maxi(1, max_health))
+	draw_rect(fill, Color(0.45, 0.82, 0.42))
+	draw_string(font, pos + Vector2(-28.0, radius + 26.0), "%d/%d" % [health, max_health], HORIZONTAL_ALIGNMENT_CENTER, 56.0, 12, Color(0.92, 0.92, 0.86))
+
+
+func _objective_presentation() -> Dictionary:
+	if _simulation != null and _simulation.objective != null:
+		var objective := _simulation.objective
+		return {
+			"position": objective.position,
+			"radius": objective.radius,
+			"alive": not objective.destroyed,
+			"name": objective.display_name,
+			"health": objective.health,
+			"max": objective.max_health,
+		}
+	var data: BattleObjectiveData = null if _encounter == null else _encounter.objective
+	if data == null or data.kind != BattleObjectiveData.Kind.DESTROY:
+		return {}
+	return {
+		"position": data.position,
+		"radius": data.radius,
+		"alive": true,
+		"name": data.display_name,
+		"health": data.max_health,
+		"max": data.max_health,
+	}
 
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:

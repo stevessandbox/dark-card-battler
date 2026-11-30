@@ -13,6 +13,8 @@ enum Team { FRIENDLY, ENEMY }
 
 const DEFAULT_RADIUS := 14.0
 const NO_TARGET := -1
+## target_id used when a soldier is striking the battle objective, not a soldier.
+const OBJECTIVE_TARGET := -2
 
 var id: int
 var team: Team

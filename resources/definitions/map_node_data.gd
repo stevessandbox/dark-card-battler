@@ -35,3 +35,5 @@ enum Type { BATTLE, CAMP, BOSS }
 @export var reserve_stacks: Array[ReinforcementStack] = []
 ## Simulation seconds between counter-reinforcements, and before the first one.
 @export var counter_response_delay: float = 8.0
+## Null means Elimination. A Destroy objective is won by breaking that entity.
+@export var objective: BattleObjectiveData

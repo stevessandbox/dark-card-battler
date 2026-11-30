@@ -35,6 +35,7 @@ func _run() -> void:
 	_test_enemy_formations()
 	_test_enemy_waves()
 	_test_enemy_counters()
+	_test_battle_objectives()
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
@@ -1927,10 +1928,10 @@ func _test_campaign_state() -> void:
 	_check("from_dict drops progress that points at missing nodes", hostile.current_node_id == &"" and hostile.can_select(&"start"))
 	_check("from_dict tolerates garbage input", CampaignState.from_dict({}, _content).region == null and CampaignState.from_dict({"region_id": 5}, _content).region == null and CampaignState.from_dict({"region_id": "nope"}, _content).region == null)
 
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
 		campaign.select_node(node_id)
 		campaign.resolve_current()
-	_check("the boss becomes available after the gate", campaign.can_select(&"boss") and not campaign.region_complete)
+	_check("the boss becomes available after the phylactery", campaign.can_select(&"boss") and not campaign.region_complete)
 	campaign.select_node(&"boss")
 	_check("entering the boss does not complete the region yet", not campaign.region_complete and campaign.get_node_status(&"gate") == CampaignState.NodeStatus.COMPLETED)
 	campaign.resolve_current()
@@ -2286,7 +2287,7 @@ func _test_campaign_flow() -> void:
 	_check("a camp changes nothing about the army", session.army.to_dict() == army_before)
 
 	# Skip ahead through the logic layer to the boss, then fight it for real.
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
 		session.campaign.select_node(node_id)
 		session.campaign.resolve_current()
 	session.army.set_owned(&"footman", 40)
@@ -2294,7 +2295,7 @@ func _test_campaign_flow() -> void:
 	for i in 3:
 		await process_frame
 	map = current_scene
-	_check("the boss node is clickable once the gate is cleared", _enabled_nodes(map, session) == ["boss"], str(_enabled_nodes(map, session)))
+	_check("the boss node is clickable once the phylactery is cleared", _enabled_nodes(map, session) == ["boss"], str(_enabled_nodes(map, session)))
 	await _goto(_button(map, "Node_boss"))
 	game = current_scene
 	view = game.get_node("%BattleView")
@@ -2614,13 +2615,13 @@ func _test_rewards() -> void:
 	_check("an unfinished node can be re-entered any number of times without paying", session.campaign.select_node(&"b2") and session.campaign.select_node(&"b2") and session.provisions == 75 and not session.campaign.resolved)
 	_check("after a defeat and a later win the reward is paid exactly once", session.resolve_current_encounter() == 15 and session.resolve_current_encounter() == 0 and session.provisions == 90)
 
-	for node_id: StringName in [&"merge", &"camp", &"gate"]:
+	for node_id: StringName in [&"merge", &"camp", &"gate", &"lich"]:
 		session.campaign.select_node(node_id)
 		session.resolve_current_encounter()
-	_check("a full route pays 15 per battle and nothing for camps", session.provisions == 60 + 15 * 4, str(session.provisions))
+	_check("a full route pays 15 per battle and nothing for camps", session.provisions == 60 + 15 * 5, str(session.provisions))
 	session.campaign.select_node(&"boss")
-	_check("the boss pays 30 once and completes the region", session.resolve_current_encounter() == 30 and session.campaign.region_complete and session.provisions == 60 + 15 * 4 + 30)
-	_check("a finished region pays nothing more", session.resolve_current_encounter() == 0 and session.provisions == 60 + 15 * 4 + 30)
+	_check("the boss pays 30 once and completes the region", session.resolve_current_encounter() == 30 and session.campaign.region_complete and session.provisions == 60 + 15 * 5 + 30)
+	_check("a finished region pays nothing more", session.resolve_current_encounter() == 0 and session.provisions == 60 + 15 * 5 + 30)
 
 	var saved := CampaignState.from_dict(session.campaign.to_dict(), _content)
 	var reloaded := GameSession.new()
@@ -2692,7 +2693,7 @@ func _test_reward_flow() -> void:
 	_check("leaving a camp pays nothing", session.provisions == 75 and map.get_node("%ProvisionsLabel").text == "Provisions: 75")
 
 	# Boss pays 30. Skip ahead through the campaign logic directly (no rewards).
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
 		session.campaign.select_node(node_id)
 		session.campaign.resolve_current()
 	session.army.set_owned(&"footman", 40)
@@ -2835,3 +2836,188 @@ func _test_display() -> void:
 	_gm().return_to_main_menu()
 	for i in 3:
 		await process_frame
+
+
+func _objective_data(health: int, at: Vector2) -> BattleObjectiveData:
+	var data := BattleObjectiveData.new()
+	data.id = &"relic"
+	data.display_name = "Relic"
+	data.kind = BattleObjectiveData.Kind.DESTROY
+	data.max_health = health
+	data.radius = 20.0
+	data.position = at
+	return data
+
+
+func _objective_battle(health: int, at: Vector2, enemy_count: int) -> BattleSimulation:
+	var node := MapNodeData.new()
+	node.enemy_id = &"goblin"
+	node.enemy_count = enemy_count
+	node.objective = _objective_data(health, at)
+	return BattleSetup.create_encounter_battle(_content, GameSession.new().army, node)
+
+
+func _test_battle_objectives() -> void:
+	print("--- battle objectives ---")
+	var army := GameSession.new().army
+	var plain := MapNodeData.new()
+	plain.enemy_id = &"goblin"
+	plain.enemy_count = 1
+	var elimination := BattleSetup.create_encounter_battle(_content, army, plain)
+	_check("encounters without an objective default to Elimination", elimination.objective == null)
+	var named := MapNodeData.new()
+	named.enemy_id = &"goblin"
+	named.enemy_count = 1
+	var elimination_data := BattleObjectiveData.new()
+	elimination_data.kind = BattleObjectiveData.Kind.ELIMINATION
+	named.objective = elimination_data
+	_check("an Elimination definition adds no objective entity", BattleSetup.create_encounter_battle(_content, army, named).objective == null)
+	_run_to_end(elimination)
+	_check("Elimination still wins by defeating every enemy", elimination.result == BattleSimulation.Result.VICTORY)
+
+	var loaded := _objective_battle(48, Vector2(1100, 385), 1)
+	_check("a Destroy Objective loads with its health and position", loaded.objective != null and loaded.objective.id == &"relic" and loaded.objective.display_name == "Relic" and loaded.objective.health == 48 and loaded.objective.max_health == 48 and loaded.objective.position == Vector2(1100, 385) and not loaded.objective.destroyed)
+
+	var damage_log: Array[int] = []
+	var destroyed_log: Array[int] = []
+	var ended_log: Array[int] = []
+	var at := Vector2(700, 385)
+	var fight := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(fight, _objective_data(80, at))
+	var soldier := fight.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, at + Vector2(-50, 0))
+	fight.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(200, 160))
+	fight.objective_damaged.connect(func(_id, amount, _health): damage_log.append(amount))
+	fight.objective_destroyed.connect(func(_id): destroyed_log.append(1))
+	fight.battle_ended.connect(func(_r): ended_log.append(1))
+	var hit: int = soldier.attack + soldier.ability_power
+	fight.tick()
+	_check("a soldier targets and damages the objective while enemies live", soldier.target_id == BattleUnit.OBJECTIVE_TARGET and fight.objective.health == 80 - hit and fight.alive_count(BattleUnit.Team.ENEMY) == 1 and fight.result == BattleSimulation.Result.ONGOING)
+	_check("objective damage is signalled and destruction is not", damage_log.size() == 1 and damage_log[0] == hit and destroyed_log.is_empty() and ended_log.is_empty())
+
+	var grouped := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(grouped, _objective_data(80, at))
+	var member := grouped.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, at + Vector2(-50, 0))
+	grouped.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [member.id])
+	grouped.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(200, 160))
+	grouped.tick()
+	_check("a formed soldier can attack the objective", member.target_id == BattleUnit.OBJECTIVE_TARGET and grouped.objective.health < grouped.objective.max_health)
+
+	var watcher := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(watcher, _objective_data(80, Vector2(1100, 385)))
+	watcher.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(450, 385))
+	var friendly := watcher.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400, 385))
+	watcher.tick()
+	var enemy_unit: BattleUnit = watcher.units[0]
+	_check("enemy soldiers do not target the objective", enemy_unit.team == BattleUnit.Team.ENEMY and enemy_unit.target_id != BattleUnit.OBJECTIVE_TARGET and friendly.target_id != BattleUnit.OBJECTIVE_TARGET)
+
+	var closing := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(closing, _objective_data(hit, at))
+	var breaker := closing.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, at + Vector2(-50, 0))
+	closing.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(200, 160))
+	var broke: Array[int] = []
+	closing.objective_destroyed.connect(func(_id): broke.append(1))
+	closing.tick()
+	_check("destroying the objective wins while enemies remain", closing.objective.destroyed and closing.objective.health == 0 and closing.alive_count(BattleUnit.Team.ENEMY) == 1 and closing.result == BattleSimulation.Result.VICTORY and broke.size() == 1 and breaker.alive)
+
+	var held := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(held, _objective_data(200, Vector2(1100, 385)))
+	held.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400, 385))
+	var frail: UnitData = _unit(&"goblin_grunt").duplicate()
+	frail.max_health = 1
+	held.add_unit(frail, _strike(), BattleUnit.Team.ENEMY, Vector2(430, 385))
+	held.tick()
+	_check("killing every enemy does not win while the objective lives", held.alive_count(BattleUnit.Team.ENEMY) == 0 and not held.objective.destroyed and held.result == BattleSimulation.Result.ONGOING)
+
+	var sealed := MapNodeData.new()
+	sealed.enemy_id = &"goblin"
+	sealed.enemy_count = 1
+	sealed.counter_response_delay = 0.5
+	var reserves: Array[ReinforcementStack] = [_reserve_stack(3)]
+	sealed.reserve_stacks = reserves
+	sealed.objective = _objective_data(hit, at)
+	var wave := _enemy_wave(2.0, &"line", 4, Vector2.ZERO)
+	var waves: Array[ReinforcementWaveData] = [wave]
+	sealed.reinforcement_waves = waves
+	var sealed_fight := BattleSetup.create_encounter_battle(_content, army, sealed)
+	var opener: BattleUnit = sealed_fight.units.filter(func(u): return u.team == BattleUnit.Team.FRIENDLY)[0]
+	opener.position = at + Vector2(-50, 0)
+	opener.target_id = BattleUnit.NO_TARGET
+	sealed_fight.objective.health = opener.attack + opener.ability_power
+	sealed_fight.tick()
+	var frozen: int = sealed_fight.units.size()
+	_check("objective victory is immediate", sealed_fight.result == BattleSimulation.Result.VICTORY and sealed_fight.alive_count(BattleUnit.Team.ENEMY) > 0)
+	_tick_for(sealed_fight, 8.0)
+	_check("no wave or counter reserve spawns after objective victory", sealed_fight.units.size() == frozen and sealed_fight.release_due_waves() == 0 and sealed_fight.release_counter_reinforcement() == 0)
+
+	var lost := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(lost, _objective_data(200, Vector2(1100, 200)))
+	var fragile: UnitData = _unit(&"footman").duplicate()
+	fragile.max_health = 1
+	var brute: UnitData = _unit(&"goblin_grunt").duplicate()
+	brute.attack = 40
+	lost.add_unit(fragile, _strike(), BattleUnit.Team.FRIENDLY, Vector2(500, 385))
+	lost.add_unit(brute, _strike(), BattleUnit.Team.ENEMY, Vector2(530, 385))
+	var defeats: Array[int] = []
+	lost.battle_ended.connect(func(result):
+		if result == BattleSimulation.Result.DEFEAT:
+			defeats.append(1)
+	)
+	lost.tick()
+	_check("defeat is unchanged while an objective still stands", lost.result == BattleSimulation.Result.DEFEAT and not lost.objective.destroyed and defeats.size() == 1)
+
+	var region: RegionData = _content.get_region(&"region_1")
+	var lich := region.find_node(&"lich")
+	var phylactery := lich.objective
+	var line: FormationData = _content.get_formation(&"line")
+	var placed := BattleSetup.enemy_formation_positions(line, lich.enemy_count)
+	var clear := true
+	var in_front := true
+	for point in placed:
+		var gap: float = point.distance_to(phylactery.position)
+		if gap <= phylactery.radius + BattleUnit.DEFAULT_RADIUS:
+			clear = false
+		if point.x >= phylactery.position.x:
+			in_front = false
+	var arena := BattleSetup.ARENA
+	var inside: bool = phylactery.position.x > arena.get_center().x and phylactery.position.x + phylactery.radius < arena.end.x and phylactery.position.y - phylactery.radius > arena.position.y and phylactery.position.y + phylactery.radius < arena.end.y
+	_check("the Lich encounter loads a Phylactery objective", lich != null and lich.type == MapNodeData.Type.BATTLE and lich.display_name == "The Lich's Phylactery" and phylactery.kind == BattleObjectiveData.Kind.DESTROY and phylactery.id == &"phylactery" and phylactery.display_name == "Phylactery")
+	_check("the Phylactery sits in the enemy half, inside the arena", inside, str(phylactery.position))
+	_check("enemy formations stand in front of the Phylactery without overlapping it", clear and in_front and placed.size() == lich.enemy_count)
+	var reserve_total := 0
+	for stack in lich.reserve_stacks:
+		reserve_total += stack.count
+	_check("the Lich has a finite reserve pool and a counter delay", lich.reserve_stacks.size() == 2 and reserve_total == 4 and lich.counter_response_delay == 10.0)
+	var lich_sim := BattleSetup.create_encounter_battle(_content, army, lich)
+	_check("the opening army excludes the Phylactery from the soldier count", lich_sim.alive_count(BattleUnit.Team.ENEMY) == lich.enemy_count and lich_sim.objective.position == phylactery.position and lich_sim.objective.health == phylactery.max_health)
+	var friendly_ids: Array[int] = []
+	for unit in lich_sim.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			friendly_ids.append(unit.id)
+	lich_sim.add_group(line, Vector2.RIGHT, friendly_ids)
+	lich_sim.elapsed = lich.counter_response_delay
+	var before: int = lich_sim.units.size()
+	var first_wave: int = lich_sim.release_counter_reinforcement()
+	lich_sim.elapsed += lich.counter_response_delay
+	var second_wave: int = lich_sim.release_counter_reinforcement()
+	var third_wave: int = lich_sim.release_counter_reinforcement()
+	_check("Lich reserves are consumed once and then stop", first_wave == 2 and second_wave == 2 and third_wave == 0 and lich_sim.units.size() == before + reserve_total)
+	var spent: int = lich_sim.units.size()
+	lich_sim.objective.health = 1
+	var striker: BattleUnit = lich_sim.units[friendly_ids[0]]
+	striker.group_id = BattleUnit.NO_GROUP
+	striker.position = lich_sim.objective.position + Vector2(-50, 0)
+	striker.target_id = BattleUnit.NO_TARGET
+	lich_sim.tick()
+	_check("destroying the Phylactery stops any further reserves", lich_sim.result == BattleSimulation.Result.VICTORY and lich_sim.units.size() == spent)
+	_check("the original first battle is unchanged", region.find_node(&"start").enemy_count == 2 and region.find_node(&"start").objective == null and region.find_node(&"start").next_ids.size() == 3)
+
+	var payer := GameSession.new()
+	payer.campaign.enter_region(region)
+	for node_id: StringName in [&"start", &"a1", &"a2", &"merge", &"camp", &"gate", &"lich"]:
+		payer.campaign.select_node(node_id)
+		if node_id != &"lich":
+			payer.resolve_current_encounter()
+	var paid: int = payer.resolve_current_encounter()
+	var again: int = payer.resolve_current_encounter()
+	_check("the Lich pays its battle reward exactly once", payer.reward_for(lich) == 15 and paid == 15 and again == 0 and payer.campaign.resolved)
+

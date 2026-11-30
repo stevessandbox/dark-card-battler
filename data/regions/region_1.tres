@@ -1,7 +1,9 @@
-[gd_resource type="Resource" script_class="RegionData" load_steps=14 format=3]
+[gd_resource type="Resource" script_class="RegionData" load_steps=20 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/region_data.gd" id="1_region"]
 [ext_resource type="Script" path="res://resources/definitions/map_node_data.gd" id="2_node"]
+[ext_resource type="Script" path="res://resources/definitions/battle_objective_data.gd" id="3_objective"]
+[ext_resource type="Script" path="res://resources/definitions/reinforcement_stack.gd" id="4_stack"]
 
 [sub_resource type="Resource" id="n_start"]
 script = ExtResource("2_node")
@@ -98,11 +100,46 @@ script = ExtResource("2_node")
 id = &"gate"
 display_name = "The Lair Gate"
 type = 0
-next_ids = Array[StringName]([&"boss"])
+next_ids = Array[StringName]([&"lich"])
 map_position = Vector2(970, 380)
 enemy_id = &"goblin"
 enemy_count = 4
 enemy_stat_multiplier = 1.0
+
+[sub_resource type="Resource" id="obj_phylactery"]
+script = ExtResource("3_objective")
+id = &"phylactery"
+display_name = "Phylactery"
+kind = 1
+max_health = 48
+defense = 0
+radius = 26.0
+position = Vector2(1100, 385)
+
+[sub_resource type="Resource" id="lich_reserve_a"]
+script = ExtResource("4_stack")
+enemy_id = &"goblin"
+count = 2
+
+[sub_resource type="Resource" id="lich_reserve_b"]
+script = ExtResource("4_stack")
+enemy_id = &"goblin"
+count = 2
+
+[sub_resource type="Resource" id="n_lich"]
+script = ExtResource("2_node")
+id = &"lich"
+display_name = "The Lich's Phylactery"
+type = 0
+next_ids = Array[StringName]([&"boss"])
+map_position = Vector2(1055, 380)
+enemy_id = &"goblin"
+enemy_count = 4
+enemy_stat_multiplier = 1.0
+enemy_formation_id = &"line"
+counter_response_delay = 10.0
+reserve_stacks = Array[ExtResource("4_stack")]([SubResource("lich_reserve_a"), SubResource("lich_reserve_b")])
+objective = SubResource("obj_phylactery")
 
 [sub_resource type="Resource" id="n_boss"]
 script = ExtResource("2_node")
@@ -117,7 +154,7 @@ enemy_stat_multiplier = 1.5
 [resource]
 script = ExtResource("1_region")
 start_node_id = &"start"
-nodes = Array[ExtResource("2_node")]([SubResource("n_start"), SubResource("n_a1"), SubResource("n_a2"), SubResource("n_b1"), SubResource("n_b2"), SubResource("n_c1"), SubResource("n_c2"), SubResource("n_merge"), SubResource("n_camp"), SubResource("n_gate"), SubResource("n_boss")])
+nodes = Array[ExtResource("2_node")]([SubResource("n_start"), SubResource("n_a1"), SubResource("n_a2"), SubResource("n_b1"), SubResource("n_b2"), SubResource("n_c1"), SubResource("n_c2"), SubResource("n_merge"), SubResource("n_camp"), SubResource("n_gate"), SubResource("n_lich"), SubResource("n_boss")])
 id = &"region_1"
 display_name = "The Goblin Marches"
 description = "The first region: a branching road ending at a goblin warband."
