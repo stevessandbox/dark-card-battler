@@ -477,6 +477,43 @@ static func create_environment_trial(content: Object, terrain_id: StringName, pr
 	return simulation
 
 
+## Forty soldiers, mixed formations and doctrines, on dry ground.
+## One bomb arrives quickly and lights Burning Ground. A poison cloud sits
+## between the armies. A second bomb is launched from far enough away that it
+## arrives after the first burst, using the same flight rules.
+## Not a campaign node. Only the two existing unit types are available.
+static func create_formation_hazard_trial(content: Object, profile: FireBombProfile) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, &"dry")
+	var footman: UnitData = content.get_unit(&"footman")
+	var goblin: UnitData = content.get_unit(&"goblin_grunt")
+	var strike: AbilityData = content.get_ability(&"strike")
+	var line: FormationData = content.get_formation(&"line")
+	var phalanx: FormationData = content.get_formation(&"phalanx")
+	var wedge: FormationData = content.get_formation(&"wedge")
+	var column: FormationData = content.get_formation(&"column")
+	var loose: FormationData = content.get_formation(&"loose")
+	_add_formed_block(simulation, footman, strike, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(280.0, 230.0), 6, EngagementDoctrine.Kind.FLEXIBLE)
+	_add_formed_block(simulation, footman, strike, BattleUnit.Team.FRIENDLY, phalanx, Vector2.RIGHT, Vector2(280.0, 540.0), 6, EngagementDoctrine.Kind.DISCIPLINED)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.FRIENDLY, wedge, Vector2.RIGHT, Vector2(460.0, 370.0), 8, EngagementDoctrine.Kind.FLEXIBLE)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.ENEMY, line, Vector2.LEFT, Vector2(1000.0, 230.0), 6, EngagementDoctrine.Kind.DISCIPLINED)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.ENEMY, column, Vector2.LEFT, Vector2(1000.0, 540.0), 6, EngagementDoctrine.Kind.FLEXIBLE)
+	_add_formed_block(simulation, footman, strike, BattleUnit.Team.ENEMY, loose, Vector2.LEFT, Vector2(760.0, 390.0), 8, EngagementDoctrine.Kind.DISCIPLINED)
+	var cloud_at := Vector2(640.0, 390.0)
+	simulation.add_poison_cloud(cloud_at, 130.0, 8.0, 4, 0.5)
+	simulation.launch_fire_bomb(Vector2(460.0, 230.0), Vector2(640.0, 230.0), profile)
+	simulation.launch_fire_bomb(Vector2(-760.0, 540.0), Vector2(640.0, 540.0), profile)
+	return simulation
+
+
+static func _add_formed_block(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, team: BattleUnit.Team, formation: FormationData, facing: Vector2, centre: Vector2, count: int, doctrine: int) -> void:
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(formation, count, facing, centre):
+		ids.append(simulation.add_unit(unit_data, ability, team, point).id)
+	if formation != null and not ids.is_empty():
+		simulation.add_group(formation, facing, ids, doctrine)
+
+
 static func attach_objective(simulation: BattleSimulation, data: BattleObjectiveData) -> void:
 	if simulation == null or data == null:
 		return

@@ -6,6 +6,8 @@ extends Control
 @onready var _quit_button: Button = %QuitButton
 @onready var _hazard_trial_button: Button = %HazardTrialButton
 @onready var _environment_trial_button: Button = %EnvironmentTrialButton
+@onready var _snow_trial_button: Button = %SnowTrialButton
+@onready var _formation_hazard_button: Button = %FormationHazardTrialButton
 @onready var _settings_panel: Control = %SettingsPanel
 
 
@@ -15,4 +17,6 @@ func _ready() -> void:
 	_quit_button.pressed.connect(GameManager.quit_game)
 	_hazard_trial_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"hazard"))
 	_environment_trial_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"environment"))
+	_snow_trial_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"snow"))
+	_formation_hazard_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"formation_hazard"))
 	_new_game_button.grab_focus()

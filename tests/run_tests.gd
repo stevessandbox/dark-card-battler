@@ -3281,7 +3281,7 @@ func _test_development_trials() -> void:
 	for _frame in 3:
 		await process_frame
 	var menu := current_scene
-	_check("the main menu offers both development trials", menu.name == "MainMenu" and menu.get_node("%HazardTrialButton").text == "Dev: Hazard Trial" and menu.get_node("%EnvironmentTrialButton").text == "Dev: Environment Trial" and _gm().session == null)
+	_check("the main menu offers the development trials", menu.name == "MainMenu" and menu.get_node("%HazardTrialButton").text == "Dev: Hazard Trial" and menu.get_node("%EnvironmentTrialButton").text == "Dev: Environment Trial" and menu.get_node("%SnowTrialButton").text == "Dev: Snow Trial" and menu.get_node("%FormationHazardTrialButton").text == "Dev: Formation & Hazard Trial" and _gm().session == null)
 	menu.get_node("%HazardTrialButton").pressed.emit()
 	for _frame in 3:
 		await process_frame
@@ -3289,7 +3289,18 @@ func _test_development_trials() -> void:
 	var view = game.get_node("%BattleView")
 	var sim: BattleSimulation = view.get_simulation()
 	var campaign: CampaignState = _gm().session.campaign
-	_check("the hazard trial starts with a bomb and no campaign node", game.name == "Game" and sim != null and sim.bombs.size() == 1 and sim.effects.is_empty() and campaign.get_current_node() == null and campaign.region == null and not game.get_node("%ArmyButton").visible and not game.get_node("Roster").visible)
+	_check("the hazard trial starts with a bomb and no campaign node", game.name == "Game" and sim != null and sim.bombs.size() == 1 and sim.terrain.data.kind == TerrainData.Kind.DRY and sim.effects.is_empty() and campaign.get_current_node() == null and campaign.region == null and not game.get_node("%ArmyButton").visible and not game.get_node("Roster").visible)
+	var launched: Vector2 = sim.bombs[0].position
+	view.advance_battle(view.START_DELAY)
+	view.advance_battle(0.3)
+	await process_frame
+	var markers: Array[Dictionary] = view.hazard_markers()
+	_check("the hazard bomb is drawn on its simulation position while it travels", markers.size() == 1 and markers[0]["position"] == sim.bombs[0].position and markers[0]["position"].distance_to(launched) > 20.0 and markers[0]["radius"] >= 12.0 and markers[0]["impact"] == sim.bombs[0].impact)
+	var seen: Vector2 = markers[0]["position"]
+	view.advance_battle(0.3)
+	await process_frame
+	markers = view.hazard_markers()
+	_check("the drawn bomb follows the next simulation step", markers.size() == 1 and markers[0]["position"] == sim.bombs[0].position and markers[0]["position"].distance_to(seen) > 10.0)
 	var first: BattleSimulation = sim
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
@@ -3313,6 +3324,89 @@ func _test_development_trials() -> void:
 	for _frame in 3:
 		await process_frame
 	_check("leaving the environment trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+	current_scene.get_node("%SnowTrialButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	var snow_view = current_scene.get_node("%BattleView")
+	var snow: BattleSimulation = snow_view.get_simulation()
+	_check("the snow trial uses snow terrain and the same bomb", current_scene.name == "Game" and _gm().development_trial == &"snow" and snow.terrain.data.id == &"snow" and snow.terrain.data.kind == TerrainData.Kind.SNOW and snow.bombs.size() == 1 and not snow.bombs[0].persistent_fire and snow.effects.is_empty())
+	while snow.bombs[0].telegraphed() and snow.tick_count < 400:
+		snow.tick()
+	var burning := false
+	for effect in snow.effects:
+		if effect.type == EnvironmentalEffect.Type.BURNING_GROUND:
+			burning = true
+	_check("the snow trial slides, fuses and leaves no burning ground", snow.bombs[0].phase == FireBomb.Phase.EXPLODED and not burning)
+	current_scene.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("leaving the snow trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+	current_scene.get_node("%FormationHazardTrialButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	var formed_view = current_scene.get_node("%BattleView")
+	var formed: BattleSimulation = formed_view.get_simulation()
+	var formed_friends := 0
+	var formed_foes := 0
+	var friend_flexible := false
+	var friend_disciplined := false
+	var foe_flexible := false
+	var foe_disciplined := false
+	var shapes := {}
+	for group in formed.groups:
+		if group.member_ids.is_empty():
+			continue
+		var sample: BattleUnit = formed.units[group.member_ids[0]]
+		shapes[group.formation.id] = true
+		var flexible := group.doctrine == EngagementDoctrine.Kind.FLEXIBLE
+		if sample.team == BattleUnit.Team.FRIENDLY:
+			friend_flexible = friend_flexible or flexible
+			friend_disciplined = friend_disciplined or not flexible
+		else:
+			foe_flexible = foe_flexible or flexible
+			foe_disciplined = foe_disciplined or not flexible
+	for unit in formed.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			formed_friends += 1
+		else:
+			formed_foes += 1
+	var poison := false
+	var friend_in_cloud := false
+	var foe_in_cloud := false
+	for effect in formed.effects:
+		if effect.type != EnvironmentalEffect.Type.POISON_CLOUD or not effect.active:
+			continue
+		poison = true
+		for unit in formed.units:
+			if unit.position.distance_to(effect.position) > effect.radius:
+				continue
+			if unit.team == BattleUnit.Team.FRIENDLY:
+				friend_in_cloud = true
+			else:
+				foe_in_cloud = true
+	var near_bomb: FireBomb = formed.bombs[0]
+	var far_bomb: FireBomb = formed.bombs[1]
+	if far_bomb.position.distance_to(far_bomb.impact) < near_bomb.position.distance_to(near_bomb.impact):
+		var swap: FireBomb = near_bomb
+		near_bomb = far_bomb
+		far_bomb = swap
+	_check("the formation trial fields both doctrines and both hazards", current_scene.name == "Game" and _gm().development_trial == &"formation_hazard" and _gm().session.campaign.get_current_node() == null and _gm().session.provisions == GameSession.STARTING_PROVISIONS and _gm().session.army.get_owned(&"footman") == 3 and formed.terrain.data.kind == TerrainData.Kind.DRY and formed_friends == 20 and formed_foes == 20 and friend_flexible and friend_disciplined and foe_flexible and foe_disciplined and shapes.size() >= 4 and formed.bombs.size() == 2 and near_bomb.persistent_fire and poison and friend_in_cloud and foe_in_cloud)
+	while near_bomb.telegraphed() and formed.tick_count < 400:
+		formed.tick()
+	var burned := false
+	for effect in formed.effects:
+		if effect.type == EnvironmentalEffect.Type.BURNING_GROUND and effect.active:
+			burned = true
+	_check("the first bomb lights the ground while the second is still inbound", burned and near_bomb.phase == FireBomb.Phase.EXPLODED and far_bomb.telegraphed() and far_bomb.phase == FireBomb.Phase.FLIGHT)
+	var formed_first: BattleSimulation = formed
+	current_scene.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	var formed_again: BattleSimulation = formed_view.get_simulation()
+	_check("restart rebuilds the formation trial", formed_again != formed_first and formed_again.bombs.size() == 2 and formed_again.alive_count(BattleUnit.Team.FRIENDLY) == 20 and formed_again.alive_count(BattleUnit.Team.ENEMY) == 20 and formed_again.tick_count == 0 and _gm().development_trial == &"formation_hazard")
+	current_scene.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("leaving the formation trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
 
 
 func _test_army_casualties() -> void:

@@ -44,7 +44,11 @@ const SNOW_GROUND := Color(0.72, 0.8, 0.86)
 const WARNING_COLOR := Color(0.95, 0.82, 0.25, 0.9)
 const BURN_COLOR := Color(0.95, 0.42, 0.12, 0.45)
 const POISON_COLOR := Color(0.35, 0.75, 0.28, 0.4)
-const BOMB_COLOR := Color(0.35, 0.16, 0.1)
+const BOMB_COLOR := Color(0.96, 0.42, 0.08)
+const BOMB_CORE_COLOR := Color(1.0, 0.92, 0.55)
+const BOMB_OUTLINE_COLOR := Color(0.18, 0.05, 0.02)
+## Large enough to follow across the field, and distinct from a soldier's body.
+const BOMB_RADIUS := 13.0
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
@@ -56,6 +60,7 @@ const START_DELAY := 1.0
 const TRIAL_IMPACT := Vector2(760.0, 385.0)
 
 @onready var _units_root: Node2D = %Units
+var _hazards: HazardCanvas
 
 var _simulation: BattleSimulation
 var _encounter: MapNodeData
@@ -85,6 +90,12 @@ var _hovered_type: StringName = &""
 
 
 func _ready() -> void:
+	_hazards = HazardCanvas.new()
+	_hazards.name = "Hazards"
+	# Same layer as living soldiers, and later in the tree, so the bomb
+	# paints over bodies without climbing above the rest of the screen.
+	_hazards.z_index = 1
+	add_child(_hazards)
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	restart()
@@ -114,10 +125,12 @@ func advance_battle(delta: float) -> void:
 		return
 	if _start_delay_remaining > 0.0:
 		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
+		_refresh_hazards()
 		return
 	_simulation.advance(delta)
 	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty():
 		queue_redraw()
+		_refresh_hazards()
 
 
 func is_preparing() -> bool:
@@ -420,11 +433,16 @@ func begin_trial(trial_id: StringName) -> void:
 	var profile: FireBombProfile = GameData.get_ability(&"fire_bomb").fire_bomb
 	if trial_id == &"environment":
 		_simulation = BattleSetup.create_environment_trial(GameData, &"dry", profile, TRIAL_IMPACT)
+	elif trial_id == &"snow":
+		_simulation = BattleSetup.create_hazard_trial(GameData, &"snow", profile, TRIAL_IMPACT)
+	elif trial_id == &"formation_hazard":
+		_simulation = BattleSetup.create_formation_hazard_trial(GameData, profile)
 	else:
 		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
 	_connect_simulation()
 	_attach_views_from(0)
 	queue_redraw()
+	_refresh_hazards()
 
 
 func _connect_simulation() -> void:
@@ -566,7 +584,6 @@ func _draw() -> void:
 	var center_x := arena.get_center().x
 	draw_line(Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
 	_draw_objective()
-	_draw_hazards()
 	if _started:
 		return
 	var session := GameManager.session
@@ -678,29 +695,16 @@ func _ground_color() -> Color:
 	return GROUND_COLOR
 
 
-func _draw_hazards() -> void:
-	if _simulation == null:
-		return
-	for effect in _simulation.effects:
-		if not effect.active:
-			continue
-		if effect.type == EnvironmentalEffect.Type.BURNING_GROUND:
-			draw_circle(effect.position, effect.radius, BURN_COLOR)
-			draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
-		elif effect.type == EnvironmentalEffect.Type.POISON_CLOUD:
-			var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
-			var tint := POISON_COLOR
-			tint.a = 0.18 + 0.28 * life
-			draw_circle(effect.position, effect.radius, tint)
-			draw_arc(effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
-	for bomb in _simulation.bombs:
-		if bomb.telegraphed():
-			draw_arc(bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, WARNING_COLOR, 2.5)
-			draw_circle(bomb.position, 6.0, BOMB_COLOR)
-			if bomb.phase == FireBomb.Phase.FUSE:
-				draw_arc(bomb.position, 10.0, 0.0, TAU, 12, WARNING_COLOR, 2.0)
-		elif bomb.exploded_at >= 0.0 and _simulation.elapsed - bomb.exploded_at < 0.25:
-			draw_circle(bomb.impact, bomb.profile.explosion_radius, BLAST_COLOR)
+func _refresh_hazards() -> void:
+	if _hazards != null:
+		_hazards.queue_redraw()
+
+
+## Markers last painted for the live bombs. Empty until the hazard layer draws.
+func hazard_markers() -> Array[Dictionary]:
+	if _hazards == null:
+		return []
+	return _hazards.markers.duplicate(true)
 
 
 func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:
@@ -781,3 +785,39 @@ func _objective_presentation() -> Dictionary:
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:
 	battle_ended.emit(result)
+
+
+## Drawn after the soldiers and before the game UI, so a bomb can be followed
+## across the field without covering the menus.
+class HazardCanvas extends Node2D:
+	var markers: Array[Dictionary] = []
+
+	func _draw() -> void:
+		markers.clear()
+		var battle := get_parent() as BattleView
+		if battle == null or battle._simulation == null:
+			return
+		var simulation := battle._simulation
+		for effect in simulation.effects:
+			if not effect.active:
+				continue
+			if effect.type == EnvironmentalEffect.Type.BURNING_GROUND:
+				draw_circle(effect.position, effect.radius, BattleView.BURN_COLOR)
+				draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
+			elif effect.type == EnvironmentalEffect.Type.POISON_CLOUD:
+				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
+				var tint := BattleView.POISON_COLOR
+				tint.a = 0.18 + 0.28 * life
+				draw_circle(effect.position, effect.radius, tint)
+				draw_arc(effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
+		for bomb in simulation.bombs:
+			if bomb.telegraphed():
+				draw_arc(bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, BattleView.WARNING_COLOR, 2.5)
+				draw_circle(bomb.position, BattleView.BOMB_RADIUS, BattleView.BOMB_COLOR)
+				draw_arc(bomb.position, BattleView.BOMB_RADIUS, 0.0, TAU, 20, BattleView.BOMB_OUTLINE_COLOR, 2.0)
+				draw_circle(bomb.position, 5.0, BattleView.BOMB_CORE_COLOR)
+				if bomb.phase == FireBomb.Phase.FUSE:
+					draw_arc(bomb.position, BattleView.BOMB_RADIUS + 4.0, 0.0, TAU, 16, BattleView.WARNING_COLOR, 2.0)
+				markers.append({"position": bomb.position, "radius": BattleView.BOMB_RADIUS, "impact": bomb.impact})
+			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
+				draw_circle(bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)

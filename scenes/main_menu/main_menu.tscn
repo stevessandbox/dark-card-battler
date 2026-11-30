@@ -79,6 +79,18 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "Dev: Environment Trial"
 
+[node name="SnowTrialButton" type="Button" parent="Center/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Dev: Snow Trial"
+
+[node name="FormationHazardTrialButton" type="Button" parent="Center/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Dev: Formation & Hazard Trial"
+
 [node name="SettingsPanel" parent="." instance=ExtResource("2_settings")]
 unique_name_in_owner = true
 visible = false
