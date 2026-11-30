@@ -19,7 +19,7 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
-color = Color(0.09, 0.1, 0.14, 1)
+color = Color(0.1, 0.13, 0.1, 1)
 
 [node name="Edges" type="Control" parent="."]
 unique_name_in_owner = true

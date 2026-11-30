@@ -52,6 +52,7 @@ func _run() -> void:
 	_test_army_battle()
 	_test_battle_roster()
 	_test_region_validation()
+	_test_region_geography()
 	_test_campaign_state()
 	_test_campaign_balance()
 	await _test_game_scene()
@@ -1906,6 +1907,31 @@ func _test_region_validation() -> void:
 	_check("a cycle is reported", _has_problem(_region(&"s", [_map_node(&"s", MapNodeData.Type.BATTLE, [&"a"]), _map_node(&"a", MapNodeData.Type.BATTLE, [&"c"]), _map_node(&"c", MapNodeData.Type.BATTLE, [&"a", &"b"]), _map_node(&"b", MapNodeData.Type.BOSS, [])]), "cycle"))
 
 
+func _test_region_geography() -> void:
+	print("--- region geography ---")
+	var region: RegionData = _content.get_region(&"region_1")
+	var geo: RegionGeography = load("res://resources/maps/region_1_geography.tres")
+	var problems := geo.layout_problems(region)
+	_check("the Goblin Marches geography fits without overlaps", problems.is_empty(), str(problems))
+	var branch_gap := minf(absf(geo.position_of(&"a1").y - geo.position_of(&"b1").y), absf(geo.position_of(&"b1").y - geo.position_of(&"c1").y))
+	_check("the three opening routes are physically separated", branch_gap >= 160.0 and geo.position_of(&"caravan").x > geo.position_of(&"merge").x, str(branch_gap))
+	var boss_radius := geo.marker_radius(region.find_node(&"boss"))
+	var largest := true
+	for map_node in region.nodes:
+		if map_node.id != &"boss" and geo.marker_radius(map_node) >= boss_radius:
+			largest = false
+	_check("the boss marker is the most prominent", largest and geo.role_of(region.find_node(&"lich")) == RegionGeography.ROLE_LICH and geo.role_of(region.find_node(&"caravan")) == RegionGeography.ROLE_CARAVAN and geo.role_of(region.find_node(&"gate")) == RegionGeography.ROLE_ELITE and geo.role_of(region.find_node(&"b1")) == RegionGeography.ROLE_CAMP and geo.role_of(region.find_node(&"a1")) == RegionGeography.ROLE_BATTLE)
+	var roads := 0
+	var aligned := true
+	for map_node in region.nodes:
+		for next_id in map_node.next_ids:
+			roads += 1
+			var ends := geo.road_ends(region, map_node.id, next_id)
+			if ends.size() != 2 or ends[0].distance_to(geo.position_of(map_node.id)) > geo.marker_radius(map_node) + 1.0:
+				aligned = false
+	_check("roads follow the existing exits and stop at the markers", roads > 0 and aligned and region.find_node(&"boss").next_ids.is_empty() and region.validate().is_empty())
+
+
 func _test_campaign_state() -> void:
 	print("--- CampaignState ---")
 	var region: RegionData = _content.get_region(&"region_1")
@@ -2838,7 +2864,8 @@ func _test_display() -> void:
 		battle.queue_free()
 		vp.queue_free()
 	_check("battle arena coordinates are unchanged", BattleSetup.ARENA == Rect2(40.0, 90.0, 1200.0, 590.0))
-	_check("campaign node positions are unchanged", _content.get_region(&"region_1").find_node(&"start").map_position == Vector2(100, 380) and _content.get_region(&"region_1").find_node(&"boss").map_position == Vector2(1140, 380))
+	var geography: RegionGeography = load("res://resources/maps/region_1_geography.tres")
+	_check("the map reads geography rather than the embedded screen points", geography.position_of(&"start") != _content.get_region(&"region_1").find_node(&"start").map_position and geography.position_of(&"boss") != _content.get_region(&"region_1").find_node(&"boss").map_position)
 
 	await _goto(menu.get_node("%NewGameButton"))
 	var map := current_scene
@@ -2850,6 +2877,8 @@ func _test_display() -> void:
 	_check("an ultrawide offset moves both map layers together", map.get_node("%NodesRoot").position == Vector2(200, 0) and map.get_node("%Edges").position == Vector2(200, 0))
 	map.call("_update_layout")
 	_check("the map re-centres itself from the viewport", map.get_node("%NodesRoot").position == viewport_offset and map.get_node("%Edges").position == viewport_offset)
+	var start_marker: Button = map.find_child("Node_start", true, false)
+	_check("the start marker is placed from the geography", (start_marker.position + start_marker.size * 0.5).is_equal_approx(geography.position_of(&"start")) and map.find_child("Camera2D", true, false) == null)
 	_gm().return_to_main_menu()
 	for i in 3:
 		await process_frame

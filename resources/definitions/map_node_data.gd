@@ -12,7 +12,8 @@ enum Type { BATTLE, CAMP, BOSS }
 @export var type: Type = Type.BATTLE
 ## Nodes the player may travel to once this one is finished.
 @export var next_ids: Array[StringName] = []
-## Centre of the node on the map screen, in screen pixels (1280x720 layout).
+## Legacy screen point kept on the encounter resource. The campaign map does not
+## read it, and CampaignState never uses it. Geography lives in RegionGeography.
 @export var map_position: Vector2 = Vector2.ZERO
 
 @export_group("Vendor (Camp only)")

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="RegionGeography" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/region_geography.gd" id="1_geo"]
+
+[resource]
+script = ExtResource("1_geo")
+node_ids = Array[StringName]([&"start", &"a1", &"a2", &"b1", &"b2", &"c1", &"c2", &"merge", &"camp", &"gate", &"lich", &"caravan", &"boss"])
+positions = PackedVector2Array(130, 370, 300, 160, 500, 145, 310, 370, 520, 370, 300, 575, 510, 590, 700, 370, 860, 430, 990, 300, 1130, 175, 1020, 530, 1165, 600)
+label_offsets = PackedVector2Array(-108, -116, -84, -58, -84, -58, -84, -58, -84, -58, -84, 22, -84, 22, -60, -126, -84, 24, -194, -104, -196, -50, -196, -18, -84, 34)
+river = PackedVector2Array(400, 70, 400, 240, 415, 370, 405, 500, 400, 710)
+forest_points = PackedVector2Array(250, 130, 470, 110, 360, 70)
+forest_radii = PackedFloat32Array(72, 80, 48)
+hill_points = PackedVector2Array(240, 620, 470, 650, 160, 640)
+mountain_peaks = PackedVector2Array(1190, 210, 1248, 340, 1210, 490, 1240, 640)
