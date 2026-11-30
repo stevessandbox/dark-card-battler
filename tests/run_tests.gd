@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_enemy_waves()
 	_test_enemy_counters()
 	_test_battle_objectives()
+	_test_protect_objective()
 	_test_army_casualties()
 	_test_battle_release()
 	_test_objective_targeting()
@@ -1883,7 +1884,7 @@ func _test_region_validation() -> void:
 	var region: RegionData = _content.get_region(&"region_1")
 	_check("region_1 loads", region != null)
 	_check("region_1 passes validation", region.validate().is_empty(), str(region.validate()))
-	_check("region_1 has 10-12 nodes", region.nodes.size() >= 10 and region.nodes.size() <= 12, str(region.nodes.size()))
+	_check("region_1 has 13 nodes", region.nodes.size() == 13, str(region.nodes.size()))
 	var by_type := {MapNodeData.Type.BATTLE: 0, MapNodeData.Type.CAMP: 0, MapNodeData.Type.BOSS: 0}
 	for map_node in region.nodes:
 		by_type[map_node.type] += 1
@@ -1936,10 +1937,10 @@ func _test_campaign_state() -> void:
 	_check("from_dict drops progress that points at missing nodes", hostile.current_node_id == &"" and hostile.can_select(&"start"))
 	_check("from_dict tolerates garbage input", CampaignState.from_dict({}, _content).region == null and CampaignState.from_dict({"region_id": 5}, _content).region == null and CampaignState.from_dict({"region_id": "nope"}, _content).region == null)
 
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich", &"caravan"]:
 		campaign.select_node(node_id)
 		campaign.resolve_current()
-	_check("the boss becomes available after the phylactery", campaign.can_select(&"boss") and not campaign.region_complete)
+	_check("the boss becomes available after the caravan", campaign.can_select(&"boss") and not campaign.region_complete)
 	campaign.select_node(&"boss")
 	_check("entering the boss does not complete the region yet", not campaign.region_complete and campaign.get_node_status(&"gate") == CampaignState.NodeStatus.COMPLETED)
 	campaign.resolve_current()
@@ -2301,7 +2302,7 @@ func _test_campaign_flow() -> void:
 	_check("a camp changes nothing about the army", session.army.to_dict() == army_before)
 
 	# Skip ahead through the logic layer to the boss, then fight it for real.
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich", &"caravan"]:
 		session.campaign.select_node(node_id)
 		session.campaign.resolve_current()
 	session.army.set_owned(&"footman", 40)
@@ -2309,7 +2310,7 @@ func _test_campaign_flow() -> void:
 	for i in 3:
 		await process_frame
 	map = current_scene
-	_check("the boss node is clickable once the phylactery is cleared", _enabled_nodes(map, session) == ["boss"], str(_enabled_nodes(map, session)))
+	_check("the boss node is clickable once the caravan is cleared", _enabled_nodes(map, session) == ["boss"], str(_enabled_nodes(map, session)))
 	await _goto(_button(map, "Node_boss"))
 	game = current_scene
 	view = game.get_node("%BattleView")
@@ -2629,13 +2630,13 @@ func _test_rewards() -> void:
 	_check("an unfinished node can be re-entered any number of times without paying", session.campaign.select_node(&"b2") and session.campaign.select_node(&"b2") and session.provisions == 75 and not session.campaign.resolved)
 	_check("after a defeat and a later win the reward is paid exactly once", session.resolve_current_encounter() == 15 and session.resolve_current_encounter() == 0 and session.provisions == 90)
 
-	for node_id: StringName in [&"merge", &"camp", &"gate", &"lich"]:
+	for node_id: StringName in [&"merge", &"camp", &"gate", &"lich", &"caravan"]:
 		session.campaign.select_node(node_id)
 		session.resolve_current_encounter()
-	_check("a full route pays 15 per battle and nothing for camps", session.provisions == 60 + 15 * 5, str(session.provisions))
+	_check("a full route pays 15 per battle and nothing for camps", session.provisions == 60 + 15 * 6, str(session.provisions))
 	session.campaign.select_node(&"boss")
-	_check("the boss pays 30 once and completes the region", session.resolve_current_encounter() == 30 and session.campaign.region_complete and session.provisions == 60 + 15 * 5 + 30)
-	_check("a finished region pays nothing more", session.resolve_current_encounter() == 0 and session.provisions == 60 + 15 * 5 + 30)
+	_check("the boss pays 30 once and completes the region", session.resolve_current_encounter() == 30 and session.campaign.region_complete and session.provisions == 60 + 15 * 6 + 30)
+	_check("a finished region pays nothing more", session.resolve_current_encounter() == 0 and session.provisions == 60 + 15 * 6 + 30)
 
 	var saved := CampaignState.from_dict(session.campaign.to_dict(), _content)
 	var reloaded := GameSession.new()
@@ -2707,7 +2708,7 @@ func _test_reward_flow() -> void:
 	_check("leaving a camp pays nothing", session.provisions == 75 and map.get_node("%ProvisionsLabel").text == "Provisions: 75")
 
 	# Boss pays 30. Skip ahead through the campaign logic directly (no rewards).
-	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich"]:
+	for node_id: StringName in [&"b2", &"merge", &"camp", &"gate", &"lich", &"caravan"]:
 		session.campaign.select_node(node_id)
 		session.campaign.resolve_current()
 	session.army.set_owned(&"footman", 40)
@@ -3188,6 +3189,142 @@ func _test_battle_objectives() -> void:
 	var paid: int = payer.resolve_current_encounter()
 	var again: int = payer.resolve_current_encounter()
 	_check("the Lich pays its battle reward exactly once", payer.reward_for(lich) == 15 and paid == 15 and again == 0 and payer.campaign.resolved)
+
+
+func _protect_data(health: int, at: Vector2, duration: float) -> BattleObjectiveData:
+	var data := BattleObjectiveData.new()
+	data.id = &"wagon"
+	data.display_name = "Wagon"
+	data.kind = BattleObjectiveData.Kind.PROTECT
+	data.max_health = health
+	data.radius = 26.0
+	data.position = at
+	data.survival_duration = duration
+	return data
+
+
+func _test_protect_objective() -> void:
+	print("--- protect objective ---")
+	var at := Vector2(400.0, 385.0)
+	var step := BattleSimulation.TICK_SECONDS
+	var guard := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(guard, _protect_data(80, at, 2.0))
+	var raider := guard.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, at + Vector2(40.0, 0.0))
+	guard.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(980.0, 200.0))
+	var escort := guard.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(600.0, 385.0))
+	var soldier := guard.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(630.0, 385.0))
+	var hits: Array[int] = []
+	guard.objective_damaged.connect(func(_id, amount, _health): hits.append(amount))
+	guard.tick()
+	var strike: int = raider.attack + raider.ability_power
+	_check("a protect objective keeps its health, place and duration", guard.objective.id == &"wagon" and guard.objective.display_name == "Wagon" and guard.objective.kind == BattleObjectiveData.Kind.PROTECT and guard.objective.max_health == 80 and guard.objective.survival_duration == 2.0 and guard.objective.position == at)
+	_check("an enemy in reach attacks the objective and a nearer soldier is fought instead", raider.target_id == BattleUnit.OBJECTIVE_TARGET and guard.objective.health == 80 - strike and hits.size() == 1 and hits[0] == strike and escort.target_id == soldier.id and soldier.alive)
+
+	var held := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(held, _protect_data(200, at, 10.0))
+	var lone := held.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 385.0))
+	held.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 160.0))
+	_kill(held, lone)
+	held.tick()
+	_check("killing every enemy does not win before the timer", held.alive_count(BattleUnit.Team.ENEMY) == 0 and held.objective.health == 200 and held.result == BattleSimulation.Result.ONGOING and is_equal_approx(held.elapsed, step))
+
+	var timed := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(timed, _protect_data(200, at, step * 2.0))
+	timed.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 200.0))
+	timed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(220.0, 160.0))
+	timed.tick()
+	_check("one tick is not enough survival", timed.result == BattleSimulation.Result.ONGOING and timed.tick_count == 1)
+	timed.tick()
+	_check("the survival timer wins on the tick it expires", timed.result == BattleSimulation.Result.VICTORY and timed.tick_count == 2 and is_equal_approx(timed.elapsed, step * 2.0) and not timed.objective.destroyed)
+
+	var broken := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(broken, _protect_data(strike, at, step))
+	broken.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, at + Vector2(40.0, 0.0))
+	broken.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(980.0, 160.0))
+	broken.tick()
+	_check("destruction on the timer's tick is a defeat", broken.objective.destroyed and broken.result == BattleSimulation.Result.DEFEAT and is_equal_approx(broken.elapsed, step))
+
+	var fallen := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(fallen, _protect_data(200, Vector2(200.0, 200.0), 30.0))
+	var fragile: UnitData = _unit(&"footman").duplicate()
+	fragile.max_health = 1
+	var brute: UnitData = _unit(&"goblin_grunt").duplicate()
+	brute.attack = 40
+	fallen.add_unit(fragile, _strike(), BattleUnit.Team.FRIENDLY, Vector2(700.0, 400.0))
+	fallen.add_unit(brute, _strike(), BattleUnit.Team.ENEMY, Vector2(730.0, 400.0))
+	fallen.tick()
+	_check("the player army dying is still a defeat while the objective stands", fallen.result == BattleSimulation.Result.DEFEAT and not fallen.objective.destroyed)
+
+	var sealed := MapNodeData.new()
+	sealed.enemy_id = &"goblin"
+	sealed.enemy_count = 1
+	sealed.counter_response_delay = 0.5
+	sealed.objective = _protect_data(200, at, step * 2.0)
+	var late := _enemy_wave(5.0, &"line", 3, Vector2.ZERO)
+	var late_waves: Array[ReinforcementWaveData] = [late]
+	sealed.reinforcement_waves = late_waves
+	var stacks: Array[ReinforcementStack] = [_reserve_stack(2)]
+	sealed.reserve_stacks = stacks
+	var closed := BattleSetup.create_encounter_battle(_content, GameSession.new().army, sealed)
+	closed.tick()
+	closed.tick()
+	var frozen: int = closed.units.size()
+	_check("protect victory is immediate", closed.result == BattleSimulation.Result.VICTORY)
+	_tick_for(closed, 8.0)
+	_check("no wave or reserve spawns after a protect battle ends", closed.units.size() == frozen and closed.release_due_waves() == 0 and closed.release_counter_reinforcement() == 0)
+
+	var region: RegionData = _content.get_region(&"region_1")
+	var caravan := region.find_node(&"caravan")
+	var wagon := caravan.objective
+	var line: FormationData = _content.get_formation(&"line")
+	var placed := BattleSetup.enemy_formation_positions(line, caravan.enemy_count)
+	var clear := true
+	for point in placed:
+		if point.distance_to(wagon.position) <= wagon.radius + BattleUnit.DEFAULT_RADIUS:
+			clear = false
+	var arena := BattleSetup.ARENA
+	var on_the_friendly_side: bool = wagon.position.x < arena.get_center().x and wagon.position.x - wagon.radius > arena.position.x
+	_check("the Pilgrim Caravan encounter loads", caravan.display_name == "The Pilgrim Caravan" and region.find_node(&"lich").next_ids == [&"caravan"] and caravan.next_ids == [&"boss"] and wagon.kind == BattleObjectiveData.Kind.PROTECT and wagon.id == &"caravan" and wagon.survival_duration == 90.0 and wagon.max_health == 160)
+	_check("the caravan stands in the friendly half and clear of the enemy line", on_the_friendly_side and clear and placed.size() == caravan.enemy_count, str(wagon.position))
+	var reserve_total := 0
+	for stack in caravan.reserve_stacks:
+		reserve_total += stack.count
+	_check("the caravan has one finite reserve stack", caravan.reserve_stacks.size() == 1 and reserve_total == 2 and caravan.counter_response_delay == 12.0)
+
+	var victory := GameSession.new(7)
+	var won := BattleSetup.create_encounter_battle(_content, victory.army, caravan)
+	var friendly: BattleUnit = won.units.filter(func(u): return u.team == BattleUnit.Team.FRIENDLY)[0]
+	_kill(won, friendly)
+	for unit in won.units:
+		if unit.team == BattleUnit.Team.ENEMY and unit.alive:
+			_kill(won, unit)
+	won.objective.survival_duration = won.elapsed + step
+	won.tick()
+	_check("surviving the caravan battle is a victory", won.result == BattleSimulation.Result.VICTORY and won.objective.health == wagon.max_health)
+	_check("victory commits the dead footman and pays the node once", victory.commit_battle_population(won.population_token, won.friendly_survivors(), won.friendly_entered()) and victory.army.get_owned(&"footman") == 2 and victory.army.get_owned(&"goblin_grunt") == 5 and victory.campaign.select_node(&"caravan") == false)
+	victory.campaign.enter_region(region)
+	for node_id: StringName in [&"start", &"b1", &"b2", &"merge", &"camp", &"gate", &"lich", &"caravan"]:
+		victory.campaign.select_node(node_id)
+	_check("the caravan pays its battle reward exactly once", victory.resolve_current_encounter() == 15 and victory.resolve_current_encounter() == 0 and victory.campaign.resolved)
+
+	var defeat := GameSession.new(8)
+	defeat.campaign.enter_region(region)
+	defeat.campaign.select_node(&"start")
+	defeat.campaign.resolve_current()
+	for node_id: StringName in [&"b1", &"b2", &"merge", &"camp", &"gate", &"lich", &"caravan"]:
+		defeat.campaign.select_node(node_id)
+		if node_id != &"caravan":
+			defeat.campaign.resolve_current()
+	var lost := BattleSetup.create_encounter_battle(_content, defeat.army, caravan)
+	var lost_friend: BattleUnit = lost.units.filter(func(u): return u.team == BattleUnit.Team.FRIENDLY)[0]
+	_kill(lost, lost_friend)
+	lost.objective.health = strike
+	var wrecker: BattleUnit = lost.units.filter(func(u): return u.team == BattleUnit.Team.ENEMY)[0]
+	wrecker.position = lost.objective.position + Vector2(40.0, 0.0)
+	wrecker.target_id = BattleUnit.NO_TARGET
+	lost.tick()
+	_check("losing the caravan is a defeat and does not resolve the node", lost.result == BattleSimulation.Result.DEFEAT and lost.objective.destroyed and not defeat.campaign.resolved)
+	_check("defeat commits that battle's casualties and pays nothing", defeat.commit_battle_population(lost.population_token, lost.friendly_survivors(), lost.friendly_entered()) and defeat.army.get_owned(&"footman") == 2 and defeat.provisions == GameSession.STARTING_PROVISIONS and not defeat.campaign.resolved)
 
 
 func _test_objective_targeting() -> void:

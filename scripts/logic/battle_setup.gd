@@ -455,7 +455,9 @@ static func create_hazard_trial(content: Object, terrain_id: StringName, profile
 
 
 static func attach_objective(simulation: BattleSimulation, data: BattleObjectiveData) -> void:
-	if simulation == null or data == null or data.kind != BattleObjectiveData.Kind.DESTROY:
+	if simulation == null or data == null:
+		return
+	if data.kind != BattleObjectiveData.Kind.DESTROY and data.kind != BattleObjectiveData.Kind.PROTECT:
 		return
 	simulation.objective = BattleObjective.from_data(data)
 

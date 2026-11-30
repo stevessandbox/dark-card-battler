@@ -38,6 +38,8 @@ const PREVIEW_VALID_RING := Color(0.75, 1.0, 0.8, 0.95)
 const OBJECTIVE_COLOR := Color(0.72, 0.55, 0.9)
 const OBJECTIVE_BROKEN_COLOR := Color(0.28, 0.24, 0.32)
 const OBJECTIVE_RING_COLOR := Color(0.9, 0.85, 0.55)
+const PROTECT_BODY := Color(0.62, 0.42, 0.22)
+const PROTECT_WHEEL := Color(0.22, 0.16, 0.12)
 const SNOW_GROUND := Color(0.72, 0.8, 0.86)
 const WARNING_COLOR := Color(0.95, 0.82, 0.25, 0.9)
 const BURN_COLOR := Color(0.95, 0.42, 0.12, 0.45)
@@ -674,13 +676,19 @@ func _draw_objective() -> void:
 	var pos: Vector2 = shown["position"]
 	var radius: float = shown["radius"]
 	var alive: bool = shown["alive"]
-	draw_circle(pos, radius, OBJECTIVE_COLOR if alive else OBJECTIVE_BROKEN_COLOR)
+	var protecting: bool = shown["protect"]
+	if protecting:
+		draw_rect(Rect2(pos.x - radius, pos.y - radius * 0.45, radius * 2.0, radius * 0.9), PROTECT_BODY if alive else OBJECTIVE_BROKEN_COLOR)
+		draw_circle(pos + Vector2(-radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
+		draw_circle(pos + Vector2(radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
+	else:
+		draw_circle(pos, radius, OBJECTIVE_COLOR if alive else OBJECTIVE_BROKEN_COLOR)
 	draw_arc(pos, radius + 4.0, 0.0, TAU, 24, OBJECTIVE_RING_COLOR, 2.0)
 	var font := ThemeDB.fallback_font
 	var label: String = shown["name"]
 	if not alive:
 		label += " destroyed"
-	draw_string(font, pos + Vector2(-48.0, -radius - 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, 96.0, 14, Color(0.95, 0.93, 0.88))
+	draw_string(font, pos + Vector2(-64.0, -radius - 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, 128.0, 14, Color(0.95, 0.93, 0.88))
 	if not alive:
 		return
 	var health: int = shown["health"]
@@ -691,11 +699,18 @@ func _draw_objective() -> void:
 	fill.size.x = 56.0 * float(health) / float(maxi(1, max_health))
 	draw_rect(fill, Color(0.45, 0.82, 0.42))
 	draw_string(font, pos + Vector2(-28.0, radius + 26.0), "%d/%d" % [health, max_health], HORIZONTAL_ALIGNMENT_CENTER, 56.0, 12, Color(0.92, 0.92, 0.86))
+	if protecting:
+		var remaining: float = shown["remaining"]
+		draw_string(font, pos + Vector2(-40.0, radius + 42.0), "%.0fs" % ceilf(remaining), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.95, 0.9, 0.7))
 
 
 func _objective_presentation() -> Dictionary:
 	if _simulation != null and _simulation.objective != null:
 		var objective := _simulation.objective
+		var protecting := objective.kind == BattleObjectiveData.Kind.PROTECT
+		var remaining := 0.0
+		if protecting:
+			remaining = maxf(0.0, objective.survival_duration - _simulation.elapsed)
 		return {
 			"position": objective.position,
 			"radius": objective.radius,
@@ -703,10 +718,13 @@ func _objective_presentation() -> Dictionary:
 			"name": objective.display_name,
 			"health": objective.health,
 			"max": objective.max_health,
+			"protect": protecting,
+			"remaining": remaining,
 		}
 	var data: BattleObjectiveData = null if _encounter == null else _encounter.objective
-	if data == null or data.kind != BattleObjectiveData.Kind.DESTROY:
+	if data == null or (data.kind != BattleObjectiveData.Kind.DESTROY and data.kind != BattleObjectiveData.Kind.PROTECT):
 		return {}
+	var protects := data.kind == BattleObjectiveData.Kind.PROTECT
 	return {
 		"position": data.position,
 		"radius": data.radius,
@@ -714,6 +732,8 @@ func _objective_presentation() -> Dictionary:
 		"name": data.display_name,
 		"health": data.max_health,
 		"max": data.max_health,
+		"protect": protects,
+		"remaining": data.survival_duration if protects else 0.0,
 	}
 
 

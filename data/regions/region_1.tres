@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="RegionData" load_steps=20 format=3]
+[gd_resource type="Resource" script_class="RegionData" load_steps=23 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/region_data.gd" id="1_region"]
 [ext_resource type="Script" path="res://resources/definitions/map_node_data.gd" id="2_node"]
@@ -131,7 +131,7 @@ script = ExtResource("2_node")
 id = &"lich"
 display_name = "The Lich's Phylactery"
 type = 0
-next_ids = Array[StringName]([&"boss"])
+next_ids = Array[StringName]([&"caravan"])
 map_position = Vector2(1055, 380)
 enemy_id = &"goblin"
 enemy_count = 4
@@ -140,6 +140,37 @@ enemy_formation_id = &"line"
 counter_response_delay = 10.0
 reserve_stacks = Array[ExtResource("4_stack")]([SubResource("lich_reserve_a"), SubResource("lich_reserve_b")])
 objective = SubResource("obj_phylactery")
+
+[sub_resource type="Resource" id="obj_caravan"]
+script = ExtResource("3_objective")
+id = &"caravan"
+display_name = "Pilgrim Caravan"
+kind = 2
+max_health = 160
+defense = 0
+radius = 26.0
+position = Vector2(200, 385)
+survival_duration = 90.0
+
+[sub_resource type="Resource" id="caravan_reserve"]
+script = ExtResource("4_stack")
+enemy_id = &"goblin"
+count = 2
+
+[sub_resource type="Resource" id="n_caravan"]
+script = ExtResource("2_node")
+id = &"caravan"
+display_name = "The Pilgrim Caravan"
+type = 0
+next_ids = Array[StringName]([&"boss"])
+map_position = Vector2(1055, 250)
+enemy_id = &"goblin"
+enemy_count = 2
+enemy_stat_multiplier = 1.0
+enemy_formation_id = &"line"
+counter_response_delay = 12.0
+reserve_stacks = Array[ExtResource("4_stack")]([SubResource("caravan_reserve")])
+objective = SubResource("obj_caravan")
 
 [sub_resource type="Resource" id="n_boss"]
 script = ExtResource("2_node")
@@ -154,7 +185,7 @@ enemy_stat_multiplier = 1.5
 [resource]
 script = ExtResource("1_region")
 start_node_id = &"start"
-nodes = Array[ExtResource("2_node")]([SubResource("n_start"), SubResource("n_a1"), SubResource("n_a2"), SubResource("n_b1"), SubResource("n_b2"), SubResource("n_c1"), SubResource("n_c2"), SubResource("n_merge"), SubResource("n_camp"), SubResource("n_gate"), SubResource("n_lich"), SubResource("n_boss")])
+nodes = Array[ExtResource("2_node")]([SubResource("n_start"), SubResource("n_a1"), SubResource("n_a2"), SubResource("n_b1"), SubResource("n_b2"), SubResource("n_c1"), SubResource("n_c2"), SubResource("n_merge"), SubResource("n_camp"), SubResource("n_gate"), SubResource("n_lich"), SubResource("n_caravan"), SubResource("n_boss")])
 id = &"region_1"
 display_name = "The Goblin Marches"
 description = "The first region: a branching road ending at a goblin warband."

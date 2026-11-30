@@ -377,7 +377,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
 		return
 
-	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 	elif not _has_valid_target(unit):
 		unit.target_id = _find_nearest_enemy(unit)
@@ -538,6 +538,16 @@ func _objective_alive() -> bool:
 	return objective != null and not objective.destroyed
 
 
+## Destroy is a friendly target. Protect is an enemy target. The other side
+## never treats the entity as something to attack.
+func _objective_for(team: BattleUnit.Team) -> bool:
+	if not _objective_alive():
+		return false
+	if objective.kind == BattleObjectiveData.Kind.PROTECT:
+		return team == BattleUnit.Team.ENEMY
+	return team == BattleUnit.Team.FRIENDLY
+
+
 func _hostile_position(target_id: int) -> Vector2:
 	if target_id == BattleUnit.OBJECTIVE_TARGET and objective != null:
 		return objective.position
@@ -559,7 +569,7 @@ func _hostile_radius(target_id: int) -> float:
 ## max_sq rejects a target past a threat radius. exclude_id skips it when a stuck
 ## soldier is looking for someone else.
 func _consider_objective(origin: Vector2, best_id: int, best_sq: float, team: BattleUnit.Team, facing: Vector2, slot: Vector2 = Vector2.INF, across: Vector2 = Vector2.ZERO, lane: float = -1.0, max_sq: float = -1.0, exclude_id: int = BattleUnit.NO_TARGET) -> int:
-	if team != BattleUnit.Team.FRIENDLY or not _objective_alive():
+	if not _objective_for(team):
 		return best_id
 	if exclude_id == BattleUnit.OBJECTIVE_TARGET:
 		return best_id
@@ -644,13 +654,16 @@ func _damage_objective(attacker: BattleUnit) -> void:
 		objective_destroyed.emit(objective.id)
 
 
-## Defeat is checked first, so if both sides die on the same tick it is a defeat.
-## Elimination waits out reinforcement waves. Destroy Objective wins when that
-## entity breaks, even if enemy soldiers are still standing.
+## The player's army dying is a defeat. A destroyed Protect objective is also a
+## defeat, and that beats the survival timer on the same tick. A destroyed
+## Destroy objective is a victory. Protect victory is the timer while the
+## entity still stands. Elimination still waits out reinforcement waves.
 func _check_result() -> void:
 	if _alive_counts[BattleUnit.Team.FRIENDLY] == 0:
 		result = Result.DEFEAT
 	elif objective != null and objective.destroyed:
+		result = Result.DEFEAT if objective.kind == BattleObjectiveData.Kind.PROTECT else Result.VICTORY
+	elif _objective_for(BattleUnit.Team.ENEMY) and elapsed + 0.000001 >= objective.survival_duration:
 		result = Result.VICTORY
 	elif objective == null and _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending():
 		result = Result.VICTORY
@@ -848,7 +861,7 @@ func _update_groups(dt: float) -> void:
 			continue
 		var focus := _counter_focus(group)
 		var ahead := BattleUnit.NO_TARGET
-		var marching := sample.team == BattleUnit.Team.FRIENDLY and _objective_alive() and not _counter_focus_valid
+		var marching := sample.team == BattleUnit.Team.FRIENDLY and _objective_for(sample.team) and not _counter_focus_valid
 		if not _counter_focus_valid:
 			if marching:
 				focus = objective.position
@@ -895,7 +908,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var may_chase := unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL
 	var target_id := BattleUnit.NO_TARGET
 	var defending := false
-	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 		target_id = unit.target_id
 		defending = target_id != BattleUnit.OBJECTIVE_TARGET
@@ -1032,7 +1045,7 @@ func _enemy_in_attack_range(unit: BattleUnit) -> bool:
 		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
 		if edge <= unit.attack_range:
 			return true
-	if unit.team == BattleUnit.Team.FRIENDLY and _objective_alive():
+	if _objective_for(unit.team):
 		var objective_edge := unit.position.distance_to(objective.position) - unit.radius - objective.radius
 		if objective_edge <= unit.attack_range:
 			return true
