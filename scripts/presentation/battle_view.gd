@@ -106,6 +106,8 @@ var _screen_insets := Vector4(-1.0, -1.0, -1.0, -1.0)
 ## Set when the player zooms or pans, so a resize does not snap back to the fit.
 var _view_customized := false
 var _environment: BattlefieldEnvironment
+var _presentation: EnvironmentPresentation
+var _atmosphere: AtmosphereCanvas
 var _scenery: Array[Node] = []
 
 
@@ -174,10 +176,31 @@ func current_environment() -> BattlefieldEnvironment:
 
 func set_environment(environment: BattlefieldEnvironment) -> void:
 	_environment = environment
+	if environment == null:
+		_presentation = null
+	else:
+		_presentation = environment.resolved_presentation(presentation_seed(), presentation_identity())
 	_rebuild_scenery()
+	_rebuild_atmosphere()
 	queue_redraw()
 	if not _view_customized:
 		_apply_automatic_frame()
+
+
+func presentation_seed() -> int:
+	var session := GameManager.session
+	if session == null:
+		return 0
+	return session.run_seed
+
+
+## Encounter id, or the development trial id when this battle is not a campaign fight.
+func presentation_identity() -> StringName:
+	if _encounter != null and _encounter.id != &"":
+		return _encounter.id
+	if _trial_id != &"":
+		return _trial_id
+	return &""
 
 
 ## Points the camera at the projected arena inside the available viewport.
@@ -657,6 +680,8 @@ func restart() -> void:
 	_clear_views()
 	_clear_scenery()
 	_environment = null
+	_presentation = null
+	_rebuild_atmosphere()
 	_started = false
 	_simulation = null
 	_centers.clear()
@@ -709,6 +734,8 @@ func begin_trial(trial_id: StringName) -> void:
 	_clear_views()
 	_clear_scenery()
 	_environment = null
+	_presentation = null
+	_rebuild_atmosphere()
 	_started = true
 	_centers.clear()
 	_roster.reset()
@@ -885,15 +912,28 @@ func _clear_scenery() -> void:
 
 func _rebuild_scenery() -> void:
 	_clear_scenery()
-	if _environment == null:
+	if _presentation == null:
 		return
-	for piece in _environment.resolved_scenery():
+	for piece in _presentation.scenery:
 		if piece == null:
 			continue
 		var view := SceneryView.new()
 		_units_root.add_child(view)
 		view.setup(piece, projection)
 		_scenery.append(view)
+
+
+func _rebuild_atmosphere() -> void:
+	if _atmosphere != null and is_instance_valid(_atmosphere):
+		_atmosphere.free()
+	_atmosphere = null
+	if _presentation == null or not _presentation.has_atmosphere() or _stage == null:
+		return
+	_atmosphere = AtmosphereCanvas.new()
+	_atmosphere.name = "Atmosphere"
+	_atmosphere.view = self
+	_atmosphere.z_index = 2
+	_stage.add_child(_atmosphere)
 
 
 ## Creates a view for every simulation unit from start_index on, in id order,
@@ -913,11 +953,26 @@ func _draw() -> void:
 	var arena := battle_arena()
 	if _environment != null:
 		var fill := ground_fill_color()
-		projection.draw_rect(self, _visible_ground_rect(), fill)
-		projection.draw_rect(self, _environment.resolved_ground(), fill)
-		for road in _environment.resolved_roads():
-			projection.draw_rect(self, road, _environment.road_color)
+		var visible := _visible_ground_rect()
+		if _presentation != null and _presentation.has_background():
+			_paint_surface(visible, _presentation.background_color, _presentation.background_texture)
+		projection.draw_rect(self, visible, fill)
+		var ground := _environment.resolved_ground()
+		projection.draw_rect(self, ground, fill)
+		if _presentation != null and _presentation.ground_texture != null and _ground_color() != SNOW_GROUND:
+			EnvironmentPresentation.draw_projected_texture(self, projection, ground, _presentation.ground_texture)
+		var roads: Array[Rect2] = _environment.resolved_roads()
+		var road_textures: Array[Texture2D] = []
+		if _presentation != null:
+			roads = _presentation.road_rects
+			road_textures = _presentation.road_textures
+		for index in roads.size():
+			projection.draw_rect(self, roads[index], _environment.road_color)
+			if index < road_textures.size() and road_textures[index] != null:
+				EnvironmentPresentation.draw_projected_texture(self, projection, roads[index], road_textures[index])
 		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
+		if _atmosphere != null:
+			_atmosphere.queue_redraw()
 	else:
 		projection.draw_rect(self, arena, _ground_color())
 		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
@@ -937,6 +992,13 @@ func _draw() -> void:
 	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count(), battle_arena()), _enemy_color())
 	if dragging != &"" and _drag_has_cursor and session != null:
 		_draw_drag_preview(dragging)
+
+
+func _paint_surface(rect: Rect2, color: Color, texture: Texture2D) -> void:
+	if color.a > 0.0:
+		projection.draw_rect(self, rect, color)
+	if texture != null:
+		EnvironmentPresentation.draw_projected_texture(self, projection, rect, texture)
 
 
 func _points_for(unit_id: StringName, center: Vector2) -> PackedVector2Array:
@@ -1173,6 +1235,23 @@ func _objective_presentation() -> Dictionary:
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:
 	battle_ended.emit(result)
+
+
+## Optional weather above the field and under the HUD. Omitted when the
+## environment has none. It only draws, so it does not take clicks.
+class AtmosphereCanvas extends Node2D:
+	var view: BattleView
+
+	func _draw() -> void:
+		var battle := view
+		if battle == null or battle._presentation == null or not battle._presentation.has_atmosphere():
+			return
+		var presentation := battle._presentation
+		var rect: Rect2 = battle._visible_ground_rect()
+		if presentation.atmosphere_color.a > 0.0:
+			battle.projection.draw_rect(self, rect, presentation.atmosphere_color)
+		if presentation.atmosphere_texture != null:
+			EnvironmentPresentation.draw_projected_texture(self, battle.projection, rect, presentation.atmosphere_texture)
 
 
 ## Drawn after the soldiers and before the game UI, so a bomb can be followed

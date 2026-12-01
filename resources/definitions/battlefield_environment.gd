@@ -1,10 +1,11 @@
 class_name BattlefieldEnvironment
 extends Resource
-## Presentation and optional obstacle data for one battlefield.
+## Layout and presentation data for one battlefield.
 ##
 ## Identified by id. Not a GameData category and not a unit definition.
-## Ground, roads, and scenery are drawn by the battle view. Obstacles are data
-## only until a later milestone teaches soldiers about them.
+## The battle view paints resolved_presentation() and does not special-case an
+## environment by name. Obstacles are data only until a later milestone teaches
+## soldiers about them. Textures are optional; empty means the primitive.
 
 @export var id: StringName
 @export var display_name: String = ""
@@ -18,9 +19,18 @@ extends Resource
 ## Band the default camera keeps visible around the arena. Independent of the ground.
 @export var composition_margin: Vector2 = Vector2(0.035, 0.06)
 @export var ground_color: Color = Color(0.29, 0.38, 0.24, 1.0)
+## Drawn over the physical ground when set. The flat colour remains the fallback.
+@export var ground_texture: Texture2D
+## Distant layer behind the ground. Skipped when the colour is clear and the texture is empty.
+@export var background_color: Color = Color(0.0, 0.0, 0.0, 0.0)
+@export var background_texture: Texture2D
+## Screen weather above the field. Skipped when the colour is clear and the texture is empty.
+@export var atmosphere_color: Color = Color(0.0, 0.0, 0.0, 0.0)
+@export var atmosphere_texture: Texture2D
 ## Optional single road, used when `roads` is empty.
 @export var road_anchor: Vector2 = Vector2(0.5, 0.5)
 @export var road_span: Vector2 = Vector2.ZERO
+@export var road_texture: Texture2D
 ## Independently placed road stretches. When this is non-empty it replaces the single road.
 @export var roads: Array[RoadSegment] = []
 @export var road_color: Color = Color(0.45, 0.34, 0.22, 1.0)
@@ -55,6 +65,38 @@ func resolved_roads() -> Array[Rect2]:
 	if single.size.x > 0.0 and single.size.y > 0.0:
 		rects.append(single)
 	return rects
+
+
+## Layers the battle view can paint. `run_seed` and `encounter_id` choose scenery
+## textures only. They do not move anchors or touch the simulation RNG.
+func resolved_presentation(run_seed: int = 0, encounter_id: StringName = &"") -> EnvironmentPresentation:
+	var presentation := EnvironmentPresentation.new()
+	presentation.background_color = background_color
+	presentation.background_texture = background_texture
+	presentation.ground_rect = resolved_ground()
+	presentation.ground_color = ground_color
+	presentation.ground_texture = ground_texture
+	presentation.road_color = road_color
+	presentation.atmosphere_color = atmosphere_color
+	presentation.atmosphere_texture = atmosphere_texture
+	var arena := resolved_arena()
+	for road in roads:
+		if road == null:
+			continue
+		var rect := BattlefieldLayout.resolve_road(arena, road.anchor, road.span)
+		if rect.size.x <= 0.0 or rect.size.y <= 0.0:
+			continue
+		presentation.road_rects.append(rect)
+		presentation.road_textures.append(road.texture)
+	if presentation.road_rects.is_empty():
+		var single := BattlefieldLayout.resolve_road(arena, road_anchor, road_span)
+		if single.size.x > 0.0 and single.size.y > 0.0:
+			presentation.road_rects.append(single)
+			presentation.road_textures.append(road_texture)
+	for piece in resolved_scenery():
+		piece.selected_texture = piece.choose_texture(run_seed, encounter_id)
+		presentation.scenery.append(piece)
+	return presentation
 
 
 func resolved_road() -> Rect2:

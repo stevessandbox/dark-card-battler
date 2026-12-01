@@ -37,6 +37,9 @@ func body_rect() -> Rect2:
 func _draw() -> void:
 	if piece == null:
 		return
+	if piece.selected_texture != null:
+		draw_texture_rect(piece.selected_texture, body_rect(), false)
+		return
 	var shadow := _footprint_points()
 	if shadow.size() >= 3:
 		draw_colored_polygon(shadow, Color(piece.tint.r, piece.tint.g, piece.tint.b, 0.35))

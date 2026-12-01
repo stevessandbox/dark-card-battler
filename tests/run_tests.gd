@@ -76,6 +76,7 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
+	await _test_environment_presentation()
 	await _test_battlefield_framing()
 	await _test_environment_composition()
 	await _test_development_trials()
@@ -4497,6 +4498,121 @@ func _scenery_clears_gameplay(environment: BattlefieldEnvironment) -> bool:
 			if rect.grow(36.0).has_point(point):
 				return false
 	return true
+
+
+func _test_environment_presentation() -> void:
+	print("--- environment presentation ---")
+	_check(
+		"presentation layers stay in paint order",
+		EnvironmentPresentation.LAYER_ORDER == [&"background", &"ground", &"terrain", &"scenery", &"entities", &"atmosphere"]
+	)
+	var plain := BattlefieldEnvironments.plain_ground().resolved_presentation(4, &"camp")
+	_check(
+		"missing optional layers stay empty",
+		not plain.has_background() and not plain.has_atmosphere() and plain.scenery.is_empty() and plain.road_rects.is_empty() and plain.ground_texture == null
+	)
+	var village := BattlefieldEnvironments.get_environment(&"village_outskirts").resolved_presentation(4, &"north_road")
+	var forest := BattlefieldEnvironments.get_environment(&"forest_clearing").resolved_presentation(4, &"north_road")
+	var fortress := BattlefieldEnvironments.get_environment(&"ruined_fortress").resolved_presentation(4, &"north_road")
+	_check(
+		"all three environments resolve a presentation",
+		village.scenery.size() > 0 and village.road_rects.size() == 2 and forest.scenery.size() > 0 and forest.road_rects.size() == 1 and fortress.scenery.size() > 0 and fortress.road_rects.is_empty() and village.ground_rect.size.x > 0.0 and not village.has_background() and not forest.has_atmosphere()
+	)
+	var placed: bool = village.scenery.size() == BattlefieldEnvironments.get_environment(&"village_outskirts").resolved_scenery().size()
+	for index in village.scenery.size():
+		var authored: SceneryPiece = BattlefieldEnvironments.get_environment(&"village_outskirts").resolved_scenery()[index]
+		if village.scenery[index].foot.distance_to(authored.foot) > 0.001 or village.scenery[index].selected_texture != null:
+			placed = false
+	_check("untextured scenery keeps its foot and the primitive", placed)
+
+	var session := GameSession.new(41)
+	var rng_state := session.rng.state
+	var cottage_index := EnvironmentPresentation.variant_index(session.run_seed, &"mill", &"cottage_west", 4)
+	var base_index := EnvironmentPresentation.variant_index(41, &"mill", &"cottage_west", 9)
+	_check(
+		"variant choice does not advance the simulation RNG",
+		session.rng.state == rng_state and cottage_index == EnvironmentPresentation.variant_index(41, &"mill", &"cottage_west", 4) and cottage_index >= 0 and cottage_index < 4
+	)
+	var identity_changes := false
+	for number in 16:
+		if EnvironmentPresentation.variant_index(41, StringName("fight_%d" % number), &"cottage_west", 9) != base_index:
+			identity_changes = true
+	var piece_changes := false
+	for number in 16:
+		if EnvironmentPresentation.variant_index(41, &"mill", StringName("piece_%d" % number), 9) != base_index:
+			piece_changes = true
+	var seed_changes := false
+	for number in 16:
+		if EnvironmentPresentation.variant_index(100 + number, &"mill", &"cottage_west", 9) != base_index:
+			seed_changes = true
+	_check("seed, encounter and piece id each change the variant", identity_changes and piece_changes and seed_changes)
+
+	var textures: Array[Texture2D] = [GradientTexture2D.new(), GradientTexture2D.new(), GradientTexture2D.new()]
+	var fence := SceneryPiece.new()
+	fence.piece_id = &"fence_north"
+	fence.kind = SceneryPiece.Kind.FENCE
+	fence.anchor = Vector2(0.28, 0.16)
+	fence.spacing = Vector2(0.44, 0.0)
+	fence.repeat_count = 2
+	fence.footprint = Vector2(130.0, 16.0)
+	fence.body_height = 22.0
+	fence.texture_variants = textures
+	var authored_env := BattlefieldEnvironment.new()
+	authored_env.scenery = [fence]
+	var first := authored_env.resolved_presentation(41, &"mill")
+	var second := authored_env.resolved_presentation(41, &"mill")
+	var stable := first.scenery.size() == 2 and first.scenery[0].piece_id == &"fence_north_0"
+	stable = stable and first.scenery[0].selected_texture == textures[EnvironmentPresentation.variant_index(41, &"mill", &"fence_north_0", 3)]
+	stable = stable and first.scenery[1].selected_texture == textures[EnvironmentPresentation.variant_index(41, &"mill", &"fence_north_1", 3)]
+	stable = stable and first.scenery[0].selected_texture == second.scenery[0].selected_texture and first.scenery[1].selected_texture == second.scenery[1].selected_texture
+	stable = stable and first.scenery[0].foot.distance_to(authored_env.resolved_scenery()[0].foot) <= 0.001
+	_check("the same encounter and seed keep the same scenery variants", stable)
+
+	var sheared := BattlefieldProjection.new()
+	var patch := Rect2(20.0, 40.0, 80.0, 30.0)
+	var corners := PackedVector2Array([
+		sheared.project(patch.position),
+		sheared.project(Vector2(patch.end.x, patch.position.y)),
+		sheared.project(patch.end),
+		sheared.project(Vector2(patch.position.x, patch.end.y)),
+	])
+	_check(
+		"a ground texture uses the projected footprint",
+		corners[0] == sheared.project(patch.position) and not is_equal_approx(corners[0].x, patch.position.x)
+	)
+
+	var host := SubViewport.new()
+	host.size = Vector2i(1280, 720)
+	host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(host)
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	host.add_child(field)
+	await process_frame
+	var piece := SceneryPiece.new()
+	piece.piece_id = &"cottage_west"
+	piece.kind = SceneryPiece.Kind.COTTAGE
+	piece.anchor = Vector2(0.2, 0.2)
+	piece.footprint = Vector2(96.0, 52.0)
+	piece.body_height = 74.0
+	piece.texture = textures[0]
+	var shown := BattlefieldEnvironment.new()
+	shown.atmosphere_color = Color(0.7, 0.75, 0.8, 0.15)
+	shown.scenery = [piece]
+	field.set_environment(shown)
+	var units: Node2D = field.get_node("Stage/Units")
+	var scenery_view: Node = units.get_child(0)
+	var atmosphere: Node = field.get_node_or_null("Stage/Atmosphere")
+	var hazards: Node = field.get_node("Stage/Hazards")
+	var view := scenery_view as SceneryView
+	var expected_foot := BattlefieldLayout.resolve_point(shown.resolved_arena(), piece.anchor)
+	_check(
+		"scenery stays y-sorted with soldiers and weather stays above the field",
+		units.y_sort_enabled and view != null and view.z_index == UnitView.Z_ALIVE and view.piece.selected_texture == textures[0] and view.position.is_equal_approx(field.projection.project(expected_foot)) and is_equal_approx(view.body_rect().size.x, piece.footprint.x) and atmosphere is Node2D and not atmosphere is Control and atmosphere.z_index > hazards.z_index
+	)
+	field.set_environment(BattlefieldEnvironments.plain_ground())
+	_check("a clear atmosphere is not given a node", field.get_node_or_null("Stage/Atmosphere") == null)
+	field.free()
+	host.free()
 
 
 func _test_battlefield_layout() -> void:

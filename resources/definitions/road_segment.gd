@@ -7,3 +7,5 @@ extends Resource
 
 @export var anchor: Vector2 = Vector2(0.5, 0.5)
 @export var span: Vector2 = Vector2.ZERO
+## Optional art stretched across the resolved rectangle. Null keeps the colour.
+@export var texture: Texture2D
