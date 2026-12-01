@@ -2924,6 +2924,13 @@ func _button(screen: Node, button_name: String) -> Button:
 	return screen.find_child(button_name, true, false) as Button
 
 
+func _open_manage(screen: Node, family_id: String) -> void:
+	_button(screen, "FamilyHeader_%s" % family_id).pressed.emit()
+	await process_frame
+	_button(screen, "ManageFamilyButton").pressed.emit()
+	await process_frame
+
+
 func _row_order(screen: Node) -> Array:
 	var ids: Array = []
 	for row in screen.get_node("%UnitRows").find_children("UnitRow_*", "Button", true, false):
@@ -2997,7 +3004,19 @@ func _test_army_screen() -> void:
 	var screen := current_scene
 	var session: GameSession = _gm().session
 	_check("the map's Army button opens the army screen with the starting army", screen.name == "ArmyScreen" and session != null and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
-	_check("the army screen lists the visible families and does not offer deployment controls", _button(screen, "DeployButton_footman") == null and _button(screen, "MoveForward_footman") == null and _button(screen, "MoveBack_goblin_grunt") == null and _button(screen, "FamilyHeader_undead_infantry") == null and _button(screen, "UnitRow_archer") == null and _row_order(screen) == ["footman", "goblin_grunt"] and screen.find_child("FamilyCount_human_infantry", true, false).text == "3" and screen.find_child("FamilyCount_goblin_infantry", true, false).text == "5" and session.army.get_owned(&"goblin_grunt") == 5)
+	_check("the army screen lists the visible families and does not offer deployment controls", _button(screen, "DeployButton_footman") == null and _button(screen, "MoveForward_footman") == null and _button(screen, "MoveBack_goblin_grunt") == null and _button(screen, "FamilyHeader_undead_infantry") == null and _button(screen, "FamilyHeader_human_ranged") == null and _button(screen, "UnitRow_archer") == null and screen.find_child("FamilyCount_human_infantry", true, false).text == "3" and screen.find_child("FamilyCount_goblin_infantry", true, false).text == "5" and session.army.get_owned(&"goblin_grunt") == 5)
+	_button(screen, "FamilyHeader_human_infantry").pressed.emit()
+	await process_frame
+	var foot_card := screen.find_child("OverviewUnit_footman", true, false)
+	var foot_text := ""
+	if foot_card != null:
+		for line in foot_card.find_children("*", "Label", true, false):
+			foot_text += line.text + " "
+	_check("the family overview lists visible soldiers in roster order and hides undiscovered types", screen.find_child("OverviewTitle", true, false).text == "Human Infantry" and screen.find_child("OverviewPopulation", true, false).text == "3 soldiers" and foot_text.contains("A basic infantry soldier") and screen.find_child("OverviewCount_footman", true, false).text == "3 / 40" and screen.find_child("OverviewUnit_archer", true, false) == null and screen.find_child("OverviewUnit_veteran", true, false) == null and screen.find_child("EvolutionLink_footman_veteran", true, false).text == "Footman → Veterans")
+	var prep_at_overview := session.preparation.duplicate_plan()
+	_button(screen, "ManageFamilyButton").pressed.emit()
+	await process_frame
+	_check("Manage Family opens that family's soldiers", _row_order(screen) == ["footman"] and _button(screen, "UnitRow_footman").button_pressed and session.preparation.unit_ids() == prep_at_overview.unit_ids())
 	_button(screen, "TabDoctrine").pressed.emit()
 	await process_frame
 	var doctrine_button := _button(screen, "DoctrineButton_footman")
@@ -3007,13 +3026,24 @@ func _test_army_screen() -> void:
 	doctrine_button.pressed.emit()
 	_check("switching the doctrine back leaves ownership", session.army.get_doctrine(&"footman") == EngagementDoctrine.Kind.FLEXIBLE and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"goblin_grunt") == 5)
 	var prep_before := session.preparation.duplicate_plan()
-	_button(screen, "UnitRow_goblin_grunt").pressed.emit()
-	await process_frame
 	_button(screen, "TabEvolution").pressed.emit()
 	await process_frame
 	_button(screen, "TabRoster").pressed.emit()
 	await process_frame
-	_check("switching tabs keeps the selected unit and the preparation", _button(screen, "UnitRow_goblin_grunt").button_pressed and _button(screen, "UnitRow_footman").button_pressed == false and session.preparation.unit_ids() == prep_before.unit_ids() and session.preparation.encounter_id == prep_before.encounter_id)
+	_check("switching tabs keeps the selected unit and the preparation", _button(screen, "UnitRow_footman").button_pressed and session.preparation.unit_ids() == prep_before.unit_ids() and session.preparation.encounter_id == prep_before.encounter_id)
+	_button(screen, "LevelBackButton").pressed.emit()
+	await process_frame
+	_button(screen, "LevelBackButton").pressed.emit()
+	await process_frame
+	_check("back navigation returns to the family cards without clearing the preparation", _button(screen, "FamilyHeader_human_infantry") != null and _button(screen, "FamilyHeader_goblin_infantry") != null and session.preparation.unit_ids() == prep_before.unit_ids())
+	await _open_manage(screen, "human_infantry")
+	_check("returning to Manage Family keeps the selected soldier", _button(screen, "UnitRow_footman").button_pressed and session.preparation.encounter_id == prep_before.encounter_id)
+	_button(screen, "LevelBackButton").pressed.emit()
+	await process_frame
+	_button(screen, "LevelBackButton").pressed.emit()
+	await process_frame
+	await _open_manage(screen, "goblin_infantry")
+	_check("another family opens its own soldiers", _row_order(screen) == ["goblin_grunt"] and _button(screen, "UnitRow_goblin_grunt").button_pressed and session.preparation.unit_ids() == prep_before.unit_ids())
 	_check("the temporary debug population controls are gone", screen.find_child("DebugTitle", true, false) == null and screen.find_child("DebugUp10_footman", true, false) == null and screen.find_child("DebugRows", true, false) == null)
 	_check("the army screen shows Owned labels but no way to change populations", screen.find_child("OwnedLine", true, false).text.begins_with("Owned") and session.army.get_owned(&"footman") == 3)
 	# Large army for the battle checks below, set through the logic layer (the
@@ -3234,13 +3264,19 @@ func _test_army_layout() -> void:
 		var view := Rect2(Vector2.ZERO, Vector2(size))
 		var inside := true
 		var detail := ""
-		for node_name in ["BackToMapButton", "MainMenuButton", "TabRoster", "TabEvolution", "TabDoctrine", "BrowserScroll", "DetailScroll"]:
+		for node_name in ["BackToMapButton", "MainMenuButton", "FamilyHeader_human_infantry", "FamilyHeader_goblin_infantry"]:
 			var control := screen.find_child(node_name, true, false) as Control
 			if control == null or not view.encloses(control.get_global_rect()):
 				inside = false
 				detail = "%s %s" % [node_name, control.get_global_rect() if control != null else "missing"]
 		var sheet := screen.find_child("Sheet", true, false) as Control
 		var capped := sheet != null and sheet.size.x <= 1180.5 and sheet.size.x <= float(size.x) + 1.0
+		await _open_manage(screen, "human_infantry")
+		for node_name in ["LevelBackButton", "TabRoster", "TabEvolution", "TabDoctrine", "BrowserScroll", "DetailScroll"]:
+			var manage_control := screen.find_child(node_name, true, false) as Control
+			if manage_control == null or not view.encloses(manage_control.get_global_rect()):
+				inside = false
+				detail = "%s %s" % [node_name, manage_control.get_global_rect() if manage_control != null else "missing"]
 		_button(screen, "TabEvolution").pressed.emit()
 		await process_frame
 		var evolve := _button(screen, "EvolveButton")
@@ -3266,6 +3302,7 @@ func _test_evolution_screen() -> void:
 		await process_frame
 	var screen := current_scene
 	var session: GameSession = _gm().session
+	await _open_manage(screen, "human_infantry")
 	_button(screen, "TabEvolution").pressed.emit()
 	await process_frame
 	var detail: Label = screen.find_child("EvolveDetail", true, false)
@@ -3279,6 +3316,14 @@ func _test_evolution_screen() -> void:
 	)
 	_button(screen, "EvolveAllButton").pressed.emit()
 	_check("evolving the rest of the footmen does not place the veterans", session.army.get_owned(&"footman") == 0 and session.army.get_owned(&"veteran") == 3 and session.preparation.unit_ids().is_empty())
+	await process_frame
+	_button(screen, "LevelBackButton").pressed.emit()
+	await process_frame
+	var overview_units: Array[String] = []
+	for row in screen.find_children("OverviewUnit_*", "PanelContainer", true, false):
+		overview_units.append(String(row.name).trim_prefix("OverviewUnit_"))
+	_check("the overview shows the evolved branch and keeps undiscovered types hidden", overview_units == ["footman", "veteran"] and screen.find_child("EvolutionLink_veteran_warden", true, false).text == "Veteran → Wardens" and screen.find_child("EvolutionLink_veteran_ravager", true, false).text == "Veteran → Ravagers" and screen.find_child("OverviewUnit_warden", true, false) == null and screen.find_child("OverviewUnit_archer", true, false) == null and session.preparation.unit_ids().is_empty())
+	_button(screen, "ManageFamilyButton").pressed.emit()
 	await process_frame
 	_button(screen, "UnitRow_veteran").pressed.emit()
 	await process_frame
@@ -3916,6 +3961,7 @@ func _test_vendor_screen() -> void:
 	_check("Leave Camp resolves the node and returns to the map", map.name == "CampaignMap" and session.campaign.resolved and _enabled_nodes(map, session) == ["b2"], str(_enabled_nodes(map, session)))
 	_check("Provisions and army carry over to the map and the next screens", map.get_node("%ProvisionsLabel").text == "Provisions: 15" and session.provisions == 15 and session.army.get_owned(&"footman") == 8)
 	await _goto(map.get_node("%ArmyButton"))
+	await _open_manage(current_scene, "goblin_infantry")
 	_button(current_scene, "UnitRow_goblin_grunt").pressed.emit()
 	await process_frame
 	_button(current_scene, "TabDoctrine").pressed.emit()

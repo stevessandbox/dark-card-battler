@@ -1,27 +1,38 @@
 extends Control
 ## Army Management. The session owns populations, doctrines, and evolution.
 ## This screen only displays them and forwards clicks. It does not field units.
+## Navigation between Families, a family overview, and Manage Family stays here.
 
+enum Level { FAMILIES, OVERVIEW, MANAGE }
 enum Tab { ROSTER, EVOLUTION, DOCTRINE }
 
 const READING_WIDTH := 1180.0
-const BROWSER_WIDTH := 380.0
+const BROWSER_WIDTH := 320.0
+
+const GOLD := Color(0.95, 0.76, 0.2)
+const INK := Color(0.75, 0.73, 0.68)
+const PANEL := Color(0.11, 0.12, 0.16, 1)
+const EDGE := Color(0.55, 0.42, 0.22, 1)
 
 @onready var _center: CenterContainer = $Center
 
 var _army: ArmyState
+var _level := Level.FAMILIES
+var _family_id: StringName = &""
 var _tab := Tab.ROSTER
 var _selected_id: StringName = &""
 var _recipe_id: StringName = &""
-var _collapsed := {}
 var _quantity: SpinBox
 var _evolve_button: Button
 var _evolve_all_button: Button
 var _evolution_message: Label
 var _sheet: MarginContainer
+var _title: Label
+var _back_level: Button
+var _summary_label: Label
+var _content: VBoxContainer
 var _unit_rows: VBoxContainer
 var _detail: VBoxContainer
-var _summary_label: Label
 
 
 func _ready() -> void:
@@ -36,6 +47,8 @@ func _ready() -> void:
 func _build_sheet() -> void:
 	_sheet = MarginContainer.new()
 	_sheet.name = "Sheet"
+	_sheet.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_sheet.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_sheet.add_theme_constant_override("margin_left", 16)
 	_sheet.add_theme_constant_override("margin_right", 16)
 	_sheet.add_theme_constant_override("margin_top", 12)
@@ -45,33 +58,31 @@ func _build_sheet() -> void:
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_theme_constant_override("separation", 8)
+	column.add_theme_constant_override("separation", 10)
 	_sheet.add_child(column)
-
 	column.add_child(_build_header())
-	column.add_child(_build_tabs())
-
-	var body := HBoxContainer.new()
-	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	body.add_theme_constant_override("separation", 12)
-	column.add_child(body)
-
-	_unit_rows = _mount_column(body, "BrowserScroll", BROWSER_WIDTH, 0.0)
-	_unit_rows.name = "UnitRows"
-	_unit_rows.unique_name_in_owner = true
-	_detail = _mount_column(body, "DetailScroll", 0.0, 1.4)
-	_detail.name = "DetailColumn"
+	_content = VBoxContainer.new()
+	_content.name = "LevelContent"
+	_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_content.add_theme_constant_override("separation", 10)
+	column.add_child(_content)
 	_own_unique(_sheet)
 
 
 func _build_header() -> HBoxContainer:
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
-	var title := Label.new()
-	title.text = "Army"
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
-	header.add_child(title)
+	_back_level = _nav_button("LevelBackButton", "Families", _on_level_back)
+	_back_level.unique_name_in_owner = false
+	_back_level.visible = false
+	header.add_child(_back_level)
+	_title = Label.new()
+	_title.name = "ScreenTitle"
+	_title.text = "Army"
+	_title.add_theme_font_size_override("font_size", 28)
+	_title.add_theme_color_override("font_color", GOLD)
+	header.add_child(_title)
 	_summary_label = Label.new()
 	_summary_label.name = "SummaryLabel"
 	_summary_label.unique_name_in_owner = true
@@ -100,6 +111,245 @@ func _own_unique(node: Node) -> void:
 		_own_unique(child)
 
 
+func _fit_sheet() -> void:
+	if _sheet == null:
+		return
+	var viewport := get_viewport_rect().size
+	_sheet.custom_minimum_size = Vector2(minf(viewport.x, READING_WIDTH), viewport.y)
+
+
+func _on_level_back() -> void:
+	if _level == Level.MANAGE:
+		_level = Level.OVERVIEW
+	elif _level == Level.OVERVIEW:
+		_level = Level.FAMILIES
+	_refresh.call_deferred()
+
+
+func _on_family_pressed(family_id: StringName) -> void:
+	_family_id = family_id
+	_level = Level.OVERVIEW
+	_refresh.call_deferred()
+
+
+func _on_manage_pressed() -> void:
+	_level = Level.MANAGE
+	_ensure_family_selection()
+	_refresh.call_deferred()
+
+
+func _on_tab_pressed(tab: Tab) -> void:
+	_tab = tab
+	_refresh.call_deferred()
+
+
+func _on_unit_pressed(unit_id: StringName) -> void:
+	if _selected_id != unit_id:
+		_recipe_id = &""
+	_selected_id = unit_id
+	_refresh.call_deferred()
+
+
+func _refresh() -> void:
+	_army = GameManager.ensure_session().army
+	var session := GameManager.ensure_session()
+	_summary_label.text = "Provisions: %d" % session.provisions
+	_back_level.visible = _level != Level.FAMILIES
+	_back_level.text = "Overview" if _level == Level.MANAGE else "Families"
+	_clear(_content)
+	_unit_rows = null
+	_detail = null
+	match _level:
+		Level.FAMILIES:
+			_title.text = "Army"
+			_build_families()
+		Level.OVERVIEW:
+			_build_overview()
+		Level.MANAGE:
+			_build_manage()
+	_own_unique(_content)
+
+
+func _build_families() -> void:
+	var intro := _wrapping("Choose a family. Each family keeps its own soldiers, evolutions, and doctrines.")
+	intro.add_theme_color_override("font_color", INK)
+	_content.add_child(intro)
+	var grid := GridContainer.new()
+	grid.name = "FamilyGrid"
+	grid.columns = 2
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation", 12)
+	grid.add_theme_constant_override("v_separation", 12)
+	_content.add_child(grid)
+	var families := UnitCatalog.visible_families(GameData, _army)
+	if families.is_empty():
+		grid.add_child(_wrapping("No families are available yet."))
+		return
+	for family in families:
+		grid.add_child(_family_card(family))
+
+
+func _family_card(family: UnitFamily) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.name = "FamilyCard_%s" % family.id
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	card.custom_minimum_size = Vector2(340, 0)
+	card.add_theme_stylebox_override("panel", _plate())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 8)
+	card.add_child(box)
+	var heading := HBoxContainer.new()
+	heading.add_theme_constant_override("separation", 12)
+	box.add_child(heading)
+	var swatch := ColorRect.new()
+	swatch.custom_minimum_size = Vector2(18, 64)
+	swatch.color = _family_tint(family.id)
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heading.add_child(swatch)
+	var names := VBoxContainer.new()
+	names.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	heading.add_child(names)
+	var title := _label(family.display_name, 22)
+	title.add_theme_color_override("font_color", GOLD)
+	names.add_child(title)
+	var count := _label(str(UnitCatalog.population(GameData, _army, family.id)), 0)
+	count.name = "FamilyCount_%s" % family.id
+	count.add_theme_font_size_override("font_size", 20)
+	names.add_child(count)
+	var description := _wrapping(family.description if family.description != "" else "A company of soldiers.")
+	description.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	box.add_child(description)
+	var open := Button.new()
+	open.name = "FamilyHeader_%s" % family.id
+	open.text = "Open %s" % family.display_name
+	open.custom_minimum_size = Vector2(0, 40)
+	open.pressed.connect(_on_family_pressed.bind(family.id))
+	box.add_child(open)
+	return card
+
+
+func _build_overview() -> void:
+	var family := GameData.get_family(_family_id)
+	if family == null:
+		_level = Level.FAMILIES
+		_build_families()
+		return
+	_title.text = family.display_name
+	var identity := PanelContainer.new()
+	identity.add_theme_stylebox_override("panel", _plate())
+	var identity_box := VBoxContainer.new()
+	identity_box.add_theme_constant_override("separation", 6)
+	identity.add_child(identity_box)
+	var banner := HBoxContainer.new()
+	banner.add_theme_constant_override("separation", 12)
+	identity_box.add_child(banner)
+	var swatch := ColorRect.new()
+	swatch.custom_minimum_size = Vector2(18, 48)
+	swatch.color = _family_tint(family.id)
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner.add_child(swatch)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner.add_child(words)
+	var heading := _label(family.display_name, 26)
+	heading.name = "OverviewTitle"
+	heading.add_theme_color_override("font_color", GOLD)
+	words.add_child(heading)
+	var owned := UnitCatalog.population(GameData, _army, family.id)
+	var total := _label("%d soldiers" % owned, 18)
+	total.name = "OverviewPopulation"
+	words.add_child(total)
+	identity_box.add_child(_wrapping(family.description))
+	var manage := Button.new()
+	manage.name = "ManageFamilyButton"
+	manage.text = "Manage %s" % family.display_name
+	manage.custom_minimum_size = Vector2(280, 44)
+	manage.pressed.connect(_on_manage_pressed)
+	identity_box.add_child(manage)
+	_content.add_child(identity)
+
+	var scroll := _scroll("OverviewScroll")
+	_content.add_child(scroll)
+	var list := scroll.get_child(0) as VBoxContainer
+	for unit in UnitCatalog.units_in(GameData, _army, family.id):
+		list.add_child(_overview_unit(unit))
+	list.add_child(_evolution_map(family.id))
+
+
+func _overview_unit(unit: UnitData) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.name = "OverviewUnit_%s" % unit.id
+	card.add_theme_stylebox_override("panel", _plate())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	card.add_child(box)
+	var heading := HBoxContainer.new()
+	box.add_child(heading)
+	var swatch := ColorRect.new()
+	swatch.custom_minimum_size = Vector2(14, 22)
+	swatch.color = unit.placeholder_color
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	heading.add_child(swatch)
+	var name_label := _label(unit.display_name, 18)
+	name_label.add_theme_color_override("font_color", GOLD)
+	heading.add_child(name_label)
+	var count := _label("%d / %d" % [_army.get_owned(unit.id), ArmyState.MAX_POPULATION], 0)
+	count.name = "OverviewCount_%s" % unit.id
+	count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	heading.add_child(count)
+	if unit.description != "":
+		box.add_child(_wrapping(unit.description))
+	var role := _label(String(unit.combat_role).capitalize(), 0)
+	role.add_theme_color_override("font_color", INK)
+	box.add_child(role)
+	return card
+
+
+func _evolution_map(family_id: StringName) -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", _plate())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	card.add_child(box)
+	var heading := _label("Evolution", 18)
+	heading.add_theme_color_override("font_color", GOLD)
+	box.add_child(heading)
+	var lines: PackedStringArray = []
+	for unit in UnitCatalog.units_in(GameData, _army, family_id):
+		for recipe in UnitEvolution.recipes_for(GameData, unit.id):
+			var line := "%s → %s" % [unit.display_name, recipe.display_name if recipe.display_name != "" else _display_name(recipe.destination_id)]
+			lines.append(line)
+			var link := _label(line, 0)
+			link.name = "EvolutionLink_%s_%s" % [unit.id, recipe.destination_id]
+			box.add_child(link)
+	var summary := _label("\n".join(lines) if not lines.is_empty() else "No evolutions leave these soldiers.", 0)
+	summary.name = "EvolutionMap"
+	summary.visible = false
+	box.add_child(summary)
+	return card
+
+
+func _build_manage() -> void:
+	var family := GameData.get_family(_family_id)
+	_title.text = "Manage %s" % (family.display_name if family != null else String(_family_id))
+	_ensure_family_selection()
+	_content.add_child(_build_tabs())
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
+	_content.add_child(body)
+	_unit_rows = _mount_column(body, "BrowserScroll", BROWSER_WIDTH, 0.0)
+	_unit_rows.name = "UnitRows"
+	_unit_rows.unique_name_in_owner = true
+	_detail = _mount_column(body, "DetailScroll", 0.0, 1.4)
+	_detail.name = "DetailColumn"
+	_rebuild_browser()
+	_rebuild_detail()
+
+
 func _build_tabs() -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -116,55 +366,39 @@ func _tab_button(node_name: String, text: String, tab: Tab, group: ButtonGroup) 
 	button.text = text
 	button.toggle_mode = true
 	button.button_group = group
-	button.button_pressed = tab == Tab.ROSTER
+	button.button_pressed = tab == _tab
 	button.custom_minimum_size = Vector2(140, 36)
 	button.pressed.connect(_on_tab_pressed.bind(tab))
 	return button
 
 
 func _mount_column(parent: Node, node_name: String, min_width: float, stretch: float) -> VBoxContainer:
-	var scroll := ScrollContainer.new()
-	scroll.name = node_name
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	var scroll := _scroll(node_name)
 	if min_width > 0.0:
 		scroll.custom_minimum_size = Vector2(min_width, 0)
 	else:
 		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		scroll.size_flags_stretch_ratio = stretch
 	parent.add_child(scroll)
+	return scroll.get_child(0) as VBoxContainer
+
+
+func _scroll(node_name: String) -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = node_name
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var column := VBoxContainer.new()
 	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	column.add_theme_constant_override("separation", 8)
 	scroll.add_child(column)
-	return column
+	return scroll
 
 
-func _fit_sheet() -> void:
-	if _sheet == null:
-		return
-	var viewport := get_viewport_rect().size
-	_sheet.custom_minimum_size = Vector2(minf(viewport.x, READING_WIDTH), viewport.y)
-
-
-func _on_tab_pressed(tab: Tab) -> void:
-	_tab = tab
-	_refresh.call_deferred()
-
-
-func _refresh() -> void:
-	_army = GameManager.ensure_session().army
-	var session := GameManager.ensure_session()
-	_summary_label.text = "Provisions: %d" % session.provisions
-	_ensure_selection()
-	_rebuild_browser()
-	_rebuild_detail()
-
-
-func _ensure_selection() -> void:
-	var visible := UnitCatalog.visible_units(GameData, _army)
+func _ensure_family_selection() -> void:
+	var units := UnitCatalog.units_in(GameData, _army, _family_id)
 	var ids: Array[StringName] = []
-	for unit in visible:
+	for unit in units:
 		ids.append(unit.id)
 	if ids.has(_selected_id):
 		return
@@ -173,56 +407,26 @@ func _ensure_selection() -> void:
 
 
 func _rebuild_browser() -> void:
-	for child in _unit_rows.get_children():
-		_unit_rows.remove_child(child)
-		child.free()
-	for family in UnitCatalog.visible_families(GameData, _army):
-		var header := Button.new()
-		header.name = "FamilyHeader_%s" % family.id
-		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		header.text = "%s    %d" % [family.display_name, UnitCatalog.population(GameData, _army, family.id)]
-		header.pressed.connect(_on_family_pressed.bind(family.id))
-		_unit_rows.add_child(header)
-		var count := Label.new()
-		count.name = "FamilyCount_%s" % family.id
-		count.text = str(UnitCatalog.population(GameData, _army, family.id))
-		count.visible = false
-		header.add_child(count)
-		if bool(_collapsed.get(family.id, false)):
-			continue
-		for unit in UnitCatalog.units_in(GameData, _army, family.id):
-			var row := Button.new()
-			row.name = "UnitRow_%s" % unit.id
-			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
-			row.toggle_mode = true
-			row.button_pressed = unit.id == _selected_id
-			row.text = "    %s    %d / %d" % [unit.display_name, _army.get_owned(unit.id), ArmyState.MAX_POPULATION]
-			row.pressed.connect(_on_unit_pressed.bind(unit.id))
-			_unit_rows.add_child(row)
-
-
-func _on_family_pressed(family_id: StringName) -> void:
-	_collapsed[family_id] = not bool(_collapsed.get(family_id, false))
-	_refresh.call_deferred()
-
-
-func _on_unit_pressed(unit_id: StringName) -> void:
-	if _selected_id != unit_id:
-		_recipe_id = &""
-	_selected_id = unit_id
-	_refresh.call_deferred()
+	_clear(_unit_rows)
+	for unit in UnitCatalog.units_in(GameData, _army, _family_id):
+		var row := Button.new()
+		row.name = "UnitRow_%s" % unit.id
+		row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		row.toggle_mode = true
+		row.button_pressed = unit.id == _selected_id
+		row.text = "%s    %d / %d" % [unit.display_name, _army.get_owned(unit.id), ArmyState.MAX_POPULATION]
+		row.pressed.connect(_on_unit_pressed.bind(unit.id))
+		_unit_rows.add_child(row)
 
 
 func _rebuild_detail() -> void:
-	for child in _detail.get_children():
-		_detail.remove_child(child)
-		child.free()
+	_clear(_detail)
 	_quantity = null
 	_evolve_button = null
 	_evolve_all_button = null
 	_evolution_message = null
 	var unit := GameData.get_unit(_selected_id)
-	if unit == null:
+	if unit == null or unit.family_id != _family_id:
 		_detail.add_child(_label("No soldiers are available yet.", 0))
 		return
 	match _tab:
@@ -236,11 +440,10 @@ func _rebuild_detail() -> void:
 
 func _build_roster_detail(unit: UnitData) -> void:
 	var name_label := _label(unit.display_name, 26)
-	name_label.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
+	name_label.add_theme_color_override("font_color", GOLD)
 	_detail.add_child(name_label)
 	var family := GameData.get_family(unit.family_id)
-	var family_name := family.display_name if family != null else String(unit.family_id)
-	_detail.add_child(_label(family_name, 0))
+	_detail.add_child(_label(family.display_name if family != null else String(unit.family_id), 0))
 	var owned := _label("Owned: %d / %d" % [_army.get_owned(unit.id), ArmyState.MAX_POPULATION], 0)
 	owned.name = "OwnedLine"
 	_detail.add_child(owned)
@@ -432,6 +635,26 @@ func _placeholder(node_name: String, title: String, body: String) -> VBoxContain
 	return box
 
 
+func _plate() -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = PANEL
+	box.border_color = EDGE
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(6)
+	box.content_margin_left = 12
+	box.content_margin_right = 12
+	box.content_margin_top = 10
+	box.content_margin_bottom = 10
+	return box
+
+
+func _family_tint(family_id: StringName) -> Color:
+	var units := UnitCatalog.units_in(GameData, _army, family_id)
+	if units.is_empty():
+		return EDGE
+	return units[0].placeholder_color
+
+
 func _label(text: String, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = text
@@ -458,3 +681,11 @@ func _doctrine_name(unit_id: StringName) -> String:
 
 func _army_session() -> GameSession:
 	return GameManager.ensure_session()
+
+
+func _clear(node: Node) -> void:
+	if node == null:
+		return
+	for child in node.get_children():
+		node.remove_child(child)
+		child.free()
