@@ -32,8 +32,11 @@ extends GameDefinition
 ## Ids of AbilityData entries this unit starts with.
 @export var ability_ids: Array[StringName] = []
 ## UnitFamily id. Empty hides the type from the army screen. A family is a
-## navigation group, not an evolution chain.
+## navigation group, not an evolution chain and not a combat role.
 @export var family_id: StringName = &""
+## What the unit does in battle, such as "infantry" or "ranged". Descriptive
+## only. UnitCatalog, evolution, and deployment do not read it.
+@export var combat_role: StringName = &""
 ## Order inside the family browser. Lower comes first.
 @export var roster_order: int = 0
 ## Placeholder tint used until real art exists.

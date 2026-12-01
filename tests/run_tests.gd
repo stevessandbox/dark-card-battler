@@ -2952,8 +2952,11 @@ func _test_unit_families() -> void:
 	var warden: UnitData = _unit(&"warden")
 	var ravager: UnitData = _unit(&"ravager")
 	var archer: UnitData = _unit(&"archer")
+	var knight: UnitData = _unit(&"knight")
 	var goblin: UnitData = _unit(&"goblin_grunt")
-	_check("infantry stages share a family that is not an evolution chain", footman.family_id == &"human_infantry" and veteran.family_id == &"human_infantry" and warden.family_id == &"human_infantry" and ravager.family_id == &"human_infantry" and archer.family_id == &"human_ranged" and goblin.family_id == &"goblin_infantry")
+	_check("infantry stages share a family that is not an evolution chain", footman.family_id == &"human_infantry" and veteran.family_id == &"human_infantry" and warden.family_id == &"human_infantry" and ravager.family_id == &"human_infantry" and archer.family_id == &"human_infantry" and goblin.family_id == &"goblin_infantry")
+	_check("Archer sits in Human Infantry after Ravager and before Knight", archer.roster_order > ravager.roster_order and archer.roster_order < knight.roster_order)
+	_check("combat role names the battlefield job and does not choose the family", footman.combat_role == &"infantry" and veteran.combat_role == &"infantry" and warden.combat_role == &"infantry" and ravager.combat_role == &"infantry" and knight.combat_role == &"infantry" and goblin.combat_role == &"infantry" and archer.combat_role == &"ranged" and archer.family_id == footman.family_id and goblin.family_id != footman.family_id)
 	var names: Array[String] = []
 	for family in UnitCatalog.sorted_families(_content):
 		names.append(family.display_name)
@@ -2974,6 +2977,18 @@ func _test_unit_families() -> void:
 	for unit in UnitCatalog.units_in(_content, session.army, &"human_infantry"):
 		evolved.append(String(unit.id))
 	_check("an unlocked evolution stays in its family and counts toward the total", evolved == ["footman", "veteran"] and UnitCatalog.population(_content, session.army, &"human_infantry") == 5 and UnitCatalog.is_visible(session.army, _unit(&"archer")) == false)
+	session.army.adopt(&"archer")
+	session.army.set_owned(&"archer", 2)
+	var ranged_in_infantry: Array[String] = []
+	for unit in UnitCatalog.units_in(_content, session.army, &"human_infantry"):
+		ranged_in_infantry.append(String(unit.id))
+	var ranged_family: Array[String] = []
+	for unit in UnitCatalog.units_in(_content, session.army, &"human_ranged"):
+		ranged_family.append(String(unit.id))
+	var families_after: Array[String] = []
+	for family in UnitCatalog.visible_families(_content, session.army):
+		families_after.append(String(family.id))
+	_check("UnitCatalog groups by family id, so a ranged Archer counts as Human Infantry", ranged_in_infantry == ["footman", "veteran", "archer"] and ranged_family.is_empty() and not families_after.has("human_ranged") and UnitCatalog.population(_content, session.army, &"human_infantry") == 7 and UnitCatalog.population(_content, session.army, &"human_ranged") == 0)
 
 
 func _test_army_screen() -> void:

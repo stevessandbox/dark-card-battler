@@ -11,6 +11,7 @@ ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.435, 0.659, 0.863, 1)
 id = &"knight"
 family_id = &"human_infantry"
+combat_role = &"infantry"
 roster_order = 50
 display_name = "Knight"
 description = "A sturdy front-line fighter."

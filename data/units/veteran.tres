@@ -14,6 +14,7 @@ ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.45, 0.55, 0.72, 1)
 id = &"veteran"
 family_id = &"human_infantry"
+combat_role = &"infantry"
 roster_order = 20
 display_name = "Veteran"
 description = "Hardened infantry. Sturdier than Footmen, and ready to specialise."
