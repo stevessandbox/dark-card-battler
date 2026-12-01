@@ -4239,7 +4239,7 @@ func _test_battlefield_projection() -> void:
 	if field.is_placed(&"goblin_grunt"):
 		field.return_to_roster(&"goblin_grunt")
 	field.reset_view()
-	var framed: Rect2 = field.protected_bounds()
+	var framed: Rect2 = field.projected_arena_bounds()
 	var frame_screen: Vector2 = field.presentation_screen_size()
 	var frame_available: Rect2 = field.available_viewport()
 	var frame_settings: BattlefieldViewportSettings = field.viewport_settings
@@ -4362,7 +4362,7 @@ func _test_battlefield_presentation() -> void:
 	var inside := settings.fit_zoom(content, widescreen)
 	settings.frame_mode = BattlefieldViewportSettings.FrameMode.FILL
 	var filled := settings.fit_zoom(content, widescreen)
-	var room := widescreen.size - Vector2(24.0, 24.0)
+	var room := widescreen.size
 	_check("fit-inside keeps the whole field visible and fill uses the spare axis", inside <= room.x / content.size.x + 0.001 and inside <= room.y / content.size.y + 0.001 and filled + 0.001 >= room.y / content.size.y and filled > inside)
 
 	var shaped := {
@@ -4384,7 +4384,7 @@ func _test_battlefield_presentation() -> void:
 		field.reset_view()
 		var screen_size: Vector2 = field.presentation_screen_size()
 		var available: Rect2 = field.available_viewport()
-		var bounds: Rect2 = field.protected_bounds()
+		var bounds: Rect2 = field.projected_arena_bounds()
 		var view_settings: BattlefieldViewportSettings = field.viewport_settings
 		var expected: float = view_settings.fit_zoom(bounds, available, false)
 		var centre: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), screen_size)
@@ -4764,7 +4764,7 @@ func _test_battlefield_layout() -> void:
 		var available: Rect2 = field.available_viewport()
 		_check(
 			"%dx%d zoom starts at the fit and steps without a snap" % [layout_size.x, layout_size.y],
-			held_floor and stepped_up and capped and not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted) and _arena_inside(field, screen, available) and _padded_arena_inside(field, screen, available),
+			held_floor and stepped_up and capped and not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted) and _arena_inside(field, screen, available),
 			"fit %.3f step %.3f" % [fitted, stepped]
 		)
 		field.set_environment(forest)
@@ -4878,13 +4878,12 @@ func _test_environment_composition() -> void:
 		field.reset_view()
 		var screen: Vector2 = field.presentation_screen_size()
 		var available: Rect2 = field.available_viewport()
-		var protected: Rect2 = field.protected_bounds()
+		var protected: Rect2 = field.projected_arena_bounds()
 		var fitted: float = field.viewport_settings.fit_zoom(protected, available, false)
 		var arena_inside := _arena_inside(field, screen, available)
-		var margin_inside := _padded_arena_inside(field, screen, available)
 		_check(
-			"%dx%d keeps the arena margin inside and covers the window" % [size.x, size.y],
-			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and arena_inside and margin_inside and _ground_covers_window(field, screen),
+			"%dx%d keeps the arena inside and covers the window" % [size.x, size.y],
+			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and arena_inside and _ground_covers_window(field, screen),
 			"zoom %.3f" % field.view_zoom()
 		)
 		var home: Vector2 = field.camera_position()
@@ -4895,11 +4894,11 @@ func _test_environment_composition() -> void:
 		field.reset_view()
 		_check("%dx%d reset restores the composition" % [size.x, size.y], not field.has_custom_view() and field.camera_position().distance_to(home) <= 0.5 and is_equal_approx(field.view_zoom(), fitted))
 		var before_zoom: float = field.view_zoom()
-		host.size = Vector2i(size.x, size.y + 180)
+		host.size = Vector2i(size.x + 240, size.y + 180)
 		field.call("_update_layout")
 		var resized_screen: Vector2 = field.presentation_screen_size()
 		var resized_available: Rect2 = field.available_viewport()
-		var resized_zoom: float = field.viewport_settings.fit_zoom(field.protected_bounds(), resized_available, false)
+		var resized_zoom: float = field.viewport_settings.fit_zoom(field.projected_arena_bounds(), resized_available, false)
 		_check("%dx%d resize rebuilds the frame" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and not is_equal_approx(field.view_zoom(), before_zoom) and _arena_inside(field, resized_screen, resized_available))
 		field.free()
 		host.free()
@@ -4916,11 +4915,11 @@ func _test_environment_composition() -> void:
 		village_field.reset_view()
 		var village_screen: Vector2 = village_field.presentation_screen_size()
 		var village_available: Rect2 = village_field.available_viewport()
-		var village_fitted: float = village_field.viewport_settings.fit_zoom(village_field.protected_bounds(), village_available, false)
+		var village_fitted: float = village_field.viewport_settings.fit_zoom(village_field.projected_arena_bounds(), village_available, false)
 		var village_home: Vector2 = village_field.camera_position()
 		_check(
 			"village framing holds at %dx%d" % [village_size.x, village_size.y],
-			village_field.current_environment().id == &"village_outskirts" and is_equal_approx(village_field.view_zoom(), village_fitted) and _padded_arena_inside(village_field, village_screen, village_available) and _arena_inside(village_field, village_screen, village_available)
+			village_field.current_environment().id == &"village_outskirts" and is_equal_approx(village_field.view_zoom(), village_fitted) and _arena_inside(village_field, village_screen, village_available)
 		)
 		village_field.pan_view(Vector2(4000.0, -3000.0))
 		_check(
@@ -4938,6 +4937,26 @@ func _test_environment_composition() -> void:
 		)
 		village_field.free()
 		village_host.free()
+
+	var wide_host := SubViewport.new()
+	wide_host.size = Vector2i(int(round(2048.0 * 720.0 / 1037.0)), 720)
+	wide_host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(wide_host)
+	var wide_field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	wide_host.add_child(wide_field)
+	await process_frame
+	wide_field.set_screen_insets(Vector4(16.0, 82.0, 16.0, 16.0))
+	wide_field.begin_trial(&"village_outskirts")
+	wide_field.reset_view()
+	var wide_screen: Vector2 = wide_field.presentation_screen_size()
+	var wide_available: Rect2 = wide_field.available_viewport()
+	_check(
+		"a 2048x1037 fullscreen fit stays near 0.83 and keeps the arena visible",
+		wide_field.view_zoom() > 0.81 and wide_field.view_zoom() < 0.85 and _arena_inside(wide_field, wide_screen, wide_available),
+		"zoom %.3f" % wide_field.view_zoom()
+	)
+	wide_field.free()
+	wide_host.free()
 
 	var choice = load("res://scenes/battle/battle_view.tscn").instantiate()
 	root.add_child(choice)

@@ -44,10 +44,12 @@ func available_rect(screen_size: Vector2, override_insets: Vector4 = Vector4(-1.
 	return Rect2(origin, size)
 
 
+## Fits `content` inside `available`. The rect is already the HUD-safe area, including
+## the single frame gap, so this does not shrink it again.
 func fit_zoom(content: Rect2, available: Rect2, respect_minimum := true) -> float:
 	if not auto_fit:
 		return clampf(1.0, min_zoom, max_zoom)
-	var room := available.size - Vector2.ONE * frame_margin * 2.0
+	var room := available.size
 	room.x = maxf(room.x, 1.0)
 	room.y = maxf(room.y, 1.0)
 	var content_size := Vector2(maxf(content.size.x, 1.0), maxf(content.size.y, 1.0))

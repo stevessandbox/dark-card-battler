@@ -220,14 +220,14 @@ func _screen_size() -> Vector2:
 	return size
 
 
+## Fits the projected arena into the HUD-safe rect. That rect already includes the
+## single frame gap, so the composition margin is not reserved again.
 func _apply_automatic_frame() -> void:
 	if _camera == null:
 		return
 	_ensure_viewport_settings()
-	var content := protected_bounds()
+	var content := projected_arena_bounds()
 	var available := available_viewport()
-	# The manual minimum can sit above this fit. Raising the automatic zoom
-	# to that minimum would crop the arena's composition margin.
 	var zoom := viewport_settings.fit_zoom(content, available, false)
 	_camera.zoom = Vector2(zoom, zoom)
 	_camera.position = viewport_settings.framed_camera_position(content, available, _screen_size(), zoom)
@@ -244,7 +244,7 @@ func _apply_camera_limits() -> void:
 
 
 func _framed_position(zoom: float) -> Vector2:
-	return viewport_settings.framed_camera_position(protected_bounds(), available_viewport(), _screen_size(), zoom)
+	return viewport_settings.framed_camera_position(projected_arena_bounds(), available_viewport(), _screen_size(), zoom)
 
 
 func battle_arena() -> Rect2:
@@ -274,11 +274,11 @@ func composition_bounds() -> Rect2:
 	return viewport_settings.composed_frame(environment.resolved_arena(), environment.resolved_margin(), environment.resolved_ground(), projection, available_viewport())
 
 
-## The smallest zoom that still shows the arena and its composition margin.
+## The smallest zoom that still shows the whole projected arena.
 ## Manual zoom uses this instead of a fixed floor, so the first step cannot jump.
 func zoom_floor() -> float:
 	_ensure_viewport_settings()
-	return viewport_settings.fit_zoom(protected_bounds(), available_viewport(), false)
+	return viewport_settings.fit_zoom(projected_arena_bounds(), available_viewport(), false)
 
 
 func _framing_environment() -> BattlefieldEnvironment:
@@ -357,8 +357,8 @@ func _keep_arena_on_axis(camera_axis: float, content_min: float, content_max: fl
 	var safe := zoom if not is_zero_approx(zoom) else 1.0
 	var contain_min := content_max - (view_max - screen_extent * 0.5) / safe
 	var contain_max := content_min - (view_min - screen_extent * 0.5) / safe
-	if contain_min <= contain_max:
-		return clampf(camera_axis, contain_min, contain_max)
+	if contain_min <= contain_max + 1.0:
+		return clampf(camera_axis, minf(contain_min, contain_max), maxf(contain_min, contain_max))
 	var overlap_min := content_min - (view_max - screen_extent * 0.5) / safe
 	var overlap_max := content_max - (view_min - screen_extent * 0.5) / safe
 	if overlap_min > overlap_max:
