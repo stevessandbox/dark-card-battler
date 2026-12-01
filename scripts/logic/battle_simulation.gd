@@ -19,6 +19,11 @@ signal battle_ended(result: Result)
 signal enemy_wave_arrived(start_index: int)
 signal objective_damaged(objective_id: StringName, amount: int, health: int)
 signal objective_destroyed(objective_id: StringName)
+## Fired when a ranged attack creates a projectile. Damage has not been applied.
+signal projectile_launched(projectile_id: int, source_id: int, target_id: int)
+## Fired when a projectile arrives, expires, or is dropped because the battle ended.
+## `hit` is true only when damage was applied to the aimed soldier.
+signal projectile_resolved(projectile_id: int, target_id: int, hit: bool)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
 
@@ -60,6 +65,7 @@ var objective: BattleObjective
 ## Empty data means the encounter did not configure terrain.
 var terrain := BattlefieldTerrain.new()
 var bombs: Array[FireBomb] = []
+var projectiles: Array[Projectile] = []
 var effects: Array[EnvironmentalEffect] = []
 var _has_evade := false
 
@@ -79,12 +85,23 @@ var _counter_formations: Dictionary = {}
 var _counter_delay := 0.0
 ## Stays unreachable until an encounter actually configures reserves.
 var _next_counter_time := INF
+var _next_projectile_id := 0
+var _result_emitted := false
 
 ## Cap on how fast a formation may wheel, in radians per second.
 ## Wide ranks turn slower, so the outer slots stay within walking speed.
 const GROUP_TURN_RATE := 1.5
 ## A protecting formation is on station once the objective is this close.
 const DEFEND_STANDOFF := 120.0
+## Body-scale reach used for formation contact, slot leashes and Flexible commits.
+## A ranged weapon's attack range is not a melee contact, or a volley would freeze
+## the formation and stretch every home slot across the field.
+const RANGED_CONTACT_RANGE := 18.0
+## How close to the preferred distance a ranged formation may sit without stepping.
+const RANGED_HOLD_BAND := 16.0
+## A shot still hits the soldier it was aimed at if that soldier has only been
+## nudged a few pixels off the aim point. It does not hit anyone else.
+const PROJECTILE_HIT_SLOP := 4.0
 ## One token per battle, so a finished population can be committed once.
 static var _next_population_token := 1
 var population_token := 0
@@ -248,6 +265,86 @@ func _throw_fire_bomb(unit: BattleUnit, target_position: Vector2) -> bool:
 	return true
 
 
+func _is_ranged(unit: BattleUnit) -> bool:
+	return unit != null and unit.ability_kind == AbilityData.Kind.RANGED and unit.projectile_speed > 0.0
+
+
+## Distance that counts as standing in a fight. Ranged units keep their weapon
+## range for shooting and use this shorter reach for formation rules.
+func _contact_range(unit: BattleUnit) -> float:
+	if _is_ranged(unit):
+		return RANGED_CONTACT_RANGE
+	return unit.attack_range
+
+
+## Launches a straight shot at the target's current position. The shot does not
+## turn to follow them. Returns false when this unit does not shoot.
+func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
+	if result != Result.ONGOING or not _is_ranged(unit):
+		return false
+	if target_id < 0 or target_id >= units.size():
+		return false
+	var target := units[target_id]
+	if not target.alive or target.team == unit.team:
+		return false
+	var aim := target.position
+	var travel := aim - unit.position
+	var distance := travel.length()
+	var direction := travel / distance if distance > 0.001 else unit.facing
+	var shot := Projectile.new()
+	shot.id = _next_projectile_id
+	_next_projectile_id += 1
+	shot.source_id = unit.id
+	shot.team = unit.team
+	shot.target_id = target.id
+	shot.position = unit.position
+	shot.aim = aim
+	shot.direction = direction
+	shot.speed = unit.projectile_speed
+	shot.damage = calculate_damage(unit, target, _incoming_damage_scale(target))
+	shot.remaining_lifetime = distance / maxf(unit.projectile_speed, 1.0) + TICK_SECONDS
+	shot.active = true
+	projectiles.append(shot)
+	unit.cooldown_remaining = unit.attack_cooldown
+	unit_attacked.emit(unit.id, target.id)
+	projectile_launched.emit(shot.id, unit.id, target.id)
+	return true
+
+
+func _advance_projectiles() -> void:
+	if result != Result.ONGOING:
+		return
+	for shot in projectiles:
+		if not shot.active or result != Result.ONGOING:
+			continue
+		if not shot.advance(TICK_SECONDS):
+			continue
+		_resolve_projectile(shot)
+
+
+func _resolve_projectile(shot: Projectile) -> void:
+	shot.active = false
+	var landed := false
+	if shot.arrived and result == Result.ONGOING:
+		var target := get_unit(shot.target_id)
+		if target != null and target.alive and target.team != shot.team:
+			if target.position.distance_to(shot.aim) <= target.radius + PROJECTILE_HIT_SLOP:
+				landed = true
+				shot.hit = true
+				inflict_damage(target, shot.damage)
+	projectile_resolved.emit(shot.id, shot.target_id, landed)
+	_check_result()
+
+
+func _expire_projectiles() -> void:
+	for shot in projectiles:
+		if not shot.active:
+			continue
+		shot.active = false
+		shot.hit = false
+		projectile_resolved.emit(shot.id, shot.target_id, false)
+
+
 func _advance_bombs() -> void:
 	for bomb in bombs:
 		if bomb.phase == FireBomb.Phase.EXPLODED:
@@ -396,6 +493,7 @@ func tick() -> void:
 	release_due_waves()
 	release_counter_reinforcement()
 	_advance_bombs()
+	_advance_projectiles()
 	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
@@ -405,6 +503,9 @@ func tick() -> void:
 	_separate_units()
 	_update_stuck_state(TICK_SECONDS)
 	_check_result()
+	if result != Result.ONGOING and not _result_emitted:
+		_result_emitted = true
+		battle_ended.emit(result)
 
 
 func _update_unit(unit: BattleUnit, dt: float) -> void:
@@ -435,6 +536,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var direction := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
+	if _is_ranged(unit):
+		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
+		return
 
 	# In range: stand still and attack whenever the cooldown allows.
 	var reach := _attack_reach(unit)
@@ -462,6 +566,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 ## All attacks of a tick are decided first and applied together, so two units
 ## can kill each other on the same tick.
 func _apply_attacks() -> void:
+	if result != Result.ONGOING:
+		return
 	for pair in _pending_attacks:
 		var attacker := units[pair.x]
 		if pair.y == BattleUnit.OBJECTIVE_TARGET:
@@ -638,7 +744,7 @@ func _consider_objective(origin: Vector2, best_id: int, best_sq: float, team: Ba
 ## Centre distance at which a nearby soldier counts as an immediate fight.
 ## Formations use their threat radius. Ungrouped soldiers use attack reach.
 func _engagement_limit(unit: BattleUnit) -> float:
-	var melee := unit.attack_range + unit.radius + BattleUnit.DEFAULT_RADIUS
+	var melee := _contact_range(unit) + unit.radius + BattleUnit.DEFAULT_RADIUS
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return melee
 	var formation := groups[unit.group_id].formation
@@ -705,6 +811,8 @@ func _damage_objective(attacker: BattleUnit) -> void:
 ## Destroy objective is a victory. Protect victory is the timer while the
 ## entity still stands. Elimination still waits out reinforcement waves.
 func _check_result() -> void:
+	if result != Result.ONGOING:
+		return
 	if _alive_counts[BattleUnit.Team.FRIENDLY] == 0:
 		result = Result.DEFEAT
 	elif objective != null and objective.destroyed:
@@ -715,7 +823,7 @@ func _check_result() -> void:
 		result = Result.VICTORY
 	else:
 		return
-	battle_ended.emit(result)
+	_expire_projectiles()
 
 
 func add_enemy_wave(wave: PendingEnemyWave) -> void:
@@ -1022,6 +1130,14 @@ func _update_groups(dt: float) -> void:
 		_strategic_focus(group)
 		if _group_member_evading(group):
 			continue
+		# A ranged formation keeps its distance as a group. Flexible's "anyone
+		# within 180 of the anchor is a fight" and Disciplined front-contact both
+		# treat weapon range as a melee, which would freeze archers the moment
+		# they can shoot and stop them backing away. Those holds stay in force
+		# for any group that still has a living melee soldier.
+		if _living_are_ranged(group):
+			_update_ranged_anchor(group, dt)
+			continue
 		if not group.strategic_active:
 			continue
 		var offset := group.strategic_point - group.anchor
@@ -1116,6 +1232,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var direction := offset / distance if distance > 0.0001 else group.facing
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
+	if _is_ranged(unit):
+		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
+		return
 	var reach := _attack_reach(unit)
 	# A leftover shorter than the movement snap never closes, so the soldier
 	# would stand just outside range until the enemy stepped in.
@@ -1153,7 +1272,87 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 
 
 func _slot_leash(unit: BattleUnit, group: FormationGroup) -> float:
-	return unit.radius + unit.attack_range + float(unit.rank) * group.formation.depth_spacing
+	return unit.radius + _contact_range(unit) + float(unit.rank) * group.formation.depth_spacing
+
+
+## Every living member shoots. An empty group is not a ranged group.
+func _living_are_ranged(group: FormationGroup) -> bool:
+	var any := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		if not _is_ranged(member):
+			return false
+		any = true
+	return any
+
+
+func _group_preferred_distance(group: FormationGroup) -> float:
+	var preferred := 0.0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive:
+			preferred = maxf(preferred, member.preferred_distance)
+	return preferred
+
+
+## Closest edge from a living member to a living hostile. INF when nobody is hostile.
+func _closest_hostile_edge(group: FormationGroup) -> float:
+	var best := INF
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		for other in units:
+			if not other.alive or other.team == member.team:
+				continue
+			var edge := member.position.distance_to(other.position) - member.radius - other.radius
+			best = minf(best, edge)
+	return best
+
+
+## Face the strategic target, approach until the front is at the preferred
+## distance, and step straight back along that facing when an enemy is closer.
+## One archer stepping back does not hold the anchor; the whole block moves.
+func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
+	var separation := _closest_hostile_edge(group)
+	var preferred := _group_preferred_distance(group)
+	var offset := group.strategic_point - group.anchor
+	var distance := offset.length()
+	var toward := offset / distance if distance > 0.0001 else group.facing
+	var on_station := group.strategic_defend and objective != null and (distance <= objective.radius + DEFEND_STANDOFF or group.facing.dot(toward) <= 0.2)
+	if group.strategic_active and distance > 8.0:
+		group.facing = _rotate_toward(group.facing, toward, _orientation_rate(group) * dt)
+	var speed := _slowest_speed(group) * group.formation.move_speed_scale
+	if separation < preferred - RANGED_HOLD_BAND:
+		group.anchor = _clamp_to_arena(group.anchor - group.facing * speed * dt, BattleUnit.DEFAULT_RADIUS)
+		return
+	if on_station or not group.strategic_active or separation <= preferred + RANGED_HOLD_BAND:
+		return
+	var step := speed * dt
+	if separation < INF:
+		step = minf(step, maxf(0.0, separation - preferred))
+	group.anchor = _clamp_to_arena(group.anchor + group.facing * step, BattleUnit.DEFAULT_RADIUS)
+
+
+## Shoot while in weapon range, and step toward the preferred distance without
+## leaving the home slot by more than the normal formation leash.
+func _update_ranged_soldier(unit: BattleUnit, group: FormationGroup, direction: Vector2, edge_distance: float, dt: float) -> void:
+	var reach := _attack_reach(unit)
+	if edge_distance <= reach and unit.cooldown_remaining <= 0.0:
+		_launch_ranged(unit, unit.target_id)
+	var preferred := unit.preferred_distance if unit.preferred_distance > 0.0 else reach
+	var desired := unit.position + direction * (edge_distance - preferred)
+	var speed_scale := 1.0
+	if group != null and group.formation != null:
+		speed_scale = group.formation.move_speed_scale
+		var slot := group.slot_position(unit.home_offset)
+		var from_slot := desired - slot
+		var leash := _slot_leash(unit, group)
+		if from_slot.length() > leash:
+			desired = slot + from_slot.limit_length(leash)
+	_move_toward(unit, desired, dt, speed_scale, 1.0)
 
 
 func _uses_flexible(group: FormationGroup) -> bool:
@@ -1188,7 +1387,7 @@ func _in_melee_with_current_target(unit: BattleUnit) -> bool:
 	if unit.target_id != BattleUnit.OBJECTIVE_TARGET and (unit.target_id < 0 or unit.target_id >= units.size() or not units[unit.target_id].alive):
 		return false
 	var edge := unit.position.distance_to(_hostile_position(unit.target_id)) - unit.radius - _hostile_radius(unit.target_id)
-	return edge <= unit.attack_range
+	return edge <= _contact_range(unit)
 
 
 ## Enemies already inside a teammate's fight, a little past that teammate's own
@@ -1317,6 +1516,12 @@ func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 	if unit.target_id != BattleUnit.OBJECTIVE_TARGET and (unit.target_id < 0 or unit.target_id >= units.size() or not units[unit.target_id].alive):
 		return false
 	var point := _hostile_position(unit.target_id)
+	# Preferred distance sits on the Flexible engage radius. Treating that as a
+	# joined fight would commit every archer and hold the anchor in place.
+	# A ranged soldier only joins the Flexible fight once the enemy is in contact.
+	if _is_ranged(unit):
+		var ranged_edge := unit.position.distance_to(point) - unit.radius - _hostile_radius(unit.target_id)
+		return ranged_edge <= _contact_range(unit)
 	if group.anchor.distance_to(point) <= EngagementDoctrine.ENGAGE_RADIUS + FLEXIBLE_RELEASE:
 		return true
 	# Already joined: finish this target even after it leaves the anchor radius.
@@ -1411,7 +1616,7 @@ func _flexible_attackers(team: BattleUnit.Team, target_id: int, except_id: int) 
 
 func _melee_target(unit: BattleUnit) -> int:
 	var best_id := BattleUnit.NO_TARGET
-	var best_edge := unit.attack_range
+	var best_edge := _contact_range(unit)
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
@@ -1503,11 +1708,11 @@ func _enemy_in_attack_range(unit: BattleUnit) -> bool:
 		if not other.alive or other.team == unit.team:
 			continue
 		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
-		if edge <= unit.attack_range:
+		if edge <= _contact_range(unit):
 			return true
 	if _objective_for(unit.team):
 		var objective_edge := unit.position.distance_to(objective.position) - unit.radius - objective.radius
-		if objective_edge <= unit.attack_range:
+		if objective_edge <= _contact_range(unit):
 			return true
 	return false
 
@@ -1536,7 +1741,7 @@ func _objective_blocks_front(group: FormationGroup) -> bool:
 		if not member.alive or member.rank >= ranks:
 			continue
 		var edge := member.position.distance_to(objective.position) - member.radius - objective.radius
-		if edge <= member.attack_range:
+		if edge <= _contact_range(member):
 			return true
 	return false
 

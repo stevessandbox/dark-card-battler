@@ -506,6 +506,56 @@ static func create_formation_hazard_trial(content: Object, profile: FireBombProf
 	return simulation
 
 
+## Friendly footmen in front, archers behind them, and an enemy line walking in.
+## Not a campaign node.
+static func create_archer_support_trial(content: Object) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, &"dry")
+	var footman: UnitData = content.get_unit(&"footman")
+	var archer: UnitData = content.get_unit(&"archer")
+	var goblin: UnitData = content.get_unit(&"goblin_grunt")
+	var strike: AbilityData = content.get_ability(&"strike")
+	var shoot: AbilityData = content.get_ability(&"shoot")
+	var line: FormationData = content.get_formation(&"line")
+	_add_formed_block(simulation, footman, strike, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(360.0, 390.0), 6, EngagementDoctrine.Kind.DISCIPLINED)
+	_add_formed_block(simulation, archer, shoot, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(180.0, 390.0), 4, EngagementDoctrine.Kind.FLEXIBLE)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.ENEMY, line, Vector2.LEFT, Vector2(1040.0, 390.0), 6, EngagementDoctrine.Kind.DISCIPLINED)
+	return simulation
+
+
+## Archers alone, with enemy melee starting far enough away to watch the approach.
+## Not a campaign node.
+static func create_ranged_formation_trial(content: Object) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, &"dry")
+	var archer: UnitData = content.get_unit(&"archer")
+	var goblin: UnitData = content.get_unit(&"goblin_grunt")
+	var shoot: AbilityData = content.get_ability(&"shoot")
+	var strike: AbilityData = content.get_ability(&"strike")
+	var line: FormationData = content.get_formation(&"line")
+	_add_formed_block(simulation, archer, shoot, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(300.0, 390.0), 6, EngagementDoctrine.Kind.DISCIPLINED)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.ENEMY, line, Vector2.LEFT, Vector2(1080.0, 390.0), 6, EngagementDoctrine.Kind.FLEXIBLE)
+	return simulation
+
+
+## Archers behind a melee line, with an enemy wedge coming straight at them.
+## Not a campaign node.
+static func create_enemy_wedge_trial(content: Object) -> BattleSimulation:
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, &"dry")
+	var footman: UnitData = content.get_unit(&"footman")
+	var archer: UnitData = content.get_unit(&"archer")
+	var goblin: UnitData = content.get_unit(&"goblin_grunt")
+	var strike: AbilityData = content.get_ability(&"strike")
+	var shoot: AbilityData = content.get_ability(&"shoot")
+	var line: FormationData = content.get_formation(&"line")
+	var wedge: FormationData = content.get_formation(&"wedge")
+	_add_formed_block(simulation, footman, strike, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(420.0, 390.0), 4, EngagementDoctrine.Kind.DISCIPLINED)
+	_add_formed_block(simulation, archer, shoot, BattleUnit.Team.FRIENDLY, line, Vector2.RIGHT, Vector2(220.0, 390.0), 4, EngagementDoctrine.Kind.FLEXIBLE)
+	_add_formed_block(simulation, goblin, strike, BattleUnit.Team.ENEMY, wedge, Vector2.LEFT, Vector2(1000.0, 390.0), 6, EngagementDoctrine.Kind.FLEXIBLE)
+	return simulation
+
+
 static func _add_formed_block(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, team: BattleUnit.Team, formation: FormationData, facing: Vector2, centre: Vector2, count: int, doctrine: int) -> void:
 	var ids: Array[int] = []
 	for point in FormationLayout.positions(formation, count, facing, centre):

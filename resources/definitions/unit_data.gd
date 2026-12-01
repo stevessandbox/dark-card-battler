@@ -21,6 +21,9 @@ extends GameDefinition
 ## effective cooldown = ability cooldown / attack_speed. 2.0 attacks twice as
 ## often as 1.0. Attack frequency only; it never affects walking.
 @export var attack_speed: float = 1.0
+## Edge distance a ranged unit tries to keep from a hostile. 0 means it has no
+## standoff and closes to attack range, which is every melee unit.
+@export var preferred_distance: float = 0.0
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with.

@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 35
+attack = 8
+defense = 0
+move_speed = 75.0
+attack_range = 250.0
+attack_speed = 1.0
+preferred_distance = 180.0
+ability_ids = Array[StringName]([&"shoot"])
+placeholder_color = Color(0.86, 0.55, 0.22, 1)
+id = &"archer"
+display_name = "Archer"
+description = "A ranged soldier who shoots from a distance and tries not to close into melee."

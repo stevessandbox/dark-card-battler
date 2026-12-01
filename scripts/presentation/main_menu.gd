@@ -9,6 +9,9 @@ extends Control
 @onready var _snow_trial_button: Button = %SnowTrialButton
 @onready var _formation_hazard_button: Button = %FormationHazardTrialButton
 @onready var _village_outskirts_button: Button = %VillageOutskirtsButton
+@onready var _archer_support_button: Button = %ArcherSupportButton
+@onready var _ranged_formation_button: Button = %RangedFormationButton
+@onready var _enemy_wedge_button: Button = %EnemyWedgeButton
 @onready var _settings_panel: Control = %SettingsPanel
 
 
@@ -21,4 +24,7 @@ func _ready() -> void:
 	_snow_trial_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"snow"))
 	_formation_hazard_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"formation_hazard"))
 	_village_outskirts_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"village_outskirts"))
+	_archer_support_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"archer_support"))
+	_ranged_formation_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"ranged_formation"))
+	_enemy_wedge_button.pressed.connect(func() -> void: GameManager.start_development_trial(&"enemy_wedge"))
 	_new_game_button.grab_focus()

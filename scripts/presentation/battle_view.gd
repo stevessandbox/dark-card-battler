@@ -47,6 +47,7 @@ const POISON_COLOR := Color(0.35, 0.75, 0.28, 0.4)
 const BOMB_COLOR := Color(0.96, 0.42, 0.08)
 const BOMB_CORE_COLOR := Color(1.0, 0.92, 0.55)
 const BOMB_OUTLINE_COLOR := Color(0.18, 0.05, 0.02)
+const PROJECTILE_COLOR := Color(0.96, 0.86, 0.28, 1)
 ## Large enough to follow across the field, and distinct from a soldier's body.
 const BOMB_RADIUS := 13.0
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
@@ -350,7 +351,7 @@ func advance_battle(delta: float) -> void:
 		_refresh_hazards()
 		return
 	_simulation.advance(delta)
-	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty():
+	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty() or not _simulation.projectiles.is_empty():
 		queue_redraw()
 		_refresh_hazards()
 
@@ -668,6 +669,12 @@ func begin_trial(trial_id: StringName) -> void:
 	elif trial_id == &"village_outskirts":
 		_simulation = BattleSetup.create_first_battle(GameData)
 		_environment = BattlefieldEnvironments.get_environment(&"village_outskirts")
+	elif trial_id == &"archer_support":
+		_simulation = BattleSetup.create_archer_support_trial(GameData)
+	elif trial_id == &"ranged_formation":
+		_simulation = BattleSetup.create_ranged_formation_trial(GameData)
+	elif trial_id == &"enemy_wedge":
+		_simulation = BattleSetup.create_enemy_wedge_trial(GameData)
 	else:
 		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
 	_connect_simulation()
@@ -685,6 +692,8 @@ func _connect_simulation() -> void:
 	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
 	_simulation.objective_damaged.connect(_on_objective_changed)
 	_simulation.objective_destroyed.connect(_on_objective_destroyed)
+	_simulation.projectile_launched.connect(_on_projectile_changed)
+	_simulation.projectile_resolved.connect(_on_projectile_changed)
 
 
 ## The campaign encounter being fought, or null when this battle is not part of
@@ -974,6 +983,11 @@ func hazard_effect_positions() -> Array[Vector2]:
 	return _hazards.effect_points.duplicate()
 
 
+func _on_projectile_changed(_projectile_id: int, _first: int, _second = null) -> void:
+	queue_redraw()
+	_refresh_hazards()
+
+
 func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:
 	queue_redraw()
 
@@ -1100,3 +1114,9 @@ class HazardCanvas extends Node2D:
 				})
 			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
 				ground.draw_circle(self, bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
+		for shot in simulation.projectiles:
+			if not shot.active:
+				continue
+			var tail := shot.position - shot.direction * 10.0
+			ground.draw_line(self, tail, shot.position, BattleView.PROJECTILE_COLOR, 2.0)
+			ground.draw_circle(self, shot.position, 3.5, BattleView.PROJECTILE_COLOR)

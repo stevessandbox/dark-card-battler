@@ -76,6 +76,7 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	await _test_battlefield_presentation()
 	await _test_development_trials()
+	await _test_ranged_combat()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -112,6 +113,18 @@ func _test_data() -> void:
 	_check("footman loads", _unit(&"footman") != null)
 	_check("goblin_grunt loads", _unit(&"goblin_grunt") != null)
 	_check("strike loads", _strike() != null)
+	var archer := _unit(&"archer")
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	_check("archer loads as a ranged family", archer != null and archer.display_name == "Archer" and archer.max_health == 35 and archer.attack == 8 and archer.defense == 0 and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.ability_ids == [&"shoot"])
+	_check("shoot is a ranged ability", shoot != null and shoot.kind == AbilityData.Kind.RANGED and is_equal_approx(shoot.cooldown, 1.8) and shoot.power == 0 and is_equal_approx(shoot.projectile_speed, 420.0))
+	var fresh := GameSession.new(1)
+	var vendor: VendorData = _content.get_vendor(&"camp_basic")
+	var sells_archer := false
+	if vendor != null:
+		for offer in vendor.offers:
+			if offer != null and offer.unit_id == &"archer":
+				sells_archer = true
+	_check("a new session does not own, unlock or get sold an archer", fresh.army.get_owned(&"archer") == 0 and not fresh.army.is_available(&"archer") and fresh.army.get_owned(&"footman") == 3 and not sells_archer)
 	_check("goblin enemy points at goblin_grunt", _content.get_enemy(&"goblin").unit_id == &"goblin_grunt")
 
 
@@ -4544,6 +4557,249 @@ func _test_development_trials() -> void:
 	for _frame in 3:
 		await process_frame
 	_check("leaving the formation trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+
+func _test_ranged_combat() -> void:
+	print("--- ranged combat ---")
+	var line := _formation(&"line")
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var sample := BattleUnit.new(0, _unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2.ZERO)
+	_check("an archer copies ranged timing and reach", is_equal_approx(sample.attack_cooldown, 1.8) and is_equal_approx(sample.projectile_speed, 420.0) and is_equal_approx(sample.preferred_distance, 180.0) and sample.ability_kind == AbilityData.Kind.RANGED and sample.max_health == 35)
+
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var footman := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var melee_goblin := melee.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	var melee_health := melee_goblin.health
+	melee.tick()
+	_check("melee still damages on the attack tick and creates no projectile", melee.projectiles.is_empty() and melee_goblin.health == melee_health - (footman.attack + footman.ability_power) and melee_goblin.alive)
+
+	var parked := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	var parked_archer: BattleUnit = parked.units[0]
+	var parked_goblin: BattleUnit = parked.units[1]
+	var parked_health := parked_goblin.health
+	parked.tick()
+	var first_shot: Projectile = parked.projectiles[0]
+	_check("a ranged attack in range launches one projectile and does not damage yet", parked.projectiles.size() == 1 and first_shot.id == 0 and first_shot.source_id == parked_archer.id and first_shot.target_id == parked_goblin.id and first_shot.active and parked_goblin.health == parked_health and is_equal_approx(parked_archer.cooldown_remaining, 1.8))
+	var launched_at := first_shot.position
+	parked.tick()
+	var travelled := first_shot.position.distance_to(launched_at)
+	_check("a projectile moves on the fixed tick", is_equal_approx(travelled, 420.0 / 60.0) and first_shot.active and parked_goblin.health == parked_health, "moved %.3f" % travelled)
+	var guard := 0
+	while first_shot.active and guard < 80:
+		parked.tick()
+		guard += 1
+	_check("damage is applied only when the shot arrives", first_shot.arrived and first_shot.hit and parked_goblin.health == parked_health - 8 and parked_goblin.alive)
+	var before_second := parked.projectiles.size()
+	_tick_for(parked, 1.8)
+	_check("projectile ids stay sequential", parked.projectiles.size() > before_second and parked.projectiles[before_second].id == before_second)
+
+	var twin_a := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	var twin_b := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	_tick_for(twin_a, 1.0)
+	_tick_for(twin_b, 1.0)
+	var same_ids := twin_a.projectiles.size() == twin_b.projectiles.size() and twin_a.projectiles.size() > 0
+	if same_ids:
+		for index in twin_a.projectiles.size():
+			var left: Projectile = twin_a.projectiles[index]
+			var right: Projectile = twin_b.projectiles[index]
+			if left.id != right.id or left.position.distance_to(right.position) > 0.01 or left.hit != right.hit:
+				same_ids = false
+	_check("two ranged battles assign the same projectile ids and positions", same_ids)
+
+	var distant := _ranged_field(0.0, 0.0, Vector2(300.0, 400.0), Vector2(900.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	var distant_health: int = distant.units[1].health
+	_tick_for(distant, 3.0)
+	_check("an archer does not shoot past weapon range", distant.projectiles.is_empty() and distant.units[1].health == distant_health and distant.units[0].position.distance_to(Vector2(300.0, 400.0)) < 1.0)
+
+	var blocked := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	blocked.units[0].cooldown_remaining = 100.0
+	var path_target: BattleUnit = blocked.units[1]
+	var bystander := blocked.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var through := Projectile.new()
+	through.target_id = path_target.id
+	through.team = BattleUnit.Team.FRIENDLY
+	through.position = blocked.units[0].position
+	through.aim = path_target.position
+	through.speed = 420.0
+	through.damage = 8
+	through.remaining_lifetime = 2.0
+	blocked.projectiles.append(through)
+	var bystander_health := bystander.health
+	var target_health := path_target.health
+	var path_steps := 0
+	while through.active and path_steps < 80:
+		blocked.tick()
+		path_steps += 1
+	_check("a soldier standing on the flight path is not damaged", through.hit and path_target.health == target_health - 8 and bystander.health == bystander_health and bystander.alive)
+
+	var missed := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE, 1)
+	missed.tick()
+	var doomed: BattleUnit = missed.units[1]
+	var witness := missed.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	_kill(missed, doomed)
+	var shot: Projectile = missed.projectiles[0]
+	var steps := 0
+	while shot.active and steps < 80:
+		missed.tick()
+		steps += 1
+	_check("a target that dies before impact is not damaged again and nobody else is", not shot.hit and not shot.active and doomed.health == 0 and witness.health == witness.max_health)
+
+	var expired := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	expired.tick()
+	var fading: Projectile = expired.projectiles[0]
+	fading.aim = fading.position + Vector2(400.0, 0.0)
+	fading.remaining_lifetime = 0.0001
+	var fading_health: int = expired.units[1].health
+	expired.tick()
+	_check("a projectile that runs out of lifetime does no damage", not fading.active and not fading.arrived and not fading.hit and expired.units[1].health == fading_health)
+
+	var ending := BattleSimulation.new(BattleSetup.ARENA)
+	var end_archer := ending.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var end_goblin := ending.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(628.0, 400.0))
+	end_goblin.health = 8
+	var killer := Projectile.new()
+	killer.id = 0
+	killer.source_id = end_archer.id
+	killer.team = BattleUnit.Team.FRIENDLY
+	killer.target_id = end_goblin.id
+	killer.position = end_goblin.position
+	killer.aim = end_goblin.position
+	killer.speed = 420.0
+	killer.damage = 8
+	killer.remaining_lifetime = 1.0
+	var revenge := Projectile.new()
+	revenge.id = 1
+	revenge.source_id = end_goblin.id
+	revenge.team = BattleUnit.Team.ENEMY
+	revenge.target_id = end_archer.id
+	revenge.position = end_archer.position
+	revenge.aim = end_archer.position
+	revenge.speed = 420.0
+	revenge.damage = 80
+	revenge.remaining_lifetime = 1.0
+	ending.projectiles.append(killer)
+	ending.projectiles.append(revenge)
+	var archer_health := end_archer.health
+	ending.tick()
+	_check("a killing shot ends the battle and a later shot does not land", ending.result == BattleSimulation.Result.VICTORY and killer.hit and not revenge.hit and not revenge.active and end_archer.health == archer_health and end_goblin.health == 0)
+	ending.tick()
+	_check("no projectile damages anyone after the battle has ended", ending.result == BattleSimulation.Result.VICTORY and end_archer.health == archer_health and ending.tick_count == 1)
+
+	var approach := _ranged_field(75.0, 0.0, Vector2(300.0, 400.0), Vector2(760.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	_tick_for(approach, 6.0)
+	var approach_edge := _pair_edge(approach.units[0], approach.units[1])
+	_check("a disciplined archer closes to the preferred distance and fires", approach.projectiles.size() > 0 and approach_edge > 150.0 and approach_edge < 220.0 and approach.units[1].health < approach.units[1].max_health, "edge %.1f shots %d" % [approach_edge, approach.projectiles.size()])
+	var flexible := _ranged_field(75.0, 0.0, Vector2(300.0, 400.0), Vector2(760.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE, 1)
+	_tick_for(flexible, 6.0)
+	var flexible_edge := _pair_edge(flexible.units[0], flexible.units[1])
+	_check("a flexible archer also holds the preferred distance and fires", flexible.groups[0].doctrine == EngagementDoctrine.Kind.FLEXIBLE and flexible.projectiles.size() > 0 and flexible_edge > 150.0 and flexible_edge < 220.0, "edge %.1f" % flexible_edge)
+
+	var retreat := _ranged_field(75.0, 0.0, Vector2(520.0, 400.0), Vector2(588.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 4)
+	var retreat_before := _pair_edge(retreat.units[0], retreat.units[4])
+	var span_before := retreat.units[0].position.distance_to(retreat.units[3].position)
+	var anchor_before: float = retreat.groups[0].anchor.x
+	_tick_for(retreat, 2.2)
+	var retreat_after := _pair_edge(retreat.units[0], retreat.units[4])
+	var span_after := retreat.units[0].position.distance_to(retreat.units[3].position)
+	var slot_error := _mean_slot_error(retreat, retreat.groups[0])
+	_check("archers back away from a close enemy without dropping the formation", retreat_after > retreat_before + 80.0 and retreat_after < 230.0 and retreat.groups[0].anchor.x < anchor_before - 50.0 and absf(span_after - span_before) < 24.0 and slot_error < 40.0, "edge %.1f -> %.1f span %.1f slot %.1f" % [retreat_before, retreat_after, span_after, slot_error])
+
+	var screen := _ranged_field(0.0, 0.0, Vector2(200.0, 400.0), Vector2(428.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
+	var foot_data: UnitData = _unit(&"footman").duplicate()
+	foot_data.move_speed = 0.0
+	var screen_foot := screen.add_unit(foot_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(340.0, 400.0))
+	var screen_enemy: BattleUnit = screen.units[1]
+	_tick_for(screen, 1.2)
+	var aimed_at_enemy := false
+	for launched in screen.projectiles:
+		if launched.target_id == screen_enemy.id:
+			aimed_at_enemy = true
+	_check("an archer fires at the enemy while a friendly soldier is closer", aimed_at_enemy and screen_enemy.health < screen_enemy.max_health and screen_foot.health == screen_foot.max_health)
+
+	var cloud := BattleSimulation.new(BattleSetup.ARENA)
+	var cloud_archer: UnitData = _unit(&"archer").duplicate()
+	cloud_archer.move_speed = 0.0
+	var cloud_enemy: UnitData = _unit(&"goblin_grunt").duplicate()
+	cloud_enemy.move_speed = 0.0
+	var poisoned := cloud.add_unit(cloud_archer, shoot, BattleUnit.Team.FRIENDLY, Vector2(420.0, 360.0))
+	cloud.add_unit(cloud_enemy, _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 360.0))
+	cloud.add_poison_cloud(poisoned.position, 36.0, 2.0, 4, 0.5)
+	var poisoned_health := poisoned.health
+	_tick_for(cloud, 1.0)
+	_check("poison still damages an archer and does not invent a shot", poisoned.health < poisoned_health and cloud.projectiles.is_empty() and cloud.effects.size() == 1)
+	var waved := _waved_battle(1, [_enemy_wave(0.5, &"line", 2, Vector2.ZERO)])
+	_keep_alive(waved)
+	var before_wave := waved.units.size()
+	_tick_for(waved, 1.0)
+	_check("reinforcement waves still arrive during a tick that can advance projectiles", waved.units.size() > before_wave)
+
+	var support := BattleSetup.create_archer_support_trial(_content)
+	var support_archers := 0
+	var support_footmen := 0
+	var support_goblins := 0
+	for unit in support.units:
+		if unit.data.id == &"archer":
+			support_archers += 1
+		elif unit.data.id == &"footman":
+			support_footmen += 1
+		elif unit.data.id == &"goblin_grunt":
+			support_goblins += 1
+	var ranged_only := BattleSetup.create_ranged_formation_trial(_content)
+	var wedge_trial := BattleSetup.create_enemy_wedge_trial(_content)
+	var wedge_shape := false
+	var wedge_archers := 0
+	for group in wedge_trial.groups:
+		if group.formation != null and group.formation.shape == FormationData.Shape.WEDGE:
+			wedge_shape = true
+	for unit in wedge_trial.units:
+		if unit.data.id == &"archer":
+			wedge_archers += 1
+	_check("the three ranged trials stay outside the campaign", support.objective == null and support_archers == 4 and support_footmen == 6 and support_goblins == 6 and ranged_only.units.size() == 12 and wedge_shape and wedge_archers == 4)
+
+	_gm().return_to_main_menu()
+	for _frame in 3:
+		await process_frame
+	var menu := current_scene
+	_check("the main menu offers the ranged trials", menu.name == "MainMenu" and menu.get_node("%ArcherSupportButton").text == "Dev: Archer Support" and menu.get_node("%RangedFormationButton").text == "Dev: Ranged Formation" and menu.get_node("%EnemyWedgeButton").text == "Dev: Enemy Wedge")
+	menu.get_node("%ArcherSupportButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	var sim: BattleSimulation = view.get_simulation()
+	var opened_archer := false
+	for unit in sim.units:
+		if unit.data.id == &"archer":
+			opened_archer = true
+	_check("Archer Support opens as a development trial", game.name == "Game" and _gm().development_trial == &"archer_support" and _gm().session.campaign.get_current_node() == null and opened_archer and sim.objective == null)
+	view.advance_battle(view.START_DELAY)
+	for _step in 80:
+		view.advance_battle(0.1)
+	await process_frame
+	_check("archer support fires placeholder shots during the trial", sim.projectiles.size() > 0, "shots %d result %s" % [sim.projectiles.size(), sim.result])
+	game.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("leaving Archer Support restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+
+func _ranged_field(archer_speed: float, enemy_speed: float, archer_at: Vector2, enemy_at: Vector2, doctrine: int, count: int) -> BattleSimulation:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var archer_data: UnitData = _unit(&"archer").duplicate()
+	archer_data.move_speed = archer_speed
+	var goblin_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	goblin_data.move_speed = enemy_speed
+	var ids: Array = []
+	for point in FormationLayout.positions(_formation(&"line"), count, Vector2.RIGHT, archer_at):
+		ids.append(sim.add_unit(archer_data, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
+	sim.add_group(_formation(&"line"), Vector2.RIGHT, ids, doctrine)
+	var enemy := sim.add_unit(goblin_data, _strike(), BattleUnit.Team.ENEMY, enemy_at)
+	sim.add_group(_formation(&"line"), Vector2.LEFT, [enemy.id], EngagementDoctrine.Kind.DISCIPLINED)
+	return sim
+
+
+func _pair_edge(left: BattleUnit, right: BattleUnit) -> float:
+	return left.position.distance_to(right.position) - left.radius - right.radius
 
 
 func _test_army_casualties() -> void:

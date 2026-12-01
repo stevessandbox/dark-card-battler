@@ -30,6 +30,10 @@ var ability_kind: AbilityData.Kind = AbilityData.Kind.MELEE
 var fire_bomb: FireBombProfile
 var move_speed: float
 var attack_range: float
+## Logical pixels per second. 0 for a melee unit.
+var projectile_speed: float = 0.0
+## Edge distance this soldier tries to keep. 0 means close to attack range.
+var preferred_distance: float = 0.0
 ## Seconds between attacks: ability cooldown / attack_speed.
 var attack_cooldown: float
 var radius: float = DEFAULT_RADIUS
@@ -84,6 +88,7 @@ func _init(
 	defense = roundi(unit_data.defense * stat_multiplier)
 	move_speed = unit_data.move_speed
 	attack_range = unit_data.attack_range
+	preferred_distance = maxf(0.0, unit_data.preferred_distance)
 
 	var base_cooldown := 1.0
 	ability_power = 0
@@ -92,6 +97,7 @@ func _init(
 		ability_power = ability.power
 		ability_kind = ability.kind
 		fire_bomb = ability.fire_bomb
+		projectile_speed = maxf(0.0, ability.projectile_speed)
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
 
 	health = max_health
