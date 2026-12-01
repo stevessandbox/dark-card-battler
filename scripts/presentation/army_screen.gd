@@ -23,6 +23,7 @@ var _tab := Tab.ROSTER
 var _selected_id: StringName = &""
 var _recipe_id: StringName = &""
 var _quantity: SpinBox
+var _updating_quantity := false
 var _evolve_button: Button
 var _evolve_all_button: Button
 var _evolution_message: Label
@@ -319,7 +320,7 @@ func _evolution_map(family_id: StringName) -> PanelContainer:
 	box.add_child(heading)
 	var lines: PackedStringArray = []
 	for unit in UnitCatalog.units_in(GameData, _army, family_id):
-		for recipe in UnitEvolution.recipes_for(GameData, unit.id):
+		for recipe in _recipes_in_order(unit.id):
 			var line := "%s → %s" % [unit.display_name, recipe.display_name if recipe.display_name != "" else _display_name(recipe.destination_id)]
 			lines.append(line)
 			var link := _label(line, 0)
@@ -464,7 +465,7 @@ func _stat_block(unit: UnitData) -> String:
 
 
 func _path_summary(unit: UnitData) -> String:
-	var recipes := UnitEvolution.recipes_for(GameData, unit.id)
+	var recipes := _recipes_in_order(unit.id)
 	if recipes.is_empty():
 		return "Evolution: none from this unit."
 	var names: Array[String] = []
@@ -476,7 +477,7 @@ func _path_summary(unit: UnitData) -> String:
 func _build_evolution_detail(unit: UnitData) -> void:
 	_detail.add_child(_label("Evolution — %s" % unit.display_name, 22))
 	_detail.add_child(_wrapping("Evolution changes the unit type. It does not change doctrine or statistics on its own."))
-	var recipes := UnitEvolution.recipes_for(GameData, unit.id)
+	var recipes := _recipes_in_order(unit.id)
 	if recipes.is_empty():
 		var empty := _label("No owned path leaves this unit.", 0)
 		empty.name = "EvolveDetail"
@@ -490,7 +491,12 @@ func _build_evolution_detail(unit: UnitData) -> void:
 	for choice in recipes:
 		var path := Button.new()
 		path.name = "EvolveTo_%s" % choice.destination_id
-		path.text = choice.display_name if choice.display_name != "" else _display_name(choice.destination_id)
+		var unlocked := _army.is_available(choice.destination_id) or _army.is_tracked(choice.destination_id)
+		var path_name := choice.display_name if choice.display_name != "" else _display_name(choice.destination_id)
+		path.text = path_name if unlocked else "%s (locked)" % path_name
+		path.tooltip_text = "Already in the roster." if unlocked else "A possible evolution. This unit stays off the roster until you evolve into it."
+		if not unlocked:
+			path.add_theme_color_override("font_color", Color(0.78, 0.74, 0.62))
 		path.toggle_mode = true
 		path.button_pressed = choice.id == recipe.id
 		path.pressed.connect(_on_path_pressed.bind(choice.id))
@@ -501,12 +507,15 @@ func _build_evolution_detail(unit: UnitData) -> void:
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 8)
 	_detail.add_child(controls)
-	controls.add_child(_label("Quantity", 0))
+	controls.add_child(_label("Operations", 0))
 	_quantity = SpinBox.new()
 	_quantity.name = "EvolveQuantity"
 	_quantity.min_value = 1
+	_quantity.step = 1
 	_quantity.max_value = ArmyState.MAX_POPULATION
 	_quantity.rounded = true
+	_quantity.allow_greater = false
+	_quantity.allow_lesser = false
 	_quantity.value_changed.connect(func(_value: float) -> void: _refresh_evolution_actions())
 	controls.add_child(_quantity)
 	_evolve_button = Button.new()
@@ -519,6 +528,9 @@ func _build_evolution_detail(unit: UnitData) -> void:
 	_evolve_all_button.text = "Evolve all eligible"
 	_evolve_all_button.pressed.connect(_on_evolve_pressed.bind(true))
 	controls.add_child(_evolve_all_button)
+	var totals := _wrapping("")
+	totals.name = "EvolveTotals"
+	_detail.add_child(totals)
 	_evolution_message = _label("", 0)
 	_evolution_message.name = "EvolveMessage"
 	_detail.add_child(_evolution_message)
@@ -573,28 +585,93 @@ func _on_evolve_pressed(whole_population: bool) -> void:
 	if _recipe_id == &"":
 		return
 	var recipe := GameData.get_evolution(_recipe_id)
-	var result := _army_session().evolve_all(recipe) if whole_population else _army_session().evolve(recipe, int(_quantity.value))
+	var operations := 0 if _quantity == null else int(_quantity.value)
+	var result := _army_session().evolve_all(recipe) if whole_population else _army_session().evolve(recipe, operations * recipe.source_count)
 	if _evolution_message != null:
 		_evolution_message.text = UnitEvolution.explain(result)
 	_refresh.call_deferred()
 
 
 func _refresh_evolution_actions() -> void:
-	if _quantity == null or _evolve_button == null:
+	if _updating_quantity or _quantity == null or _evolve_button == null:
 		return
+	_updating_quantity = true
 	var recipe: EvolutionRecipe = null
 	if _recipe_id != &"":
 		recipe = GameData.get_evolution(_recipe_id)
-	var room := 0 if recipe == null else UnitEvolution.max_quantity(_army_session(), recipe)
-	if _quantity.value > room:
-		_quantity.value = maxi(room, 1)
-	_quantity.max_value = maxi(room, 1)
-	_quantity.editable = room > 0
-	var exact := UnitEvolution.Result.UNKNOWN_RECIPE if recipe == null else UnitEvolution.check(_army_session(), recipe, int(_quantity.value))
-	_evolve_button.disabled = room <= 0 or exact != UnitEvolution.Result.OK
-	_evolve_all_button.disabled = room <= 0
+	var maximum := 0
+	if recipe != null and recipe.source_count > 0:
+		maximum = int(UnitEvolution.max_quantity(_army_session(), recipe) / float(recipe.source_count))
+	_quantity.min_value = 0
+	_quantity.max_value = maximum
+	_quantity.step = 1
+	if _quantity.value > maximum:
+		_quantity.value = maximum
+	if maximum > 0 and _quantity.value < 1:
+		_quantity.value = 1
+	_quantity.editable = maximum > 0
+	var selected := int(_quantity.value)
+	var exact := UnitEvolution.Result.UNKNOWN_RECIPE
+	if recipe != null:
+		exact = UnitEvolution.check(_army_session(), recipe, selected * recipe.source_count if selected > 0 else recipe.source_count)
+	_evolve_button.disabled = maximum <= 0 or selected <= 0 or exact != UnitEvolution.Result.OK
+	_evolve_all_button.disabled = maximum <= 0
 	_evolve_button.tooltip_text = "" if not _evolve_button.disabled else UnitEvolution.explain(exact)
 	_evolve_all_button.tooltip_text = "" if not _evolve_all_button.disabled else UnitEvolution.explain(exact)
+	var totals := find_child("EvolveTotals", true, false) as Label
+	if totals != null and recipe != null:
+		totals.text = _evolution_totals(recipe, selected, maximum, exact)
+	_updating_quantity = false
+
+
+func _recipes_in_order(source_id: StringName) -> Array[EvolutionRecipe]:
+	var recipes := UnitEvolution.recipes_for(GameData, source_id)
+	recipes.sort_custom(func(a: EvolutionRecipe, b: EvolutionRecipe) -> bool:
+		var left := GameData.get_unit(a.destination_id)
+		var right := GameData.get_unit(b.destination_id)
+		var left_order := left.roster_order if left != null else 0
+		var right_order := right.roster_order if right != null else 0
+		if left_order == right_order:
+			return String(a.destination_id) < String(b.destination_id)
+		return left_order < right_order
+	)
+	return recipes
+
+
+func _evolution_totals(recipe: EvolutionRecipe, operations: int, maximum: int, blocked: UnitEvolution.Result) -> String:
+	var session := _army_session()
+	var owned := session.army.get_owned(recipe.source_id)
+	var destination_owned := session.army.get_owned(recipe.destination_id)
+	var tracked := session.army.is_tracked(recipe.destination_id) or session.army.is_available(recipe.destination_id)
+	var room := session.army.room_for(recipe.destination_id) if tracked else ArmyState.MAX_POPULATION
+	var consumed := operations * recipe.source_count
+	var produced := operations * recipe.yield_count
+	var lines := "Each operation: %d %s become %d %s.\nStep %d %s per operation. Cost %d Provisions per operation.\nOperations selected: %d. Maximum operations: %d.\nConsumes %d %s. Produces %d %s.\n%s remaining: %d.\n%s %d / %d, room %d.\nProvisions %d, this selection costs %d." % [
+		recipe.source_count,
+		_display_name(recipe.source_id),
+		recipe.yield_count,
+		_display_name(recipe.destination_id),
+		recipe.source_count,
+		_display_name(recipe.source_id),
+		recipe.provisions_each,
+		operations,
+		maximum,
+		consumed,
+		_display_name(recipe.source_id),
+		produced,
+		_display_name(recipe.destination_id),
+		_display_name(recipe.source_id),
+		owned - consumed,
+		_display_name(recipe.destination_id),
+		destination_owned,
+		ArmyState.MAX_POPULATION,
+		room,
+		session.provisions,
+		operations * recipe.provisions_each,
+	]
+	if maximum <= 0:
+		lines += "\nNo operations are possible. %s" % UnitEvolution.explain(blocked)
+	return lines
 
 
 func _describe_recipe(recipe: EvolutionRecipe) -> String:

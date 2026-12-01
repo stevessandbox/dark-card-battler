@@ -6,7 +6,7 @@
 script = ExtResource("1_recipe")
 source_id = &"footman"
 destination_id = &"veteran"
-source_count = 1
+source_count = 3
 yield_count = 1
 provisions_each = 4
 id = &"footman_to_veteran"

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EvolutionRecipe" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/evolution_recipe.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+source_id = &"footman"
+destination_id = &"archer"
+source_count = 2
+yield_count = 1
+provisions_each = 4
+id = &"footman_to_archer"
+display_name = "Archers"
+description = "Footmen become Archers: ranged soldiers in the same Human Infantry family. Provisional cost: 4 Provisions per evolution operation. This is a balance value and may change after testing."
