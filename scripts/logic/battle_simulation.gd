@@ -150,6 +150,7 @@ func add_unit(
 	stat_multiplier: float = 1.0
 ) -> BattleUnit:
 	var unit := BattleUnit.new(units.size(), unit_data, ability, team, start_position, stat_multiplier)
+	unit.bounds_entered = _body_inside(unit.position, unit.radius)
 	units.append(unit)
 	_alive_counts[team] += 1
 	_max_radius = maxf(_max_radius, unit.radius)
@@ -553,12 +554,13 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if unit.sidestep_remaining > 0.0:
 		unit.sidestep_remaining -= dt
 		var side := 1.0 if unit.id % 2 == 0 else -1.0
-		unit.position += direction.orthogonal() * side * unit.move_speed * SIDESTEP_SPEED_RATIO * dt
+		var strafe := direction.orthogonal() * side * unit.move_speed * SIDESTEP_SPEED_RATIO * dt
+		_relocate(unit, unit.position + strafe)
 		return
 
 	# Walk toward the target, never overshooting the point where it is in range.
 	var step := minf(unit.move_speed * dt, edge_distance - reach)
-	unit.position += direction * step
+	_relocate(unit, unit.position + direction * step)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
 
@@ -639,7 +641,7 @@ func _separate_units() -> void:
 	for unit in units:
 		if unit.alive:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
-			unit.position = _clamp_to_arena(unit.position + correction, unit.radius)
+			_relocate(unit, unit.position + correction)
 
 
 func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
@@ -1111,6 +1113,64 @@ func _clamp_to_arena(point: Vector2, radius: float) -> Vector2:
 	)
 
 
+## The centre is inside the rect that keeps this body on the logical battlefield.
+## Camera zoom and the window size are not part of this test.
+func _body_inside(point: Vector2, radius: float) -> bool:
+	var limit := maxf(radius, 0.0)
+	return point.x >= arena.position.x + limit - 0.01 \
+		and point.x <= arena.end.x - limit + 0.01 \
+		and point.y >= arena.position.y + limit - 0.01 \
+		and point.y <= arena.end.y - limit + 0.01
+
+
+## A soldier who has not yet crossed into the arena keeps an outside position.
+## The first step that lands inside marks them entered, and every later step stays in.
+func _relocate(unit: BattleUnit, point: Vector2) -> void:
+	if unit.bounds_entered:
+		unit.position = _clamp_to_arena(point, unit.radius)
+		return
+	unit.position = point
+	if _body_inside(point, unit.radius):
+		unit.bounds_entered = true
+		unit.position = _clamp_to_arena(point, unit.radius)
+
+
+## Slides the anchor so entered soldiers' slots stay on the battlefield.
+## A block that is wider than the arena is centred on that axis instead of
+## crushed one soldier at a time. Soldiers still outside are not pulled in.
+func _contain_group(group: FormationGroup) -> void:
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	var any := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or not member.bounds_entered:
+			continue
+		var slot := group.slot_position(member.home_offset)
+		var radius := member.radius
+		low.x = minf(low.x, slot.x - radius)
+		low.y = minf(low.y, slot.y - radius)
+		high.x = maxf(high.x, slot.x + radius)
+		high.y = maxf(high.y, slot.y + radius)
+		any = true
+	if not any:
+		return
+	var shift := Vector2.ZERO
+	if high.x - low.x >= arena.size.x:
+		shift.x = arena.get_center().x - (low.x + high.x) * 0.5
+	elif low.x < arena.position.x:
+		shift.x = arena.position.x - low.x
+	elif high.x > arena.end.x:
+		shift.x = arena.end.x - high.x
+	if high.y - low.y >= arena.size.y:
+		shift.y = arena.get_center().y - (low.y + high.y) * 0.5
+	elif low.y < arena.position.y:
+		shift.y = arena.position.y - low.y
+	elif high.y > arena.end.y:
+		shift.y = arena.end.y - high.y
+	group.anchor += shift
+
+
 static func _cell_of(point: Vector2, cell_size: float) -> Vector2i:
 	return Vector2i(floori(point.x / cell_size), floori(point.y / cell_size))
 
@@ -1137,39 +1197,56 @@ func _update_groups(dt: float) -> void:
 		# for any group that still has a living melee soldier.
 		if _living_are_ranged(group):
 			_update_ranged_anchor(group, dt)
+			_contain_group(group)
 			continue
 		if not group.strategic_active:
+			_contain_group(group)
 			continue
 		var offset := group.strategic_point - group.anchor
 		var distance := offset.length()
 		var direction := offset / distance if distance > 0.0001 else group.facing
 		var on_station := group.strategic_defend and objective != null and (distance <= objective.radius + DEFEND_STANDOFF or group.facing.dot(direction) <= 0.2)
 		var marching := group.strategic_objective and _objective_for(sample.team)
-		# A nearby fight holds the slots. It does not retarget the march, and it
-		# does not wheel the formation toward whichever soldier is closest.
+		# One soldier reaching the enemy is not the formation arriving. The
+		# anchor keeps the living target until it is itself in contact, so a
+		# ranged line cannot freeze the pursuit by touching a single pursuer.
+		# An objective march and a defend order still hold for their own reasons.
+		var arrived := _anchor_reached(group, sample, distance)
+		var keep_pursuit := not group.strategic_objective and not group.strategic_defend and not arrived
 		var tactical_hold := false
-		if _uses_flexible(group) and group.objective_group_id < 0 and _flexible_group_holding(group):
-			tactical_hold = true
-		elif _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
-			tactical_hold = true
-		if on_station or tactical_hold:
-			continue
-		var heading := 0.0
-		if distance > 8.0:
-			heading = absf(group.facing.angle_to(direction))
-			group.facing = _rotate_toward(group.facing, direction, _orientation_rate(group) * dt)
-		var pace := 1.0
-		if _rank_extent(group) > 140.0 and (heading > 0.2 or _member_outside_leash(group)):
-			# A wide rank swings its outer slots forward as it turns. Stay slower
-			# than the soldiers' walk home until those slots are caught up.
-			pace = clampf(group.formation.cohesion, 0.2, 1.0) * 0.5
-		elif _front_is_trailing(group):
-			pace = clampf(group.formation.cohesion, 0.2, 1.0)
-		# An objective march slows while a soldier is still out of their slot.
-		if marching and _member_outside_leash(group):
-			pace = minf(pace, 0.35)
-		var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
-		group.anchor = _clamp_to_arena(group.anchor + group.facing * speed * dt, BattleUnit.DEFAULT_RADIUS)
+		if not keep_pursuit:
+			if _uses_flexible(group) and group.objective_group_id < 0 and _flexible_group_holding(group):
+				tactical_hold = true
+			elif _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
+				tactical_hold = true
+		if not on_station and not tactical_hold:
+			var heading := 0.0
+			if distance > 8.0:
+				heading = absf(group.facing.angle_to(direction))
+				_turn_group(group, direction, _orientation_rate(group) * dt)
+			var pace := 1.0
+			if _rank_extent(group) > 140.0 and (heading > 0.2 or _member_outside_leash(group)):
+				# A wide rank swings its outer slots forward as it turns. Stay slower
+				# than the soldiers' walk home until those slots are caught up.
+				pace = clampf(group.formation.cohesion, 0.2, 1.0) * 0.5
+			elif _front_is_trailing(group):
+				pace = clampf(group.formation.cohesion, 0.2, 1.0)
+			# An objective march slows while a soldier is still out of their slot.
+			if marching and _member_outside_leash(group):
+				pace = minf(pace, 0.35)
+			var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
+			# Soldiers already fighting stay on their targets. The anchor still
+			# advances, slowly enough that the slots do not leave them behind.
+			if keep_pursuit and (_front_in_contact(group) or _member_returning(group)):
+				pace = minf(pace, clampf(group.formation.cohesion, 0.2, 1.0) * 0.5)
+				speed = _slowest_speed(group) * group.formation.move_speed_scale * pace
+			# A large turn keeps the anchor put. Stepping along the old facing
+			# walks the block away from its destination and then back.
+			# A facing that still points into the destination half keeps marching.
+			# Arrival is the anchor's own contact distance, not a soldier's.
+			if group.facing.dot(direction) > 0.0 and not arrived:
+				group.anchor += group.facing * speed * dt
+		_contain_group(group)
 
 
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
@@ -1240,7 +1317,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	# would stand just outside range until the enemy stepped in.
 	var gap := edge_distance - reach
 	if gap > 0.0 and gap <= 0.01:
-		unit.position = _clamp_to_arena(unit.position + direction * gap, unit.radius)
+		_relocate(unit, unit.position + direction * gap)
 		edge_distance = reach
 	if edge_distance <= reach:
 		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
@@ -1267,7 +1344,7 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 	if distance <= 0.01:
 		return
 	var step := minf(unit.move_speed * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
-	unit.position = _clamp_to_arena(unit.position + delta / distance * step, unit.radius)
+	_relocate(unit, unit.position + delta / distance * step)
 	unit.move_step_requested = step
 
 
@@ -1322,18 +1399,162 @@ func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
 	var distance := offset.length()
 	var toward := offset / distance if distance > 0.0001 else group.facing
 	var on_station := group.strategic_defend and objective != null and (distance <= objective.radius + DEFEND_STANDOFF or group.facing.dot(toward) <= 0.2)
-	if group.strategic_active and distance > 8.0:
-		group.facing = _rotate_toward(group.facing, toward, _orientation_rate(group) * dt)
 	var speed := _slowest_speed(group) * group.formation.move_speed_scale
-	if separation < preferred - RANGED_HOLD_BAND:
-		group.anchor = _clamp_to_arena(group.anchor - group.facing * speed * dt, BattleUnit.DEFAULT_RADIUS)
+	var retreating := separation < preferred - RANGED_HOLD_BAND
+	if retreating and (_soldier_on_wall(group) or _member_outside_leash(group)):
+		# A body on the wall cannot retreat further. A slot the soldier has not
+		# reached must not keep moving: that swing is what walked the anchor
+		# back into the field and then out again.
+		return
+	if group.strategic_active and distance > 8.0:
+		_turn_group(group, toward, _orientation_rate(group) * dt)
+	if retreating:
+		var threat := _nearest_hostile_point(group)
+		var away := group.anchor - threat
+		if away.length_squared() < 0.0001:
+			away = -group.facing
+		else:
+			away = away.normalized()
+		var step := _retreat_step(group, away * speed * dt)
+		if step.length_squared() > 0.0001:
+			group.anchor += step
 		return
 	if on_station or not group.strategic_active or separation <= preferred + RANGED_HOLD_BAND:
+		return
+	if _approach_stays_on_wall(group):
+		# Facing can sit parallel to a wall the line is already touching.
+		# Stepping along that facing never closes on the enemy.
+		return
+	if group.facing.dot(toward) <= 0.0:
 		return
 	var step := speed * dt
 	if separation < INF:
 		step = minf(step, maxf(0.0, separation - preferred))
-	group.anchor = _clamp_to_arena(group.anchor + group.facing * step, BattleUnit.DEFAULT_RADIUS)
+	group.anchor += group.facing * step
+
+
+## Drops the part of a retreat that would cross a wall, and the part that would
+## walk back into the field once that wall is already touching the slots.
+## Turns only as far as the slots still fit on the battlefield. A line that wheels
+## into a wall would otherwise be shoved back into the field on the next contain.
+func _turn_group(group: FormationGroup, direction: Vector2, max_radians: float) -> void:
+	var previous := group.facing
+	group.facing = _rotate_toward(group.facing, direction, max_radians)
+	if not _footprint_fits(group):
+		group.facing = previous
+
+
+func _footprint_fits(group: FormationGroup) -> bool:
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	var any := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or not member.bounds_entered:
+			continue
+		var slot := group.slot_position(member.home_offset)
+		low.x = minf(low.x, slot.x - member.radius)
+		low.y = minf(low.y, slot.y - member.radius)
+		high.x = maxf(high.x, slot.x + member.radius)
+		high.y = maxf(high.y, slot.y + member.radius)
+		any = true
+	if not any:
+		return true
+	if high.x - low.x >= arena.size.x or high.y - low.y >= arena.size.y:
+		return true
+	return low.x >= arena.position.x - 0.5 and high.x <= arena.end.x + 0.5 \
+		and low.y >= arena.position.y - 0.5 and high.y <= arena.end.y + 0.5
+
+
+func _soldier_on_wall(group: FormationGroup) -> bool:
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive and member.bounds_entered and _wall_sides(member) != Vector2.ZERO:
+			return true
+	return false
+
+
+## The body is flush with an edge. x is -1 on the left and +1 on the right.
+## y is -1 on the top and +1 on the bottom. A corner can set both.
+func _wall_sides(unit: BattleUnit) -> Vector2:
+	var sides := Vector2.ZERO
+	if unit.position.x - (arena.position.x + unit.radius) <= 1.0:
+		sides.x = -1.0
+	elif arena.end.x - unit.radius - unit.position.x <= 1.0:
+		sides.x = 1.0
+	if unit.position.y - (arena.position.y + unit.radius) <= 1.0:
+		sides.y = -1.0
+	elif arena.end.y - unit.radius - unit.position.y <= 1.0:
+		sides.y = 1.0
+	return sides
+
+
+## True when someone is already on a wall and facing does not lead off it.
+func _approach_stays_on_wall(group: FormationGroup) -> bool:
+	var touching := false
+	var leaving := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or not member.bounds_entered:
+			continue
+		var sides := _wall_sides(member)
+		if sides == Vector2.ZERO:
+			continue
+		touching = true
+		if sides.x != 0.0 and group.facing.x * sides.x < -0.2:
+			leaving = true
+		if sides.y != 0.0 and group.facing.y * sides.y < -0.2:
+			leaving = true
+	return touching and not leaving
+
+
+func _retreat_step(group: FormationGroup, step: Vector2) -> Vector2:
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
+	var any := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive or not member.bounds_entered:
+			continue
+		var slot := group.slot_position(member.home_offset)
+		low.x = minf(low.x, slot.x - member.radius)
+		low.y = minf(low.y, slot.y - member.radius)
+		high.x = maxf(high.x, slot.x + member.radius)
+		high.y = maxf(high.y, slot.y + member.radius)
+		any = true
+	if not any:
+		return step
+	var kept := step
+	# A body already within two radii of a wall has nowhere useful to retreat.
+	# Dropping the inward part stops a pursuer who slips past from dragging
+	# the line back into the field.
+	var touch := BattleUnit.DEFAULT_RADIUS * 2.0
+	if low.x <= arena.position.x + touch and kept.x > 0.0:
+		kept.x = 0.0
+	elif high.x >= arena.end.x - touch and kept.x < 0.0:
+		kept.x = 0.0
+	if low.y <= arena.position.y + touch and kept.y > 0.0:
+		kept.y = 0.0
+	elif high.y >= arena.end.y - touch and kept.y < 0.0:
+		kept.y = 0.0
+	return kept
+
+
+func _nearest_hostile_point(group: FormationGroup) -> Vector2:
+	var best := INF
+	var point := group.anchor
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		for other in units:
+			if not other.alive or other.team == member.team:
+				continue
+			var distance_sq := member.position.distance_squared_to(other.position)
+			if distance_sq < best:
+				best = distance_sq
+				point = other.position
+	return point
 
 
 ## Shoot while in weapon range, and step toward the preferred distance without
@@ -1377,6 +1598,14 @@ func _flexible_group_holding(group: FormationGroup) -> bool:
 
 ## The combat leash is unchanged. Waiting on a walk home starts only after the
 ## soldier is past that leash by their own body diameter.
+func _member_returning(group: FormationGroup) -> bool:
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive and _returning_to_slot(member, group):
+			return true
+	return false
+
+
 func _returning_to_slot(unit: BattleUnit, group: FormationGroup) -> bool:
 	return unit.position.distance_to(group.slot_position(unit.home_offset)) > _slot_leash(unit, group) + unit.radius * 2.0
 
@@ -1744,6 +1973,16 @@ func _objective_blocks_front(group: FormationGroup) -> bool:
 		if edge <= _contact_range(member):
 			return true
 	return false
+
+
+## The formation has reached its strategic point when the anchor, not a
+## single soldier, is within contact range of that point.
+func _anchor_reached(group: FormationGroup, sample: BattleUnit, distance: float) -> bool:
+	var target_radius := BattleUnit.DEFAULT_RADIUS
+	if group.strategic_unit_id >= 0 and group.strategic_unit_id < units.size():
+		target_radius = units[group.strategic_unit_id].radius
+	var edge := distance - sample.radius - target_radius
+	return edge <= _contact_range(sample)
 
 
 func _front_in_contact(group: FormationGroup) -> bool:

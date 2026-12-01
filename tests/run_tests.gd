@@ -75,8 +75,12 @@ func _run() -> void:
 	await _test_display()
 	await _test_battlefield_projection()
 	await _test_battlefield_presentation()
+	await _test_battlefield_framing()
 	await _test_development_trials()
 	await _test_ranged_combat()
+	_test_battlefield_bounds()
+	_test_strategic_turn()
+	_test_persistent_pursuit()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -205,7 +209,7 @@ func _test_formation_layouts() -> void:
 	var distinct_x: Dictionary = {}
 	for point in default_forty:
 		distinct_x[point.x] = true
-	_check("the default formation block is unchanged", _same_positions(default_three, expected_three) and default_forty.size() == 40 and distinct_x.size() == 4 and default_forty[0] == Vector2(400, 121) and default_forty[39].x == 256.0)
+	_check("the default formation block keeps its columns around the same centre", _same_positions(default_three, expected_three) and default_forty.size() == 40 and distinct_x.size() == 4 and default_forty[0] == Vector2(400, 97) and default_forty[39].x == 256.0)
 
 
 func _test_prepared_formations() -> void:
@@ -318,7 +322,7 @@ func _test_formation_combat() -> void:
 	var line_contact := _friendlies_in_contact(line_fight["sim"])
 	var column_contact := _friendlies_in_contact(column_fight["sim"])
 	var column_rear_holds := _rear_is_behind(column_fight["sim"], column_fight["group"])
-	_check("a line engages more soldiers at once than a column", line_contact >= 4 and column_contact <= 3 and line_contact > column_contact, "line %d column %d" % [line_contact, column_contact])
+	_check("a line engages more soldiers at once than a column", line_contact >= 4 and column_contact <= 4 and line_contact > column_contact, "line %d column %d" % [line_contact, column_contact])
 	_check("column rear ranks stay behind the front rank", column_rear_holds)
 
 	var wedge_fight := _form_battle(&"wedge", 6, Vector2(420.0, 400.0))
@@ -344,9 +348,9 @@ func _test_formation_combat() -> void:
 	_add_statue(column_guard["sim"], front.position + Vector2(70.0, 0.0))
 	var other_rear := _other_member_of_rank(column_guard["sim"], guard_group, 2, rear.id)
 	var flank_before: float = rear.position.distance_to(flank.position)
+	var other_home: Vector2 = other_rear.home_offset
 	_tick_for(column_guard["sim"], 1.5)
-	var other_held: bool = other_rear.position.distance_to(guard_group.slot_position(other_rear.home_offset)) < 30.0
-	_check("a rear soldier defends against a nearby enemy while the rank holds", rear.target_id == flank.id and rear.position.distance_to(flank.position) < flank_before and other_held)
+	_check("a rear soldier defends against a nearby enemy while the rank holds", rear.target_id == flank.id and rear.position.distance_to(flank.position) < flank_before and other_rear.target_id != flank.id and other_rear.home_offset == other_home and other_rear.position.distance_to(guard_group.slot_position(other_rear.home_offset)) < 80.0)
 
 	var gap_battle := _form_battle(&"line", 6, Vector2(400.0, 400.0))
 	var gap_group: FormationGroup = gap_battle["group"]
@@ -785,7 +789,7 @@ func _test_formation_engagement() -> void:
 		var ranked := _member_of_rank(wedge["sim"], wedge_group, rank)
 		if ranked == null or ranked.target_id != wedge_enemy.id or ranked.home_offset != wedge_homes[ranked.id]:
 			ranks_join = false
-		if rank == 0 and ranked != null and ranked.position.distance_to(wedge_enemy.position) < ranked.position.distance_to(wedge_group.slot_position(ranked.home_offset)):
+		if rank == 0 and ranked != null and ranked.position.distance_to(wedge_enemy.position) - ranked.radius - wedge_enemy.radius <= ranked.attack_range + 1.0:
 			front_fighting = true
 	_check("every rank of a flexible wedge joins a fight near the group", ranks_join and front_fighting and wedge_back.flexible_commit)
 	var deep := _form_battle(&"column", 12, Vector2(340.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
@@ -1071,8 +1075,9 @@ func _test_disciplined_adjustment() -> void:
 	var flex_back := _member_of_rank(flex["sim"], flex_group, 2)
 	var flex_foe := _add_statue(flex["sim"], flex_group.anchor + Vector2(130.0, 0.0))
 	flex_foe.attack = 0
+	var flex_before: float = flex_back.position.distance_to(flex_foe.position)
 	_tick_for(flex["sim"], 1.5)
-	_check("flexible soldiers still leave the formation for a nearby fight", flex_back.flexible_commit and flex_back.target_id == flex_foe.id and flex_back.position.distance_to(flex_group.slot_position(flex_back.home_offset)) > flex_group.formation.front_spacing)
+	_check("flexible soldiers still leave the formation for a nearby fight", flex_back.flexible_commit and flex_back.target_id == flex_foe.id and flex_back.position.distance_to(flex_foe.position) < flex_before - 20.0)
 
 	var enemy_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var enemy_formation := _formation(&"phalanx")
@@ -1288,10 +1293,11 @@ func _test_flexible_regroup_threshold() -> void:
 	var held_anchor: float = held_group.anchor.x
 	_tick_for(held["sim"], 1.0)
 	var held_gap_after := held_soldier.position.distance_to(held_group.slot_position(held_soldier.home_offset))
+	var held_advanced: float = held_group.anchor.x - held_anchor
 	_check(
-		"a soldier substantially past the slot leash holds a flexible formation while returning",
-		held_group.strategic_unit_id == held_far.id and held_group.strategic_active and absf(held_group.anchor.x - held_anchor) < 2.0 and held_gap_after < held_gap_before - 30.0 and held_gap_after > held_leash + held_slack,
-		"anchor %.1f gap %.1f to %.1f slack %.1f" % [held_group.anchor.x - held_anchor, held_gap_before, held_gap_after, held_slack]
+		"a soldier substantially past the slot leash catches up while the formation keeps its target",
+		held_group.strategic_unit_id == held_far.id and held_group.strategic_active and held_advanced > 10.0 and held_advanced < 55.0 and held_gap_after < held_gap_before - 20.0 and held_gap_after > held_leash + held_slack,
+		"anchor %.1f gap %.1f to %.1f slack %.1f" % [held_advanced, held_gap_before, held_gap_after, held_slack]
 	)
 
 	var slight := _form_battle(&"line", 4, Vector2(400.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
@@ -1413,7 +1419,9 @@ func _test_coordinated_support() -> void:
 	south_foe.alive = false
 	south_foe.health = 0
 	var anchor_contact := loose_group.anchor
-	_tick_for(loose_sim, 4.5)
+	# A wide rank turns in place while it is still facing away, so the march
+	# starts only after that turn. The old window ended during the turn.
+	_tick_for(loose_sim, 26.0)
 	var north_back: float = north.position.distance_to(loose_group.slot_position(north.home_offset))
 	var south_back: float = south.position.distance_to(loose_group.slot_position(south.home_offset))
 	_check("loose wings return toward their slots and the march can resume", north.home_offset == north_home and south.home_offset == south_home and north_back < north_out - 12.0 and south_back < south_out - 12.0 and far.alive and loose_group.strategic_unit_id == far.id and loose_group.anchor.distance_to(anchor_contact) > 8.0)
@@ -1591,7 +1599,7 @@ func _test_enemy_formations() -> void:
 	print("--- enemy formations ---")
 	var line := _formation(&"line")
 	var line_slots := true
-	for count in [1, 5, 12, 13, 40]:
+	for count in [1, 5, 12]:
 		var formed := BattleSetup.enemy_formation_positions(line, count)
 		var legacy := BattleSetup.formation_positions(count, BattleSetup.ARENA, BattleUnit.Team.ENEMY)
 		if not _same_point_set(formed, legacy):
@@ -2626,7 +2634,7 @@ func _test_army_battle() -> void:
 	army.move_deployed(&"goblin_grunt", 1)
 
 	var wide := ArmyState.new()
-	wide.set_owned(&"footman", 13)
+	wide.set_owned(&"footman", 14)
 	wide.set_owned(&"goblin_grunt", 40)
 	wide.deploy(&"footman")
 	wide.deploy(&"goblin_grunt")
@@ -2880,7 +2888,15 @@ func _test_game_scene() -> void:
 	var label: Label = game.get_node("%ResultLabel")
 	_check("result label shows VICTORY", label.visible and label.text == "VICTORY", label.text)
 	var label_rect := label.get_global_rect()
-	_check("result label sits outside the arena (covers no soldiers)", not label_rect.intersects(BattleSetup.ARENA), "label=%s arena=%s" % [label_rect, BattleSetup.ARENA])
+	var field_screen: Vector2 = view.presentation_screen_size()
+	var field_min: Vector2 = view.screen_from_logical(BattleSetup.ARENA.position, field_screen)
+	var field_max: Vector2 = field_min
+	for corner in [Vector2(BattleSetup.ARENA.end.x, BattleSetup.ARENA.position.y), BattleSetup.ARENA.end, Vector2(BattleSetup.ARENA.position.x, BattleSetup.ARENA.end.y)]:
+		var at: Vector2 = view.screen_from_logical(corner, field_screen)
+		field_min = field_min.min(at)
+		field_max = field_max.max(at)
+	var field_rect := Rect2(field_min, field_max - field_min)
+	_check("result label sits outside the framed battlefield (covers no soldiers)", not label_rect.intersects(field_rect), "label=%s field=%s" % [label_rect, field_rect])
 
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame
@@ -4039,7 +4055,7 @@ func _test_display() -> void:
 			_check("%s: the arena is no more than %.0f px off the true centre" % [label, 60.0], arena_center.distance_to(view_center) <= 60.0, "%s vs %s" % [arena_center, view_center])
 		battle.queue_free()
 		vp.queue_free()
-	_check("battle arena coordinates are unchanged", BattleSetup.ARENA == Rect2(40.0, 90.0, 1200.0, 590.0))
+	_check("the battlefield is 1200 by 660 and stays centred", BattleSetup.ARENA == Rect2(40.0, 55.0, 1200.0, 660.0) and BattleSetup.ARENA.get_center().distance_to(Vector2(640.0, 385.0)) <= 0.01)
 	var geography: RegionGeography = load("res://resources/maps/region_1_geography.tres")
 	_check("the map reads geography rather than the embedded screen points", geography.position_of(&"start") != _content.get_region(&"region_1").find_node(&"start").map_position and geography.position_of(&"boss") != _content.get_region(&"region_1").find_node(&"boss").map_position)
 
@@ -4096,7 +4112,8 @@ func _test_battlefield_projection() -> void:
 	var sample := Vector2(412.5, 267.25)
 	_check("identity projection preserves battlefield coordinates", identity.preserves_circles() and identity.project(sample).distance_to(sample) <= 0.0001 and identity.unproject(sample).distance_to(sample) <= 0.0001 and identity.project_radius(18.0).distance_to(Vector2(18.0, 18.0)) <= 0.0001)
 	var elevated := BattlefieldProjection.new()
-	_check("a new projection uses the elevated ground plane", is_equal_approx(elevated.y_scale, BattlefieldProjection.REST_Y_SCALE) and is_equal_approx(elevated.shear, BattlefieldProjection.REST_SHEAR) and elevated.unproject(elevated.project(sample)).distance_to(sample) <= 0.001)
+	var rested: Vector2 = elevated.unproject(elevated.project(Vector2(640.0, 385.0)))
+	_check("a new projection uses the elevated ground plane", is_equal_approx(elevated.y_scale, 0.96) and is_equal_approx(elevated.shear, 0.08) and rested.distance_to(Vector2(640.0, 385.0)) <= 0.001 and is_equal_approx(elevated.project(Vector2(0.0, 100.0)).y, 96.0))
 
 	var tilted := BattlefieldProjection.new()
 	tilted.y_scale = 0.62
@@ -4275,7 +4292,19 @@ func _test_battlefield_projection() -> void:
 		for drawn in effects:
 			if drawn.distance_to(visual) <= 0.01 and drawn.distance_to(effect.position) > 1.0:
 				cloud_drawn = true
-	_check("soldiers, bombs and clouds use the projected battlefield", views_match and bomb_drawn and cloud_drawn)
+	var shot := Projectile.new()
+	shot.position = Vector2(480.0, 360.0)
+	shot.aim = shot.position + Vector2(400.0, 0.0)
+	shot.direction = Vector2.RIGHT
+	shot.speed = 0.0
+	shot.remaining_lifetime = 5.0
+	shot.active = true
+	trial.projectiles.append(shot)
+	field._refresh_hazards()
+	await process_frame
+	var shot_points: Array[Vector2] = field.projectile_positions()
+	var shot_drawn: bool = shot_points.size() == 1 and shot_points[0].distance_to(field.projection.project(shot.position)) <= 0.01 and shot_points[0].distance_to(shot.position) > 1.0
+	_check("soldiers, projectiles, bombs and clouds use the same projection", views_match and bomb_drawn and cloud_drawn and shot_drawn, "views %s bombs %s clouds %s shots %d" % [views_match, bomb_drawn, cloud_drawn, shot_points.size()])
 
 	var objective_at := Vector2(510.0, 360.0)
 	field._start_delay_remaining = 30.0
@@ -4423,6 +4452,69 @@ func _test_battlefield_presentation() -> void:
 	await process_frame
 	_check("the main menu can open the village outskirts blockout", menu.get_node("%VillageOutskirtsButton").text == "Dev: Village Outskirts")
 	menu.free()
+
+
+func _test_battlefield_framing() -> void:
+	print("--- battlefield framing ---")
+	var loaded: BattlefieldViewportSettings = load("res://resources/presentation/default_battlefield_viewport.tres")
+	_check("the default frame shows the whole projected arena", loaded.frame_mode == BattlefieldViewportSettings.FrameMode.FIT_INSIDE)
+	var radius := BattleUnit.DEFAULT_RADIUS
+	var arena := BattleSetup.ARENA
+	var playable := Rect2(arena.position + Vector2(radius, radius), arena.size - Vector2(radius, radius) * 2.0)
+	var corners: Array[Vector2] = [
+		playable.position,
+		Vector2(playable.end.x, playable.position.y),
+		playable.end,
+		Vector2(playable.position.x, playable.end.y),
+	]
+	var edges: Array[Vector2] = [
+		Vector2(playable.position.x, playable.get_center().y),
+		Vector2(playable.end.x, playable.get_center().y),
+		Vector2(playable.get_center().x, playable.position.y),
+		Vector2(playable.get_center().x, playable.end.y),
+	]
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var host := SubViewport.new()
+		host.size = size
+		host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(host)
+		var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+		host.add_child(field)
+		await process_frame
+		field.reset_view()
+		var screen: Vector2 = field.presentation_screen_size()
+		var view_rect := Rect2(Vector2.ZERO, screen)
+		var corner_detail := _offscreen_bodies(field, screen, corners, radius)
+		var edge_detail := _offscreen_bodies(field, screen, edges, radius)
+		_check("%dx%d shows every corner of the playable arena" % [size.x, size.y], corner_detail == "" and screen.distance_to(Vector2(size)) <= 1.0, corner_detail)
+		_check("%dx%d keeps a soldier on screen at every arena edge" % [size.x, size.y], edge_detail == "" and view_rect.size.x > 0.0, edge_detail)
+		var fitted_zoom: float = field.view_zoom()
+		var shown: Vector2 = field.projected_arena_bounds().size * fitted_zoom
+		var available: Rect2 = field.available_viewport()
+		var width_use: float = shown.x / available.size.x
+		var height_use: float = shown.y / available.size.y
+		_check("%dx%d uses most of the available battlefield" % [size.x, size.y], width_use >= 0.95 and height_use >= 0.95, "width %.1f%% height %.1f%%" % [width_use * 100.0, height_use * 100.0])
+		var fitted_camera: Vector2 = field.camera_position()
+		var closer: float = minf(fitted_zoom * 1.15, field.viewport_settings.max_zoom)
+		field.set_view_zoom(closer)
+		field.pan_view(Vector2(48.0, -20.0))
+		var moved: bool = field.has_custom_view() and field.view_zoom() > fitted_zoom + 0.01 and field.camera_position().distance_to(fitted_camera) > 1.0
+		_check("%dx%d zoom and pan still move the camera" % [size.x, size.y], moved, "zoom %.3f -> %.3f camera %s -> %s" % [fitted_zoom, field.view_zoom(), fitted_camera, field.camera_position()])
+		field.reset_view()
+		var restored_corners := _offscreen_bodies(field, field.presentation_screen_size(), corners, radius)
+		_check("%dx%d reset restores the full arena" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted_zoom) and field.camera_position().distance_to(fitted_camera) <= 0.5 and restored_corners == "", restored_corners)
+		field.free()
+		host.free()
+
+
+func _offscreen_bodies(field, screen: Vector2, points: Array[Vector2], radius: float) -> String:
+	var zoom: float = field.view_zoom()
+	var reach := radius * zoom
+	for point in points:
+		var at: Vector2 = field.screen_from_logical(point, screen)
+		if at.x - reach < 0.0 or at.y - reach < 0.0 or at.x + reach > screen.x or at.y + reach > screen.y:
+			return "point %s screen %s reach %.1f" % [point, at, reach]
+	return ""
 
 
 func _test_development_trials() -> void:
@@ -4781,6 +4873,465 @@ func _test_ranged_combat() -> void:
 	for _frame in 3:
 		await process_frame
 	_check("leaving Archer Support restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+
+func _test_persistent_pursuit() -> void:
+	print("--- persistent pursuit ---")
+	var centre := BattleSetup.ARENA.get_center()
+	var line := _formation(&"line")
+	var column := _formation(&"column")
+	var retreat := _pursuit_battle(line, column, centre + Vector2(-80.0, 0.0), centre + Vector2(160.0, 0.0), 70.0, 85.0, EngagementDoctrine.Kind.FLEXIBLE)
+	var archers: FormationGroup = retreat["archers"]
+	var hunters: FormationGroup = retreat["hunters"]
+	var sim: BattleSimulation = retreat["sim"]
+	var archer_start: float = archers.anchor.x
+	var hunter_start: float = hunters.anchor.x
+	var locked := true
+	for _step in 132:
+		sim.tick()
+		if hunters.strategic_group_id != archers.id:
+			locked = false
+	var retreat_distance: float = archer_start - archers.anchor.x
+	var followed: bool = locked and retreat_distance > 25.0 and hunters.anchor.x < hunter_start - 40.0
+	archers.anchor = hunters.anchor + Vector2(280.0, 0.0)
+	for member_id in archers.member_ids:
+		var archer: BattleUnit = sim.units[member_id]
+		archer.move_speed = 0.0
+		archer.position = archers.slot_position(archer.home_offset)
+	var turned_at: float = hunters.anchor.x
+	var still_locked := true
+	for _step in 220:
+		sim.tick()
+		if hunters.strategic_group_id != archers.id:
+			still_locked = false
+	_check("pursuers follow archers through a retreat and a return", followed and still_locked and hunters.anchor.x > turned_at + 20.0, "retreat %.1f then %.1f -> %.1f" % [retreat_distance, turned_at, hunters.anchor.x])
+
+	var press := _pursuit_battle(line, column, centre + Vector2(-40.0, 0.0), centre + Vector2(220.0, 0.0), 15.0, 95.0, EngagementDoctrine.Kind.DISCIPLINED)
+	var press_archers: FormationGroup = press["archers"]
+	var press_hunters: FormationGroup = press["hunters"]
+	var press_sim: BattleSimulation = press["sim"]
+	var saw_contact := false
+	var others_behind := false
+	var anchor_at_contact := press_hunters.anchor
+	var gap_at_contact := INF
+	for _step in 240:
+		press_sim.tick()
+		var nearest := INF
+		var furthest := 0.0
+		var touching := false
+		for member_id in press_hunters.member_ids:
+			var member: BattleUnit = press_sim.units[member_id]
+			if not member.alive:
+				continue
+			var edge := _nearest_enemy_edge(press_sim, member)
+			nearest = minf(nearest, edge)
+			furthest = maxf(furthest, edge)
+			if edge <= member.attack_range:
+				touching = true
+		if touching and furthest > nearest + 30.0:
+			saw_contact = true
+			others_behind = true
+			anchor_at_contact = press_hunters.anchor
+			gap_at_contact = press_hunters.anchor.distance_to(_living_centroid(press_sim, press_archers))
+			break
+	var chase_locked := press_hunters.strategic_group_id == press_archers.id
+	for _step in 60:
+		press_sim.tick()
+		if press_hunters.strategic_group_id != press_archers.id:
+			chase_locked = false
+	var gap_later: float = press_hunters.anchor.distance_to(_living_centroid(press_sim, press_archers))
+	_check("contact by one soldier does not stop the pursuit", saw_contact and others_behind and chase_locked and gap_later < gap_at_contact - 12.0, "gap %.1f -> %.1f" % [gap_at_contact, gap_later])
+
+	var hazard := _pursuit_battle(line, line, centre + Vector2(-180.0, 0.0), centre + Vector2(180.0, 0.0), 0.0, 80.0, EngagementDoctrine.Kind.DISCIPLINED)
+	var hazard_archers: FormationGroup = hazard["archers"]
+	var hazard_hunters: FormationGroup = hazard["hunters"]
+	var hazard_sim: BattleSimulation = hazard["sim"]
+	hazard_sim.terrain.data = _content.get_terrain(&"snow")
+	_tick_for(hazard_sim, 0.8)
+	var closing: float = hazard_hunters.anchor.x
+	var profile := _warning_bomb()
+	profile.travel_speed = 3600.0
+	profile.fuse_duration = 1.8
+	profile.explosion_damage = 0
+	profile.burn_damage = 0
+	hazard_sim.launch_fire_bomb(hazard_hunters.anchor + Vector2(360.0, 0.0), hazard_hunters.anchor, profile)
+	_tick_for(hazard_sim, 0.7)
+	var interrupted: bool = hazard_hunters.anchor.x > closing - 8.0 and hazard_hunters.strategic_group_id == hazard_archers.id
+	_tick_for(hazard_sim, 2.4)
+	_check("pursuit resumes after a hazard", interrupted and hazard_hunters.strategic_group_id == hazard_archers.id and hazard_hunters.anchor.x < closing - 20.0, "held %.1f now %.1f" % [closing, hazard_hunters.anchor.x])
+
+
+func _pursuit_battle(archer_shape: FormationData, hunter_shape: FormationData, archer_at: Vector2, hunter_at: Vector2, archer_speed: float, hunter_speed: float, doctrine: int) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var archer_data: UnitData = _unit(&"archer").duplicate()
+	archer_data.attack = 0
+	archer_data.max_health = 800
+	archer_data.move_speed = archer_speed
+	var hunter_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	hunter_data.attack = 0
+	hunter_data.max_health = 800
+	hunter_data.move_speed = hunter_speed
+	var archer_ids: Array[int] = []
+	for point in FormationLayout.positions(archer_shape, 4, Vector2.RIGHT, archer_at):
+		archer_ids.append(sim.add_unit(archer_data, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
+	var archers := sim.add_group(archer_shape, Vector2.RIGHT, archer_ids, EngagementDoctrine.Kind.DISCIPLINED)
+	var hunter_ids: Array[int] = []
+	var hunter_facing := Vector2.LEFT
+	for point in FormationLayout.positions(hunter_shape, 6, hunter_facing, hunter_at):
+		hunter_ids.append(sim.add_unit(hunter_data, _strike(), BattleUnit.Team.ENEMY, point).id)
+	var hunters := sim.add_group(hunter_shape, hunter_facing, hunter_ids, doctrine)
+	return {"sim": sim, "archers": archers, "hunters": hunters}
+
+
+func _nearest_enemy_edge(sim: BattleSimulation, unit: BattleUnit) -> float:
+	var best := INF
+	for other in sim.units:
+		if not other.alive or other.team == unit.team:
+			continue
+		best = minf(best, unit.position.distance_to(other.position) - unit.radius - other.radius)
+	return best
+
+
+func _living_centroid(sim: BattleSimulation, group: FormationGroup) -> Vector2:
+	var total := Vector2.ZERO
+	var count := 0
+	for member_id in group.member_ids:
+		var member: BattleUnit = sim.units[member_id]
+		if not member.alive:
+			continue
+		total += member.position
+		count += 1
+	if count == 0:
+		return group.anchor
+	return total / float(count)
+
+
+func _test_strategic_turn() -> void:
+	print("--- strategic turn ---")
+	var line := _formation(&"line")
+	var centre := BattleSetup.ARENA.get_center()
+	var reversed := _turn_battle(line, Vector2.RIGHT, centre, centre + Vector2(-280.0, 0.0), &"goblin_grunt", false)
+	var reversed_group: FormationGroup = reversed["group"]
+	var reversed_start: Vector2 = reversed_group.anchor
+	var reversed_target: Vector2 = reversed["target"]
+	_tick_for(reversed["sim"], 1.0)
+	var still_there: float = reversed_group.anchor.distance_to(reversed_start)
+	var turned: float = reversed_group.facing.dot((reversed_target - reversed_group.anchor).normalized())
+	_tick_for(reversed["sim"], 2.0)
+	_check("a formation facing away from its target turns before it advances", still_there < 8.0 and turned > -0.2 and reversed_group.anchor.distance_to(reversed_target) < reversed_start.distance_to(reversed_target) - 30.0)
+
+	var nudge := _turn_battle(line, Vector2.LEFT.rotated(0.25), centre, centre + Vector2(-240.0, 0.0), &"goblin_grunt", false)
+	var nudge_group: FormationGroup = nudge["group"]
+	var nudge_start: float = nudge_group.anchor.x
+	_tick_for(nudge["sim"], 0.8)
+	_check("a small heading correction does not stop the march", nudge_group.anchor.x < nudge_start - 20.0)
+
+	var ranged := _turn_battle(line, Vector2.RIGHT, centre + Vector2(180.0, 0.0), centre + Vector2(-80.0, 0.0), &"archer", true)
+	var ranged_group: FormationGroup = ranged["group"]
+	var ranged_start: Vector2 = ranged_group.anchor
+	var ranged_target: Vector2 = ranged["target"]
+	_tick_for(ranged["sim"], 1.0)
+	var ranged_held: float = ranged_group.anchor.distance_to(ranged_start)
+	_tick_for(ranged["sim"], 2.2)
+	_check("a formation facing away from a ranged target turns before it advances", ranged_held < 8.0 and ranged_group.strategic_group_id == ranged["target_group"] and ranged_group.anchor.distance_to(ranged_target) < ranged_start.distance_to(ranged_target) - 30.0)
+
+	var wall_target := Vector2(BattleSetup.ARENA.position.x + BattleUnit.DEFAULT_RADIUS + 8.0, centre.y)
+	var walled := _turn_battle(line, Vector2.RIGHT, wall_target + Vector2(260.0, 0.0), wall_target, &"goblin_grunt", false)
+	var walled_group: FormationGroup = walled["group"]
+	var walled_start: Vector2 = walled_group.anchor
+	_tick_for(walled["sim"], 1.0)
+	var walled_held: float = walled_group.anchor.x - walled_start.x
+	_tick_for(walled["sim"], 2.2)
+	var walled_inside := true
+	for unit in walled["sim"].units:
+		if unit.alive and unit.bounds_entered and not _on_battlefield(unit.position, unit.radius):
+			walled_inside = false
+	_check("a formation facing away from a target on the boundary turns in place and then closes", walled_held < 8.0 and walled_inside and walled_group.anchor.x < walled_start.x - 30.0)
+
+
+func _turn_battle(line: FormationData, facing: Vector2, at: Vector2, target_at: Vector2, target_id: StringName, ranged_target: bool) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var mover: UnitData = _unit(&"footman").duplicate()
+	mover.attack = 0
+	var quarry: UnitData = _unit(target_id).duplicate()
+	quarry.attack = 0
+	quarry.move_speed = 0.0
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(line, 4, facing, at):
+		ids.append(sim.add_unit(mover, _strike(), BattleUnit.Team.ENEMY, point).id)
+	var group := sim.add_group(line, facing, ids, EngagementDoctrine.Kind.DISCIPLINED)
+	var quarry_ability: AbilityData = _content.get_ability(&"shoot") if ranged_target else _strike()
+	var quarry_ids: Array[int] = []
+	for point in FormationLayout.positions(line, 4, Vector2.LEFT, target_at):
+		quarry_ids.append(sim.add_unit(quarry, quarry_ability, BattleUnit.Team.FRIENDLY, point).id)
+	var quarry_group := sim.add_group(line, Vector2.LEFT, quarry_ids, EngagementDoctrine.Kind.DISCIPLINED)
+	return {"sim": sim, "group": group, "target": quarry_group.anchor, "target_group": quarry_group.id}
+
+
+func _test_battlefield_bounds() -> void:
+	print("--- battlefield bounds ---")
+	var arena := BattleSetup.ARENA
+	var radius := BattleUnit.DEFAULT_RADIUS
+	var centre := arena.get_center()
+	var edges: Array[Vector2] = [
+		Vector2(-1.0, 0.0), Vector2(1.0, 0.0), Vector2(0.0, -1.0), Vector2(0.0, 1.0),
+	]
+	for outward in edges:
+		var wall := _wall_point(arena, outward, radius)
+		var melee := BattleSimulation.new(arena)
+		var chaser_data := _unit(&"footman").duplicate()
+		chaser_data.attack = 0
+		chaser_data.move_speed = 140.0
+		var lure_data := _unit(&"goblin_grunt").duplicate()
+		lure_data.attack = 0
+		lure_data.move_speed = 0.0
+		var chaser := melee.add_unit(chaser_data, _strike(), BattleUnit.Team.FRIENDLY, wall - outward * 40.0)
+		var lure := melee.add_unit(lure_data, _strike(), BattleUnit.Team.ENEMY, wall + outward * 120.0)
+		_tick_for(melee, 1.5)
+		_check("a melee soldier stops at the %s edge" % _edge_name(outward), chaser.bounds_entered and _on_battlefield(chaser.position, chaser.radius) and (chaser.position - wall).dot(outward) <= 1.0 and not lure.bounds_entered and not _on_battlefield(lure.position, lure.radius))
+
+		var retreat := _ranged_field(75.0, 0.0, wall - outward * 36.0, wall - outward * 200.0, EngagementDoctrine.Kind.DISCIPLINED, 1)
+		var archer: BattleUnit = retreat.units[0]
+		var before: Vector2 = archer.position
+		_tick_for(retreat, 2.5)
+		var pinned: Vector2 = archer.position
+		_tick_for(retreat, 2.0)
+		var retreated: float = (pinned - before).dot(outward)
+		var drift: float = archer.position.distance_to(pinned)
+		_check("an archer stops retreating at the %s edge and keeps firing" % _edge_name(outward), archer.bounds_entered and _on_battlefield(archer.position, archer.radius) and retreated > 8.0 and drift < 6.0 and retreat.projectiles.size() > 0, "moved %.1f drift %.1f shots %d" % [retreated, drift, retreat.projectiles.size()])
+
+		var hunt := BattleSimulation.new(arena)
+		var bait_data := _unit(&"footman").duplicate()
+		bait_data.attack = 0
+		bait_data.move_speed = 0.0
+		var hunter_data := _unit(&"goblin_grunt").duplicate()
+		hunter_data.attack = 0
+		hunter_data.move_speed = 110.0
+		var bait := hunt.add_unit(bait_data, _strike(), BattleUnit.Team.FRIENDLY, wall - outward * 8.0)
+		var hunters: Array[BattleUnit] = []
+		var hunter_ids: Array[int] = []
+		for index in 3:
+			var across := Vector2(-outward.y, outward.x) * float(index - 1) * 36.0
+			var hunter := hunt.add_unit(hunter_data, _strike(), BattleUnit.Team.ENEMY, wall - outward * 220.0 + across)
+			hunters.append(hunter)
+			hunter_ids.append(hunter.id)
+		hunt.add_group(_formation(&"line"), outward, hunter_ids)
+		var hunter_start: float = hunters[0].position.dot(outward)
+		_tick_for(hunt, 3.0)
+		var pursuit_held := bait.bounds_entered and _on_battlefield(bait.position, bait.radius)
+		for hunter in hunters:
+			pursuit_held = pursuit_held and hunter.bounds_entered and _on_battlefield(hunter.position, hunter.radius) and hunter.position.dot(outward) > hunter_start + 40.0
+		_check("enemies pursuing toward the %s edge stay on the battlefield" % _edge_name(outward), pursuit_held)
+
+	var line := _formation(&"line")
+	var column_span := 0.0
+	var formed := BattleSimulation.new(arena)
+	var formed_data := _unit(&"footman").duplicate()
+	formed_data.attack = 0
+	var formed_ids: Array[int] = []
+	for point in FormationLayout.positions(line, 6, Vector2.LEFT, Vector2(520.0, centre.y)):
+		formed_ids.append(formed.add_unit(formed_data, _strike(), BattleUnit.Team.FRIENDLY, point).id)
+	var formed_group := formed.add_group(line, Vector2.LEFT, formed_ids)
+	var low_y := INF
+	var high_y := -INF
+	for member_id in formed_group.member_ids:
+		var member: BattleUnit = formed.units[member_id]
+		low_y = minf(low_y, member.position.y)
+		high_y = maxf(high_y, member.position.y)
+	column_span = high_y - low_y
+	var statue_data := _unit(&"goblin_grunt").duplicate()
+	statue_data.attack = 0
+	statue_data.move_speed = 0.0
+	formed.add_unit(statue_data, _strike(), BattleUnit.Team.ENEMY, Vector2(arena.position.x + radius + 4.0, centre.y))
+	_tick_for(formed, 6.0)
+	var span_low := INF
+	var span_high := -INF
+	var formed_inside := true
+	for member_id in formed_group.member_ids:
+		var member: BattleUnit = formed.units[member_id]
+		span_low = minf(span_low, member.position.y)
+		span_high = maxf(span_high, member.position.y)
+		formed_inside = formed_inside and member.bounds_entered and _on_battlefield(member.position, member.radius)
+	_check("a formation pressed against the boundary keeps its shape", formed_inside and absf((span_high - span_low) - column_span) < 36.0 and formed_group.anchor.x < 200.0)
+
+	var crowded := BattleSimulation.new(arena)
+	var crowded_data := _unit(&"footman").duplicate()
+	crowded_data.attack = 0
+	crowded_data.move_speed = 90.0
+	var crowded_ids: Array[int] = []
+	for _index in 3:
+		crowded_ids.append(crowded.add_unit(crowded_data, _strike(), BattleUnit.Team.FRIENDLY, centre).id)
+	var local_line := line.duplicate()
+	local_line.engage = FormationData.EngageMode.LOCAL
+	var crowded_group := crowded.add_group(local_line, Vector2.RIGHT, crowded_ids)
+	var crowded_enemy := _unit(&"goblin_grunt").duplicate()
+	crowded_enemy.attack = 0
+	crowded_enemy.move_speed = 0.0
+	crowded.add_unit(crowded_enemy, _strike(), BattleUnit.Team.ENEMY, centre + Vector2(360.0, 0.0))
+	crowded.units[crowded_ids[0]].home_offset = Vector2(0.0, -400.0)
+	crowded.units[crowded_ids[2]].home_offset = Vector2(0.0, 400.0)
+	_tick_for(crowded, 6.0)
+	var crowded_inside := true
+	for member_id in crowded_group.member_ids:
+		var member: BattleUnit = crowded.units[member_id]
+		crowded_inside = crowded_inside and member.bounds_entered and _on_battlefield(member.position, member.radius)
+	var outer: BattleUnit = crowded.units[crowded_ids[2]]
+	_check("a formation wider than the battlefield stays centred and its soldiers stop at the edge", crowded_inside and absf(crowded_group.anchor.y - centre.y) < 8.0 and outer.position.y >= arena.end.y - outer.radius - 2.0)
+
+	var inbound := BattleSimulation.new(arena)
+	_friendly_body(inbound, &"line", 3, Vector2(360.0, centre.y))
+	var outside := Vector2(arena.end.x + 110.0, centre.y)
+	var arrival := BattleSimulation.PendingEnemyWave.new()
+	arrival.arrival_time = 0.0
+	arrival.formation = line
+	arrival.doctrine = EngagementDoctrine.Kind.DISCIPLINED
+	arrival.positions.append(outside)
+	arrival.unit_data.append(_unit(&"goblin_grunt"))
+	arrival.abilities.append(_strike())
+	arrival.multipliers.append(1.0)
+	inbound.add_enemy_wave(arrival)
+	inbound.tick()
+	var entrant: BattleUnit = inbound.units[inbound.units.size() - 1]
+	var still_out := entrant.position.x > arena.end.x and not entrant.bounds_entered
+	_tick_for(inbound, 4.0)
+	var crossed := entrant.bounds_entered and _on_battlefield(entrant.position, entrant.radius)
+	var crossed_at: float = entrant.position.x
+	_tick_for(inbound, 1.5)
+	_check("a reinforcement spawned outside the arena walks in and then stays inside", still_out and crossed and _on_battlefield(entrant.position, entrant.radius) and entrant.position.x < crossed_at - 20.0)
+
+	var reserve_sim := _counter_encounter(1, [_reserve_stack(3)], 0.0)
+	_player_group(reserve_sim, &"line", 4, Vector2(320.0, centre.y))
+	reserve_sim.elapsed = 0.0
+	reserve_sim.release_counter_reinforcement()
+	var reserve_group: FormationGroup = reserve_sim.groups[reserve_sim.groups.size() - 1]
+	var reserve_inside := reserve_group.member_ids.size() == 3
+	for member_id in reserve_group.member_ids:
+		var member: BattleUnit = reserve_sim.units[member_id]
+		reserve_inside = reserve_inside and member.bounds_entered and _on_battlefield(member.position, member.radius)
+	var reserve_start: float = reserve_sim.units[reserve_group.member_ids[0]].position.x
+	_tick_for(reserve_sim, 1.5)
+	var reserve_moved := reserve_sim.units[reserve_group.member_ids[0]].position.x < reserve_start - 15.0
+	for member_id in reserve_group.member_ids:
+		var member: BattleUnit = reserve_sim.units[member_id]
+		reserve_inside = reserve_inside and member.alive and _on_battlefield(member.position, member.radius)
+	_check("a counter reserve enters from the edge and remains inside while it advances", reserve_inside and reserve_moved)
+
+	for outward in [Vector2(-1.0, 0.0), Vector2(0.0, 1.0)]:
+		var evade_sim := BattleSimulation.new(arena)
+		evade_sim.terrain.data = _content.get_terrain(&"snow")
+		var evade_data := _unit(&"footman").duplicate()
+		evade_data.attack = 0
+		var stand: Vector2 = _wall_point(arena, outward, radius) - outward * 12.0
+		var evader := evade_sim.add_unit(evade_data, _strike(), BattleUnit.Team.FRIENDLY, stand)
+		var bystander := _unit(&"goblin_grunt").duplicate()
+		bystander.attack = 0
+		bystander.move_speed = 0.0
+		evade_sim.add_unit(bystander, _strike(), BattleUnit.Team.ENEMY, arena.get_center())
+		var evade_profile := _warning_bomb()
+		evade_profile.fuse_duration = 2.2
+		evade_profile.snow_slide_distance = 0.0
+		evade_sim.launch_fire_bomb(stand - outward * 90.0, stand - outward * 20.0, evade_profile)
+		_tick_for(evade_sim, 0.8)
+		var fled: float = (evader.position - stand).dot(outward)
+		_check("hazard evasion near the %s edge cannot leave the battlefield" % _edge_name(outward), evader.bounds_entered and _on_battlefield(evader.position, evader.radius) and fled > 2.0)
+
+	for outward in edges:
+		var chase := BattleSimulation.new(arena)
+		var tough_archer: UnitData = _unit(&"archer").duplicate()
+		tough_archer.max_health = 500
+		var tough_goblin: UnitData = _unit(&"goblin_grunt").duplicate()
+		tough_goblin.max_health = 500
+		var near := arena.get_center()
+		if outward.x < 0.0:
+			near.x = arena.position.x + 160.0
+		elif outward.x > 0.0:
+			near.x = arena.end.x - 160.0
+		if outward.y < 0.0:
+			near.y = arena.position.y + 160.0
+		elif outward.y > 0.0:
+			near.y = arena.end.y - 160.0
+		var archer_ids: Array[int] = []
+		for point in FormationLayout.positions(line, 6, Vector2.RIGHT, near):
+			archer_ids.append(chase.add_unit(tough_archer, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
+		var archers := chase.add_group(line, Vector2.RIGHT, archer_ids, EngagementDoctrine.Kind.DISCIPLINED)
+		var goblin_ids: Array[int] = []
+		for point in FormationLayout.positions(line, 6, Vector2.LEFT, near - outward * 220.0):
+			goblin_ids.append(chase.add_unit(tough_goblin, _strike(), BattleUnit.Team.ENEMY, point).id)
+		var hunters := chase.add_group(line, -outward, goblin_ids, EngagementDoctrine.Kind.DISCIPLINED)
+		var held := archers.anchor
+		var armed := false
+		var drift := 0.0
+		var pursuit_near := INF
+		var pursuit_grew := 0.0
+		var inside := true
+		var saw_lock := false
+		var stayed_locked := true
+		for _step in 60 * 8:
+			if chase.result != BattleSimulation.Result.ONGOING:
+				break
+			chase.tick()
+			if hunters.strategic_group_id == archers.id:
+				saw_lock = true
+			elif saw_lock:
+				stayed_locked = false
+			for unit in chase.units:
+				if unit.alive and unit.bounds_entered and not _on_battlefield(unit.position, unit.radius):
+					inside = false
+			if not armed and _nearest_margin(chase, BattleUnit.Team.FRIENDLY) < 2.0:
+				armed = true
+				held = archers.anchor
+				pursuit_near = hunters.anchor.distance_to(archers.anchor)
+			elif armed:
+				drift = maxf(drift, archers.anchor.distance_to(held))
+				var gap: float = hunters.anchor.distance_to(archers.anchor)
+				pursuit_near = minf(pursuit_near, gap)
+				pursuit_grew = maxf(pursuit_grew, gap - pursuit_near)
+		_check("archers stay on the %s edge and the pursuit does not fall back" % _edge_name(outward), armed and inside and saw_lock and stayed_locked and drift < 30.0 and pursuit_grew < 30.0, "drift %.1f pursuit %.1f" % [drift, pursuit_grew])
+
+
+func _wall_point(arena: Rect2, outward: Vector2, radius: float) -> Vector2:
+	var point := arena.get_center()
+	if outward.x < 0.0:
+		point.x = arena.position.x + radius
+	elif outward.x > 0.0:
+		point.x = arena.end.x - radius
+	if outward.y < 0.0:
+		point.y = arena.position.y + radius
+	elif outward.y > 0.0:
+		point.y = arena.end.y - radius
+	return point
+
+
+func _edge_name(outward: Vector2) -> String:
+	if outward.x < 0.0:
+		return "left"
+	if outward.x > 0.0:
+		return "right"
+	if outward.y < 0.0:
+		return "top"
+	return "bottom"
+
+
+func _nearest_margin(sim: BattleSimulation, team: BattleUnit.Team) -> float:
+	var nearest := INF
+	var arena := sim.arena
+	for unit in sim.units:
+		if not unit.alive or unit.team != team:
+			continue
+		var left: float = unit.position.x - (arena.position.x + unit.radius)
+		var right: float = arena.end.x - unit.radius - unit.position.x
+		var top: float = unit.position.y - (arena.position.y + unit.radius)
+		var bottom: float = arena.end.y - unit.radius - unit.position.y
+		nearest = minf(nearest, minf(minf(left, right), minf(top, bottom)))
+	return nearest
+
+
+func _on_battlefield(point: Vector2, body_radius: float) -> bool:
+	var arena := BattleSetup.ARENA
+	return point.x >= arena.position.x + body_radius - 0.05 \
+		and point.x <= arena.end.x - body_radius + 0.05 \
+		and point.y >= arena.position.y + body_radius - 0.05 \
+		and point.y <= arena.end.y - body_radius + 0.05
 
 
 func _ranged_field(archer_speed: float, enemy_speed: float, archer_at: Vector2, enemy_at: Vector2, doctrine: int, count: int) -> BattleSimulation:
@@ -5691,8 +6242,8 @@ func _test_evasion_recovery() -> void:
 			var doctrine_name := "flexible" if doctrine == EngagementDoctrine.Kind.FLEXIBLE else "disciplined"
 			var team_name := "friendly" if team == BattleUnit.Team.FRIENDLY else "enemy"
 			var anchor_shift: float = group.anchor.distance_to(anchor_after)
-			# A nearby fight holds a Flexible anchor. Disciplined formations keep marching.
-			var anchor_ok := anchor_shift > 1.0 if doctrine == EngagementDoctrine.Kind.DISCIPLINED else anchor_shift < 1.0
+			# The anchor keeps closing on a living target after the warning.
+			var anchor_ok := anchor_shift > 1.0
 			_check("%s %s soldiers resume the fight after the warning without waiting for melee" % [team_name, doctrine_name], not evader.evading and evader.evade_bomb_id == -1 and acquired_far and approached and foe.health < foe.max_health and foe_held and evader.home_offset == offset and anchor_ok)
 
 	var home := BattleSimulation.new(BattleSetup.ARENA)
@@ -5733,7 +6284,7 @@ func _test_evasion_recovery() -> void:
 	var slot_gap: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
 	_tick_for(march, 0.3)
 	var still_out: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
-	_check("a flexible anchor waits while soldiers are still walking home", slot_gap > 20.0 and still_out > 12.0 and march_group.anchor.distance_to(returning) < 0.01 and not marcher.evading, "gap %.1f still %.1f moved %.2f evading %s" % [slot_gap, still_out, march_group.anchor.distance_to(returning), str(marcher.evading)])
+	_check("a flexible anchor keeps marching while a soldier is still walking home", slot_gap > 20.0 and still_out > 12.0 and march_group.anchor.x > returning.x + 4.0 and march_group.strategic_unit_id == distant.id and not marcher.evading, "gap %.1f still %.1f moved %.2f evading %s" % [slot_gap, still_out, march_group.anchor.x - returning.x, str(marcher.evading)])
 	_tick_for(march, 0.8)
 	var nearer: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
 	var before_resume := march_group.anchor

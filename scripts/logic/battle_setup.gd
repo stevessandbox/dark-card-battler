@@ -7,7 +7,7 @@ extends RefCounted
 ## It is also the temporary home of the hard-coded first battle: later,
 ## encounters decide who fights, and create_first_battle() goes away.
 
-const ARENA := Rect2(40.0, 90.0, 1200.0, 590.0)
+const ARENA := Rect2(40.0, 55.0, 1200.0, 660.0)
 ## Distance between neighbouring soldiers in a formation.
 const FORMATION_SPACING := 48.0
 ## Distance from the arena centre line to a team's first column.

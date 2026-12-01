@@ -16,7 +16,7 @@ extends RefCounted
 ## a small sideways shear. y_scale 1 and shear 0 are the identity map.
 
 ## Vertical squash of the ground plane. 1 is a flat top-down view.
-const REST_Y_SCALE := 0.78
+const REST_Y_SCALE := 0.96
 ## Sideways lean of the ground plane. 0 keeps vertical lines vertical.
 const REST_SHEAR := 0.08
 

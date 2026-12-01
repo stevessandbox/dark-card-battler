@@ -67,6 +67,9 @@ var evade_bomb_id := -1
 ## This soldier has joined a fight the formation judged to be nearby.
 ## Kept until that target dies, so they can finish it past the anchor radius.
 var flexible_commit := false
+## False only while this soldier is still walking in from outside the arena.
+## The first time their centre is inside the playable rect, this stays true.
+var bounds_entered := false
 
 
 func _init(

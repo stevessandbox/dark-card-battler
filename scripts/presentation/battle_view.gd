@@ -983,6 +983,13 @@ func hazard_effect_positions() -> Array[Vector2]:
 	return _hazards.effect_points.duplicate()
 
 
+## Projected centres of the active shots painted on the last hazard draw.
+func projectile_positions() -> Array[Vector2]:
+	if _hazards == null:
+		return []
+	return _hazards.projectile_points.duplicate()
+
+
 func _on_projectile_changed(_projectile_id: int, _first: int, _second = null) -> void:
 	queue_redraw()
 	_refresh_hazards()
@@ -1076,11 +1083,13 @@ func _on_battle_ended(result: BattleSimulation.Result) -> void:
 class HazardCanvas extends Node2D:
 	var markers: Array[Dictionary] = []
 	var effect_points: Array[Vector2] = []
+	var projectile_points: Array[Vector2] = []
 	var view: BattleView
 
 	func _draw() -> void:
 		markers.clear()
 		effect_points.clear()
+		projectile_points.clear()
 		var battle := view
 		if battle == null or battle._simulation == null:
 			return
@@ -1117,6 +1126,7 @@ class HazardCanvas extends Node2D:
 		for shot in simulation.projectiles:
 			if not shot.active:
 				continue
+			projectile_points.append(ground.project(shot.position))
 			var tail := shot.position - shot.direction * 10.0
 			ground.draw_line(self, tail, shot.position, BattleView.PROJECTILE_COLOR, 2.0)
 			ground.draw_circle(self, shot.position, 3.5, BattleView.PROJECTILE_COLOR)

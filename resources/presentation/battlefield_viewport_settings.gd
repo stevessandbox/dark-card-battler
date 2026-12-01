@@ -5,9 +5,9 @@ extends Resource
 ## One resource owns the margins, the fit, and the zoom limits. BattleView reads
 ## it; the scene tree does not hard-code a second copy.
 
-## FIT_INSIDE keeps the whole projected arena visible.
-## FILL makes the arena as large as the available area allows. The cropped edges
-## stay reachable by panning, and zooming out still reaches FIT_INSIDE.
+## FIT_INSIDE keeps the whole projected arena on screen, including soldiers
+## standing on its edge. FILL makes the arena as large as the available area
+## allows. Its cropped edges stay reachable by panning.
 enum FrameMode { FIT_INSIDE, FILL }
 
 @export var inset_left := 16.0
@@ -18,7 +18,7 @@ enum FrameMode { FIT_INSIDE, FILL }
 @export var roster_inset := 204.0
 ## Gap kept between the framed arena and the available area's edges.
 @export var frame_margin := 12.0
-@export var frame_mode: FrameMode = FrameMode.FILL
+@export var frame_mode: FrameMode = FrameMode.FIT_INSIDE
 @export var auto_fit := true
 @export var min_zoom := 0.85
 @export var max_zoom := 2.0
