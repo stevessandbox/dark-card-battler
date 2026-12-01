@@ -4087,16 +4087,45 @@ func _test_display() -> void:
 
 	await _goto(menu.get_node("%NewGameButton"))
 	var map := current_scene
-	# The headless test window is not 16:9 (its root viewport is tiny), so compare with the offset the viewport itself asks for rather than expecting zero.
-	var viewport_offset: Vector2 = display.design_offset(map.get_viewport_rect().size)
-	_check("both map layers use the viewport offset", map.get_node("%NodesRoot").position == viewport_offset and map.get_node("%Edges").position == viewport_offset)
-	map.get_node("%NodesRoot").position = display.design_offset(Vector2(1680, 720))
-	map.get_node("%Edges").position = display.design_offset(Vector2(1680, 720))
-	_check("an ultrawide offset moves both map layers together", map.get_node("%NodesRoot").position == Vector2(200, 0) and map.get_node("%Edges").position == Vector2(200, 0))
-	map.call("_update_layout")
-	_check("the map re-centres itself from the viewport", map.get_node("%NodesRoot").position == viewport_offset and map.get_node("%Edges").position == viewport_offset)
+	_check(
+		"map layers fill the viewport from the origin",
+		map.get_node("%NodesRoot").position == Vector2.ZERO and map.get_node("%Edges").position == Vector2.ZERO and map.get_node("%Edges").size == map.get_viewport_rect().size and map.get_node("%NodesRoot").size == map.get_viewport_rect().size
+	)
 	var start_marker: Button = map.find_child("Node_start", true, false)
-	_check("the start marker is placed from the geography", (start_marker.position + start_marker.size * 0.5).is_equal_approx(geography.position_of(&"start")) and map.find_child("Camera2D", true, false) == null)
+	_check("the start marker is placed from the geography", (start_marker.position + start_marker.size * 0.5).is_equal_approx(map.presentation_of(geography.position_of(&"start"))) and map.find_child("Camera2D", true, false) == null)
+	var map_scene: PackedScene = load("res://scenes/campaign/campaign_map.tscn")
+	var boss_size := Vector2.ZERO
+	var label_at_design := Vector2.INF
+	for map_size in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2048, 1037)]:
+		var host := SubViewport.new()
+		host.size = map_size
+		host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(host)
+		var wide = map_scene.instantiate()
+		host.add_child(wide)
+		await process_frame
+		var scale_x: float = float(map_size.x) / RegionGeography.DESIGN_SIZE.x
+		var design_boss: Vector2 = geography.position_of(&"boss")
+		var design_start: Vector2 = geography.position_of(&"start")
+		var design_a1: Vector2 = geography.position_of(&"a1")
+		var shown_boss: Button = wide.find_child("Node_boss", true, false)
+		var shown_start: Button = wide.find_child("Node_start", true, false)
+		var boss_centre: Vector2 = shown_boss.position + shown_boss.size * 0.5
+		var start_centre: Vector2 = shown_start.position + shown_start.size * 0.5
+		var road: PackedVector2Array = wide.presentation_road(&"start", &"a1")
+		var presented_a1: Vector2 = wide.presentation_of(design_a1)
+		var start_label: Control = shown_start.get_node("Label")
+		if boss_size == Vector2.ZERO:
+			boss_size = shown_boss.size
+			label_at_design = start_label.position
+		var road_ok: bool = road.size() == 2 and is_equal_approx(road[0].distance_to(start_centre), geography.marker_radius(_content.get_region(&"region_1").find_node(&"start"))) and is_equal_approx(road[1].distance_to(presented_a1), geography.marker_radius(_content.get_region(&"region_1").find_node(&"a1")))
+		_check(
+			"%dx%d spreads map features across the width without scaling them" % [map_size.x, map_size.y],
+			wide.presentation_of(Vector2(RegionGeography.DESIGN_SIZE.x, design_boss.y)) == Vector2(map_size.x, design_boss.y) and boss_centre.is_equal_approx(Vector2(design_boss.x * scale_x, design_boss.y)) and start_centre.is_equal_approx(Vector2(design_start.x * scale_x, design_start.y)) and shown_boss.size == boss_size and is_equal_approx(shown_boss.size.x, shown_boss.size.y) and start_label.position.is_equal_approx(label_at_design) and start_label.size == RegionGeography.LABEL_SIZE and wide.get_node("%Edges").size == Vector2(map_size) and road_ok,
+			"boss %s road %s" % [boss_centre, road]
+		)
+		wide.free()
+		host.free()
 	_gm().return_to_main_menu()
 	for i in 3:
 		await process_frame

@@ -29,7 +29,8 @@ extends Node
 ## window, and stretch aspect "expand" keeps the design area's proportions while
 ## giving wider or taller windows extra room instead of black bars. The design
 ## area is anchored top-left by default, so screens with absolutely positioned
-## content (the battle arena, the campaign map) use design_offset() to centre it.
+## content (the battle arena) uses design_offset() to centre it. The campaign map
+## spreads its design coordinates across the viewport width instead.
 ##
 ## Window calls are skipped under the headless display server (the tests) and when
 ## the game is embedded in the editor's Game tab, where the editor owns the window.

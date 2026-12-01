@@ -38,15 +38,38 @@ var _geography: RegionGeography
 var _buttons := {}
 
 
-## Keeps the absolutely positioned map graph centred when the window is wider or
-## taller than 16:9 (see DisplaySettings.design_offset). Geography never changes;
-## only the two layers that hold it move.
+## Keeps geography in the 1280×720 design space and spreads it across the
+## viewport width. Vertical coordinates and drawn sizes stay as authored.
 func _update_layout() -> void:
-	var offset := DisplaySettings.design_offset(get_viewport_rect().size)
-	_edges.position = offset
-	_nodes_root.position = offset
-	_edges.size = RegionGeography.DESIGN_SIZE
-	_nodes_root.size = RegionGeography.DESIGN_SIZE
+	var view := _view_size()
+	_edges.position = Vector2.ZERO
+	_nodes_root.position = Vector2.ZERO
+	_edges.size = view
+	_nodes_root.size = view
+	_place_markers()
+	_edges.queue_redraw()
+
+
+func _view_size() -> Vector2:
+	var view := get_viewport_rect().size
+	if view.x < 2.0 or view.y < 2.0:
+		return RegionGeography.DESIGN_SIZE
+	return view
+
+
+func _horizontal_scale() -> float:
+	return _view_size().x / RegionGeography.DESIGN_SIZE.x
+
+
+## Design point to the point drawn on screen. X uses the viewport width. Y does not.
+func presentation_of(design: Vector2) -> Vector2:
+	return Vector2(design.x * _horizontal_scale(), design.y)
+
+
+func _design_centre(map_node: MapNodeData) -> Vector2:
+	if _geography != null and _geography.node_ids.has(map_node.id):
+		return _geography.position_of(map_node.id)
+	return map_node.map_position
 
 
 func _ready() -> void:
@@ -79,12 +102,10 @@ func _build_node_button(map_node: MapNodeData) -> void:
 	marker.role = _geography.role_of(map_node) if _geography != null else RegionGeography.ROLE_BATTLE
 	var radius := _geography.marker_radius(map_node) if _geography != null else 16.0
 	var extents := Vector2(radius, radius) * 2.0 + Vector2(8.0, 8.0)
-	var centre := map_node.map_position
-	if _geography != null and _geography.node_ids.has(map_node.id):
-		centre = _geography.position_of(map_node.id)
+	var centre := _design_centre(map_node)
 	marker.custom_minimum_size = extents
 	marker.size = extents
-	marker.position = centre - extents * 0.5
+	marker.position = presentation_of(centre) - extents * 0.5
 	marker.tooltip_text = map_node.display_name
 	marker.pressed.connect(GameManager.select_node.bind(map_node.id))
 	var empty := StyleBoxEmpty.new()
@@ -129,6 +150,16 @@ func _refresh() -> void:
 	_edges.queue_redraw()
 
 
+func _place_markers() -> void:
+	if _campaign == null or _campaign.region == null:
+		return
+	for map_node in _campaign.region.nodes:
+		var marker: MapMarker = _buttons.get(map_node.id)
+		if marker == null:
+			continue
+		marker.position = presentation_of(_design_centre(map_node)) - marker.size * 0.5
+
+
 func _describe_progress() -> String:
 	var region := _campaign.region
 	if _campaign.region_complete:
@@ -142,20 +173,22 @@ func _describe_progress() -> String:
 
 
 func _draw_map() -> void:
-	var canvas := Rect2(Vector2.ZERO, RegionGeography.DESIGN_SIZE)
-	_edges.draw_rect(canvas, PLAINS)
-	_edges.draw_circle(Vector2(560.0, 400.0), 220.0, PLAINS_PATCH)
-	if _geography == null or _campaign.region == null:
+	_edges.draw_rect(Rect2(Vector2.ZERO, _edges.size), PLAINS)
+	_edges.draw_circle(presentation_of(Vector2(560.0, 400.0)), 220.0, PLAINS_PATCH)
+	if _geography == null or _campaign == null or _campaign.region == null:
 		return
 	for index in _geography.forest_points.size():
 		var radius := 64.0 if index >= _geography.forest_radii.size() else _geography.forest_radii[index]
-		_edges.draw_circle(_geography.forest_points[index], radius, FOREST)
+		_edges.draw_circle(presentation_of(_geography.forest_points[index]), radius, FOREST)
 	for peak in _geography.hill_points:
-		_edges.draw_circle(peak, 54.0, HILL)
+		_edges.draw_circle(presentation_of(peak), 54.0, HILL)
 	for peak in _geography.mountain_peaks:
-		_draw_peak(peak)
+		_draw_peak(presentation_of(peak))
 	if _geography.river.size() >= 2:
-		_edges.draw_polyline(_geography.river, RIVER, 12.0, true)
+		var river := PackedVector2Array()
+		for point in _geography.river:
+			river.append(presentation_of(point))
+		_edges.draw_polyline(river, RIVER, 12.0, true)
 	_draw_roads()
 	_draw_bridge()
 	_draw_places()
@@ -180,7 +213,7 @@ func _draw_roads() -> void:
 	for map_node in _campaign.region.nodes:
 		var from_done := _campaign.get_node_status(map_node.id) == CampaignState.NodeStatus.COMPLETED
 		for next_id in map_node.next_ids:
-			var ends := _geography.road_ends(_campaign.region, map_node.id, next_id)
+			var ends := presentation_road(map_node.id, next_id)
 			if ends.size() != 2:
 				continue
 			var to_status := _campaign.get_node_status(next_id)
@@ -188,21 +221,43 @@ func _draw_roads() -> void:
 			_edges.draw_line(ends[0], ends[1], EDGE_DONE_COLOR if travelled else EDGE_COLOR, EDGE_WIDTH, true)
 
 
+## Road rims in presentation space. Radii stay in design pixels so markers stay round.
+func presentation_road(from_id: StringName, to_id: StringName) -> PackedVector2Array:
+	if _geography == null or _campaign == null or _campaign.region == null:
+		return PackedVector2Array()
+	if _geography.node_ids.find(from_id) < 0 or _geography.node_ids.find(to_id) < 0:
+		return PackedVector2Array()
+	var from_node := _campaign.region.find_node(from_id)
+	var to_node := _campaign.region.find_node(to_id)
+	if from_node == null or to_node == null:
+		return PackedVector2Array()
+	var start := presentation_of(_geography.position_of(from_id))
+	var finish := presentation_of(_geography.position_of(to_id))
+	var delta := finish - start
+	if delta.length() < 1.0:
+		return PackedVector2Array([start, finish])
+	var direction := delta.normalized()
+	return PackedVector2Array([
+		start + direction * _geography.marker_radius(from_node),
+		finish - direction * _geography.marker_radius(to_node),
+	])
+
+
 func _draw_bridge() -> void:
-	var crossing := Vector2(415.0, 370.0)
+	var crossing := presentation_of(Vector2(415.0, 370.0))
 	_edges.draw_rect(Rect2(crossing + Vector2(-16.0, -8.0), Vector2(32.0, 16.0)), BRIDGE)
 
 
 func _draw_places() -> void:
 	var lich := _campaign.region.find_node(&"lich")
 	if lich != null:
-		var at := _geography.position_of(lich.id)
+		var at := presentation_of(_geography.position_of(lich.id))
 		_edges.draw_rect(Rect2(at + Vector2(28.0, 8.0), Vector2(18.0, 14.0)), RUIN)
 		_edges.draw_rect(Rect2(at + Vector2(34.0, -16.0), Vector2(8.0, 24.0)), RUIN)
 	for map_node in _campaign.region.nodes:
 		if map_node.type != MapNodeData.Type.CAMP:
 			continue
-		var at := _geography.position_of(map_node.id)
+		var at := presentation_of(_geography.position_of(map_node.id))
 		_edges.draw_rect(Rect2(at + Vector2(22.0, 8.0), Vector2(14.0, 10.0)), SETTLEMENT)
 
 
