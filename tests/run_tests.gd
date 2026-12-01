@@ -81,6 +81,7 @@ func _run() -> void:
 	_test_battlefield_bounds()
 	_test_strategic_turn()
 	_test_persistent_pursuit()
+	_test_slot_recovery_pursuit()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
 
@@ -4959,6 +4960,72 @@ func _test_persistent_pursuit() -> void:
 	var interrupted: bool = hazard_hunters.anchor.x > closing - 8.0 and hazard_hunters.strategic_group_id == hazard_archers.id
 	_tick_for(hazard_sim, 2.4)
 	_check("pursuit resumes after a hazard", interrupted and hazard_hunters.strategic_group_id == hazard_archers.id and hazard_hunters.anchor.x < closing - 20.0, "held %.1f now %.1f" % [closing, hazard_hunters.anchor.x])
+
+
+func _test_slot_recovery_pursuit() -> void:
+	print("--- slot recovery during pursuit ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var archer_data: UnitData = _unit(&"archer").duplicate()
+	archer_data.attack = 0
+	archer_data.move_speed = 0.0
+	archer_data.max_health = 40
+	var goblin_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	goblin_data.attack = 0
+	goblin_data.max_health = 400
+	var line := _formation(&"line")
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var doomed := sim.add_unit(archer_data, shoot, BattleUnit.Team.FRIENDLY, Vector2(188.0, 385.0))
+	var survivor := sim.add_unit(archer_data, shoot, BattleUnit.Team.FRIENDLY, Vector2(230.0, 450.0))
+	var archer_ids: Array[int] = [doomed.id, survivor.id]
+	sim.add_group(line, Vector2.RIGHT, archer_ids, EngagementDoctrine.Kind.DISCIPLINED)
+	var hunter_ids: Array[int] = []
+	for point in FormationLayout.positions(line, 4, Vector2.LEFT, Vector2(520.0, 385.0)):
+		hunter_ids.append(sim.add_unit(goblin_data, _strike(), BattleUnit.Team.ENEMY, point).id)
+	var hunters := sim.add_group(line, Vector2.LEFT, hunter_ids, EngagementDoctrine.Kind.FLEXIBLE)
+	sim.tick()
+	var ahead: BattleUnit = sim.units[hunter_ids[0]]
+	ahead.position = Vector2(250.0, 385.0)
+	ahead.target_id = BattleUnit.NO_TARGET
+	ahead.flexible_commit = false
+	var release_edge: float = ahead.position.distance_to(doomed.position) - ahead.radius - doomed.radius
+	var anchor_at: float = hunters.anchor.x
+	_tick_for(sim, 0.35)
+	var gained: float = anchor_at - hunters.anchor.x
+	var slot_x: float = hunters.slot_position(ahead.home_offset).x
+	_check(
+		"goblins ahead of their slots do not slow the pursuit",
+		hunters.strategic_active and release_edge > ahead.attack_range and release_edge <= ahead.attack_range + 24.0 and gained > 20.0 and ahead.position.x < slot_x - 40.0 and ahead.target_id == doomed.id,
+		"gained %.1f edge %.1f x %.1f slot %.1f target %d" % [gained, release_edge, ahead.position.x, slot_x, ahead.target_id]
+	)
+	var before_kill: float = ahead.position.distance_to(survivor.position)
+	doomed.alive = false
+	doomed.health = 0
+	_tick_for(sim, 0.35)
+	var survivor_edge: float = ahead.position.distance_to(survivor.position) - ahead.radius - survivor.radius
+	_check(
+		"a goblin whose target dies takes the archer still within release range",
+		ahead.target_id == survivor.id and survivor_edge <= ahead.attack_range + 24.0 and ahead.position.distance_to(survivor.position) < before_kill - 4.0 and ahead.position.x < hunters.slot_position(ahead.home_offset).x - 40.0,
+		"target %d edge %.1f gap %.1f -> %.1f" % [ahead.target_id, survivor_edge, before_kill, ahead.position.distance_to(survivor.position)]
+	)
+
+	var home := BattleSimulation.new(BattleSetup.ARENA)
+	var trailer_data: UnitData = _unit(&"footman").duplicate()
+	trailer_data.attack = 0
+	var far_enemy := home.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	far_enemy.attack = 0
+	far_enemy.move_speed = 0.0
+	var ids: Array[int] = []
+	for point in FormationLayout.positions(line, 3, Vector2.RIGHT, Vector2(400.0, 400.0)):
+		ids.append(home.add_unit(trailer_data, _strike(), BattleUnit.Team.FRIENDLY, point).id)
+	var trail_group := home.add_group(line, Vector2.RIGHT, ids, EngagementDoctrine.Kind.FLEXIBLE)
+	home.tick()
+	var trailer: BattleUnit = home.units[ids[0]]
+	var home_slot: Vector2 = trail_group.slot_position(trailer.home_offset)
+	trailer.position = home_slot - Vector2(120.0, 0.0)
+	var gap_before: float = trailer.position.distance_to(trail_group.slot_position(trailer.home_offset))
+	_tick_for(home, 0.6)
+	var gap_after: float = trailer.position.distance_to(trail_group.slot_position(trailer.home_offset))
+	_check("a soldier recovers a home slot that is ahead of them", gap_after < gap_before - 15.0, "gap %.1f -> %.1f" % [gap_before, gap_after])
 
 
 func _pursuit_battle(archer_shape: FormationData, hunter_shape: FormationData, archer_at: Vector2, hunter_at: Vector2, archer_speed: float, hunter_speed: float, doctrine: int) -> Dictionary:

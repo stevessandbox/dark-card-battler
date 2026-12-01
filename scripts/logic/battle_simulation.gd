@@ -1235,8 +1235,8 @@ func _update_groups(dt: float) -> void:
 			if marching and _member_outside_leash(group):
 				pace = minf(pace, 0.35)
 			var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
-			# Soldiers already fighting stay on their targets. The anchor still
-			# advances, slowly enough that the slots do not leave them behind.
+			# A soldier already behind the slots slows the anchor so the slot can
+			# be caught. Someone ahead of a trailing slot does not.
 			if keep_pursuit and (_front_in_contact(group) or _member_returning(group)):
 				pace = minf(pace, clampf(group.formation.cohesion, 0.2, 1.0) * 0.5)
 				speed = _slowest_speed(group) * group.formation.move_speed_scale * pace
@@ -1293,6 +1293,11 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if target_id == BattleUnit.NO_TARGET:
 		unit.target_id = BattleUnit.NO_TARGET
 		unit.flexible_commit = false
+		# A trailing slot is behind the chase. Walking back to it reverses a
+		# soldier who is still with a living pursuit.
+		if flexible and _pursuit_active(group) and not _slot_is_ahead(unit, group):
+			unit.facing = group.facing
+			return
 		_move_toward(unit, slot, dt, formation.move_speed_scale, formation.cohesion)
 		unit.facing = group.facing
 		return
@@ -1597,7 +1602,8 @@ func _flexible_group_holding(group: FormationGroup) -> bool:
 
 
 ## The combat leash is unchanged. Waiting on a walk home starts only after the
-## soldier is past that leash by their own body diameter.
+## soldier is past that leash by their own body diameter, and only when the
+## slot is still ahead of them. A soldier leading the slot is not walking home.
 func _member_returning(group: FormationGroup) -> bool:
 	for member_id in group.member_ids:
 		var member := units[member_id]
@@ -1606,8 +1612,40 @@ func _member_returning(group: FormationGroup) -> bool:
 	return false
 
 
+func _pursuit_active(group: FormationGroup) -> bool:
+	return group.strategic_active and not group.strategic_objective and not group.strategic_defend
+
+
+func _slot_is_ahead(unit: BattleUnit, group: FormationGroup) -> bool:
+	var slot := group.slot_position(unit.home_offset)
+	return (slot - unit.position).dot(group.facing) > 0.0
+
+
 func _returning_to_slot(unit: BattleUnit, group: FormationGroup) -> bool:
+	if not _slot_is_ahead(unit, group):
+		return false
 	return unit.position.distance_to(group.slot_position(unit.home_offset)) > _slot_leash(unit, group) + unit.radius * 2.0
+
+
+## Nearest hostile still inside attack range plus the Flexible release band.
+func _nearest_released_hostile(unit: BattleUnit) -> int:
+	var limit := unit.attack_range + FLEXIBLE_RELEASE
+	var best_id := BattleUnit.NO_TARGET
+	var best_edge := limit
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
+		if edge > limit:
+			continue
+		if best_id == BattleUnit.NO_TARGET or edge < best_edge - 0.5 or (absf(edge - best_edge) <= 0.5 and other.id < best_id):
+			best_id = other.id
+			best_edge = edge
+	if _objective_for(unit.team):
+		var objective_edge := unit.position.distance_to(objective.position) - unit.radius - objective.radius
+		if objective_edge <= best_edge:
+			best_id = BattleUnit.OBJECTIVE_TARGET
+	return best_id
 
 
 func _in_melee_with_current_target(unit: BattleUnit) -> bool:
@@ -1711,6 +1749,11 @@ func _grouped_target(unit: BattleUnit, group: FormationGroup) -> int:
 		if _flexible_candidate_count(unit, group) > 0 or group.formation.engage == FormationData.EngageMode.LOCAL:
 			return BattleUnit.NO_TARGET
 		if _outside_home(unit, group):
+			# The slot leash blocks a far march. A hostile still inside the
+			# release band is the current fight, including the tick a target dies.
+			var close := _nearest_released_hostile(unit)
+			if close != BattleUnit.NO_TARGET:
+				return close
 			return BattleUnit.NO_TARGET
 	if group.formation.engage == FormationData.EngageMode.LANE:
 		return _nearest_in_lane(unit, group)
@@ -1759,7 +1802,7 @@ func _flexible_fight(unit: BattleUnit, group: FormationGroup) -> bool:
 	if _formation_already_fighting(group, unit.target_id):
 		return true
 	var edge := unit.position.distance_to(point) - unit.radius - _hostile_radius(unit.target_id)
-	return edge <= unit.attack_range
+	return edge <= unit.attack_range + FLEXIBLE_RELEASE
 
 
 func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
