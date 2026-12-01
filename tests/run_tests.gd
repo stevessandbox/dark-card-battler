@@ -2737,6 +2737,10 @@ func _test_game_scene() -> void:
 	game.get_node("%RosterToggle").pressed.emit()
 	await process_frame
 	_check("the preparation card expands again", game.get_node("%RosterRows").visible and not summary.visible and card.get_global_rect().has_point(card.global_position + Vector2(8.0, 8.0)))
+	await _check_family_preparation_roster(army_before)
+	game = current_scene
+	view = game.get_node("%BattleView")
+	card = game.get_node("%Roster")
 	var units_node: Node = view.get_node("%Units")
 	var roster: Control = game.get_node("%Roster")
 	var roster_at: Vector2 = roster.global_position
@@ -3768,6 +3772,127 @@ func _press_roster(game: Node, unit_id: StringName) -> bool:
 ## Selects a type, presses its row, then releases over a battlefield point.
 func _at(view, point: Vector2) -> Vector2:
 	return view.projection.project(point)
+
+
+func _family_block_ids(game: Node) -> Array:
+	var ids: Array = []
+	var rows: Node = game.get_node("%RosterRows")
+	for child in rows.get_children():
+		var text := String(child.name)
+		if text.begins_with("FamilyBlock_"):
+			ids.append(StringName(text.trim_prefix("FamilyBlock_")))
+	return ids
+
+
+func _member_ids(game: Node, family_id: StringName) -> Array:
+	var ids: Array = []
+	var members := game.find_child("FamilyMembers_%s" % family_id, true, false)
+	if members == null:
+		return ids
+	for row in members.find_children("RosterEntry_*", "PanelContainer", true, false):
+		ids.append(StringName(String(row.name).trim_prefix("RosterEntry_")))
+	return ids
+
+
+func _check_family_preparation_roster(army_before: Dictionary) -> void:
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	var session: GameSession = _gm().session
+	var catalog_ids: Array = []
+	for family in UnitCatalog.visible_families(_content, session.army):
+		catalog_ids.append(family.id)
+	var shown := _family_block_ids(game)
+	_check("family order follows the unit catalog", shown == catalog_ids and shown == [&"human_infantry", &"goblin_infantry"], str(shown))
+	_check("unit types sit under their family", _member_ids(game, &"human_infantry") == [&"footman"] and _member_ids(game, &"goblin_infantry") == [&"goblin_grunt"])
+	_check("undiscovered types stay hidden", game.find_child("RosterEntry_veteran", true, false) == null and game.find_child("RosterEntry_archer", true, false) == null and game.find_child("RosterEntry_knight", true, false) == null and game.find_child("FamilyBlock_human_ranged", true, false) == null and game.find_child("FamilyBlock_undead_infantry", true, false) == null)
+	_check("a family header shows its population", game.find_child("FamilyRosterMeta_human_infantry", true, false).text == "3 owned" and game.find_child("FamilyRosterMeta_goblin_infantry", true, false).text == "5 owned")
+	_check("the type row names the unit", game.find_child("RosterName_footman", true, false).text == "Footman")
+	var header: Button = game.find_child("FamilyRoster_human_infantry", true, false)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = header.size * 0.5
+	var attempts_before: int = view.placement_attempts
+	header.gui_input.emit(press)
+	_check("a family header cannot be dragged or deployed", not view.is_dragging() and view.placement_attempts == attempts_before and not view.is_placed(&"human_infantry") and session.preparation.unit_ids().find(&"human_infantry") == -1)
+	header.pressed.emit()
+	await process_frame
+	_check("a family can collapse", not game.find_child("FamilyMembers_human_infantry", true, false).visible and not game.find_child("RosterEntry_footman", true, false).is_visible_in_tree())
+	header.pressed.emit()
+	await process_frame
+	_check("a family can expand", game.find_child("RosterEntry_footman", true, false).is_visible_in_tree())
+	session.army.set_owned(&"footman", 0)
+	await process_frame
+	await process_frame
+	attempts_before = view.placement_attempts
+	var refused: bool = view.drop_from_roster(&"footman", BattleSetup.block_center(3))
+	_check("a visible type with no soldiers stays listed and cannot be deployed", game.find_child("RosterEntry_footman", true, false) != null and game.find_child("RosterEntry_footman", true, false).is_visible_in_tree() and game.find_child("RosterStatus_footman", true, false).text == "Unavailable" and game.find_child("RosterEntry_footman", true, false).tooltip_text.find("Cannot be deployed") != -1 and not refused and not view.begin_roster_drag(&"footman"))
+	_check("a zero-owned type never reaches placement", view.placement_attempts == attempts_before and not view.is_placed(&"footman") and session.preparation.unit_ids().find(&"footman") == -1)
+	session.army.set_owned(&"goblin_grunt", 0)
+	await process_frame
+	_check("an army with nothing to place explains why", game.find_child("RosterEmptyNote", true, false).visible and game.find_child("RosterEmptyNote", true, false).text.find("No soldiers") != -1)
+	session.army.set_owned(&"goblin_grunt", 5)
+	session.army.set_owned(&"footman", 3)
+	session.army.adopt(&"veteran")
+	session.army.set_owned(&"veteran", 0)
+	await process_frame
+	await process_frame
+	attempts_before = view.placement_attempts
+	_check("a tracked type with no soldiers appears under its family and cannot be placed", _member_ids(game, &"human_infantry") == [&"footman", &"veteran"] and game.find_child("RosterStatus_veteran", true, false).text == "Unavailable" and not view.drop_from_roster(&"veteran", BattleSetup.block_center(1)) and view.placement_attempts == attempts_before)
+	session.army.set_owned(&"veteran", 2)
+	await process_frame
+	var foot_drop := BattleSetup.block_center(3)
+	var veteran_drop := foot_drop + Vector2(-140.0, 110.0)
+	var placed_foot := _drag_roster(game, &"footman", foot_drop)
+	var placed_veteran := false
+	for step in 8:
+		var center := veteran_drop + Vector2(0.0, -36.0 * step)
+		if _drag_roster(game, &"veteran", center):
+			placed_veteran = true
+			veteran_drop = center
+			break
+	_check("two types from one family deploy on their own", placed_foot and placed_veteran and view.is_placed(&"footman") and view.is_placed(&"veteran"))
+	var shaped: bool = view.set_formation(&"veteran", &"wedge")
+	_check("two types from one family keep their own formation and centre", shaped and view.formation_of(&"footman") == &"line" and view.formation_of(&"veteran") == &"wedge" and view.preview_positions(&"footman")[0].distance_to(view.preview_positions(&"veteran")[0]) > 20.0)
+	await process_frame
+	var human_meta: String = game.find_child("FamilyRosterMeta_human_infantry", true, false).text
+	var foot_status: String = game.find_child("RosterStatus_footman", true, false).text
+	var veteran_status: String = game.find_child("RosterStatus_veteran", true, false).text
+	_check("deployed status names the unit types", foot_status == "Field" and veteran_status == "Field" and human_meta.find("Footman") != -1 and human_meta.find("Veteran") != -1 and human_meta.find("Human Infantry") == -1)
+	_check("the field label is the unit type", view.type_label(&"footman") == "Footman" and view.type_label(&"veteran") == "Veteran" and view.type_label(&"footman") != "Human Infantry")
+	_check("deployment limits and fit checks stay in place", BattleRoster.MAX_TYPES == 8 and not view.drop_from_roster(&"goblin_grunt", BattleSetup.ARENA.get_center() + Vector2(400.0, 0.0)))
+	var saved_centers := {}
+	var saved_formations := {}
+	for entry in session.preparation.entries():
+		saved_centers[entry.unit_id] = entry.center
+		saved_formations[entry.unit_id] = entry.formation_id
+	_gm().open_army_screen()
+	for i in 4:
+		await process_frame
+	var away: bool = current_scene.name == "ArmyScreen"
+	var preserved := true
+	for unit_id in saved_centers:
+		var entry = session.preparation.get_entry(unit_id)
+		if entry == null or entry.center.distance_to(saved_centers[unit_id]) > 0.01 or entry.formation_id != saved_formations[unit_id]:
+			preserved = false
+	_check("leaving battle preparation keeps the same plan", away and preserved and session.preparation.unit_ids().size() == 2)
+	_gm().start_battle()
+	for i in 4:
+		await process_frame
+	game = current_scene
+	view = game.get_node("%BattleView")
+	var restored := true
+	for unit_id in saved_centers:
+		if not view.is_placed(unit_id) or view.formation_of(unit_id) != saved_formations[unit_id]:
+			restored = false
+		elif view.preview_positions(unit_id).is_empty():
+			restored = false
+	_check("returning to battle preparation restores that plan", game.name == "Game" and restored and view.type_label(&"footman") == "Footman")
+	session.army = ArmyState.from_dict(army_before)
+	view.restart()
+	for i in 3:
+		await process_frame
+	_check("the roster returns to the starting army", not view.has_placements() and game.find_child("RosterEntry_veteran", true, false) == null and session.army.get_owned(&"footman") == 3)
 
 
 func _drag_roster(game: Node, unit_id: StringName, drop_center: Vector2) -> bool:

@@ -106,6 +106,9 @@ var _preparation_bound := false
 var _bound_encounter: StringName = &""
 var _bound_generation := 0
 var _hovered_type: StringName = &""
+## Counts calls that are about to place a type. A zero-owned type returns
+## before this increases, so it never reaches the placement check.
+var placement_attempts := 0
 var viewport_settings: BattlefieldViewportSettings
 ## Negative left component means "use the settings resource".
 var _screen_insets := Vector4(-1.0, -1.0, -1.0, -1.0)
@@ -524,6 +527,12 @@ func formation_of(unit_id: StringName) -> StringName:
 	return _formation_ids.get(unit_id, &"")
 
 
+## Display name of one unit type. Formation labels use this, never the family name.
+func type_label(unit_id: StringName) -> String:
+	var unit_data := GameData.get_unit(unit_id)
+	return unit_data.display_name if unit_data != null else String(unit_id)
+
+
 ## Remembers a formation for a selected type. A type already on the field keeps
 ## its previous shape when the new one would leave the friendly half or overlap.
 func set_formation(unit_id: StringName, formation_id: StringName) -> bool:
@@ -669,9 +678,12 @@ func pointer_up(visual_position: Vector2, over_roster: bool) -> bool:
 func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
 	if _started or _centers.has(unit_id) or GameManager.session == null:
 		return false
+	if GameManager.session.army.get_owned(unit_id) <= 0:
+		return false
 	var already_selected := _roster.is_selected(unit_id)
 	if not already_selected and not select_type(unit_id):
 		return false
+	placement_attempts += 1
 	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center, _formation_resources(), battle_arena())
 	if not updated.has(unit_id) or updated[unit_id] != drop_center:
 		if not already_selected:
@@ -1029,6 +1041,7 @@ func _draw() -> void:
 			if unit_id == dragging:
 				color.a = PREVIEW_GHOST_ALPHA
 			_draw_points(preview_positions(unit_id), color)
+			_draw_type_name(unit_id, _centers[unit_id])
 	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count(), battle_arena()), _enemy_color())
 	if dragging != &"" and _drag_has_cursor and session != null:
 		_draw_drag_preview(dragging)
@@ -1158,12 +1171,20 @@ func _draw_drag_preview(unit_id: StringName) -> void:
 	var color := _unit_color(unit_id)
 	if _preview_is_valid(unit_id, _preview_center(), _drag_cursor):
 		_draw_points(points, color)
+		_draw_type_name(unit_id, _preview_center())
 		var ring := BattleUnit.DEFAULT_RADIUS + 4.0
 		for point in points:
 			projection.draw_arc(self, point, ring, 0.0, TAU, 12, PREVIEW_VALID_RING, 2.0)
 	else:
 		color.a = PREVIEW_INVALID_ALPHA
 		_draw_points(points, color)
+		_draw_type_name(unit_id, _preview_center())
+
+
+func _draw_type_name(unit_id: StringName, center: Vector2) -> void:
+	var visual := projection.project(center)
+	var font := ThemeDB.fallback_font
+	draw_string(font, visual + Vector2(-72.0, -BattleUnit.DEFAULT_RADIUS - 20.0), type_label(unit_id), HORIZONTAL_ALIGNMENT_CENTER, 144.0, 14, Color(0.96, 0.94, 0.86))
 
 
 func _draw_points(points: PackedVector2Array, color: Color) -> void:

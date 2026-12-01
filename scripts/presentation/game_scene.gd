@@ -2,13 +2,14 @@ extends Control
 ## Gameplay scene presentation. Hosts the battle view, a preparation roster and
 ## a small HUD.
 ##
-## Display and input forwarding only. Dragging a roster entry onto the field
-## selects that type and places its formation. Releasing the drag back on the
-## roster holds the type in reserve. Dragging a formation back here deselects
-## it. Once the fight is running, a selected type still in reserve can be
-## called in from the edge. During combat every owned type that has not
-## entered offers Call In. A finished battle asks GameManager to record
-## survivors. This scene does not edit the army itself.
+## Display and input forwarding only. The roster is a family browser: a family
+## header expands to the visible unit types, and only a type with soldiers can
+## be dragged onto the field. Releasing the drag back on the roster holds that
+## type in reserve. Dragging a formation back here deselects it. Once the fight
+## is running, a selected type still in reserve can be called in from the edge.
+## During combat every owned type that has not entered offers Call In. A
+## finished battle asks GameManager to record survivors. This scene does not
+## edit the army itself.
 ##
 ## The formation selector is UI state. Opening or closing it does not change
 ## the formation the encounter has stored.
@@ -31,10 +32,18 @@ const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
 
 var _rows := {}
 var _symbols := {}
+var _name_labels := {}
 var _count_labels := {}
 var _status_labels := {}
 var _reinforce_buttons := {}
 var _formation_pickers := {}
+var _family_headers := {}
+var _family_meta := {}
+var _family_members := {}
+var _family_open := {}
+var _empty_note: Label
+var _roster_scroll: ScrollContainer
+var _roster_signature := ""
 var _selector_unit: StringName = &""
 var _selector_pinned := false
 var _roster_collapsed := false
@@ -57,6 +66,7 @@ func _ready() -> void:
 	_popover.gui_input.connect(_on_popover_input)
 	_result_label.hide()
 	_start_button.disabled = true
+	_roster_scroll = %RosterScroll
 	_style_roster()
 	_build_roster()
 	if GameManager.development_trial != &"":
@@ -128,59 +138,151 @@ func _build_roster() -> void:
 	var session := GameManager.session
 	if session == null:
 		return
-	for unit_id: StringName in session.army.known_ids():
-		if session.army.get_owned(unit_id) <= 0:
-			continue
-		var row := PanelContainer.new()
-		row.name = "RosterEntry_%s" % unit_id
-		row.mouse_filter = Control.MOUSE_FILTER_STOP
-		row.gui_input.connect(_on_roster_input.bind(unit_id))
-		row.mouse_entered.connect(_on_row_hover.bind(unit_id))
-		row.mouse_exited.connect(_on_row_unhover.bind(unit_id))
-		_roster_rows.add_child(row)
-		_rows[unit_id] = row
-		var box := HBoxContainer.new()
-		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		box.add_theme_constant_override("separation", 4)
-		row.add_child(box)
-		var symbol := UnitSymbol.new()
-		symbol.name = "UnitSymbol_%s" % unit_id
-		var unit_data := GameData.get_unit(unit_id)
-		symbol.setup(unit_data)
-		_symbols[unit_id] = symbol
-		box.add_child(symbol)
-		var text_box := VBoxContainer.new()
-		text_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		text_box.add_theme_constant_override("separation", 0)
-		text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		box.add_child(text_box)
-		var count := Label.new()
-		count.name = "RosterCount_%s" % unit_id
-		count.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		count.add_theme_font_size_override("font_size", 12)
-		_count_labels[unit_id] = count
-		text_box.add_child(count)
-		var status := Label.new()
-		status.name = "RosterStatus_%s" % unit_id
-		status.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		status.add_theme_font_size_override("font_size", 11)
-		_status_labels[unit_id] = status
-		text_box.add_child(status)
-		var reinforce_button := Button.new()
-		reinforce_button.name = "ReinforceButton_%s" % unit_id
-		reinforce_button.text = "Call in"
-		reinforce_button.visible = false
-		reinforce_button.add_theme_font_size_override("font_size", 12)
-		reinforce_button.pressed.connect(_on_reinforce_pressed.bind(unit_id))
-		_reinforce_buttons[unit_id] = reinforce_button
-		box.add_child(reinforce_button)
-		var picker := FormationPicker.new()
-		picker.name = "FormationPicker_%s" % unit_id
-		picker.setup()
-		picker.visible = false
-		picker.formation_chosen.connect(_on_formation_chosen.bind(unit_id))
-		_formation_pickers[unit_id] = picker
-		_popover_box.add_child(picker)
+	_clear_roster_widgets()
+	_roster_signature = _roster_signature_for(session.army)
+	_empty_note = Label.new()
+	_empty_note.name = "RosterEmptyNote"
+	_empty_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_empty_note.custom_minimum_size = Vector2(210, 0)
+	_empty_note.add_theme_font_size_override("font_size", 12)
+	_empty_note.add_theme_color_override("font_color", Color(0.95, 0.78, 0.45))
+	_empty_note.visible = false
+	_roster_rows.add_child(_empty_note)
+	for family in UnitCatalog.visible_families(GameData, session.army):
+		var block := VBoxContainer.new()
+		block.name = "FamilyBlock_%s" % family.id
+		block.add_theme_constant_override("separation", 2)
+		block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_roster_rows.add_child(block)
+		var header := Button.new()
+		header.name = "FamilyRoster_%s" % family.id
+		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		header.focus_mode = Control.FOCUS_NONE
+		header.add_theme_font_size_override("font_size", 13)
+		header.pressed.connect(_on_family_toggled.bind(family.id))
+		block.add_child(header)
+		_family_headers[family.id] = header
+		var meta := Label.new()
+		meta.name = "FamilyRosterMeta_%s" % family.id
+		meta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		meta.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		meta.custom_minimum_size = Vector2(210, 0)
+		meta.add_theme_font_size_override("font_size", 11)
+		block.add_child(meta)
+		_family_meta[family.id] = meta
+		var members := VBoxContainer.new()
+		members.name = "FamilyMembers_%s" % family.id
+		members.add_theme_constant_override("separation", 4)
+		members.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		members.visible = bool(_family_open.get(family.id, true))
+		block.add_child(members)
+		_family_members[family.id] = members
+		for unit in UnitCatalog.units_in(GameData, session.army, family.id):
+			members.add_child(_make_unit_row(unit))
+	_refresh_roster(_battle_view.is_preparing())
+
+
+func _clear_roster_widgets() -> void:
+	for child in _roster_rows.get_children():
+		_roster_rows.remove_child(child)
+		child.free()
+	for picker: FormationPicker in _formation_pickers.values():
+		if is_instance_valid(picker):
+			var parent := picker.get_parent()
+			if parent != null:
+				parent.remove_child(picker)
+			picker.free()
+	_rows.clear()
+	_symbols.clear()
+	_name_labels.clear()
+	_count_labels.clear()
+	_status_labels.clear()
+	_reinforce_buttons.clear()
+	_formation_pickers.clear()
+	_family_headers.clear()
+	_family_meta.clear()
+	_family_members.clear()
+	_empty_note = null
+	if _selector_unit != &"":
+		close_formation_selector()
+
+
+func _roster_signature_for(army: ArmyState) -> String:
+	var parts: PackedStringArray = []
+	for family in UnitCatalog.visible_families(GameData, army):
+		parts.append(String(family.id))
+		for unit in UnitCatalog.units_in(GameData, army, family.id):
+			parts.append(String(unit.id))
+	return "|".join(parts)
+
+
+func _make_unit_row(unit: UnitData) -> Control:
+	var unit_id := unit.id
+	var row := PanelContainer.new()
+	row.name = "RosterEntry_%s" % unit_id
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.gui_input.connect(_on_roster_input.bind(unit_id))
+	row.mouse_entered.connect(_on_row_hover.bind(unit_id))
+	row.mouse_exited.connect(_on_row_unhover.bind(unit_id))
+	_rows[unit_id] = row
+	var box := HBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	row.add_child(box)
+	var symbol := UnitSymbol.new()
+	symbol.name = "UnitSymbol_%s" % unit_id
+	symbol.setup(unit)
+	_symbols[unit_id] = symbol
+	box.add_child(symbol)
+	var text_box := VBoxContainer.new()
+	text_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	text_box.add_theme_constant_override("separation", 0)
+	text_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_child(text_box)
+	var name_label := Label.new()
+	name_label.name = "RosterName_%s" % unit_id
+	name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	name_label.text = unit.display_name
+	name_label.add_theme_font_size_override("font_size", 13)
+	_name_labels[unit_id] = name_label
+	text_box.add_child(name_label)
+	var count := Label.new()
+	count.name = "RosterCount_%s" % unit_id
+	count.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	count.add_theme_font_size_override("font_size", 12)
+	_count_labels[unit_id] = count
+	text_box.add_child(count)
+	var status := Label.new()
+	status.name = "RosterStatus_%s" % unit_id
+	status.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status.add_theme_font_size_override("font_size", 11)
+	_status_labels[unit_id] = status
+	text_box.add_child(status)
+	var reinforce_button := Button.new()
+	reinforce_button.name = "ReinforceButton_%s" % unit_id
+	reinforce_button.text = "Call in"
+	reinforce_button.visible = false
+	reinforce_button.add_theme_font_size_override("font_size", 12)
+	reinforce_button.pressed.connect(_on_reinforce_pressed.bind(unit_id))
+	_reinforce_buttons[unit_id] = reinforce_button
+	box.add_child(reinforce_button)
+	var picker := FormationPicker.new()
+	picker.name = "FormationPicker_%s" % unit_id
+	picker.setup()
+	picker.visible = false
+	picker.formation_chosen.connect(_on_formation_chosen.bind(unit_id))
+	_formation_pickers[unit_id] = picker
+	_popover_box.add_child(picker)
+	return row
+
+
+func _on_family_toggled(family_id: StringName) -> void:
+	var open := not bool(_family_open.get(family_id, true))
+	_family_open[family_id] = open
+	var members: Control = _family_members.get(family_id)
+	if members != null:
+		members.visible = open
+	_refresh_roster(_battle_view.is_preparing())
 
 
 ## Shows the formation symbols for a selected type. Pin keeps the panel open
@@ -213,6 +315,9 @@ func close_formation_selector() -> void:
 
 func _on_roster_input(event: InputEvent, unit_id: StringName) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+		var session := GameManager.session
+		if session == null or session.army.get_owned(unit_id) <= 0:
+			return
 		if _battle_view.begin_roster_drag(unit_id):
 			get_viewport().set_input_as_handled()
 
@@ -286,15 +391,23 @@ func _refresh_roster(preparing: bool) -> void:
 	var session := GameManager.session
 	if session == null:
 		return
+	if _roster_signature_for(session.army) != _roster_signature:
+		_build_roster()
+		return
 	if _selector_unit != &"" and not _battle_view.is_type_selected(_selector_unit):
 		close_formation_selector()
+	var deployable := 0
 	for unit_id: StringName in _status_labels:
 		var status: Label = _status_labels[unit_id]
 		var selected := _battle_view.is_type_selected(unit_id)
 		var on_field := _battle_view.is_placed(unit_id) or _battle_view.has_type_entered(unit_id)
 		var owned: int = session.army.get_owned(unit_id)
+		if owned > 0:
+			deployable += 1
 		var unit_data := GameData.get_unit(unit_id)
 		var unit_name := unit_data.display_name if unit_data != null else String(unit_id)
+		var name_label: Label = _name_labels[unit_id]
+		name_label.text = unit_name
 		var count_label: Label = _count_labels[unit_id]
 		count_label.text = "×%d" % owned
 		var fighting := false
@@ -302,7 +415,10 @@ func _refresh_roster(preparing: bool) -> void:
 		if not preparing and simulation != null:
 			fighting = simulation.result == BattleSimulation.Result.ONGOING
 		var entered := _battle_view.has_type_entered(unit_id)
-		if on_field:
+		var unavailable := owned <= 0
+		if unavailable:
+			status.text = "Unavailable"
+		elif on_field:
 			status.text = "Field"
 		elif fighting and not entered:
 			status.text = "Available"
@@ -310,9 +426,10 @@ func _refresh_roster(preparing: bool) -> void:
 			status.text = "Reserve"
 		else:
 			status.text = "Drag out"
-		var state := "On the field" if on_field else ("Available to call in" if fighting and not entered else ("In reserve" if selected else "Not selected"))
+		var state := "No soldiers to deploy" if unavailable else ("On the field" if on_field else ("Available to call in" if fighting and not entered else ("In reserve" if selected else "Not selected")))
+		var hint := "Cannot be deployed" if unavailable else "Drag onto the battlefield"
 		var row: Control = _rows[unit_id]
-		row.tooltip_text = "%s\nOwned %d\n%s\nDrag onto the battlefield" % [unit_name, owned, state]
+		row.tooltip_text = "%s\nOwned %d\n%s\n%s" % [unit_name, owned, state, hint]
 		var symbol: UnitSymbol = _symbols[unit_id]
 		symbol.set_status(on_field, selected and not on_field)
 		var reinforce_button: Button = _reinforce_buttons[unit_id]
@@ -323,7 +440,9 @@ func _refresh_roster(preparing: bool) -> void:
 		picker.visible = show_picker
 		if show_picker:
 			picker.set_highlighted(_battle_view.formation_of(unit_id))
-		if on_field:
+		if unavailable:
+			row.modulate = Color(1, 1, 1, 0.4)
+		elif on_field:
 			row.modulate = Color(0.9, 1.0, 0.92)
 		elif selected:
 			row.modulate = Color(1.0, 0.98, 0.9)
@@ -331,9 +450,39 @@ func _refresh_roster(preparing: bool) -> void:
 			row.modulate = Color.WHITE
 		else:
 			row.modulate = Color(1, 1, 1, 0.45)
+	_refresh_families(session.army)
+	if _empty_note != null:
+		var any_visible := not _family_headers.is_empty()
+		_empty_note.visible = deployable == 0
+		if not any_visible:
+			_empty_note.text = "No unit types are available to deploy."
+		elif deployable == 0:
+			_empty_note.text = "No soldiers are available to deploy. A visible type with no soldiers stays listed and cannot be placed."
 	_refresh_summary()
 	if _selector_unit != &"":
 		_position_popover(_selector_unit)
+
+
+func _refresh_families(army: ArmyState) -> void:
+	for family_id: StringName in _family_headers:
+		var family := GameData.get_family(family_id)
+		var family_name := family.display_name if family != null else String(family_id)
+		var open := bool(_family_open.get(family_id, true))
+		var header: Button = _family_headers[family_id]
+		header.text = "%s  %s" % ["▾" if open else "▸", family_name]
+		var members: Control = _family_members.get(family_id)
+		if members != null:
+			members.visible = open
+		var placed: PackedStringArray = []
+		for unit in UnitCatalog.units_in(GameData, army, family_id):
+			if _battle_view.is_placed(unit.id) or _battle_view.has_type_entered(unit.id):
+				placed.append(unit.display_name)
+		var meta: Label = _family_meta[family_id]
+		var owned := UnitCatalog.population(GameData, army, family_id)
+		if placed.is_empty():
+			meta.text = "%d owned" % owned
+		else:
+			meta.text = "%d owned · %s on the field" % [owned, ", ".join(placed)]
 
 
 func _refresh_summary() -> void:
@@ -372,6 +521,8 @@ func _apply_roster_collapse() -> void:
 	%StartBattleButton.visible = not _roster_collapsed
 	%RosterSummary.visible = _roster_collapsed
 	%RosterToggle.text = "Show" if _roster_collapsed else "Hide"
+	if _roster_scroll != null and _roster_collapsed:
+		_roster_scroll.custom_minimum_size.y = 0
 	_layout_roster_card()
 
 
@@ -380,6 +531,10 @@ func _layout_roster_card() -> void:
 	if not card.visible:
 		return
 	card.position = Vector2(16.0, 84.0)
+	if _roster_scroll != null and not _roster_collapsed:
+		var rows_h := _roster_rows.get_combined_minimum_size().y
+		var limit := minf(260.0, get_viewport_rect().size.y - card.position.y - 120.0)
+		_roster_scroll.custom_minimum_size.y = minf(rows_h, maxf(48.0, limit))
 	card.size = card.get_combined_minimum_size()
 
 
