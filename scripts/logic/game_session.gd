@@ -19,9 +19,15 @@ enum TradeResult { OK, INVALID_OFFER, UNKNOWN_UNIT, NOT_ENOUGH_PROVISIONS, WOULD
 
 var run_seed: int
 var rng := RandomNumberGenerator.new()
-## The player's army: owned populations and deployment choices. It lives as long
-## as the session, so it persists across battles and battle restarts.
+## The player's army: owned populations and doctrines. It lives as long as the
+## session, so it persists across battles and battle restarts.
 var army := ArmyState.new()
+## Who is fielded for the unresolved encounter, and where. Empty until a battle
+## node is opened. Map, camp, and army screens do not replace it.
+var preparation := BattlePreparation.new()
+## Advances when the plan is replaced or cleared. A battle view writes only
+## while it still holds the generation it loaded.
+var preparation_generation := 0
 ## Progress through the current region's encounter map. Starts empty; GameManager
 ## enters the first region when a new game begins.
 var campaign := CampaignState.new()
@@ -37,7 +43,6 @@ func _init(seed_value: int = 0) -> void:
 	rng.seed = run_seed
 	army.set_owned(&"footman", STARTING_FOOTMEN)
 	army.set_owned(&"goblin_grunt", STARTING_GOBLINS)
-	army.deploy(&"footman")
 
 
 ## Says whether a vendor trade can be made right now, changing nothing.
@@ -104,18 +109,41 @@ func commit_battle_population(token: int, survivors: Dictionary, entered: Dictio
 		if casualties <= 0:
 			continue
 		army.set_owned(unit_id, army.get_owned(unit_id) - casualties)
+	preparation.reconcile(army)
 	return true
 
 
 ## Transforms `quantity` source soldiers through a recipe. On any failure the
-## army, its deployment, and Provisions stay as they were.
+## army and Provisions stay as they were. A type that reaches zero is dropped
+## from the preparation. The destination is not placed.
 func evolve(recipe: EvolutionRecipe, quantity: int) -> UnitEvolution.Result:
-	return UnitEvolution.apply(self, recipe, quantity)
+	var result := UnitEvolution.apply(self, recipe, quantity)
+	if result == UnitEvolution.Result.OK:
+		preparation.reconcile(army)
+	return result
 
 
-## Transforms as many source soldiers as capacity, cost, and deployment allow.
+## Transforms as many source soldiers as capacity and cost allow.
 func evolve_all(recipe: EvolutionRecipe) -> UnitEvolution.Result:
-	return UnitEvolution.apply_all(self, recipe)
+	var result := UnitEvolution.apply_all(self, recipe)
+	if result == UnitEvolution.Result.OK:
+		preparation.reconcile(army)
+	return result
+
+
+## Opens a battle encounter. The same node keeps its field. A different node
+## starts from an empty field. Camp and the map do not call this.
+func adopt_encounter(node_id: StringName) -> void:
+	if preparation.encounter_id == node_id:
+		return
+	preparation = BattlePreparation.new(node_id)
+	preparation_generation += 1
+
+
+func clear_preparation() -> void:
+	var node_id := preparation.encounter_id
+	preparation = BattlePreparation.new(node_id)
+	preparation_generation += 1
 
 
 func resolve_current_encounter() -> int:
@@ -124,4 +152,6 @@ func resolve_current_encounter() -> int:
 		return 0
 	var reward := reward_for(map_node)
 	provisions += reward
+	preparation = BattlePreparation.new(&"")
+	preparation_generation += 1
 	return reward

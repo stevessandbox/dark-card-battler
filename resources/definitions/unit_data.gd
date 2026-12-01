@@ -31,5 +31,10 @@ extends GameDefinition
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with.
 @export var ability_ids: Array[StringName] = []
+## UnitFamily id. Empty hides the type from the army screen. A family is a
+## navigation group, not an evolution chain.
+@export var family_id: StringName = &""
+## Order inside the family browser. Lower comes first.
+@export var roster_order: int = 0
 ## Placeholder tint used until real art exists.
 @export var placeholder_color: Color = Color.WHITE

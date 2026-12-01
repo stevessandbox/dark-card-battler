@@ -70,9 +70,17 @@ func select_node(node_id: StringName) -> void:
 		if _change_scene(CAMP_SCENE):
 			campaign.select_node(node_id)
 			state = State.CAMP
-	elif _change_scene(GAME_SCENE):
-		campaign.select_node(node_id)
-		state = State.IN_GAME
+	else:
+		var session := ensure_session()
+		var previous := session.preparation.duplicate_plan()
+		var previous_generation := session.preparation_generation
+		session.adopt_encounter(node_id)
+		if _change_scene(GAME_SCENE):
+			campaign.select_node(node_id)
+			state = State.IN_GAME
+		else:
+			session.preparation = previous
+			session.preparation_generation = previous_generation
 
 
 ## Finishes the current encounter (a won battle, a visited camp) through

@@ -1,126 +1,304 @@
 extends Control
-## Army Management screen. Shows the session's ArmyState and forwards clicks to it.
-##
-## Display and input forwarding only: every rule (the population cap, the slot
-## limit, what can be deployed) lives in ArmyState. This screen never changes the
-## army except through ArmyState's own methods.
-##
-## Soldiers are recruited from camp vendors, not here.
+## Army Management. The session owns populations, doctrines, and evolution.
+## This screen only displays them and forwards clicks. It does not field units.
 
-@onready var _slots_label: Label = %SlotsLabel
-@onready var _unit_rows: VBoxContainer = %UnitRows
-@onready var _summary_label: Label = %SummaryLabel
-@onready var _map_button: Button = %BackToMapButton
-@onready var _menu_button: Button = %MainMenuButton
+enum Tab { ROSTER, EVOLUTION, DOCTRINE }
+
+const READING_WIDTH := 1180.0
+const BROWSER_WIDTH := 380.0
+
+@onready var _center: CenterContainer = $Center
 
 var _army: ArmyState
-## unit id -> the Label / Button for that unit's row.
-var _rows := {}
-var _owned_labels := {}
-var _status_labels := {}
-var _deploy_buttons := {}
-var _forward_buttons := {}
-var _back_buttons := {}
-var _doctrine_buttons := {}
-var _source_id: StringName = &""
+var _tab := Tab.ROSTER
+var _selected_id: StringName = &""
 var _recipe_id: StringName = &""
-var _source_row: HBoxContainer
-var _path_row: HBoxContainer
-var _detail_label: Label
+var _collapsed := {}
 var _quantity: SpinBox
 var _evolve_button: Button
 var _evolve_all_button: Button
 var _evolution_message: Label
+var _sheet: MarginContainer
+var _unit_rows: VBoxContainer
+var _detail: VBoxContainer
+var _summary_label: Label
 
 
 func _ready() -> void:
 	_army = GameManager.ensure_session().army
-	for unit_id: StringName in ArmyState.AVAILABLE_UNIT_IDS:
-		_build_unit_row(unit_id)
-	_build_evolution()
-	_map_button.pressed.connect(GameManager.open_map)
-	_menu_button.pressed.connect(GameManager.return_to_main_menu)
+	_build_sheet()
+	get_viewport().size_changed.connect(_fit_sheet)
+	_fit_sheet()
 	_refresh()
-	_map_button.grab_focus()
+	_summary_label.get_parent().get_node("BackToMapButton").grab_focus()
 
 
-func _build_unit_row(unit_id: StringName) -> void:
-	var row := HBoxContainer.new()
-	row.name = "UnitRow_%s" % unit_id
-	row.add_theme_constant_override("separation", 12)
-	_unit_rows.add_child(row)
-	_rows[unit_id] = row
+func _build_sheet() -> void:
+	_sheet = MarginContainer.new()
+	_sheet.name = "Sheet"
+	_sheet.add_theme_constant_override("margin_left", 16)
+	_sheet.add_theme_constant_override("margin_right", 16)
+	_sheet.add_theme_constant_override("margin_top", 12)
+	_sheet.add_theme_constant_override("margin_bottom", 12)
+	_center.add_child(_sheet)
 
-	row.add_child(_make_label(_display_name(unit_id), 140))
-	_owned_labels[unit_id] = _make_label("", 130)
-	row.add_child(_owned_labels[unit_id])
-	_status_labels[unit_id] = _make_label("", 0)
-	_status_labels[unit_id].size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(_status_labels[unit_id])
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 8)
+	_sheet.add_child(column)
 
-	var forward := Button.new()
-	forward.name = "MoveForward_%s" % unit_id
-	forward.text = "Move Forward"
-	forward.custom_minimum_size = Vector2(130, 0)
-	forward.pressed.connect(_on_move_pressed.bind(unit_id, -1))
-	_forward_buttons[unit_id] = forward
-	row.add_child(forward)
+	column.add_child(_build_header())
+	column.add_child(_build_tabs())
 
-	var back := Button.new()
-	back.name = "MoveBack_%s" % unit_id
-	back.text = "Move Back"
-	back.custom_minimum_size = Vector2(120, 0)
-	back.pressed.connect(_on_move_pressed.bind(unit_id, 1))
-	_back_buttons[unit_id] = back
-	row.add_child(back)
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
+	column.add_child(body)
 
-	var doctrine := Button.new()
-	doctrine.name = "DoctrineButton_%s" % unit_id
-	doctrine.custom_minimum_size = Vector2(180, 0)
-	doctrine.pressed.connect(_on_doctrine_pressed.bind(unit_id))
-	_doctrine_buttons[unit_id] = doctrine
-	row.add_child(doctrine)
+	_unit_rows = _mount_column(body, "BrowserScroll", BROWSER_WIDTH, 0.0)
+	_unit_rows.name = "UnitRows"
+	_unit_rows.unique_name_in_owner = true
+	_detail = _mount_column(body, "DetailScroll", 0.0, 1.4)
+	_detail.name = "DetailColumn"
+	_own_unique(_sheet)
 
+
+func _build_header() -> HBoxContainer:
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 12)
+	var title := Label.new()
+	title.text = "Army"
+	title.add_theme_font_size_override("font_size", 28)
+	title.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
+	header.add_child(title)
+	_summary_label = Label.new()
+	_summary_label.name = "SummaryLabel"
+	_summary_label.unique_name_in_owner = true
+	_summary_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_summary_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	header.add_child(_summary_label)
+	header.add_child(_nav_button("BackToMapButton", "Back to Map", GameManager.open_map))
+	header.add_child(_nav_button("MainMenuButton", "Main Menu", GameManager.return_to_main_menu))
+	return header
+
+
+func _nav_button(node_name: String, text: String, handler: Callable) -> Button:
 	var button := Button.new()
-	button.name = "DeployButton_%s" % unit_id
-	button.custom_minimum_size = Vector2(110, 0)
-	button.pressed.connect(_on_deploy_pressed.bind(unit_id))
-	_deploy_buttons[unit_id] = button
-	row.add_child(button)
+	button.name = node_name
+	button.unique_name_in_owner = true
+	button.text = text
+	button.custom_minimum_size = Vector2(140, 36)
+	button.pressed.connect(handler)
+	return button
 
 
-func _build_evolution() -> void:
-	var box := VBoxContainer.new()
-	box.name = "EvolutionPanel"
-	box.add_theme_constant_override("separation", 6)
-	var parent := _summary_label.get_parent()
-	parent.add_child(box)
-	parent.move_child(box, _summary_label.get_index())
+func _own_unique(node: Node) -> void:
+	if node.unique_name_in_owner:
+		node.owner = self
+	for child in node.get_children():
+		_own_unique(child)
 
-	var title := _make_label("Evolution", 0)
-	title.add_theme_font_size_override("font_size", 22)
-	box.add_child(title)
-	var note := _make_label("Evolution changes the unit type. Doctrine on the row stays a separate choice and does not change stats.", 0)
-	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(note)
-	_source_row = HBoxContainer.new()
-	_source_row.name = "EvolutionSources"
-	_source_row.add_theme_constant_override("separation", 8)
-	box.add_child(_source_row)
-	_path_row = HBoxContainer.new()
-	_path_row.name = "EvolutionPaths"
-	_path_row.add_theme_constant_override("separation", 8)
-	box.add_child(_path_row)
-	_detail_label = _make_label("", 0)
-	_detail_label.name = "EvolveDetail"
-	_detail_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_detail_label)
 
+func _build_tabs() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	var group := ButtonGroup.new()
+	row.add_child(_tab_button("TabRoster", "Roster", Tab.ROSTER, group))
+	row.add_child(_tab_button("TabEvolution", "Evolution", Tab.EVOLUTION, group))
+	row.add_child(_tab_button("TabDoctrine", "Doctrine", Tab.DOCTRINE, group))
+	return row
+
+
+func _tab_button(node_name: String, text: String, tab: Tab, group: ButtonGroup) -> Button:
+	var button := Button.new()
+	button.name = node_name
+	button.text = text
+	button.toggle_mode = true
+	button.button_group = group
+	button.button_pressed = tab == Tab.ROSTER
+	button.custom_minimum_size = Vector2(140, 36)
+	button.pressed.connect(_on_tab_pressed.bind(tab))
+	return button
+
+
+func _mount_column(parent: Node, node_name: String, min_width: float, stretch: float) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = node_name
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	if min_width > 0.0:
+		scroll.custom_minimum_size = Vector2(min_width, 0)
+	else:
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.size_flags_stretch_ratio = stretch
+	parent.add_child(scroll)
+	var column := VBoxContainer.new()
+	column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	column.add_theme_constant_override("separation", 8)
+	scroll.add_child(column)
+	return column
+
+
+func _fit_sheet() -> void:
+	if _sheet == null:
+		return
+	var viewport := get_viewport_rect().size
+	_sheet.custom_minimum_size = Vector2(minf(viewport.x, READING_WIDTH), viewport.y)
+
+
+func _on_tab_pressed(tab: Tab) -> void:
+	_tab = tab
+	_refresh.call_deferred()
+
+
+func _refresh() -> void:
+	_army = GameManager.ensure_session().army
+	var session := GameManager.ensure_session()
+	_summary_label.text = "Provisions: %d" % session.provisions
+	_ensure_selection()
+	_rebuild_browser()
+	_rebuild_detail()
+
+
+func _ensure_selection() -> void:
+	var visible := UnitCatalog.visible_units(GameData, _army)
+	var ids: Array[StringName] = []
+	for unit in visible:
+		ids.append(unit.id)
+	if ids.has(_selected_id):
+		return
+	_selected_id = ids[0] if not ids.is_empty() else &""
+	_recipe_id = &""
+
+
+func _rebuild_browser() -> void:
+	for child in _unit_rows.get_children():
+		_unit_rows.remove_child(child)
+		child.free()
+	for family in UnitCatalog.visible_families(GameData, _army):
+		var header := Button.new()
+		header.name = "FamilyHeader_%s" % family.id
+		header.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		header.text = "%s    %d" % [family.display_name, UnitCatalog.population(GameData, _army, family.id)]
+		header.pressed.connect(_on_family_pressed.bind(family.id))
+		_unit_rows.add_child(header)
+		var count := Label.new()
+		count.name = "FamilyCount_%s" % family.id
+		count.text = str(UnitCatalog.population(GameData, _army, family.id))
+		count.visible = false
+		header.add_child(count)
+		if bool(_collapsed.get(family.id, false)):
+			continue
+		for unit in UnitCatalog.units_in(GameData, _army, family.id):
+			var row := Button.new()
+			row.name = "UnitRow_%s" % unit.id
+			row.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			row.toggle_mode = true
+			row.button_pressed = unit.id == _selected_id
+			row.text = "    %s    %d / %d" % [unit.display_name, _army.get_owned(unit.id), ArmyState.MAX_POPULATION]
+			row.pressed.connect(_on_unit_pressed.bind(unit.id))
+			_unit_rows.add_child(row)
+
+
+func _on_family_pressed(family_id: StringName) -> void:
+	_collapsed[family_id] = not bool(_collapsed.get(family_id, false))
+	_refresh.call_deferred()
+
+
+func _on_unit_pressed(unit_id: StringName) -> void:
+	if _selected_id != unit_id:
+		_recipe_id = &""
+	_selected_id = unit_id
+	_refresh.call_deferred()
+
+
+func _rebuild_detail() -> void:
+	for child in _detail.get_children():
+		_detail.remove_child(child)
+		child.free()
+	_quantity = null
+	_evolve_button = null
+	_evolve_all_button = null
+	_evolution_message = null
+	var unit := GameData.get_unit(_selected_id)
+	if unit == null:
+		_detail.add_child(_label("No soldiers are available yet.", 0))
+		return
+	match _tab:
+		Tab.ROSTER:
+			_build_roster_detail(unit)
+		Tab.EVOLUTION:
+			_build_evolution_detail(unit)
+		Tab.DOCTRINE:
+			_build_doctrine_detail(unit)
+
+
+func _build_roster_detail(unit: UnitData) -> void:
+	var name_label := _label(unit.display_name, 26)
+	name_label.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
+	_detail.add_child(name_label)
+	var family := GameData.get_family(unit.family_id)
+	var family_name := family.display_name if family != null else String(unit.family_id)
+	_detail.add_child(_label(family_name, 0))
+	var owned := _label("Owned: %d / %d" % [_army.get_owned(unit.id), ArmyState.MAX_POPULATION], 0)
+	owned.name = "OwnedLine"
+	_detail.add_child(owned)
+	_detail.add_child(_wrapping(_stat_block(unit)))
+	_detail.add_child(_wrapping("Doctrine: %s. Change it on the Doctrine tab. It changes how soldiers move, not these statistics." % _doctrine_name(unit.id)))
+	_detail.add_child(_wrapping(_path_summary(unit)))
+	_detail.add_child(_placeholder("EquipmentPlaceholder", "Equipment", "Equipment is not available yet."))
+	_detail.add_child(_placeholder("RelicPlaceholder", "Relics", "Relics are not available yet."))
+
+
+func _stat_block(unit: UnitData) -> String:
+	var lines := "Health %d\nAttack %d\nDefense %d\nMove %.0f\nReach %.0f\nAttack speed %.2f" % [unit.max_health, unit.attack, unit.defense, unit.move_speed, unit.attack_range, unit.attack_speed]
+	if unit.evasion > 0.0:
+		lines += "\nEvasion %.0f%%" % (unit.evasion * 100.0)
+	if unit.description != "":
+		lines += "\n\n" + unit.description
+	return lines
+
+
+func _path_summary(unit: UnitData) -> String:
+	var recipes := UnitEvolution.recipes_for(GameData, unit.id)
+	if recipes.is_empty():
+		return "Evolution: none from this unit."
+	var names: Array[String] = []
+	for recipe in recipes:
+		names.append(_display_name(recipe.destination_id))
+	return "Evolution: " + ", ".join(names) + "."
+
+
+func _build_evolution_detail(unit: UnitData) -> void:
+	_detail.add_child(_label("Evolution — %s" % unit.display_name, 22))
+	_detail.add_child(_wrapping("Evolution changes the unit type. It does not change doctrine or statistics on its own."))
+	var recipes := UnitEvolution.recipes_for(GameData, unit.id)
+	if recipes.is_empty():
+		var empty := _label("No owned path leaves this unit.", 0)
+		empty.name = "EvolveDetail"
+		_detail.add_child(empty)
+		return
+	var recipe := _selected_recipe(recipes)
+	var paths := HBoxContainer.new()
+	paths.name = "EvolutionPaths"
+	paths.add_theme_constant_override("separation", 8)
+	_detail.add_child(paths)
+	for choice in recipes:
+		var path := Button.new()
+		path.name = "EvolveTo_%s" % choice.destination_id
+		path.text = choice.display_name if choice.display_name != "" else _display_name(choice.destination_id)
+		path.toggle_mode = true
+		path.button_pressed = choice.id == recipe.id
+		path.pressed.connect(_on_path_pressed.bind(choice.id))
+		paths.add_child(path)
+	var detail := _wrapping(_describe_recipe(recipe))
+	detail.name = "EvolveDetail"
+	_detail.add_child(detail)
 	var controls := HBoxContainer.new()
 	controls.add_theme_constant_override("separation", 8)
-	box.add_child(controls)
-	var quantity_label := _make_label("Quantity", 70)
-	controls.add_child(quantity_label)
+	_detail.add_child(controls)
+	controls.add_child(_label("Quantity", 0))
 	_quantity = SpinBox.new()
 	_quantity.name = "EvolveQuantity"
 	_quantity.min_value = 1
@@ -138,107 +316,54 @@ func _build_evolution() -> void:
 	_evolve_all_button.text = "Evolve all eligible"
 	_evolve_all_button.pressed.connect(_on_evolve_pressed.bind(true))
 	controls.add_child(_evolve_all_button)
-	_evolution_message = _make_label("", 0)
+	_evolution_message = _label("", 0)
 	_evolution_message.name = "EvolveMessage"
-	_evolution_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(_evolution_message)
+	_detail.add_child(_evolution_message)
+	_refresh_evolution_actions()
 
 
-func _clear_row(row: HBoxContainer) -> void:
-	for child in row.get_children():
-		row.remove_child(child)
-		child.free()
+func _selected_recipe(recipes: Array[EvolutionRecipe]) -> EvolutionRecipe:
+	if _recipe_id != &"":
+		var chosen := GameData.get_evolution(_recipe_id)
+		if chosen != null and chosen.source_id == _selected_id:
+			return chosen
+	_recipe_id = recipes[0].id
+	return recipes[0]
 
 
-func _make_label(text: String, min_width: float) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.custom_minimum_size = Vector2(min_width, 0)
-	return label
-
-
-func _display_name(unit_id: StringName) -> String:
-	var unit_data := GameData.get_unit(unit_id)
-	return unit_data.display_name if unit_data != null else String(unit_id)
-
-
-func _on_deploy_pressed(unit_id: StringName) -> void:
-	if _army.is_deployed(unit_id):
-		_army.undeploy(unit_id)
+func _build_doctrine_detail(unit: UnitData) -> void:
+	_detail.add_child(_label("Doctrine — %s" % unit.display_name, 22))
+	_detail.add_child(_wrapping("Doctrine is a tactical choice. Flexible soldiers can leave their positions to engage nearby enemies, then return to formation. Disciplined soldiers hold their positions and engage only within the formation's existing rules. Neither choice changes health, attack, defense, or any other statistic."))
+	var button := Button.new()
+	button.name = "DoctrineButton_%s" % unit.id
+	button.custom_minimum_size = Vector2(220, 36)
+	var flexible := _army.get_doctrine(unit.id) == EngagementDoctrine.Kind.FLEXIBLE
+	button.text = "Doctrine: Flexible" if flexible else "Doctrine: Disciplined"
+	button.disabled = _army.get_owned(unit.id) <= 0
+	if flexible:
+		button.tooltip_text = "Doctrine, not stats. Soldiers can leave their positions to engage nearby enemies, then return to formation. Evolving them does not change this."
 	else:
-		_army.deploy(unit_id)
-	_refresh()
+		button.tooltip_text = "Doctrine, not stats. Soldiers hold their positions and engage only within the formation's existing rules. Evolving them does not change this."
+	button.pressed.connect(_on_doctrine_pressed.bind(unit.id))
+	_detail.add_child(button)
 
 
 func _on_doctrine_pressed(unit_id: StringName) -> void:
 	var next := EngagementDoctrine.Kind.DISCIPLINED if _army.get_doctrine(unit_id) == EngagementDoctrine.Kind.FLEXIBLE else EngagementDoctrine.Kind.FLEXIBLE
 	_army.set_doctrine(unit_id, next)
-	_refresh()
+	var button := find_child("DoctrineButton_%s" % unit_id, true, false) as Button
+	if button != null:
+		var flexible := next == EngagementDoctrine.Kind.FLEXIBLE
+		button.text = "Doctrine: Flexible" if flexible else "Doctrine: Disciplined"
+		button.tooltip_text = "Doctrine, not stats. Soldiers can leave their positions to engage nearby enemies, then return to formation. Evolving them does not change this." if flexible else "Doctrine, not stats. Soldiers hold their positions and engage only within the formation's existing rules. Evolving them does not change this."
+	_refresh.call_deferred()
 
 
-func _on_move_pressed(unit_id: StringName, delta: int) -> void:
-	_army.move_deployed(unit_id, delta)
-	_refresh()
-
-
-func _refresh() -> void:
-	_slots_label.text = "Deployment slots: %d of %d used" % [_army.slot_count - _army.free_slots(), _army.slot_count]
-
-	for unit_id: StringName in _army.known_ids():
-		_ensure_row(unit_id)
-		var owned := _army.get_owned(unit_id)
-		_owned_labels[unit_id].text = "Owned: %d / %d" % [owned, ArmyState.MAX_POPULATION]
-
-		var deployed_ids := _army.get_deployed_ids()
-		var rank := deployed_ids.find(unit_id)
-		var status: String
-		if rank == 0:
-			status = "DEPLOYED - front, all %d will fight" % owned
-		elif rank > 0:
-			status = "DEPLOYED - rank %d, all %d will fight" % [rank + 1, owned]
-		elif owned > 0:
-			status = "In reserve"
-		else:
-			status = "None owned"
-		_status_labels[unit_id].text = status
-
-		var button: Button = _deploy_buttons[unit_id]
-		button.text = "Undeploy" if rank >= 0 else "Deploy"
-		button.disabled = rank < 0 and not _army.can_deploy(unit_id)
-		if button.disabled:
-			button.tooltip_text = "Own at least one and keep a free slot to deploy."
-		else:
-			button.tooltip_text = ""
-
-		var forward: Button = _forward_buttons[unit_id]
-		forward.disabled = rank <= 0
-		forward.tooltip_text = "" if not forward.disabled else "Already at the front, or not deployed."
-		var back: Button = _back_buttons[unit_id]
-		back.disabled = rank < 0 or rank >= deployed_ids.size() - 1
-		back.tooltip_text = "" if not back.disabled else "Already at the back, or not deployed."
-
-		var doctrine: Button = _doctrine_buttons[unit_id]
-		var flexible := _army.get_doctrine(unit_id) == EngagementDoctrine.Kind.FLEXIBLE
-		doctrine.text = "Doctrine: Flexible" if flexible else "Doctrine: Disciplined"
-		doctrine.disabled = owned <= 0
-		if flexible:
-			doctrine.tooltip_text = "Doctrine, not stats. Soldiers can leave their positions to engage nearby enemies, then return to formation. Evolving them does not change this."
-		else:
-			doctrine.tooltip_text = "Doctrine, not stats. Soldiers hold their positions and engage only within the formation's existing rules. Evolving them does not change this."
-
-	_order_rows()
-	var deployed := _army.get_total_deployed()
-	if deployed == 0:
-		_summary_label.text = "Nothing is deployed: deploy at least one unit type before choosing a battle."
-	else:
-		_summary_label.text = "%d of your soldiers will fight in the next battle." % deployed
-	_refresh_evolution()
-
-
-func _ensure_row(unit_id: StringName) -> void:
-	if _rows.has(unit_id):
-		return
-	_build_unit_row(unit_id)
+func _on_path_pressed(recipe_id: StringName) -> void:
+	_recipe_id = recipe_id
+	if _evolution_message != null:
+		_evolution_message.text = ""
+	_refresh.call_deferred()
 
 
 func _on_evolve_pressed(whole_population: bool) -> void:
@@ -246,72 +371,14 @@ func _on_evolve_pressed(whole_population: bool) -> void:
 		return
 	var recipe := GameData.get_evolution(_recipe_id)
 	var result := _army_session().evolve_all(recipe) if whole_population else _army_session().evolve(recipe, int(_quantity.value))
-	_evolution_message.text = UnitEvolution.explain(result)
-	_refresh()
-
-
-func _army_session() -> GameSession:
-	return GameManager.ensure_session()
-
-
-func _refresh_evolution() -> void:
-	var sources: Array[StringName] = []
-	for unit_id: StringName in _army.known_ids():
-		if _army.get_owned(unit_id) > 0 and not UnitEvolution.recipes_for(GameData, unit_id).is_empty():
-			sources.append(unit_id)
-	if sources.is_empty():
-		_source_id = &""
-		_recipe_id = &""
-		_clear_row(_source_row)
-		_clear_row(_path_row)
-		_detail_label.text = "No owned soldiers have an evolution path."
-		_refresh_evolution_actions()
-		return
-	if not sources.has(_source_id):
-		_source_id = sources[0]
-	_clear_row(_source_row)
-	for unit_id in sources:
-		var button := Button.new()
-		button.name = "EvolveSource_%s" % unit_id
-		button.text = _display_name(unit_id)
-		button.toggle_mode = true
-		button.button_pressed = unit_id == _source_id
-		button.pressed.connect(_on_source_pressed.bind(unit_id))
-		_source_row.add_child(button)
-	var recipes := UnitEvolution.recipes_for(GameData, _source_id)
-	var recipe: EvolutionRecipe = null
-	if _recipe_id != &"":
-		recipe = GameData.get_evolution(_recipe_id)
-	if recipe == null or recipe.source_id != _source_id:
-		recipe = recipes[0]
-		_recipe_id = recipe.id
-	_clear_row(_path_row)
-	for choice in recipes:
-		var path := Button.new()
-		path.name = "EvolveTo_%s" % choice.destination_id
-		path.text = choice.display_name if choice.display_name != "" else _display_name(choice.destination_id)
-		path.toggle_mode = true
-		path.button_pressed = choice.id == _recipe_id
-		path.pressed.connect(_on_path_pressed.bind(choice.id))
-		_path_row.add_child(path)
-	_detail_label.text = _describe_recipe(recipe)
-	_refresh_evolution_actions()
-
-
-func _on_source_pressed(unit_id: StringName) -> void:
-	_source_id = unit_id
-	_recipe_id = &""
-	_evolution_message.text = ""
-	_refresh.call_deferred()
-
-
-func _on_path_pressed(recipe_id: StringName) -> void:
-	_recipe_id = recipe_id
-	_evolution_message.text = ""
+	if _evolution_message != null:
+		_evolution_message.text = UnitEvolution.explain(result)
 	_refresh.call_deferred()
 
 
 func _refresh_evolution_actions() -> void:
+	if _quantity == null or _evolve_button == null:
+		return
 	var recipe: EvolutionRecipe = null
 	if _recipe_id != &"":
 		recipe = GameData.get_evolution(_recipe_id)
@@ -332,13 +399,18 @@ func _describe_recipe(recipe: EvolutionRecipe) -> String:
 	var owned := session.army.get_owned(recipe.destination_id)
 	var room := ArmyState.MAX_POPULATION if not session.army.is_tracked(recipe.destination_id) else session.army.room_for(recipe.destination_id)
 	var fit := UnitEvolution.max_quantity(session, recipe)
+	var destination := GameData.get_unit(recipe.destination_id)
+	var stats := ""
+	if destination != null:
+		stats = "Destination stats: health %d, attack %d, defense %d. " % [destination.max_health, destination.attack, destination.defense]
 	var cost := "Free." if recipe.provisions_each == 0 else "%d Provisions per %d." % [recipe.provisions_each, recipe.source_count]
-	return "%s %s becomes %d %s. %s Destination %d / %d, room for %d, eligible now: %d. Provisions: %d. %s" % [
+	return "%s %s becomes %d %s. %s %sDestination %d / %d, room for %d, eligible now: %d. Provisions: %d. %s" % [
 		recipe.source_count,
 		_display_name(recipe.source_id),
 		recipe.yield_count,
 		_display_name(recipe.destination_id),
 		cost,
+		stats,
 		owned,
 		ArmyState.MAX_POPULATION,
 		room,
@@ -348,13 +420,41 @@ func _describe_recipe(recipe: EvolutionRecipe) -> String:
 	]
 
 
-func _order_rows() -> void:
-	var index := 0
-	for unit_id in _army.get_deployed_ids():
-		if _rows.has(unit_id):
-			_unit_rows.move_child(_rows[unit_id], index)
-			index += 1
-	for unit_id: StringName in _army.known_ids():
-		if not _army.is_deployed(unit_id) and _rows.has(unit_id):
-			_unit_rows.move_child(_rows[unit_id], index)
-			index += 1
+func _placeholder(node_name: String, title: String, body: String) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.name = node_name
+	var heading := _label(title, 18)
+	heading.modulate = Color(0.75, 0.75, 0.78)
+	box.add_child(heading)
+	var note := _wrapping(body)
+	note.modulate = Color(0.75, 0.75, 0.78)
+	box.add_child(note)
+	return box
+
+
+func _label(text: String, font_size: int) -> Label:
+	var label := Label.new()
+	label.text = text
+	if font_size > 0:
+		label.add_theme_font_size_override("font_size", font_size)
+	return label
+
+
+func _wrapping(text: String) -> Label:
+	var label := _label(text, 0)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return label
+
+
+func _display_name(unit_id: StringName) -> String:
+	var unit_data := GameData.get_unit(unit_id)
+	return unit_data.display_name if unit_data != null else String(unit_id)
+
+
+func _doctrine_name(unit_id: StringName) -> String:
+	return "Flexible" if _army.get_doctrine(unit_id) == EngagementDoctrine.Kind.FLEXIBLE else "Disciplined"
+
+
+func _army_session() -> GameSession:
+	return GameManager.ensure_session()

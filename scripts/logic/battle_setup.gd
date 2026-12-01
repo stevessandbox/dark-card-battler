@@ -54,25 +54,26 @@ static func create_first_battle(content: Object) -> BattleSimulation:
 static func create_battle(
 	content: Object,
 	army: ArmyState,
+	preparation: BattlePreparation,
 	enemy_id: StringName = &"goblin",
 	enemy_count: int = FIRST_BATTLE_GOBLINS,
 	enemy_stat_multiplier: float = 1.0,
-	formation_offsets: Dictionary = {},
 	enemy_formation: FormationData = null,
 	enemy_doctrine: String = "",
 	arena: Rect2 = ARENA
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(arena)
 
-	var layout := friendly_positions(content, army, formation_offsets, arena)
-	for unit_id in army.get_deployed_ids():
-		if not layout.has(unit_id):
-			continue
-		var unit_data: UnitData = content.get_unit(unit_id)
-		var ability := _basic_ability(content, unit_data)
-		var points: PackedVector2Array = layout[unit_id]
-		for point in points:
-			simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
+	var layout := friendly_positions(content, army, preparation, {}, arena)
+	if preparation != null:
+		for entry in preparation.entries():
+			if not layout.has(entry.unit_id):
+				continue
+			var unit_data: UnitData = content.get_unit(entry.unit_id)
+			var ability := _basic_ability(content, unit_data)
+			var points: PackedVector2Array = layout[entry.unit_id]
+			for point in points:
+				simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
 
 	var enemy: EnemyData = content.get_enemy(enemy_id)
 	var enemy_unit: UnitData = null
@@ -93,13 +94,16 @@ static func create_encounter_battle(
 	content: Object,
 	army: ArmyState,
 	encounter: MapNodeData,
-	formation_offsets: Dictionary = {},
+	preparation: BattlePreparation,
 	arena: Rect2 = ARENA
 ) -> BattleSimulation:
 	var formation_id := &"" if encounter == null else encounter.enemy_formation_id
 	var doctrine_text := "" if encounter == null else encounter.enemy_doctrine
 	var doctrine := EngagementDoctrine.parse(doctrine_text, EngagementDoctrine.Kind.DISCIPLINED)
-	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id), doctrine_text, arena)
+	var enemy_id: StringName = &"goblin" if encounter == null else encounter.enemy_id
+	var enemy_count := FIRST_BATTLE_GOBLINS if encounter == null else encounter.enemy_count
+	var enemy_scale := 1.0 if encounter == null else encounter.enemy_stat_multiplier
+	var simulation := create_battle(content, army, preparation, enemy_id, enemy_count, enemy_scale, resolve_enemy_formation(content, formation_id), doctrine_text, arena)
 	if encounter != null:
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier, doctrine)
 		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay, doctrine)
@@ -110,27 +114,42 @@ static func create_encounter_battle(
 
 ## Default friendly blocks plus any per-type offset. Keys are unit ids, values
 ## are the soldier positions. A zero offset reproduces formation_positions().
-static func friendly_positions(content: Object, army: ArmyState, offsets: Dictionary, arena: Rect2 = ARENA) -> Dictionary:
+## Default blocks in the preparation's entry order. Each centre already includes
+## its column shift. `offsets` moves a block further, for the older shift tests.
+static func friendly_positions(content: Object, army: ArmyState, preparation: BattlePreparation, offsets: Dictionary = {}, arena: Rect2 = ARENA) -> Dictionary:
 	var layout := {}
-	if army == null:
+	if army == null or preparation == null:
 		return layout
-	var column_offset := 0
-	for unit_id in army.get_deployed_ids():
-		var unit_data: UnitData = content.get_unit(unit_id)
+	for entry in preparation.entries():
+		var unit_data: UnitData = content.get_unit(entry.unit_id)
 		if unit_data == null:
-			push_error("BattleSetup: deployed unit '%s' has no definition." % unit_id)
+			push_error("BattleSetup: prepared unit '%s' has no definition." % entry.unit_id)
 			continue
-		var count := army.get_deployed_count(unit_id)
+		var count := army.get_owned(entry.unit_id)
+		if count <= 0:
+			continue
+		var extra: Vector2 = offsets.get(entry.unit_id, Vector2.ZERO)
+		layout[entry.unit_id] = positions_around(count, entry.center + extra, arena)
+	return layout
+
+
+## Centres for `unit_ids` in order, using the same column shifts as the old
+## deployment list. An empty formation id keeps the default block.
+static func preparation_from_order(army: ArmyState, unit_ids: Array, offsets: Dictionary = {}, arena: Rect2 = ARENA) -> BattlePreparation:
+	var preparation := BattlePreparation.new(&"")
+	if army == null:
+		return preparation
+	var column_offset := 0
+	for raw in unit_ids:
+		var unit_id := StringName(raw)
+		var count := army.get_owned(unit_id)
 		if count <= 0:
 			continue
 		var extra: Vector2 = offsets.get(unit_id, Vector2.ZERO)
 		var shift := Vector2(-column_offset * FORMATION_SPACING, 0.0) + extra
-		var placed := PackedVector2Array()
-		for position in formation_positions(count, arena, BattleUnit.Team.FRIENDLY):
-			placed.append(position + shift)
-		layout[unit_id] = placed
+		preparation.place(unit_id, block_center(count, arena) + shift, &"")
 		column_offset += _columns_for(count, arena)
-	return layout
+	return preparation
 
 
 ## Applies `proposed` to one deployed type when every soldier stays in the
@@ -139,16 +158,17 @@ static func friendly_positions(content: Object, army: ArmyState, offsets: Dictio
 static func try_shift_formation(
 	content: Object,
 	army: ArmyState,
+	preparation: BattlePreparation,
 	offsets: Dictionary,
 	unit_id: StringName,
 	proposed: Vector2,
 	arena: Rect2 = ARENA
 ) -> Dictionary:
-	if army == null or not army.is_deployed(unit_id):
+	if army == null or preparation == null or not preparation.has(unit_id):
 		return offsets
 	var trial := offsets.duplicate()
 	trial[unit_id] = proposed
-	var layout: Dictionary = friendly_positions(content, army, trial, arena)
+	var layout: Dictionary = friendly_positions(content, army, preparation, trial, arena)
 	if not layout.has(unit_id):
 		return offsets
 	var moved: PackedVector2Array = layout[unit_id]

@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="UnitFamily" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_family.gd" id="1_family"]
+
+[resource]
+script = ExtResource("1_family")
+sort_order = 10
+id = &"human_infantry"
+display_name = "Human Infantry"
+description = "Soldiers who fight on foot with sword, spear, or axe."

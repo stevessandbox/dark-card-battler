@@ -14,5 +14,7 @@ preferred_distance = 180.0
 ability_ids = Array[StringName]([&"shoot"])
 placeholder_color = Color(0.86, 0.55, 0.22, 1)
 id = &"archer"
+family_id = &"human_ranged"
+roster_order = 10
 display_name = "Archer"
 description = "A ranged soldier who shoots from a distance and tries not to close into melee."

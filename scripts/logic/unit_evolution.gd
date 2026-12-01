@@ -2,9 +2,9 @@ class_name UnitEvolution
 extends RefCounted
 ## Transforms owned populations through EvolutionRecipe data.
 ##
-## A soldier is not an object here. The army has one count per type, and that
-## count is either deployed or in reserve. This never spends the battle RNG and
-## never touches a simulation that was already built.
+## A soldier is not an object here. The army has one count per type.
+## This never spends the battle RNG and never touches a simulation that was
+## already built. It does not place the destination on the battlefield.
 
 enum Result {
 	OK,
@@ -14,7 +14,6 @@ enum Result {
 	NOT_ENOUGH_ROOM,
 	NOT_ENOUGH_PROVISIONS,
 	CONDITION_UNAVAILABLE,
-	DEPLOYMENT_BLOCKED,
 }
 
 
@@ -50,8 +49,6 @@ static func explain(result: Result) -> String:
 			return "Not enough Provisions. Nothing was changed."
 		Result.CONDITION_UNAVAILABLE:
 			return "That evolution has a requirement this campaign cannot meet yet."
-		Result.DEPLOYMENT_BLOCKED:
-			return "That would mix deployed and reserve soldiers, or there is no free slot. Nothing was changed."
 		_:
 			return "That evolution is not available."
 
@@ -84,8 +81,6 @@ static func check(session: GameSession, recipe: EvolutionRecipe, quantity: int) 
 		return Result.NOT_ENOUGH_ROOM
 	if recipe.provisions_each * steps > session.provisions:
 		return Result.NOT_ENOUGH_PROVISIONS
-	if not _deployment_ok(session.army, recipe, quantity):
-		return Result.DEPLOYMENT_BLOCKED
 	return Result.OK
 
 
@@ -98,9 +93,6 @@ static func apply(session: GameSession, recipe: EvolutionRecipe, quantity: int) 
 	var army := session.army
 	var source := recipe.source_id
 	var destination := recipe.destination_id
-	var source_deployed := army.is_deployed(source)
-	var destination_deployed := army.is_deployed(destination)
-	var slot := army.get_deployed_ids().find(source)
 	var carried := army.get_progression(source)
 	var destination_progress := army.get_progression(destination)
 	var destination_had_doctrine := army.has_doctrine(destination)
@@ -110,11 +102,6 @@ static func apply(session: GameSession, recipe: EvolutionRecipe, quantity: int) 
 	session.provisions -= recipe.provisions_each * steps
 	army.set_owned(source, army.get_owned(source) - quantity)
 	army.set_owned(destination, army.get_owned(destination) + produced)
-	if source_deployed and not destination_deployed:
-		if army.get_owned(source) == 0:
-			army.insert_deployed(destination, slot)
-		else:
-			army.deploy(destination)
 	if source_had_doctrine and not destination_had_doctrine:
 		army.set_doctrine(destination, source_doctrine)
 	if destination_progress.is_empty() and not carried.is_empty():
@@ -148,27 +135,3 @@ static func _count_limit(session: GameSession, recipe: EvolutionRecipe) -> int:
 	if recipe.provisions_each > 0:
 		steps = mini(steps, session.provisions / recipe.provisions_each)
 	return steps * recipe.source_count
-
-
-## A type is wholly deployed or wholly in reserve. Evolution refuses a move that
-## would deploy reserve soldiers or send deployed soldiers into a reserve pile.
-## Replacing an entire deployed type reuses its slot. A partial split needs a
-## free slot so the new type can deploy beside the source.
-static func _deployment_ok(army: ArmyState, recipe: EvolutionRecipe, quantity: int) -> bool:
-	var source := recipe.source_id
-	var destination := recipe.destination_id
-	var source_owned := army.get_owned(source)
-	var source_deployed := army.is_deployed(source)
-	var destination_deployed := army.is_deployed(destination)
-	var destination_owned := army.get_owned(destination)
-	if not source_deployed and not destination_deployed:
-		return true
-	if not source_deployed and destination_deployed:
-		return false
-	if source_deployed and destination_deployed:
-		return true
-	if destination_owned > 0:
-		return false
-	if quantity == source_owned:
-		return true
-	return army.free_slots() > 0

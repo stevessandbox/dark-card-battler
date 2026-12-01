@@ -14,5 +14,7 @@ evasion = 0.22
 ability_ids = Array[StringName]([&"hack"])
 placeholder_color = Color(0.62, 0.28, 0.22, 1)
 id = &"ravager"
+family_id = &"human_infantry"
+roster_order = 40
 display_name = "Ravager"
 description = "Mobile infantry. Light chops come quickly, and they can evade a direct hit."

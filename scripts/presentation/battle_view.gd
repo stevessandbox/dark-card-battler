@@ -99,6 +99,12 @@ var _roster := BattleRoster.new()
 ## unit id -> formation id. Encounter only. A newly selected type starts on Line.
 const DEFAULT_FORMATION := &"line"
 var _formation_ids: Dictionary = {}
+## True only after this view has copied the session preparation. Exit and
+## restart write back only once this is set, so an unbound view cannot replace
+## a saved field with an empty one.
+var _preparation_bound := false
+var _bound_encounter: StringName = &""
+var _bound_generation := 0
 var _hovered_type: StringName = &""
 var viewport_settings: BattlefieldViewportSettings
 ## Negative left component means "use the settings resource".
@@ -124,6 +130,13 @@ func _ready() -> void:
 	_update_layout()
 	reset_view()
 	restart()
+	_load_session_preparation()
+	_preparation_bound = true
+
+
+func _exit_tree() -> void:
+	if _preparation_bound:
+		_store_session_preparation()
 
 
 func set_return_zone(zone: Control) -> void:
@@ -529,6 +542,7 @@ func set_formation(unit_id: StringName, formation_id: StringName) -> bool:
 		else:
 			_formation_ids[unit_id] = previous
 		return false
+	_commit_preparation()
 	queue_redraw()
 	return true
 
@@ -541,7 +555,10 @@ func deselect_type(unit_id: StringName) -> bool:
 	if _centers.has(unit_id):
 		_centers.erase(unit_id)
 		queue_redraw()
-	return _roster.deselect(unit_id)
+	var removed := _roster.deselect(unit_id)
+	if removed:
+		_commit_preparation()
+	return removed
 
 
 ## True when this type may walk in from the friendly edge right now.
@@ -661,6 +678,7 @@ func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
 			deselect_type(unit_id)
 		return false
 	_centers = updated
+	_commit_preparation()
 	queue_redraw()
 	return true
 
@@ -678,6 +696,7 @@ func return_to_roster(unit_id: StringName) -> bool:
 		return false
 	_centers.erase(unit_id)
 	_roster.deselect(unit_id)
+	_commit_preparation()
 	queue_redraw()
 	return true
 
@@ -695,6 +714,11 @@ func restart() -> void:
 	_centers.clear()
 	_roster.reset()
 	_formation_ids.clear()
+	if _preparation_bound and GameManager.session != null:
+		var session := GameManager.session
+		session.preparation = BattlePreparation.new(_bound_encounter)
+		session.preparation_generation += 1
+		_bound_generation = session.preparation_generation
 	_clear_drag()
 	_start_delay_remaining = 0.0
 	_trial_id = &""
@@ -709,23 +733,29 @@ func restart() -> void:
 ## Copies the prepared formations into a simulation and, after START_DELAY,
 ## lets it run. Refuses to start with nobody on the field.
 func start_battle() -> bool:
-	if _started or _centers.is_empty() or GameManager.session == null:
+	if _started or not _preparation_bound or GameManager.session == null:
 		return false
+	_store_session_preparation()
+	var prepared := GameManager.session.preparation
+	if prepared == null or prepared.unit_ids().is_empty():
+		return false
+	var field := _field_from_preparation(prepared)
+	_centers = field["centers"]
 	_started = true
 	_clear_drag()
 	_start_delay_remaining = START_DELAY
 	_encounter = get_encounter()
 
 	var session := GameManager.session
+	var centres: Dictionary = field["centers"]
+	var formations: Dictionary = field["formations"]
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id, _encounter.enemy_doctrine, battle_arena())
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, centres, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, formations, _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id, _encounter.enemy_doctrine, battle_arena())
 	else:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources(), &"", [], [], 8.0, null, &"", "", battle_arena())
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, centres, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, formations, &"", [], [], 8.0, null, &"", "", battle_arena())
 	_connect_simulation()
 
-	var entering: Array[StringName] = []
-	for unit_id in _centers.keys():
-		entering.append(unit_id)
+	var entering: Array[StringName] = field["entering"]
 	_roster.lock_in(entering)
 	_attach_views_from(0)
 	queue_redraw()
@@ -890,6 +920,7 @@ func _move_formation(unit_id: StringName, center: Vector2) -> bool:
 	if not updated.has(unit_id) or updated[unit_id] != center:
 		return false
 	_centers = updated
+	_commit_preparation()
 	queue_redraw()
 	return true
 
@@ -1052,6 +1083,65 @@ func _formation_data(unit_id: StringName) -> FormationData:
 	if formation_id == &"":
 		return null
 	return GameData.get_formation(formation_id)
+
+
+func _commit_preparation() -> void:
+	if _preparation_bound:
+		_store_session_preparation()
+
+
+func _load_session_preparation() -> void:
+	_centers.clear()
+	_formation_ids.clear()
+	_roster.reset()
+	var session := GameManager.session
+	if session == null or session.preparation == null:
+		_bound_encounter = &""
+		_bound_generation = 0
+		return
+	session.preparation.reconcile(session.army)
+	_bound_encounter = session.preparation.encounter_id
+	_bound_generation = session.preparation_generation
+	for entry in session.preparation.entries():
+		if session.army.get_owned(entry.unit_id) <= 0:
+			continue
+		_roster.select(entry.unit_id)
+		_centers[entry.unit_id] = entry.center
+		var formation_id := entry.formation_id
+		if formation_id == &"":
+			formation_id = DEFAULT_FORMATION
+		_formation_ids[entry.unit_id] = formation_id
+
+
+func _store_session_preparation() -> void:
+	var session := GameManager.session
+	if session == null or session.preparation == null:
+		return
+	if session.preparation_generation != _bound_generation:
+		return
+	if session.preparation.encounter_id != _bound_encounter:
+		return
+	var stored := BattlePreparation.new(_bound_encounter)
+	for unit_id in _centers.keys():
+		var formation_id: StringName = _formation_ids.get(unit_id, DEFAULT_FORMATION)
+		stored.place(unit_id, _centers[unit_id], formation_id)
+	session.preparation = stored
+
+
+func _field_from_preparation(prepared: BattlePreparation) -> Dictionary:
+	var centres := {}
+	var formations := {}
+	var entering: Array[StringName] = []
+	for entry in prepared.entries():
+		entering.append(entry.unit_id)
+		centres[entry.unit_id] = entry.center
+		var formation_id := entry.formation_id
+		if formation_id == &"":
+			formation_id = DEFAULT_FORMATION
+		var formation := GameData.get_formation(formation_id)
+		if formation != null:
+			formations[entry.unit_id] = formation
+	return {"centers": centres, "formations": formations, "entering": entering}
 
 
 func _formation_resources() -> Dictionary:

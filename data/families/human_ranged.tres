@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="UnitFamily" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_family.gd" id="1_family"]
+
+[resource]
+script = ExtResource("1_family")
+sort_order = 20
+id = &"human_ranged"
+display_name = "Human Ranged"
+description = "Soldiers who fight at a distance."

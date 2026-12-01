@@ -16,6 +16,7 @@ const CATEGORY_RELIQUARIES := &"reliquaries"
 const CATEGORY_FORMATIONS := &"formations"
 const CATEGORY_TERRAIN := &"terrain"
 const CATEGORY_EVOLUTIONS := &"evolutions"
+const CATEGORY_FAMILIES := &"families"
 
 const DATA_ROOT := "res://data/"
 
@@ -24,7 +25,7 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
@@ -89,6 +90,10 @@ func get_terrain(id: StringName) -> TerrainData:
 
 func get_evolution(id: StringName) -> EvolutionRecipe:
 	return get_definition(CATEGORY_EVOLUTIONS, id) as EvolutionRecipe
+
+
+func get_family(id: StringName) -> UnitFamily:
+	return get_definition(CATEGORY_FAMILIES, id) as UnitFamily
 
 
 func _load_category(category: StringName) -> void:

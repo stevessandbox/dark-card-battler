@@ -13,5 +13,7 @@ attack_speed = 0.8
 ability_ids = Array[StringName]([&"brace"])
 placeholder_color = Color(0.35, 0.48, 0.42, 1)
 id = &"warden"
+family_id = &"human_infantry"
+roster_order = 30
 display_name = "Warden"
 description = "Defensive infantry. A slow spear with a long reach and a heavy thrust."

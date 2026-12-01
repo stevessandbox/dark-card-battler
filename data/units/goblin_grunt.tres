@@ -13,5 +13,7 @@ attack_speed = 1.2
 ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.45, 0.75, 0.3, 1)
 id = &"goblin_grunt"
+family_id = &"goblin_infantry"
+roster_order = 10
 display_name = "Goblin Grunt"
 description = "A small, quick raider that attacks often but hits weakly."
