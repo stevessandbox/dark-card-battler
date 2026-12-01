@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="EvolutionRecipe" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/evolution_recipe.gd" id="1_recipe"]
+
+[resource]
+script = ExtResource("1_recipe")
+source_id = &"footman"
+destination_id = &"veteran"
+source_count = 1
+yield_count = 1
+provisions_each = 4
+id = &"footman_to_veteran"
+display_name = "Veterans"
+description = "Footmen become Veterans: tougher line infantry with the same sword. Doctrine stays whatever you set on the unit row."

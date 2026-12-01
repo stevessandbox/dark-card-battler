@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 0.7
+power = 3
+id = &"hack"
+display_name = "Hack"
+description = "A short, light chop. It only connects up close, and the next one follows quickly."

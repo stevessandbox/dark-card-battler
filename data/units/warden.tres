@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 140
+attack = 9
+defense = 8
+move_speed = 48.0
+attack_range = 36.0
+attack_speed = 0.8
+ability_ids = Array[StringName]([&"brace"])
+placeholder_color = Color(0.35, 0.48, 0.42, 1)
+id = &"warden"
+display_name = "Warden"
+description = "Defensive infantry. A slow spear with a long reach and a heavy thrust."

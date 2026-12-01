@@ -490,7 +490,7 @@ func is_roster_locked() -> bool:
 func can_select_type(unit_id: StringName) -> bool:
 	if _started or GameManager.session == null:
 		return false
-	if not GameManager.session.army.is_available(unit_id) or GameManager.session.army.get_owned(unit_id) <= 0:
+	if GameManager.session.army.get_owned(unit_id) <= 0:
 		return false
 	return _roster.can_select(unit_id)
 

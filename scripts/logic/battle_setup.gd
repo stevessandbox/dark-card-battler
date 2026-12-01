@@ -237,7 +237,7 @@ static func positions_around(count: int, center: Vector2, arena: Rect2 = ARENA) 
 ## friendly half or overlaps another placed type. Does not read or change which
 ## types ArmyState has marked deployed.
 static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2, formations: Dictionary = {}, arena: Rect2 = ARENA) -> Dictionary:
-	if army == null or not army.is_available(unit_id) or army.get_owned(unit_id) <= 0:
+	if army == null or army.get_owned(unit_id) <= 0:
 		return centers
 	var trial := centers.duplicate()
 	trial[unit_id] = center

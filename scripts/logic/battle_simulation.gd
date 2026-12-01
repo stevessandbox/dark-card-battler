@@ -227,6 +227,32 @@ static func calculate_damage(attacker: BattleUnit, target: BattleUnit, incoming_
 	return maxi(MIN_DAMAGE, dealt)
 
 
+## True when this direct hit is avoided. A target with no evasion never rolls,
+## so those fights stay on the same path. Area damage does not call this.
+## The roll is a pure function of the tick and the two ids.
+func direct_hit_evaded(attacker: BattleUnit, target: BattleUnit) -> bool:
+	return _direct_hit_evaded(attacker, target)
+
+
+func _direct_hit_evaded(attacker: BattleUnit, target: BattleUnit) -> bool:
+	if attacker == null or target == null or target.evasion <= 0.0:
+		return false
+	var span := 1000
+	var threshold := clampi(roundi(target.evasion * float(span)), 0, span)
+	if threshold <= 0:
+		return false
+	if threshold >= span:
+		return true
+	return _evasion_roll(tick_count, attacker.id, target.id) < threshold
+
+
+static func _evasion_roll(tick: int, attacker_id: int, target_id: int) -> int:
+	var mixed := (tick + 1) * 2246822519
+	mixed = (mixed ^ (attacker_id + 1) * 3266489917) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 668265263) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
 ## Health, the damage signal, and death. Callers decide the amount.
 func inflict_damage(unit: BattleUnit, amount: int) -> void:
 	if unit == null or not unit.alive or amount <= 0:
@@ -330,9 +356,11 @@ func _resolve_projectile(shot: Projectile) -> void:
 		var target := get_unit(shot.target_id)
 		if target != null and target.alive and target.team != shot.team:
 			if target.position.distance_to(shot.aim) <= target.radius + PROJECTILE_HIT_SLOP:
-				landed = true
-				shot.hit = true
-				inflict_damage(target, shot.damage)
+				var attacker := get_unit(shot.source_id)
+				if not _direct_hit_evaded(attacker, target):
+					landed = true
+					shot.hit = true
+					inflict_damage(target, shot.damage)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
 
@@ -583,6 +611,8 @@ func _apply_attacks() -> void:
 		attacker.cooldown_remaining = attacker.attack_cooldown
 		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
 		unit_attacked.emit(attacker.id, target.id)
+		if _direct_hit_evaded(attacker, target):
+			continue
 		inflict_damage(target, damage)
 
 

@@ -24,6 +24,9 @@ extends GameDefinition
 ## Edge distance a ranged unit tries to keep from a hostile. 0 means it has no
 ## standoff and closes to attack range, which is every melee unit.
 @export var preferred_distance: float = 0.0
+## Chance, from 0 to 1, that this soldier avoids a direct hit. Area effects
+## ignore it. 0 never rolls, so a unit without evasion fights as before.
+@export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with.

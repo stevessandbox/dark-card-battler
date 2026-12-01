@@ -107,6 +107,17 @@ func commit_battle_population(token: int, survivors: Dictionary, entered: Dictio
 	return true
 
 
+## Transforms `quantity` source soldiers through a recipe. On any failure the
+## army, its deployment, and Provisions stay as they were.
+func evolve(recipe: EvolutionRecipe, quantity: int) -> UnitEvolution.Result:
+	return UnitEvolution.apply(self, recipe, quantity)
+
+
+## Transforms as many source soldiers as capacity, cost, and deployment allow.
+func evolve_all(recipe: EvolutionRecipe) -> UnitEvolution.Result:
+	return UnitEvolution.apply_all(self, recipe)
+
+
 func resolve_current_encounter() -> int:
 	var map_node := campaign.get_current_node()
 	if map_node == null or not campaign.resolve_current():

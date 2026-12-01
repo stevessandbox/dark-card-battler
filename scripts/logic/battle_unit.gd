@@ -34,6 +34,8 @@ var attack_range: float
 var projectile_speed: float = 0.0
 ## Edge distance this soldier tries to keep. 0 means close to attack range.
 var preferred_distance: float = 0.0
+## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
+var evasion: float = 0.0
 ## Seconds between attacks: ability cooldown / attack_speed.
 var attack_cooldown: float
 var radius: float = DEFAULT_RADIUS
@@ -92,6 +94,7 @@ func _init(
 	move_speed = unit_data.move_speed
 	attack_range = unit_data.attack_range
 	preferred_distance = maxf(0.0, unit_data.preferred_distance)
+	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 
 	var base_cooldown := 1.0
 	ability_power = 0

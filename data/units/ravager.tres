@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 64
+attack = 5
+defense = 0
+move_speed = 104.0
+attack_range = 14.0
+attack_speed = 2.0
+evasion = 0.22
+ability_ids = Array[StringName]([&"hack"])
+placeholder_color = Color(0.62, 0.28, 0.22, 1)
+id = &"ravager"
+display_name = "Ravager"
+description = "Mobile infantry. Light chops come quickly, and they can evade a direct hit."

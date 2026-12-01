@@ -128,7 +128,7 @@ func _build_roster() -> void:
 	var session := GameManager.session
 	if session == null:
 		return
-	for unit_id: StringName in ArmyState.AVAILABLE_UNIT_IDS:
+	for unit_id: StringName in session.army.known_ids():
 		if session.army.get_owned(unit_id) <= 0:
 			continue
 		var row := PanelContainer.new()

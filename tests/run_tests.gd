@@ -57,6 +57,7 @@ func _run() -> void:
 	_test_spacing_and_balance()
 	_test_crowds()
 	_test_army_state()
+	_test_unit_evolution()
 	_test_army_battle()
 	_test_battle_roster()
 	_test_region_validation()
@@ -65,6 +66,7 @@ func _run() -> void:
 	_test_campaign_balance()
 	await _test_game_scene()
 	await _test_army_screen()
+	await _test_evolution_screen()
 	await _test_campaign_flow()
 	_test_vendor_and_trades()
 	_test_reliquary()
@@ -3053,6 +3055,211 @@ func _test_army_screen() -> void:
 	for i in 3:
 		await process_frame
 	_check("a new run gets a fresh starting army", _gm().session != null and _gm().session.army.get_owned(&"footman") == 3 and _gm().session.army.get_owned(&"goblin_grunt") == 5)
+
+
+func _test_unit_evolution() -> void:
+	print("--- unit evolution ---")
+	var veteran_recipe: EvolutionRecipe = _content.get_evolution(&"footman_to_veteran")
+	var warden_recipe: EvolutionRecipe = _content.get_evolution(&"veteran_to_warden")
+	var ravager_recipe: EvolutionRecipe = _content.get_evolution(&"veteran_to_ravager")
+	var branches := UnitEvolution.recipes_for(_content, &"veteran")
+	_check(
+		"footmen have one path and veterans have two different branches",
+		veteran_recipe.destination_id == &"veteran" and UnitEvolution.recipes_for(_content, &"footman").size() == 1 and branches.size() == 2 and warden_recipe.destination_id == &"warden" and ravager_recipe.destination_id == &"ravager" and UnitEvolution.recipe_to(_content, &"goblin_grunt", &"veteran") == null
+	)
+	var warden_data: UnitData = _content.get_unit(&"warden")
+	var ravager_data: UnitData = _content.get_unit(&"ravager")
+	var warden_unit := BattleUnit.new(0, warden_data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2.ZERO)
+	var ravager_unit := BattleUnit.new(1, ravager_data, _content.get_ability(&"hack"), BattleUnit.Team.FRIENDLY, Vector2.ZERO)
+	_check(
+		"wardens and ravagers fight differently",
+		warden_unit.attack_range > ravager_unit.attack_range and warden_unit.defense > ravager_unit.defense and warden_unit.max_health > ravager_unit.max_health and ravager_unit.move_speed > warden_unit.move_speed and warden_unit.attack_cooldown > ravager_unit.attack_cooldown and (warden_unit.attack + warden_unit.ability_power) > (ravager_unit.attack + ravager_unit.ability_power) and is_zero_approx(warden_unit.evasion) and ravager_unit.evasion > 0.0 and warden_data.ability_ids[0] != ravager_data.ability_ids[0]
+	)
+
+	var session := GameSession.new(19)
+	session.army.set_owned(&"footman", 5)
+	session.army.set_doctrine(&"footman", EngagementDoctrine.Kind.DISCIPLINED)
+	session.army.set_progression(&"footman", {"mark": "banner"})
+	session.army.set_progression(&"goblin_grunt", {"mark": "raid"})
+	var rng_before := session.rng.state
+	var evolved := session.evolve(veteran_recipe, 2)
+	_check(
+		"a valid evolution moves the population and keeps progression",
+		evolved == UnitEvolution.Result.OK and session.army.get_owned(&"footman") == 3 and session.army.get_owned(&"veteran") == 2 and session.provisions == 52 and session.army.get_doctrine(&"veteran") == EngagementDoctrine.Kind.DISCIPLINED and session.army.get_progression(&"veteran").get("mark", "") == "banner" and session.army.get_progression(&"footman").get("mark", "") == "banner" and session.army.get_progression(&"goblin_grunt").get("mark", "") == "raid" and not session.army.is_available(&"veteran") and session.rng.state == rng_before
+	)
+	var again := session.army.to_dict()
+	_check("the same soldiers cannot be evolved twice", session.evolve(veteran_recipe, 2) == UnitEvolution.Result.OK and session.army.get_owned(&"footman") == 1 and session.evolve(veteran_recipe, 2) == UnitEvolution.Result.NOT_ENOUGH_SOURCE and session.army.get_owned(&"footman") == 1 and session.army.get_owned(&"veteran") == 4)
+	session.army.set_progression(&"veteran", {"mark": "kept"})
+	session.army.set_progression(&"footman", {"mark": "new"})
+	session.evolve(veteran_recipe, 1)
+	_check("an existing destination keeps its own progression", session.army.get_owned(&"footman") == 0 and session.army.get_progression(&"veteran").get("mark", "") == "kept" and session.army.get_owned(&"veteran") == 5)
+
+	var blocked := GameSession.new(19)
+	blocked.provisions = 0
+	blocked.army.set_owned(&"footman", 4)
+	var blocked_army := blocked.army.to_dict()
+	_check("an unpaid evolution changes nothing", blocked.evolve(veteran_recipe, 1) == UnitEvolution.Result.NOT_ENOUGH_PROVISIONS and blocked.provisions == 0 and blocked.army.to_dict() == blocked_army)
+	blocked.provisions = 100
+	_check("a zero quantity and a missing recipe are rejected", blocked.evolve(veteran_recipe, 0) == UnitEvolution.Result.INVALID_QUANTITY and blocked.evolve(null, 1) == UnitEvolution.Result.UNKNOWN_RECIPE and blocked.army.get_owned(&"footman") == 4)
+	var gated := EvolutionRecipe.new()
+	gated.source_id = &"footman"
+	gated.destination_id = &"veteran"
+	gated.condition_id = &"reliquary"
+	_check("a future special condition refuses without spending anyone", UnitEvolution.apply(blocked, gated, 1) == UnitEvolution.Result.CONDITION_UNAVAILABLE and blocked.army.get_owned(&"footman") == 4 and blocked.army.get_owned(&"veteran") == 0)
+
+	var crowded := GameSession.new(3)
+	crowded.provisions = 200
+	crowded.army.set_owned(&"footman", 5)
+	crowded.army.undeploy(&"footman")
+	crowded.army.adopt(&"veteran")
+	crowded.army.set_owned(&"veteran", 39)
+	var at_cap := crowded.army.to_dict()
+	_check("an exact evolution past the cap is refused", crowded.evolve(veteran_recipe, 2) == UnitEvolution.Result.NOT_ENOUGH_ROOM and crowded.army.to_dict() == at_cap and crowded.provisions == 200)
+	_check("evolve-all fills only the remaining room", crowded.evolve_all(veteran_recipe) == UnitEvolution.Result.OK and crowded.army.get_owned(&"veteran") == 40 and crowded.army.get_owned(&"footman") == 4 and crowded.provisions == 196)
+
+	var sacrifice := EvolutionRecipe.new()
+	sacrifice.source_id = &"footman"
+	sacrifice.destination_id = &"banneret"
+	sacrifice.source_count = 2
+	sacrifice.yield_count = 1
+	var bulk := GameSession.new(4)
+	bulk.army.set_owned(&"footman", 5)
+	bulk.army.undeploy(&"footman")
+	_check("a partial ratio keeps the leftover soldier", bulk.evolve_all(sacrifice) == UnitEvolution.Result.OK and bulk.army.get_owned(&"footman") == 1 and bulk.army.get_owned(&"banneret") == 2 and not bulk.army.is_deployed(&"banneret"))
+	_check("an uneven quantity is rejected whole", bulk.evolve(sacrifice, 1) == UnitEvolution.Result.INVALID_QUANTITY and bulk.army.get_owned(&"footman") == 1)
+
+	var deployed := GameSession.new(8)
+	deployed.provisions = 80
+	deployed.army.set_owned(&"footman", 4)
+	deployed.army.set_owned(&"goblin_grunt", 2)
+	deployed.army.deploy(&"goblin_grunt")
+	_check("evolving every deployed soldier reuses that slot", deployed.evolve_all(veteran_recipe) == UnitEvolution.Result.OK and deployed.army.get_deployed_ids() == [&"veteran", &"goblin_grunt"] and deployed.army.get_owned(&"footman") == 0 and deployed.army.get_owned(&"veteran") == 4)
+	var split := GameSession.new(8)
+	split.provisions = 80
+	split.army.set_owned(&"footman", 4)
+	_check("a deployed split takes a free slot and does not duplicate the source", split.evolve(veteran_recipe, 1) == UnitEvolution.Result.OK and split.army.get_deployed_ids() == [&"footman", &"veteran"] and split.army.get_deployed_count(&"footman") == 3 and split.army.get_deployed_count(&"veteran") == 1)
+	var tight := GameSession.new(8)
+	tight.provisions = 80
+	tight.army = ArmyState.new(1)
+	tight.army.set_owned(&"footman", 4)
+	tight.army.deploy(&"footman")
+	var tight_before := tight.army.to_dict()
+	_check("a deployed split with no free slot is refused", tight.evolve(veteran_recipe, 1) == UnitEvolution.Result.DEPLOYMENT_BLOCKED and tight.army.to_dict() == tight_before)
+	var reserves := GameSession.new(8)
+	reserves.provisions = 80
+	reserves.army.set_owned(&"footman", 4)
+	reserves.army.undeploy(&"footman")
+	_check("reserve soldiers stay in reserve", reserves.evolve(veteran_recipe, 2) == UnitEvolution.Result.OK and not reserves.army.is_deployed(&"footman") and not reserves.army.is_deployed(&"veteran") and reserves.army.get_reserve_ids().has(&"veteran"))
+	reserves.army.deploy(&"veteran")
+	var mixed_before := reserves.army.to_dict()
+	var mixed_provisions := reserves.provisions
+	_check("reserve soldiers are not pushed into a deployed destination", reserves.evolve(veteran_recipe, 1) == UnitEvolution.Result.DEPLOYMENT_BLOCKED and reserves.army.to_dict() == mixed_before and reserves.provisions == mixed_provisions)
+
+	var branch := GameSession.new(12)
+	branch.provisions = 100
+	branch.army.adopt(&"veteran")
+	branch.army.set_owned(&"veteran", 4)
+	branch.army.undeploy(&"footman")
+	branch.army.undeploy(&"veteran")
+	_check("the defensive branch does not assign a doctrine", branch.evolve(warden_recipe, 1) == UnitEvolution.Result.OK and not branch.army.has_doctrine(&"warden") and branch.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.FLEXIBLE and branch.army.get_owned(&"veteran") == 3)
+	branch.army.set_doctrine(&"veteran", EngagementDoctrine.Kind.DISCIPLINED)
+	var warden_health: int = _content.get_unit(&"warden").max_health
+	_check("a chosen doctrine is kept and does not change the unit", branch.army.set_doctrine(&"warden", EngagementDoctrine.Kind.DISCIPLINED) and branch.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED and _content.get_unit(&"warden").max_health == warden_health and branch.evolve(warden_recipe, 1) == UnitEvolution.Result.OK and branch.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED)
+	branch.army.undeploy(&"warden")
+	_check("doctrine survives leaving the field, and a new branch copies only an existing choice", not branch.army.is_deployed(&"warden") and branch.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED and branch.evolve(ravager_recipe, 1) == UnitEvolution.Result.OK and branch.army.get_doctrine(&"ravager") == EngagementDoctrine.Kind.DISCIPLINED and branch.army.get_owned(&"ravager") == 1)
+	branch.army.set_doctrine(&"ravager", EngagementDoctrine.Kind.FLEXIBLE)
+	branch.evolve(ravager_recipe, 1)
+	_check("further evolution does not overwrite a doctrine the player set", branch.army.get_doctrine(&"ravager") == EngagementDoctrine.Kind.FLEXIBLE and branch.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED and branch.army.get_owned(&"veteran") == 0 and branch.army.get_owned(&"warden") == 2 and branch.army.get_owned(&"ravager") == 2)
+	var twin_a := GameSession.new(21)
+	var twin_b := GameSession.new(21)
+	twin_a.evolve(veteran_recipe, 1)
+	twin_b.evolve(veteran_recipe, 1)
+	_check("the same army and recipe evolve the same way", twin_a.army.to_dict() == twin_b.army.to_dict() and twin_a.provisions == twin_b.provisions)
+	var restored := ArmyState.from_dict(JSON.parse_string(JSON.stringify(branch.army.to_dict())))
+	var seen := {}
+	for unit_id in restored.get_deployed_ids():
+		seen[unit_id] = true
+	_check("an evolved army round-trips without a duplicate slot", restored.get_owned(&"warden") == 2 and restored.get_owned(&"ravager") == 2 and restored.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED and restored.get_doctrine(&"ravager") == EngagementDoctrine.Kind.FLEXIBLE and seen.size() == restored.get_deployed_ids().size())
+
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := field.add_unit(_content.get_unit(&"footman"), _content.get_ability(&"strike"), BattleUnit.Team.ENEMY, Vector2(200, 400))
+	var steady := field.add_unit(_content.get_unit(&"footman"), _content.get_ability(&"strike"), BattleUnit.Team.FRIENDLY, Vector2(240, 400))
+	var dodger := field.add_unit(_content.get_unit(&"ravager"), _content.get_ability(&"hack"), BattleUnit.Team.FRIENDLY, Vector2(280, 400))
+	var never := false
+	var evaded := false
+	var landed := false
+	for tick in 80:
+		field.tick_count = tick
+		if field.direct_hit_evaded(attacker, steady):
+			never = true
+		if field.direct_hit_evaded(attacker, dodger):
+			evaded = true
+		else:
+			landed = true
+	dodger.evasion = 1.0
+	var always := true
+	for tick in 10:
+		field.tick_count = tick
+		if not field.direct_hit_evaded(attacker, dodger):
+			always = false
+	var twin := BattleSimulation.new(BattleSetup.ARENA)
+	var twin_attacker := twin.add_unit(_content.get_unit(&"footman"), _content.get_ability(&"strike"), BattleUnit.Team.ENEMY, Vector2(200, 400))
+	twin.add_unit(_content.get_unit(&"footman"), _content.get_ability(&"strike"), BattleUnit.Team.FRIENDLY, Vector2(240, 400))
+	var twin_dodger := twin.add_unit(_content.get_unit(&"ravager"), _content.get_ability(&"hack"), BattleUnit.Team.FRIENDLY, Vector2(280, 400))
+	field.tick_count = 4
+	twin.tick_count = 4
+	dodger.evasion = 0.22
+	_check(
+		"evasion is deterministic, skips soldiers without it, and can avoid a direct hit",
+		not never and evaded and landed and always and field.direct_hit_evaded(attacker, dodger) == twin.direct_hit_evaded(twin_attacker, twin_dodger) and is_zero_approx(_content.get_unit(&"footman").evasion)
+	)
+
+	var preview := GameSession.new(15)
+	preview.army.set_owned(&"footman", 6)
+	var sim := BattleSetup.create_battle(_content, preview.army)
+	var fielded := sim.units.size()
+	preview.evolve(veteran_recipe, 2)
+	_check("evolution does not rewrite a battle that was already built", sim.units.size() == fielded and sim.alive_count(BattleUnit.Team.FRIENDLY) == 6)
+
+
+func _test_evolution_screen() -> void:
+	print("--- evolution screen ---")
+	await process_frame
+	_gm().open_army_screen()
+	for i in 3:
+		await process_frame
+	var screen := current_scene
+	var session: GameSession = _gm().session
+	var detail: Label = screen.find_child("EvolveDetail", true, false)
+	_check("the army screen offers the footman evolution and its cap", screen.name == "ArmyScreen" and _button(screen, "EvolveTo_veteran") != null and detail.text.contains("40") and detail.text.contains("Provisions"))
+	var spin := screen.find_child("EvolveQuantity", true, false) as SpinBox
+	spin.value = 1
+	_button(screen, "EvolveButton").pressed.emit()
+	_check(
+		"evolving one deployed footman updates both populations",
+		session.army.get_owned(&"footman") == 2 and session.army.get_owned(&"veteran") == 1 and session.army.is_deployed(&"footman") and session.army.is_deployed(&"veteran") and session.provisions == 56 and screen.find_child("EvolveMessage", true, false).text == "Evolved."
+	)
+	_button(screen, "EvolveAllButton").pressed.emit()
+	_check("evolving the rest of the footmen reuses their slot", session.army.get_owned(&"footman") == 0 and session.army.get_owned(&"veteran") == 3 and session.army.get_deployed_ids() == [&"veteran"])
+	_button(screen, "EvolveTo_warden").pressed.emit()
+	await process_frame
+	_button(screen, "EvolveTo_ravager").pressed.emit()
+	await process_frame
+	var choice: Label = screen.find_child("EvolveDetail", true, false)
+	_check("the army screen can switch between the two branches", choice.text.contains("evade") and _button(screen, "EvolveTo_warden") != null)
+	_button(screen, "EvolveTo_warden").pressed.emit()
+	await process_frame
+	spin.value = 1
+	_button(screen, "EvolveButton").pressed.emit()
+	_check("the chosen branch is the population that arrives", session.army.get_owned(&"warden") == 1 and session.army.get_owned(&"ravager") == 0 and session.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.FLEXIBLE and session.army.get_owned(&"veteran") == 2)
+	var warden_doctrine := _button(screen, "DoctrineButton_warden")
+	var warden_owned := session.army.get_owned(&"warden")
+	warden_doctrine.pressed.emit()
+	_check("doctrine can be changed without changing the evolved unit", warden_doctrine.text == "Doctrine: Disciplined" and session.army.get_doctrine(&"warden") == EngagementDoctrine.Kind.DISCIPLINED and session.army.get_owned(&"warden") == warden_owned and session.army.is_deployed(&"warden"))
+	_gm().start_new_game()
+	for i in 3:
+		await process_frame
+	_check("a new game clears the evolved army", current_scene.name == "CampaignMap" and _gm().session.army.get_owned(&"footman") == 3 and _gm().session.army.get_owned(&"veteran") == 0)
 
 
 func _map_node(id: StringName, type: MapNodeData.Type, next: Array[StringName]) -> MapNodeData:
