@@ -76,6 +76,7 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	await _test_battlefield_presentation()
 	await _test_battlefield_framing()
+	await _test_environment_composition()
 	await _test_development_trials()
 	await _test_ranged_combat()
 	_test_battlefield_bounds()
@@ -4214,15 +4215,16 @@ func _test_battlefield_projection() -> void:
 	if field.is_placed(&"goblin_grunt"):
 		field.return_to_roster(&"goblin_grunt")
 	field.reset_view()
-	var framed: Rect2 = field.projected_arena_bounds()
+	var framed: Rect2 = field.composition_bounds()
 	var frame_screen: Vector2 = field.presentation_screen_size()
 	var frame_available: Rect2 = field.available_viewport()
 	var frame_settings: BattlefieldViewportSettings = field.viewport_settings
 	var frame_zoom: float = frame_settings.fit_zoom(framed, frame_available)
 	var arena_screen: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), frame_screen)
-	_check("the camera frames the projected field in the available viewport", is_equal_approx(field.view_zoom(), frame_zoom) and arena_screen.distance_to(frame_available.get_center()) <= 2.0, "zoom %.3f expected %.3f at %s vs %s" % [field.view_zoom(), frame_zoom, arena_screen, frame_available.get_center()])
+	_check("the camera frames the composition in the available viewport", is_equal_approx(field.view_zoom(), frame_zoom) and arena_screen.distance_to(frame_available.get_center()) <= 2.0, "zoom %.3f expected %.3f at %s vs %s" % [field.view_zoom(), frame_zoom, arena_screen, frame_available.get_center()])
 	field.pan_view(Vector2(2000.0, 2000.0))
-	_check("panning stays on the battlefield and does not move the widget", field.camera_position().distance_to(framed.get_center()) < framed.size.length() and field.position.distance_to(saved_widget) <= 0.01)
+	var arena_still: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), frame_screen)
+	_check("panning stays on the battlefield and does not move the widget", frame_available.has_point(arena_still) and field.position.distance_to(saved_widget) <= 0.01)
 	field.reset_view()
 	field.projection.y_scale = 0.65
 	field.projection.shear = 0.15
@@ -4358,14 +4360,14 @@ func _test_battlefield_presentation() -> void:
 		field.reset_view()
 		var screen_size: Vector2 = field.presentation_screen_size()
 		var available: Rect2 = field.available_viewport()
-		var bounds: Rect2 = field.projected_arena_bounds()
+		var bounds: Rect2 = field.composition_bounds()
 		var view_settings: BattlefieldViewportSettings = field.viewport_settings
 		var expected: float = view_settings.fit_zoom(bounds, available)
 		var centre: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), screen_size)
 		var logical := Vector2(420.0, 360.0)
 		var screen_point: Vector2 = field.screen_from_logical(logical, screen_size)
 		var recovered: Vector2 = field.logical_from_screen(screen_point, screen_size)
-		_check("%s frames the arena in the available viewport" % label, is_equal_approx(field.view_zoom(), expected) and centre.distance_to(available.get_center()) <= 2.0 and recovered.distance_to(logical) <= 0.05, "zoom %.3f centre %s available %s" % [field.view_zoom(), centre, available.get_center()])
+		_check("%s frames the composition in the available viewport" % label, is_equal_approx(field.view_zoom(), expected) and centre.distance_to(available.get_center()) <= 2.0 and recovered.distance_to(logical) <= 0.05, "zoom %.3f centre %s available %s" % [field.view_zoom(), centre, available.get_center()])
 		if previous_zoom > 0.0 and not is_equal_approx(previous_zoom, field.view_zoom()):
 			zooms_differ = true
 		previous_zoom = field.view_zoom()
@@ -4445,7 +4447,7 @@ func _test_battlefield_presentation() -> void:
 	for child in shown.get_node("%Units").get_children():
 		if child is SceneryView:
 			formation_scenery += 1
-	_check("the formation hazard trial stays free of the village blockout", shown.current_environment() == null and formation_scenery == 0 and formation_sim.effects.size() > 0 and formation_sim.units.size() > 8)
+	_check("the formation hazard trial stays free of the village blockout", shown.current_environment() != null and shown.current_environment().id == &"plain_ground" and shown.current_environment().scenery.is_empty() and formation_scenery == 0 and formation_sim.effects.size() > 0 and formation_sim.units.size() > 8)
 	shown.free()
 
 	var menu = load("res://scenes/main_menu/main_menu.tscn").instantiate()
@@ -4490,11 +4492,11 @@ func _test_battlefield_framing() -> void:
 		_check("%dx%d shows every corner of the playable arena" % [size.x, size.y], corner_detail == "" and screen.distance_to(Vector2(size)) <= 1.0, corner_detail)
 		_check("%dx%d keeps a soldier on screen at every arena edge" % [size.x, size.y], edge_detail == "" and view_rect.size.x > 0.0, edge_detail)
 		var fitted_zoom: float = field.view_zoom()
-		var shown: Vector2 = field.projected_arena_bounds().size * fitted_zoom
+		var shown: Vector2 = field.composition_bounds().size * fitted_zoom
 		var available: Rect2 = field.available_viewport()
 		var width_use: float = shown.x / available.size.x
 		var height_use: float = shown.y / available.size.y
-		_check("%dx%d uses most of the available battlefield" % [size.x, size.y], width_use >= 0.95 and height_use >= 0.95, "width %.1f%% height %.1f%%" % [width_use * 100.0, height_use * 100.0])
+		_check("%dx%d fills the safe viewport with the composition" % [size.x, size.y], width_use >= 0.95 and height_use >= 0.95, "width %.1f%% height %.1f%%" % [width_use * 100.0, height_use * 100.0])
 		var fitted_camera: Vector2 = field.camera_position()
 		var closer: float = minf(fitted_zoom * 1.15, field.viewport_settings.max_zoom)
 		field.set_view_zoom(closer)
@@ -4506,6 +4508,119 @@ func _test_battlefield_framing() -> void:
 		_check("%dx%d reset restores the full arena" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted_zoom) and field.camera_position().distance_to(fitted_camera) <= 0.5 and restored_corners == "", restored_corners)
 		field.free()
 		host.free()
+
+
+func _test_environment_composition() -> void:
+	print("--- environment composition ---")
+	var settings := BattlefieldViewportSettings.new()
+	var resting := BattlefieldProjection.new()
+	var arena := BattleSetup.ARENA
+	var plain := BattlefieldEnvironments.plain_ground()
+	var screen_1280 := settings.available_rect(Vector2(1280.0, 720.0))
+	var screen_1920 := settings.available_rect(Vector2(1920.0, 1080.0))
+	var wide := settings.available_rect(Vector2(2100.0, 900.0))
+	var plain_frame := settings.composed_frame(arena, plain.composition_margin, plain.ground_rect, resting, screen_1280)
+	var arena_visual := BattlefieldViewportSettings.projected_bounds(arena, resting)
+	var plain_ground_visual := BattlefieldViewportSettings.projected_bounds(plain.ground_rect, resting)
+	var plain_aspect := plain_frame.size.x / plain_frame.size.y
+	var target_aspect := screen_1280.size.x / screen_1280.size.y
+	_check(
+		"plain ground composition contains the arena and matches the viewport",
+		plain.id == &"plain_ground" and plain.scenery.is_empty() and plain.composition_margin > 0.0 and _rect_contains(plain_frame, arena_visual) and _rect_contains(plain_ground_visual, plain_frame) and absf(plain_aspect - target_aspect) < 0.02,
+		"aspect %.3f target %.3f" % [plain_aspect, target_aspect]
+	)
+	var outskirts := BattlefieldEnvironments.get_environment(&"village_outskirts")
+	var village_frame := settings.composed_frame(arena, outskirts.composition_margin, outskirts.ground_rect, resting, screen_1920)
+	var village_ground := BattlefieldViewportSettings.projected_bounds(outskirts.ground_rect, resting)
+	var cottages := true
+	for piece in outskirts.scenery:
+		if piece.piece_id.begins_with("cottage") and not village_frame.has_point(resting.project(piece.foot)):
+			cottages = false
+	_check(
+		"village outskirts composition keeps the arena and the northern cottages",
+		outskirts.composition_margin >= 96.0 and _rect_contains(village_frame, arena_visual) and _rect_contains(village_ground, village_frame) and cottages,
+		"margin %.0f" % outskirts.composition_margin
+	)
+	var tight := arena.grow(8.0)
+	var limited := settings.composed_frame(arena, 400.0, tight, resting, wide)
+	var tight_visual := BattlefieldViewportSettings.projected_bounds(tight, resting)
+	_check("composition stops at the environment ground", _rect_contains(limited, arena_visual) and _rect_contains(tight_visual.grow(1.0), limited))
+	var round_trip: Vector2 = resting.unproject(resting.project(Vector2(480.0, 360.0)))
+	_check("projection and pointer conversion are unchanged", is_equal_approx(resting.y_scale, 0.96) and is_equal_approx(resting.shear, 0.08) and round_trip.distance_to(Vector2(480.0, 360.0)) <= 0.01 and BattleSetup.ARENA == arena)
+
+	for size in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2100, 900)]:
+		var host := SubViewport.new()
+		host.size = size
+		host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(host)
+		var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+		host.add_child(field)
+		await process_frame
+		field.reset_view()
+		var screen: Vector2 = field.presentation_screen_size()
+		var available: Rect2 = field.available_viewport()
+		var composition: Rect2 = field.composition_bounds()
+		var fitted: float = field.viewport_settings.fit_zoom(composition, available)
+		var shown: Vector2 = composition.size * field.view_zoom()
+		var arena_inside := _arena_inside(field, screen, available)
+		_check(
+			"%dx%d fits the composition and keeps the arena visible" % [size.x, size.y],
+			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and shown.x / available.size.x >= 0.95 and shown.y / available.size.y >= 0.95 and arena_inside,
+			"zoom %.3f fill %.1f%% %.1f%%" % [field.view_zoom(), shown.x / available.size.x * 100.0, shown.y / available.size.y * 100.0]
+		)
+		var home: Vector2 = field.camera_position()
+		field.pan_view(Vector2(4000.0, -3000.0))
+		var panned_inside := _arena_inside(field, screen, available)
+		var ground: Rect2 = field.projected_ground_bounds()
+		_check("%dx%d pan stays on the ground and keeps the arena visible" % [size.x, size.y], panned_inside and ground.grow(1.0).has_point(field.camera_position()) and field.camera_position().distance_to(home + Vector2(4000.0, -3000.0)) > 100.0)
+		field.reset_view()
+		_check("%dx%d reset restores the composition" % [size.x, size.y], not field.has_custom_view() and field.camera_position().distance_to(home) <= 0.5 and is_equal_approx(field.view_zoom(), fitted))
+		var before_frame: Rect2 = field.composition_bounds()
+		host.size = Vector2i(size.x + 240, size.y)
+		field.call("_update_layout")
+		var resized_available: Rect2 = field.available_viewport()
+		var resized: Rect2 = field.composition_bounds()
+		var resized_zoom: float = field.viewport_settings.fit_zoom(resized, resized_available)
+		var resized_aspect := resized.size.x / resized.size.y
+		var target_resized := resized_available.size.x / resized_available.size.y
+		_check("%dx%d resize rebuilds the composition" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and resized.size.x > before_frame.size.x + 20.0 and absf(resized_aspect - target_resized) < 0.02 and _arena_inside(field, field.presentation_screen_size(), resized_available))
+		field.free()
+		host.free()
+
+	var choice = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(choice)
+	await process_frame
+	var encounter := MapNodeData.new()
+	encounter.terrain_id = &"snow"
+	encounter.environment_id = &""
+	choice._encounter = encounter
+	choice._trial_id = &""
+	choice._apply_environment_choice()
+	var plain_selected: bool = choice.current_environment().id == &"plain_ground" and encounter.terrain_id == &"snow"
+	encounter.environment_id = &"village_outskirts"
+	choice._apply_environment_choice()
+	var named: bool = choice.current_environment().id == &"village_outskirts" and encounter.terrain_id == &"snow"
+	choice.begin_trial(&"snow")
+	var snow_sim: BattleSimulation = choice.get_simulation()
+	_check(
+		"encounters choose an environment without replacing terrain",
+		plain_selected and named and snow_sim.terrain.data.kind == TerrainData.Kind.SNOW and choice.current_environment().id == &"plain_ground",
+		"env %s" % choice.current_environment().id
+	)
+	choice.free()
+
+
+func _rect_contains(outer: Rect2, inner: Rect2) -> bool:
+	return outer.grow(1.0).encloses(inner)
+
+
+func _arena_inside(field, screen: Vector2, available: Rect2) -> bool:
+	var arena := BattleSetup.ARENA
+	var corners: Array[Vector2] = [arena.position, Vector2(arena.end.x, arena.position.y), arena.end, Vector2(arena.position.x, arena.end.y)]
+	for corner in corners:
+		if not available.grow(1.5).has_point(field.screen_from_logical(corner, screen)):
+			return false
+	return true
 
 
 func _offscreen_bodies(field, screen: Vector2, points: Array[Vector2], radius: float) -> String:

@@ -6,6 +6,20 @@ extends RefCounted
 ## script of the same name may expose build(). GameData does not load these.
 
 
+## Open ground used when an encounter does not name an environment.
+## Larger than the combat arena, with a short composition margin and no scenery.
+static func plain_ground() -> BattlefieldEnvironment:
+	var environment := BattlefieldEnvironment.new()
+	environment.id = &"plain_ground"
+	environment.display_name = "Open Ground"
+	environment.description = "Bare ground around the combat arena."
+	environment.terrain_id = &"dry"
+	environment.ground_rect = BattleSetup.ARENA.grow(480.0)
+	environment.composition_margin = 48.0
+	environment.ground_color = Color(0.17, 0.22, 0.17, 1.0)
+	return environment
+
+
 static func get_environment(id: StringName) -> BattlefieldEnvironment:
 	var folder := "res://resources/environments/%s" % String(id)
 	if ResourceLoader.exists(folder + ".tres"):

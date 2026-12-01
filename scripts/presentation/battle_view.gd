@@ -176,6 +176,8 @@ func set_environment(environment: BattlefieldEnvironment) -> void:
 	_environment = environment
 	_rebuild_scenery()
 	queue_redraw()
+	if not _view_customized:
+		_apply_automatic_frame()
 
 
 ## Points the camera at the projected arena inside the available viewport.
@@ -199,7 +201,7 @@ func _apply_automatic_frame() -> void:
 	if _camera == null:
 		return
 	_ensure_viewport_settings()
-	var content := projected_arena_bounds()
+	var content := composition_bounds()
 	var available := available_viewport()
 	var zoom := viewport_settings.fit_zoom(content, available)
 	_camera.zoom = Vector2(zoom, zoom)
@@ -209,32 +211,37 @@ func _apply_automatic_frame() -> void:
 
 
 func _apply_camera_limits() -> void:
-	var bounds := projected_arena_bounds()
-	var margin := viewport_settings.pan_margin
-	_camera.limit_left = int(floor(bounds.position.x - margin))
-	_camera.limit_top = int(floor(bounds.position.y - margin))
-	_camera.limit_right = int(ceil(bounds.end.x + margin))
-	_camera.limit_bottom = int(ceil(bounds.end.y + margin))
+	var bounds := projected_ground_bounds().merge(projected_arena_bounds())
+	_camera.limit_left = int(floor(bounds.position.x))
+	_camera.limit_top = int(floor(bounds.position.y))
+	_camera.limit_right = int(ceil(bounds.end.x))
+	_camera.limit_bottom = int(ceil(bounds.end.y))
 
 
 func _framed_position(zoom: float) -> Vector2:
-	return viewport_settings.framed_camera_position(projected_arena_bounds(), available_viewport(), _screen_size(), zoom)
+	return viewport_settings.framed_camera_position(composition_bounds(), available_viewport(), _screen_size(), zoom)
 
 
 func projected_arena_bounds() -> Rect2:
-	var arena := BattleSetup.ARENA
-	var corners := PackedVector2Array([
-		projection.project(arena.position),
-		projection.project(Vector2(arena.end.x, arena.position.y)),
-		projection.project(arena.end),
-		projection.project(Vector2(arena.position.x, arena.end.y)),
-	])
-	var min_point := corners[0]
-	var max_point := corners[0]
-	for corner in corners:
-		min_point = min_point.min(corner)
-		max_point = max_point.max(corner)
-	return Rect2(min_point, max_point - min_point)
+	return BattlefieldViewportSettings.projected_bounds(BattleSetup.ARENA, projection)
+
+
+## Visual bounds of the environment ground. The pan range.
+func projected_ground_bounds() -> Rect2:
+	return BattlefieldViewportSettings.projected_bounds(_framing_environment().ground_rect, projection)
+
+
+## The fitted picture: arena, composition margin, then the viewport's aspect.
+func composition_bounds() -> Rect2:
+	_ensure_viewport_settings()
+	var environment := _framing_environment()
+	return viewport_settings.composed_frame(BattleSetup.ARENA, environment.composition_margin, environment.ground_rect, projection, available_viewport())
+
+
+func _framing_environment() -> BattlefieldEnvironment:
+	if _environment != null:
+		return _environment
+	return BattlefieldEnvironments.plain_ground()
 
 
 func camera_position() -> Vector2:
@@ -279,12 +286,17 @@ func _visual_from_screen(screen: Vector2, viewport_size: Vector2 = Vector2.ZERO)
 func _clamp_camera() -> void:
 	if _camera == null or viewport_settings == null:
 		return
-	var bounds := projected_arena_bounds().grow(viewport_settings.pan_margin)
+	var bounds := projected_ground_bounds().merge(projected_arena_bounds())
 	var zoom := _camera.zoom.x if not is_zero_approx(_camera.zoom.x) else 1.0
 	var half := _screen_size() / zoom * 0.5
 	var preferred := _framed_position(zoom)
 	_camera.position.x = _clamp_axis(_camera.position.x, bounds.position.x, bounds.end.x, half.x, preferred.x)
 	_camera.position.y = _clamp_axis(_camera.position.y, bounds.position.y, bounds.end.y, half.y, preferred.y)
+	var size := _screen_size()
+	var available := available_viewport()
+	var arena := projected_arena_bounds()
+	_camera.position.x = _keep_arena_on_axis(_camera.position.x, arena.position.x, arena.end.x, available.position.x, available.end.x, size.x, zoom)
+	_camera.position.y = _keep_arena_on_axis(_camera.position.y, arena.position.y, arena.end.y, available.position.y, available.end.y, size.y, zoom)
 
 
 func _clamp_axis(value: float, min_edge: float, max_edge: float, half: float, preferred: float) -> float:
@@ -293,6 +305,22 @@ func _clamp_axis(value: float, min_edge: float, max_edge: float, half: float, pr
 	if low > high:
 		return preferred
 	return clampf(value, minf(low, preferred), maxf(high, preferred))
+
+
+## Keeps the playable arena inside the HUD-safe view when that view is large
+## enough. When the player has zoomed in, the view cannot cover the arena, so
+## pan may move across it but cannot leave the arena entirely.
+func _keep_arena_on_axis(camera_axis: float, content_min: float, content_max: float, view_min: float, view_max: float, screen_extent: float, zoom: float) -> float:
+	var safe := zoom if not is_zero_approx(zoom) else 1.0
+	var contain_min := content_max - (view_max - screen_extent * 0.5) / safe
+	var contain_max := content_min - (view_min - screen_extent * 0.5) / safe
+	if contain_min <= contain_max:
+		return clampf(camera_axis, contain_min, contain_max)
+	var overlap_min := content_min - (view_max - screen_extent * 0.5) / safe
+	var overlap_max := content_max - (view_min - screen_extent * 0.5) / safe
+	if overlap_min > overlap_max:
+		return camera_axis
+	return clampf(camera_axis, overlap_min, overlap_max)
 
 
 func _pointer_over_ui() -> bool:
@@ -613,6 +641,8 @@ func restart() -> void:
 	queue_redraw()
 	if trial != &"":
 		begin_trial(trial)
+	else:
+		_apply_environment_choice()
 
 
 ## Copies the prepared formations into a simulation and, after START_DELAY,
@@ -668,7 +698,6 @@ func begin_trial(trial_id: StringName) -> void:
 		_simulation = BattleSetup.create_formation_hazard_trial(GameData, profile)
 	elif trial_id == &"village_outskirts":
 		_simulation = BattleSetup.create_first_battle(GameData)
-		_environment = BattlefieldEnvironments.get_environment(&"village_outskirts")
 	elif trial_id == &"archer_support":
 		_simulation = BattleSetup.create_archer_support_trial(GameData)
 	elif trial_id == &"ranged_formation":
@@ -679,7 +708,7 @@ func begin_trial(trial_id: StringName) -> void:
 		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
 	_connect_simulation()
 	_attach_views_from(0)
-	_rebuild_scenery()
+	_apply_environment_choice()
 	queue_redraw()
 	_refresh_hazards()
 
@@ -698,6 +727,19 @@ func _connect_simulation() -> void:
 
 ## The campaign encounter being fought, or null when this battle is not part of
 ## the campaign (opened on its own, or the current node is not a fight).
+## Village trial, then the encounter's environment id, then the plain ground.
+## terrain_id is not read here.
+func _apply_environment_choice() -> void:
+	var chosen: BattlefieldEnvironment = null
+	if _trial_id == &"village_outskirts":
+		chosen = BattlefieldEnvironments.get_environment(&"village_outskirts")
+	elif _encounter != null and _encounter.environment_id != &"":
+		chosen = BattlefieldEnvironments.get_environment(_encounter.environment_id)
+	if chosen == null:
+		chosen = BattlefieldEnvironments.plain_ground()
+	set_environment(chosen)
+
+
 func get_encounter() -> MapNodeData:
 	var session := GameManager.session
 	if session == null:
@@ -842,7 +884,10 @@ func _draw() -> void:
 	objective_has_visual = false
 	var arena := BattleSetup.ARENA
 	if _environment != null:
-		projection.draw_rect(self, _environment.ground_rect, _environment.ground_color)
+		var fill := _environment.ground_color
+		if _ground_color() == SNOW_GROUND:
+			fill = SNOW_GROUND
+		projection.draw_rect(self, _environment.ground_rect, fill)
 		if _environment.road_rect.size.x > 0.0 and _environment.road_rect.size.y > 0.0:
 			projection.draw_rect(self, _environment.road_rect, _environment.road_color)
 		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)

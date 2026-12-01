@@ -13,6 +13,10 @@ static func build() -> BattlefieldEnvironment:
 	environment.description = "Cottages, a dirt road, and the edge of a village. Placeholder geometry."
 	environment.terrain_id = &"dry"
 	environment.ground_rect = Rect2(-180.0, -140.0, 1720.0, 1120.0)
+	# The northern cottages stand inside the arena. This margin keeps a band of
+	# the outskirts ground, including the ground in front of those cottages, in
+	# the default frame before the camera grows out to the screen.
+	environment.composition_margin = 128.0
 	environment.ground_color = Color(0.29, 0.38, 0.24, 1.0)
 	environment.road_rect = Rect2(40.0, 348.0, 1200.0, 84.0)
 	environment.road_color = Color(0.45, 0.34, 0.22, 1.0)

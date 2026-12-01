@@ -11,6 +11,9 @@ extends Resource
 @export_multiline var description: String = ""
 @export var terrain_id: StringName = &"dry"
 @export var ground_rect: Rect2 = Rect2()
+## Minimum logical padding around the combat arena included in the default camera frame.
+## The frame may grow further to match the screen, but never past ground_rect.
+@export var composition_margin: float = 0.0
 @export var ground_color: Color = Color(0.29, 0.38, 0.24, 1.0)
 @export var road_rect: Rect2 = Rect2()
 @export var road_color: Color = Color(0.45, 0.34, 0.22, 1.0)

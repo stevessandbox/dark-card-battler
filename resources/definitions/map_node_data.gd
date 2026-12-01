@@ -43,4 +43,8 @@ enum Type { BATTLE, CAMP, BOSS }
 ## Protect is won by keeping it alive for its survival duration.
 @export var objective: BattleObjectiveData
 ## A TerrainData id. Empty keeps the battlefield unspecified.
+## This is the simulation terrain. It does not choose the visible environment.
 @export var terrain_id: StringName = &""
+## A BattlefieldEnvironment id. Empty uses the plain-ground fallback.
+## Presentation only: it does not change terrain, movement, or combat.
+@export var environment_id: StringName = &""
