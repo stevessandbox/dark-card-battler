@@ -60,6 +60,25 @@ func _ready() -> void:
 		_army_button.hide()
 		%Roster.hide()
 		_battle_view.begin_trial(GameManager.development_trial)
+	get_viewport().size_changed.connect(_sync_battlefield_frame)
+	_sync_battlefield_frame()
+
+
+func _sync_battlefield_frame() -> void:
+	var settings := _battle_view.viewport_settings
+	if settings == null:
+		return
+	var insets := settings.insets()
+	var bar := $Screen/TopBar as Control
+	if bar != null and bar.get_global_rect().end.y > 1.0:
+		insets.y = maxf(insets.y, bar.get_global_rect().end.y + settings.frame_margin)
+	if %Roster.visible:
+		var roster_edge: float = %Roster.get_global_rect().end.x
+		if roster_edge > 1.0:
+			insets.x = maxf(insets.x, roster_edge + settings.frame_margin)
+		else:
+			insets.x = maxf(insets.x, settings.roster_inset)
+	_battle_view.set_screen_insets(insets)
 
 
 func _process(_delta: float) -> void:

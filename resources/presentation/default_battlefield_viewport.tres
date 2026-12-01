@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="BattlefieldViewportSettings" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/presentation/battlefield_viewport_settings.gd" id="1_settings"]
+
+[resource]
+script = ExtResource("1_settings")
+inset_left = 16.0
+inset_top = 76.0
+inset_right = 16.0
+inset_bottom = 16.0
+roster_inset = 204.0
+frame_margin = 12.0
+frame_mode = 1
+auto_fit = true
+min_zoom = 0.85
+max_zoom = 2.0
+zoom_step = 1.08
+pan_margin = 64.0

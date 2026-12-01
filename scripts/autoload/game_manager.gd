@@ -112,7 +112,7 @@ func ensure_session() -> GameSession:
 
 ## Opens a fixed hazard field. The campaign is not entered and no node is selected.
 func start_development_trial(trial_id: StringName) -> void:
-	if trial_id != &"hazard" and trial_id != &"environment" and trial_id != &"snow" and trial_id != &"formation_hazard":
+	if trial_id != &"hazard" and trial_id != &"environment" and trial_id != &"snow" and trial_id != &"formation_hazard" and trial_id != &"village_outskirts":
 		return
 	session = GameSession.new()
 	development_trial = trial_id

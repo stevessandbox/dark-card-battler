@@ -74,6 +74,7 @@ func _run() -> void:
 	await _test_reward_flow()
 	await _test_display()
 	await _test_battlefield_projection()
+	await _test_battlefield_presentation()
 	await _test_development_trials()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -4183,7 +4184,12 @@ func _test_battlefield_projection() -> void:
 		field.return_to_roster(&"goblin_grunt")
 	field.reset_view()
 	var framed: Rect2 = field.projected_arena_bounds()
-	_check("the camera frames the projected field", is_equal_approx(field.view_zoom(), 1.0) and field.camera_position().distance_to(framed.get_center()) <= 1.0)
+	var frame_screen: Vector2 = field.presentation_screen_size()
+	var frame_available: Rect2 = field.available_viewport()
+	var frame_settings: BattlefieldViewportSettings = field.viewport_settings
+	var frame_zoom: float = frame_settings.fit_zoom(framed, frame_available)
+	var arena_screen: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), frame_screen)
+	_check("the camera frames the projected field in the available viewport", is_equal_approx(field.view_zoom(), frame_zoom) and arena_screen.distance_to(frame_available.get_center()) <= 2.0, "zoom %.3f expected %.3f at %s vs %s" % [field.view_zoom(), frame_zoom, arena_screen, frame_available.get_center()])
 	field.pan_view(Vector2(2000.0, 2000.0))
 	_check("panning stays on the battlefield and does not move the widget", field.camera_position().distance_to(framed.get_center()) < framed.size.length() and field.position.distance_to(saved_widget) <= 0.01)
 	field.reset_view()
@@ -4266,6 +4272,144 @@ func _test_battlefield_projection() -> void:
 	_check("the objective is drawn at its projected position", field.objective_has_visual and field.objective_visual_position.distance_to(field.projection.project(objective_at)) <= 0.01 and field.objective_visual_position.distance_to(objective_at) > 1.0)
 	field.queue_free()
 	await process_frame
+
+
+func _test_battlefield_presentation() -> void:
+	print("--- battlefield presentation ---")
+	var settings := BattlefieldViewportSettings.new()
+	settings.inset_left = 16.0
+	settings.inset_top = 76.0
+	settings.inset_right = 16.0
+	settings.inset_bottom = 16.0
+	settings.frame_margin = 12.0
+	settings.min_zoom = 0.85
+	settings.max_zoom = 2.0
+	var widescreen := settings.available_rect(Vector2(1280.0, 720.0))
+	_check("the available battlefield area sits below the top inset", widescreen.position == Vector2(16.0, 76.0) and is_equal_approx(widescreen.size.x, 1248.0) and is_equal_approx(widescreen.size.y, 628.0))
+	var with_roster := settings.available_rect(Vector2(1280.0, 720.0), Vector4(210.0, 76.0, 16.0, 16.0))
+	_check("a roster inset narrows the battlefield viewport", with_roster.position.x == 210.0 and with_roster.size.x < widescreen.size.x - 100.0)
+	var content := Rect2(0.0, 0.0, 1000.0, 400.0)
+	settings.frame_mode = BattlefieldViewportSettings.FrameMode.FIT_INSIDE
+	var inside := settings.fit_zoom(content, widescreen)
+	settings.frame_mode = BattlefieldViewportSettings.FrameMode.FILL
+	var filled := settings.fit_zoom(content, widescreen)
+	var room := widescreen.size - Vector2(24.0, 24.0)
+	_check("fit-inside keeps the whole field visible and fill uses the spare axis", inside <= room.x / content.size.x + 0.001 and inside <= room.y / content.size.y + 0.001 and filled + 0.001 >= room.y / content.size.y and filled > inside)
+
+	var shaped := {
+		"1280x720": Vector2i(1280, 720),
+		"1680x720": Vector2i(1680, 720),
+		"1280x960": Vector2i(1280, 960),
+	}
+	var previous_zoom := -1.0
+	var zooms_differ := false
+	for label: String in shaped:
+		var size: Vector2i = shaped[label]
+		var host := SubViewport.new()
+		host.size = size
+		host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(host)
+		var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+		host.add_child(field)
+		await process_frame
+		field.reset_view()
+		var screen_size: Vector2 = field.presentation_screen_size()
+		var available: Rect2 = field.available_viewport()
+		var bounds: Rect2 = field.projected_arena_bounds()
+		var view_settings: BattlefieldViewportSettings = field.viewport_settings
+		var expected: float = view_settings.fit_zoom(bounds, available)
+		var centre: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), screen_size)
+		var logical := Vector2(420.0, 360.0)
+		var screen_point: Vector2 = field.screen_from_logical(logical, screen_size)
+		var recovered: Vector2 = field.logical_from_screen(screen_point, screen_size)
+		_check("%s frames the arena in the available viewport" % label, is_equal_approx(field.view_zoom(), expected) and centre.distance_to(available.get_center()) <= 2.0 and recovered.distance_to(logical) <= 0.05, "zoom %.3f centre %s available %s" % [field.view_zoom(), centre, available.get_center()])
+		if previous_zoom > 0.0 and not is_equal_approx(previous_zoom, field.view_zoom()):
+			zooms_differ = true
+		previous_zoom = field.view_zoom()
+		field.set_view_zoom(1.5)
+		field.pan_view(Vector2(36.0, 0.0))
+		var held_zoom: float = field.view_zoom()
+		var held_custom: bool = field.has_custom_view()
+		host.size = Vector2i(size.x + 80, size.y + 40)
+		field.call("_update_layout")
+		var after_screen: Vector2 = field.presentation_screen_size()
+		var after_logical: Vector2 = field.logical_from_screen(field.screen_from_logical(logical, after_screen), after_screen)
+		_check("%s keeps a player camera across a resize" % label, held_custom and is_equal_approx(field.view_zoom(), held_zoom) and field.has_custom_view() and after_logical.distance_to(logical) <= 0.05)
+		field.free()
+		host.free()
+	_check("different aspect ratios choose different fit zoom", zooms_differ)
+
+	var outskirts := BattlefieldEnvironments.get_environment(&"village_outskirts")
+	var missing := BattlefieldEnvironments.get_environment(&"no_such_environment")
+	var obstacle_ids: Array[StringName] = outskirts.obstacle_ids() if outskirts != null else []
+	var scenery_ids: Array[StringName] = outskirts.scenery_ids() if outskirts != null else []
+	var separated := outskirts != null and outskirts.obstacles.size() > 0 and outskirts.scenery.size() > 0 and missing == null
+	for piece_id in scenery_ids:
+		if obstacle_ids.has(piece_id):
+			separated = false
+	for obstacle in outskirts.obstacles:
+		for piece in outskirts.scenery:
+			var footprint := Rect2(piece.foot - piece.footprint * 0.5, piece.footprint)
+			if footprint == obstacle.area:
+				separated = false
+	_check("village outskirts loads as an environment with obstacles kept off the scenery", separated and outskirts.id == &"village_outskirts" and outskirts.terrain_id == &"dry" and scenery_ids.has(&"cottage_mid") and obstacle_ids.has(&"north_wall"))
+
+	var sample: SceneryPiece = outskirts.scenery[0]
+	var projected := BattlefieldProjection.new()
+	var scenery := SceneryView.new()
+	root.add_child(scenery)
+	scenery.setup(sample, projected)
+	var stood: bool = scenery.position.distance_to(projected.project(sample.foot)) <= 0.01
+	var upright: Rect2 = scenery.body_rect()
+	_check("scenery stands on its projected foot and the body rises without a ground shear", stood and is_equal_approx(upright.position.y, -sample.body_height) and upright.end.y == 0.0 and upright.size.x > 0.0)
+	scenery.free()
+
+	var shown = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(shown)
+	await process_frame
+	shown.begin_trial(&"village_outskirts")
+	shown._start_delay_remaining = 100.0
+	await process_frame
+	var village_sim: BattleSimulation = shown.get_simulation()
+	var twin := BattleSetup.create_first_battle(_content)
+	var scenery_count := 0
+	var feet_match := true
+	var lower_y := -INF
+	var upper_y := INF
+	for child in shown.get_node("%Units").get_children():
+		if child is SceneryView:
+			scenery_count += 1
+			var view := child as SceneryView
+			if view.position.distance_to(shown.projection.project(view.piece.foot)) > 0.01:
+				feet_match = false
+			lower_y = maxf(lower_y, view.position.y)
+			upper_y = minf(upper_y, view.position.y)
+	for _step in 90:
+		village_sim.tick()
+		twin.tick()
+	var same_fight := village_sim.units.size() == twin.units.size() and village_sim.units.size() > 0
+	for index in village_sim.units.size():
+		var left: BattleUnit = village_sim.units[index]
+		var right: BattleUnit = twin.units[index]
+		if left.position.distance_to(right.position) > 0.001 or left.health != right.health:
+			same_fight = false
+	var units_sorted: bool = shown.get_node("%Units").y_sort_enabled
+	_check("village scenery is projected onto the ground and does not change the fight", scenery_count == outskirts.scenery.size() and feet_match and lower_y > upper_y and units_sorted and same_fight and shown.current_environment().obstacles.size() == outskirts.obstacles.size())
+	shown.begin_trial(&"formation_hazard")
+	await process_frame
+	var formation_sim: BattleSimulation = shown.get_simulation()
+	var formation_scenery := 0
+	for child in shown.get_node("%Units").get_children():
+		if child is SceneryView:
+			formation_scenery += 1
+	_check("the formation hazard trial stays free of the village blockout", shown.current_environment() == null and formation_scenery == 0 and formation_sim.effects.size() > 0 and formation_sim.units.size() > 8)
+	shown.free()
+
+	var menu = load("res://scenes/main_menu/main_menu.tscn").instantiate()
+	root.add_child(menu)
+	await process_frame
+	_check("the main menu can open the village outskirts blockout", menu.get_node("%VillageOutskirtsButton").text == "Dev: Village Outskirts")
+	menu.free()
 
 
 func _test_development_trials() -> void:

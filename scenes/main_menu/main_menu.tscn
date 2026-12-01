@@ -42,7 +42,7 @@ text = "GAME TITLE"
 horizontal_alignment = 1
 
 [node name="Spacer" type="Control" parent="Center/VBox"]
-custom_minimum_size = Vector2(0, 40)
+custom_minimum_size = Vector2(0, 8)
 layout_mode = 2
 
 [node name="NewGameButton" type="Button" parent="Center/VBox"]
@@ -90,6 +90,12 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "Dev: Formation & Hazard Trial"
+
+[node name="VillageOutskirtsButton" type="Button" parent="Center/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
+text = "Dev: Village Outskirts"
 
 [node name="SettingsPanel" parent="." instance=ExtResource("2_settings")]
 unique_name_in_owner = true

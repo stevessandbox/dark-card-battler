@@ -52,12 +52,7 @@ const BOMB_RADIUS := 13.0
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
-## Resting zoom shows the projected field inside 1280x720. The wheel stays in this range.
-const MIN_ZOOM := 0.85
-const MAX_ZOOM := 1.4
-const ZOOM_STEP := 1.08
-## Extra world pixels the camera may show past the projected arena.
-const CAMERA_MARGIN := 64.0
+const DEFAULT_VIEWPORT_SETTINGS: BattlefieldViewportSettings = preload("res://resources/presentation/default_battlefield_viewport.tres")
 
 ## Pause before the fight starts, so you can see the starting formations. Only
 ## delays when time is fed to the simulation; it changes nothing about the fight.
@@ -104,9 +99,17 @@ var _roster := BattleRoster.new()
 const DEFAULT_FORMATION := &"line"
 var _formation_ids: Dictionary = {}
 var _hovered_type: StringName = &""
+var viewport_settings: BattlefieldViewportSettings
+## Negative left component means "use the settings resource".
+var _screen_insets := Vector4(-1.0, -1.0, -1.0, -1.0)
+## Set when the player zooms or pans, so a resize does not snap back to the fit.
+var _view_customized := false
+var _environment: BattlefieldEnvironment
+var _scenery: Array[Node] = []
 
 
 func _ready() -> void:
+	_ensure_viewport_settings()
 	_hazards = HazardCanvas.new()
 	_hazards.name = "Hazards"
 	_hazards.view = self
@@ -126,24 +129,95 @@ func set_return_zone(zone: Control) -> void:
 
 ## Keeps the fixed 1280x720 design area centred when the window is wider or taller
 ## than 16:9. This moves the whole battlefield widget. The camera pans and zooms
-## inside the stage and does not use this offset.
+## inside the stage and does not use this offset. A resize refits only while the
+## player has not taken the camera.
 func _update_layout() -> void:
 	position = DisplaySettings.design_offset(get_viewport_rect().size)
+	if _view_customized:
+		_apply_camera_limits()
+		_clamp_camera()
+	else:
+		_apply_automatic_frame()
 
 
-## Points the camera at the projected arena. Does not move this widget.
+func _ensure_viewport_settings() -> void:
+	if viewport_settings == null:
+		viewport_settings = DEFAULT_VIEWPORT_SETTINGS.duplicate()
+
+
+func set_screen_insets(insets: Vector4) -> void:
+	_ensure_viewport_settings()
+	_screen_insets = insets
+	if _view_customized:
+		_clamp_camera()
+	else:
+		_apply_automatic_frame()
+
+
+func available_viewport() -> Rect2:
+	_ensure_viewport_settings()
+	return viewport_settings.available_rect(_screen_size(), _screen_insets)
+
+
+func presentation_screen_size() -> Vector2:
+	return _screen_size()
+
+
+func has_custom_view() -> bool:
+	return _view_customized
+
+
+func current_environment() -> BattlefieldEnvironment:
+	return _environment
+
+
+func set_environment(environment: BattlefieldEnvironment) -> void:
+	_environment = environment
+	_rebuild_scenery()
+	queue_redraw()
+
+
+## Points the camera at the projected arena inside the available viewport.
+## Does not move this widget. Clears a player pan or zoom.
 func reset_view() -> void:
-	var bounds := projected_arena_bounds()
-	_camera.position = bounds.get_center()
-	_camera.zoom = Vector2.ONE
+	_ensure_viewport_settings()
+	_view_customized = false
 	_camera.enabled = true
 	_camera.position_smoothing_enabled = false
-	var margin := CAMERA_MARGIN
+	_apply_automatic_frame()
+
+
+func _screen_size() -> Vector2:
+	var size := get_viewport_rect().size
+	if size.x < 2.0 or size.y < 2.0:
+		return Vector2(1280.0, 720.0)
+	return size
+
+
+func _apply_automatic_frame() -> void:
+	if _camera == null:
+		return
+	_ensure_viewport_settings()
+	var content := projected_arena_bounds()
+	var available := available_viewport()
+	var zoom := viewport_settings.fit_zoom(content, available)
+	_camera.zoom = Vector2(zoom, zoom)
+	_camera.position = viewport_settings.framed_camera_position(content, available, _screen_size(), zoom)
+	_apply_camera_limits()
+	_clamp_camera()
+
+
+func _apply_camera_limits() -> void:
+	var bounds := projected_arena_bounds()
+	var margin := viewport_settings.pan_margin
 	_camera.limit_left = int(floor(bounds.position.x - margin))
 	_camera.limit_top = int(floor(bounds.position.y - margin))
 	_camera.limit_right = int(ceil(bounds.end.x + margin))
 	_camera.limit_bottom = int(ceil(bounds.end.y + margin))
-	_clamp_camera()
+
+
+func _framed_position(zoom: float) -> Vector2:
+	return viewport_settings.framed_camera_position(projected_arena_bounds(), available_viewport(), _screen_size(), zoom)
 
 
 func projected_arena_bounds() -> Rect2:
@@ -171,13 +245,16 @@ func view_zoom() -> float:
 
 
 func set_view_zoom(value: float) -> void:
-	var zoom := clampf(value, MIN_ZOOM, MAX_ZOOM)
+	_ensure_viewport_settings()
+	var zoom := clampf(value, viewport_settings.min_zoom, viewport_settings.max_zoom)
 	_camera.zoom = Vector2(zoom, zoom)
+	_view_customized = true
 	_clamp_camera()
 
 
 func pan_view(world_delta: Vector2) -> void:
 	_camera.position += world_delta
+	_view_customized = true
 	_clamp_camera()
 
 
@@ -199,19 +276,22 @@ func _visual_from_screen(screen: Vector2, viewport_size: Vector2 = Vector2.ZERO)
 
 
 func _clamp_camera() -> void:
-	var bounds := projected_arena_bounds().grow(CAMERA_MARGIN)
+	if _camera == null or viewport_settings == null:
+		return
+	var bounds := projected_arena_bounds().grow(viewport_settings.pan_margin)
 	var zoom := _camera.zoom.x if not is_zero_approx(_camera.zoom.x) else 1.0
-	var half := get_viewport_rect().size / zoom * 0.5
-	_camera.position.x = _clamp_axis(_camera.position.x, bounds.position.x, bounds.end.x, half.x)
-	_camera.position.y = _clamp_axis(_camera.position.y, bounds.position.y, bounds.end.y, half.y)
+	var half := _screen_size() / zoom * 0.5
+	var preferred := _framed_position(zoom)
+	_camera.position.x = _clamp_axis(_camera.position.x, bounds.position.x, bounds.end.x, half.x, preferred.x)
+	_camera.position.y = _clamp_axis(_camera.position.y, bounds.position.y, bounds.end.y, half.y, preferred.y)
 
 
-func _clamp_axis(value: float, min_edge: float, max_edge: float, half: float) -> float:
+func _clamp_axis(value: float, min_edge: float, max_edge: float, half: float, preferred: float) -> float:
 	var low := min_edge + half
 	var high := max_edge - half
 	if low > high:
-		return (min_edge + max_edge) * 0.5
-	return clampf(value, low, high)
+		return preferred
+	return clampf(value, minf(low, preferred), maxf(high, preferred))
 
 
 func _pointer_over_ui() -> bool:
@@ -227,8 +307,8 @@ func _handle_camera_input(event: InputEvent) -> bool:
 			if not button.pressed or _pointer_over_ui():
 				return false
 			var old_zoom := view_zoom()
-			var step := ZOOM_STEP if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / ZOOM_STEP
-			var new_zoom := clampf(old_zoom * step, MIN_ZOOM, MAX_ZOOM)
+			var step := viewport_settings.zoom_step if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / viewport_settings.zoom_step
+			var new_zoom := clampf(old_zoom * step, viewport_settings.min_zoom, viewport_settings.max_zoom)
 			if is_equal_approx(old_zoom, new_zoom):
 				return true
 			var size := get_viewport_rect().size
@@ -236,6 +316,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 			_camera.zoom = Vector2(new_zoom, new_zoom)
 			var shifted := (button.position - size * 0.5) / new_zoom + _camera.position
 			_camera.position += focal - shifted
+			_view_customized = true
 			_clamp_camera()
 			return true
 		if button.button_index == MOUSE_BUTTON_RIGHT:
@@ -517,6 +598,8 @@ func return_to_roster(unit_id: StringName) -> bool:
 func restart() -> void:
 	var trial := _trial_id
 	_clear_views()
+	_clear_scenery()
+	_environment = null
 	_started = false
 	_simulation = null
 	_centers.clear()
@@ -565,6 +648,8 @@ func get_simulation() -> BattleSimulation:
 ## placed from the army, and restart builds the same field again.
 func begin_trial(trial_id: StringName) -> void:
 	_clear_views()
+	_clear_scenery()
+	_environment = null
 	_started = true
 	_centers.clear()
 	_roster.reset()
@@ -580,10 +665,14 @@ func begin_trial(trial_id: StringName) -> void:
 		_simulation = BattleSetup.create_hazard_trial(GameData, &"snow", profile, TRIAL_IMPACT)
 	elif trial_id == &"formation_hazard":
 		_simulation = BattleSetup.create_formation_hazard_trial(GameData, profile)
+	elif trial_id == &"village_outskirts":
+		_simulation = BattleSetup.create_first_battle(GameData)
+		_environment = BattlefieldEnvironments.get_environment(&"village_outskirts")
 	else:
 		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
 	_connect_simulation()
 	_attach_views_from(0)
+	_rebuild_scenery()
 	queue_redraw()
 	_refresh_hazards()
 
@@ -708,6 +797,26 @@ func _clear_views() -> void:
 	_views.clear()
 
 
+func _clear_scenery() -> void:
+	for node in _scenery:
+		if is_instance_valid(node):
+			node.free()
+	_scenery.clear()
+
+
+func _rebuild_scenery() -> void:
+	_clear_scenery()
+	if _environment == null:
+		return
+	for piece in _environment.scenery:
+		if piece == null:
+			continue
+		var view := SceneryView.new()
+		_units_root.add_child(view)
+		view.setup(piece, projection)
+		_scenery.append(view)
+
+
 ## Creates a view for every simulation unit from start_index on, in id order,
 ## and connects it before the caller returns. The next tick can then address
 ## _views[id] for the newcomers as well as the soldiers already fighting.
@@ -723,8 +832,14 @@ func _draw() -> void:
 	projected_preview_points = PackedVector2Array()
 	objective_has_visual = false
 	var arena := BattleSetup.ARENA
-	projection.draw_rect(self, arena, _ground_color())
-	projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
+	if _environment != null:
+		projection.draw_rect(self, _environment.ground_rect, _environment.ground_color)
+		if _environment.road_rect.size.x > 0.0 and _environment.road_rect.size.y > 0.0:
+			projection.draw_rect(self, _environment.road_rect, _environment.road_color)
+		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
+	else:
+		projection.draw_rect(self, arena, _ground_color())
+		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
 	var center_x := arena.get_center().x
 	projection.draw_line(self, Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
 	_draw_objective()
