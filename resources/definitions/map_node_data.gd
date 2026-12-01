@@ -48,3 +48,6 @@ enum Type { BATTLE, CAMP, BOSS }
 ## A BattlefieldEnvironment id. Empty uses the plain-ground fallback.
 ## Presentation only: it does not change terrain, movement, or combat.
 @export var environment_id: StringName = &""
+## Weather this encounter may resolve. Empty stays Clear.
+## Presentation data. It does not change combat or the battle RNG.
+@export var weather_options: Array[WeatherOption] = []

@@ -31,8 +31,15 @@ enum Kind { COTTAGE, TREE, ROCK, FENCE, RUIN, DECOR }
 ## Variants are chosen when the presentation is resolved, never at random.
 @export var texture: Texture2D
 @export var texture_variants: Array[Texture2D] = []
-## Filled on the resolved copy. Authors leave this empty.
+## Maximum logical shift, yaw in degrees, and scale change around the authored
+## placement. Zero keeps the anchor, the upright body, and a scale of 1.
+@export var position_variation: Vector2 = Vector2.ZERO
+@export var rotation_variation: float = 0.0
+@export var scale_variation: float = 0.0
+## Filled on the resolved copy. Authors leave these empty.
 var selected_texture: Texture2D
+var rotation_degrees: float = 0.0
+var visual_scale: float = 1.0
 
 
 ## The texture for this piece, or null to keep the primitive.
@@ -42,3 +49,19 @@ func choose_texture(run_seed: int, encounter_id: StringName) -> Texture2D:
 		return texture
 	var index := EnvironmentPresentation.variant_index(run_seed, encounter_id, piece_id, texture_variants.size())
 	return texture_variants[index]
+
+
+## Moves, turns, and scales this resolved copy within the authored limits.
+## Zero limits leave the piece exactly as the layout resolved it.
+func apply_variation(run_seed: int, encounter_id: StringName) -> void:
+	rotation_degrees = 0.0
+	visual_scale = 1.0
+	if position_variation != Vector2.ZERO:
+		foot += Vector2(
+			EnvironmentPresentation.unit_signed(run_seed, encounter_id, piece_id, &"position_x") * position_variation.x,
+			EnvironmentPresentation.unit_signed(run_seed, encounter_id, piece_id, &"position_y") * position_variation.y
+		)
+	if not is_zero_approx(rotation_variation):
+		rotation_degrees = EnvironmentPresentation.unit_signed(run_seed, encounter_id, piece_id, &"rotation") * rotation_variation
+	if not is_zero_approx(scale_variation):
+		visual_scale = 1.0 + EnvironmentPresentation.unit_signed(run_seed, encounter_id, piece_id, &"scale") * scale_variation

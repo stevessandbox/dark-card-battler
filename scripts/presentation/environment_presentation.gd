@@ -28,6 +28,8 @@ var road_rects: Array[Rect2] = []
 var road_color: Color = Color(0.45, 0.34, 0.22, 1.0)
 var road_textures: Array[Texture2D] = []
 var scenery: Array[SceneryPiece] = []
+var surface_conditions: Array[SurfaceCondition] = []
+var weather: WeatherState = null
 var atmosphere_color: Color = Color(0.0, 0.0, 0.0, 0.0)
 var atmosphere_texture: Texture2D
 
@@ -38,6 +40,14 @@ func has_background() -> bool:
 
 func has_atmosphere() -> bool:
 	return atmosphere_color.a > 0.0 or atmosphere_texture != null
+
+
+## A signed fraction in -1..1. `channel` keeps position, rotation, scale and
+## texture choice from collapsing onto the same number. No random generator.
+static func unit_signed(run_seed: int, encounter_id: StringName, piece_id: StringName, channel: StringName) -> float:
+	var mixed := _mix(run_seed, encounter_id, StringName("%s:%s" % [piece_id, channel]))
+	var span := 1000003
+	return float(posmod(mixed, span)) / float(span - 1) * 2.0 - 1.0
 
 
 ## Index into a variant list. The same seed, encounter and piece always match.

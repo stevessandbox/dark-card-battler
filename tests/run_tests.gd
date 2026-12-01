@@ -4597,6 +4597,80 @@ func _test_environment_presentation() -> void:
 	stable = stable and first.scenery[0].foot.distance_to(authored_env.resolved_scenery()[0].foot) <= 0.001
 	_check("the same encounter and seed keep the same scenery variants", stable)
 
+	var session_rng := GameSession.new(41)
+	var rng_before := session_rng.rng.state
+	var varied := SceneryPiece.new()
+	varied.piece_id = &"tree_lane"
+	varied.anchor = Vector2(0.4, 0.5)
+	varied.repeat_count = 2
+	varied.spacing = Vector2(0.2, 0.0)
+	varied.position_variation = Vector2(12.0, 6.0)
+	varied.rotation_variation = 8.0
+	varied.scale_variation = 0.1
+	var varied_env := BattlefieldEnvironment.new()
+	varied_env.scenery = [varied]
+	var varied_a := varied_env.resolved_presentation(41, &"mill")
+	var varied_b := varied_env.resolved_presentation(41, &"mill")
+	var varied_other := varied_env.resolved_presentation(41, &"ford")
+	var baseline := varied_env.resolved_scenery()
+	var plain_piece := SceneryPiece.new()
+	plain_piece.piece_id = &"rock_north_west"
+	plain_piece.anchor = Vector2(0.1, 0.2)
+	var plain_env := BattlefieldEnvironment.new()
+	plain_env.scenery = [plain_piece]
+	var plain_resolved := plain_env.resolved_presentation(41, &"mill").scenery[0]
+	var authored_foot := BattlefieldLayout.resolve_point(plain_env.resolved_arena(), plain_piece.anchor)
+	_check(
+		"default scenery variation keeps the authored placement",
+		plain_resolved.foot.is_equal_approx(authored_foot) and is_zero_approx(plain_resolved.rotation_degrees) and is_equal_approx(plain_resolved.visual_scale, 1.0)
+	)
+	_check(
+		"the same seed and encounter repeat the scenery variation",
+		varied_a.scenery.size() == 2 and varied_a.scenery[0].foot.is_equal_approx(varied_b.scenery[0].foot) and is_equal_approx(varied_a.scenery[0].rotation_degrees, varied_b.scenery[0].rotation_degrees) and is_equal_approx(varied_a.scenery[0].visual_scale, varied_b.scenery[0].visual_scale) and varied_a.scenery[0].foot.distance_to(baseline[0].foot) > 0.1
+	)
+	var repeat_shift: Vector2 = (varied_a.scenery[0].foot - baseline[0].foot) - (varied_a.scenery[1].foot - baseline[1].foot)
+	_check(
+		"repeated scenery and different encounters vary independently",
+		repeat_shift.length() > 0.1 and varied_a.scenery[0].foot.distance_to(varied_other.scenery[0].foot) > 0.1 and varied_a.scenery[1].foot.distance_to(baseline[1].foot) > 0.1
+	)
+	var puddle := SurfaceConditionSpec.new()
+	puddle.kind = SurfaceCondition.Kind.PUDDLE
+	puddle.anchor = Vector2(0.5, 0.6)
+	puddle.area_size = Vector2(40.0, 24.0)
+	puddle.position_variation = Vector2(10.0, 4.0)
+	var surface_arena := BattlefieldLayout.resolve_arena(Vector2.ONE)
+	var wet_a := SurfaceCondition.resolve(surface_arena, [puddle], 41, &"mill")
+	var wet_b := SurfaceCondition.resolve(surface_arena, [puddle], 41, &"mill")
+	var wet_other := SurfaceCondition.resolve(surface_arena, [puddle], 41, &"ford")
+	puddle.position_variation = Vector2.ZERO
+	var wet_fixed := SurfaceCondition.resolve(surface_arena, [puddle], 9, &"other")
+	var fixed_centre := BattlefieldLayout.resolve_point(surface_arena, puddle.anchor)
+	_check(
+		"surface patches resolve deterministically and can differ by encounter",
+		wet_a.size() == 1 and wet_a[0].area.position.is_equal_approx(wet_b[0].area.position) and wet_a[0].kind == SurfaceCondition.Kind.PUDDLE and wet_a[0].covers(wet_a[0].area.get_center()) and wet_a[0].area.position.distance_to(wet_other[0].area.position) > 0.1 and wet_fixed[0].area.get_center().is_equal_approx(fixed_centre)
+	)
+	var rain := WeatherOption.new()
+	rain.kind = WeatherState.Kind.RAIN
+	rain.intensity = 0.6
+	var fog := WeatherOption.new()
+	fog.kind = WeatherState.Kind.FOG
+	var weather_a := WeatherState.resolve(41, &"mill", [rain, fog])
+	var weather_b := WeatherState.resolve(41, &"mill", [rain, fog])
+	var weather_clear := WeatherState.resolve(41, &"mill", [])
+	var weather_differs := false
+	for number in 16:
+		var other_weather := WeatherState.resolve(41, StringName("fight_%d" % number), [rain, fog])
+		if other_weather.kind != weather_a.kind:
+			weather_differs = true
+	_check(
+		"weather resolves deterministically and stays clear without options",
+		weather_a.kind == weather_b.kind and is_equal_approx(weather_a.intensity, weather_b.intensity) and weather_clear.kind == WeatherState.Kind.CLEAR and weather_differs and session_rng.rng.state == rng_before
+	)
+	_check(
+		"an unconfigured environment adds no surface or weather visuals",
+		village.surface_conditions.is_empty() and village.weather.kind == WeatherState.Kind.CLEAR
+	)
+
 	var sheared := BattlefieldProjection.new()
 	var patch := Rect2(20.0, 40.0, 80.0, 30.0)
 	var corners := PackedVector2Array([

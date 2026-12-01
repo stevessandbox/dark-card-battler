@@ -180,6 +180,7 @@ func set_environment(environment: BattlefieldEnvironment) -> void:
 		_presentation = null
 	else:
 		_presentation = environment.resolved_presentation(presentation_seed(), presentation_identity())
+		_presentation.weather = _resolved_weather()
 	_rebuild_scenery()
 	_rebuild_atmosphere()
 	queue_redraw()
@@ -201,6 +202,13 @@ func presentation_identity() -> StringName:
 	if _trial_id != &"":
 		return _trial_id
 	return &""
+
+
+func _resolved_weather() -> WeatherState:
+	var options: Array[WeatherOption] = []
+	if _encounter != null:
+		options = _encounter.weather_options
+	return WeatherState.resolve(presentation_seed(), presentation_identity(), options)
 
 
 ## Points the camera at the projected arena inside the available viewport.
@@ -961,6 +969,7 @@ func _draw() -> void:
 		projection.draw_rect(self, ground, fill)
 		if _presentation != null and _presentation.ground_texture != null and _ground_color() != SNOW_GROUND:
 			EnvironmentPresentation.draw_projected_texture(self, projection, ground, _presentation.ground_texture)
+		_draw_surface_conditions()
 		var roads: Array[Rect2] = _environment.resolved_roads()
 		var road_textures: Array[Texture2D] = []
 		if _presentation != null:
@@ -992,6 +1001,33 @@ func _draw() -> void:
 	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count(), battle_arena()), _enemy_color())
 	if dragging != &"" and _drag_has_cursor and session != null:
 		_draw_drag_preview(dragging)
+
+
+func _draw_surface_conditions() -> void:
+	if _presentation == null:
+		return
+	for condition in _presentation.surface_conditions:
+		if condition == null or condition.area.size == Vector2.ZERO:
+			continue
+		var tint := _surface_color(condition.kind)
+		tint.a *= clampf(condition.intensity, 0.0, 1.0)
+		projection.draw_rect(self, condition.area, tint)
+
+
+func _surface_color(kind: SurfaceCondition.Kind) -> Color:
+	match kind:
+		SurfaceCondition.Kind.WET:
+			return Color(0.22, 0.32, 0.38, 0.4)
+		SurfaceCondition.Kind.PUDDLE:
+			return Color(0.28, 0.4, 0.48, 0.55)
+		SurfaceCondition.Kind.MUD:
+			return Color(0.32, 0.24, 0.16, 0.6)
+		SurfaceCondition.Kind.SNOW:
+			return Color(0.82, 0.86, 0.9, 0.7)
+		SurfaceCondition.Kind.SCORCHED:
+			return Color(0.18, 0.14, 0.12, 0.65)
+		_:
+			return Color(0.0, 0.0, 0.0, 0.0)
 
 
 func _paint_surface(rect: Rect2, color: Color, texture: Texture2D) -> void:

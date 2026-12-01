@@ -35,6 +35,8 @@ extends Resource
 @export var roads: Array[RoadSegment] = []
 @export var road_color: Color = Color(0.45, 0.34, 0.22, 1.0)
 @export var scenery: Array[SceneryPiece] = []
+## Local ground patches. Empty leaves the field visually unchanged.
+@export var surface_specs: Array[SurfaceConditionSpec] = []
 @export var obstacles: Array[BattlefieldObstacle] = []
 
 
@@ -95,7 +97,10 @@ func resolved_presentation(run_seed: int = 0, encounter_id: StringName = &"") ->
 			presentation.road_textures.append(road_texture)
 	for piece in resolved_scenery():
 		piece.selected_texture = piece.choose_texture(run_seed, encounter_id)
+		piece.apply_variation(run_seed, encounter_id)
 		presentation.scenery.append(piece)
+	presentation.surface_conditions = SurfaceCondition.resolve(arena, surface_specs, run_seed, encounter_id)
+	presentation.weather = WeatherState.resolve(run_seed, encounter_id, [])
 	return presentation
 
 

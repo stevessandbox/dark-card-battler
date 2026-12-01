@@ -30,19 +30,24 @@ func _place() -> void:
 func body_rect() -> Rect2:
 	if piece == null:
 		return Rect2()
-	var width := maxf(piece.footprint.x, 8.0)
-	return Rect2(Vector2(-width * 0.5, -piece.body_height), Vector2(width, piece.body_height))
+	var scale := piece.visual_scale
+	var width := maxf(piece.footprint.x * scale, 8.0)
+	return Rect2(Vector2(-width * 0.5, -piece.body_height * scale), Vector2(width, piece.body_height * scale))
 
 
 func _draw() -> void:
 	if piece == null:
 		return
 	if piece.selected_texture != null:
+		if not is_zero_approx(piece.rotation_degrees):
+			draw_set_transform(Vector2.ZERO, deg_to_rad(piece.rotation_degrees), Vector2.ONE)
 		draw_texture_rect(piece.selected_texture, body_rect(), false)
 		return
 	var shadow := _footprint_points()
 	if shadow.size() >= 3:
 		draw_colored_polygon(shadow, Color(piece.tint.r, piece.tint.g, piece.tint.b, 0.35))
+	if not is_zero_approx(piece.rotation_degrees):
+		draw_set_transform(Vector2.ZERO, deg_to_rad(piece.rotation_degrees), Vector2.ONE)
 	match piece.kind:
 		SceneryPiece.Kind.TREE:
 			_draw_tree()
@@ -57,11 +62,21 @@ func _draw() -> void:
 
 
 func _footprint_points() -> PackedVector2Array:
-	var half := piece.footprint * 0.5
+	var half := piece.footprint * 0.5 * piece.visual_scale
 	var origin := projection.project(piece.foot)
+	var yaw: float = 0.0 if is_zero_approx(piece.rotation_degrees) else deg_to_rad(piece.rotation_degrees)
+	var corners: Array[Vector2] = [
+		Vector2(-half.x, -half.y),
+		Vector2(half.x, -half.y),
+		Vector2(half.x, half.y),
+		Vector2(-half.x, half.y),
+	]
 	var points := PackedVector2Array()
-	for corner in [Vector2(-half.x, -half.y), Vector2(half.x, -half.y), Vector2(half.x, half.y), Vector2(-half.x, half.y)]:
-		points.append(projection.project(piece.foot + corner) - origin)
+	for corner in corners:
+		var turned := corner
+		if not is_zero_approx(yaw):
+			turned = corner.rotated(yaw)
+		points.append(projection.project(piece.foot + turned) - origin)
 	return points
 
 
