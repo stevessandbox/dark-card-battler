@@ -49,7 +49,7 @@ func _ready() -> void:
 	_battle_view.formation_hovered.connect(_on_formation_hovered)
 	_battle_view.formation_clicked.connect(_on_formation_clicked)
 	_battle_view.roster_clicked.connect(_on_roster_clicked)
-	_battle_view.set_return_zone($Roster)
+	_battle_view.set_return_zone(%Roster)
 	_popover.mouse_exited.connect(_on_popover_unhover)
 	_popover.gui_input.connect(_on_popover_input)
 	_result_label.hide()
@@ -58,7 +58,7 @@ func _ready() -> void:
 	_build_roster()
 	if GameManager.development_trial != &"":
 		_army_button.hide()
-		$Roster.hide()
+		%Roster.hide()
 		_battle_view.begin_trial(GameManager.development_trial)
 
 
@@ -94,7 +94,7 @@ func _style_roster() -> void:
 	panel.bg_color = Color(0.12, 0.13, 0.16, 0.94)
 	panel.set_content_margin_all(6)
 	panel.set_corner_radius_all(4)
-	$Roster.add_theme_stylebox_override("panel", panel)
+	%Roster.add_theme_stylebox_override("panel", panel)
 	var pop := StyleBoxFlat.new()
 	pop.bg_color = Color(0.14, 0.15, 0.18, 0.98)
 	pop.border_color = Color(0.75, 0.78, 0.7, 0.7)

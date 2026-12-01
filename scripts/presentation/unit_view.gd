@@ -42,6 +42,9 @@ const ENEMY_NUMBER := Color(1.0, 0.95, 0.6)
 const Z_ALIVE := 1
 const Z_DEAD := 0
 
+## Shared with the battlefield. Identity settings leave positions unchanged.
+var projection: BattlefieldProjection = BattlefieldProjection.new()
+
 var _unit: BattleUnit
 var _lunge_remaining := 0.0
 var _flash_remaining := 0.0
@@ -54,9 +57,11 @@ var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
 
 
-func setup(unit: BattleUnit) -> void:
+func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	_unit = unit
-	position = unit.position
+	if shared != null:
+		projection = shared
+	position = projection.project(unit.position)
 	z_index = Z_ALIVE
 	queue_redraw()
 
@@ -109,7 +114,7 @@ func _process(delta: float) -> void:
 		_death_progress = minf(1.0, _death_progress + delta / DEATH_DURATION)
 		needs_redraw = true
 
-	position = _unit.position + offset
+	position = projection.project(_unit.position + offset)
 
 	if _death_progress >= 1.0 and _numbers.is_empty():
 		visible = false
@@ -149,18 +154,20 @@ func _draw() -> void:
 	var halo_color := FRIENDLY_HALO if friendly else ENEMY_HALO
 	halo_color.a = alpha
 
-	draw_circle(Vector2(0.0, 4.0), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
+	draw_circle(_ground_offset(Vector2(0.0, 4.0)), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
 	draw_arc(Vector2.ZERO, radius + HALO_GAP, 0.0, TAU, 32, halo_color, HALO_WIDTH, true)
 	draw_circle(Vector2.ZERO, radius, body_color)
 	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 28, ring_color, 2.0, true)
 
 	if _death_progress < 0.0:
-		# A short "weapon" line shows which way the soldier is facing.
-		draw_line(_unit.facing * radius * 0.3, _unit.facing * (radius + 7.0), ring_color, 3.0, true)
+		# Facing is a logical direction. Projecting it keeps the weapon on the
+		# ground plane; at identity settings the vector is unchanged.
+		var facing_visual := _ground_offset(_unit.facing)
+		draw_line(facing_visual * radius * 0.3, facing_visual * (radius + 7.0), ring_color, 3.0, true)
 		if _lunge_remaining > 0.0:
 			var slash_alpha := _lunge_remaining / LUNGE_DURATION
-			var angle := _unit.facing.angle()
-			draw_arc(_unit.facing * (radius + 4.0), radius * 0.8, angle - 0.9, angle + 0.9, 10, Color(1.0, 1.0, 1.0, slash_alpha), 2.0, true)
+			var angle := facing_visual.angle()
+			draw_arc(facing_visual * (radius + 4.0), radius * 0.8, angle - 0.9, angle + 0.9, 10, Color(1.0, 1.0, 1.0, slash_alpha), 2.0, true)
 
 		var ratio := float(_unit.health) / float(_unit.max_health)
 		var bar_origin := Vector2(-BAR_SIZE.x * 0.5, -radius - BAR_GAP - BAR_SIZE.y)
@@ -176,3 +183,8 @@ func _draw() -> void:
 		var outline_color := Color(0.0, 0.0, 0.0, text_color.a)
 		draw_string_outline(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, 4, outline_color)
 		draw_string(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, text_color)
+
+
+## Logical offset mapped into this soldier's local view space.
+func _ground_offset(logical_offset: Vector2) -> Vector2:
+	return projection.project(logical_offset) - projection.project(Vector2.ZERO)

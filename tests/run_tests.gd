@@ -72,6 +72,7 @@ func _run() -> void:
 	_test_rewards()
 	await _test_reward_flow()
 	await _test_display()
+	await _test_battlefield_projection()
 	await _test_development_trials()
 	print("\n%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -1656,7 +1657,7 @@ func _test_enemy_waves() -> void:
 	)
 	fighter.tick()
 	var newcomer: BattleUnit = fighter.units[fighter.units.size() - 1]
-	var view_ok: bool = views.size() == 1 and views[0].position == newcomer.position
+	var view_ok: bool = views.size() == 1 and views[0].position.distance_to(views[0].projection.project(newcomer.position)) <= 0.01
 	_check("a wave joins the fight on its arrival tick and gets a unit view", newcomer.group_id != BattleUnit.NO_GROUP and newcomer.target_id == bruiser.id and bruiser.health < bruiser.max_health and view_ok)
 	for view in views:
 		view.queue_free()
@@ -2459,6 +2460,16 @@ func _same_positions(actual: PackedVector2Array, expected: PackedVector2Array) -
 	return true
 
 
+## Like _same_positions, allowing the tiny drift of a project/unproject round trip.
+func _near_positions(actual: PackedVector2Array, expected: PackedVector2Array, tolerance: float = 0.05) -> bool:
+	if actual.size() != expected.size():
+		return false
+	for i in actual.size():
+		if actual[i].distance_to(expected[i]) > tolerance:
+			return false
+	return true
+
+
 func _distinct_xs(sim: BattleSimulation, unit_id: StringName) -> Array:
 	var xs: Array = []
 	for unit in sim.units:
@@ -2652,6 +2663,15 @@ func _test_game_scene() -> void:
 	_check("game scene loads", game != null and game.name == "Game")
 	var view = game.get_node("%BattleView")
 	var units_node: Node = view.get_node("%Units")
+	var roster: Control = game.get_node("%Roster")
+	var roster_at: Vector2 = roster.global_position
+	var widget_at: Vector2 = view.position
+	view.set_view_zoom(1.25)
+	view.pan_view(Vector2(24.0, -8.0))
+	await process_frame
+	var screen_layer := roster.get_parent() as CanvasLayer
+	_check("the menus stay still while the battlefield camera moves", screen_layer != null and not screen_layer.follow_viewport_enabled and roster.global_position.distance_to(roster_at) <= 0.5 and view.position.distance_to(widget_at) <= 0.01 and view.view_zoom() > 1.1)
+	view.reset_view()
 	_check("result label hidden at the start", not game.get_node("%ResultLabel").visible)
 	_check("preparation does not create a simulation", view.get_simulation() == null and view.is_preparing() and units_node.get_child_count() == 0)
 	_check("saved deployment does not fill the friendly side", not view.is_placed(&"footman") and not view.has_placements() and _gm().session.army.to_dict() == army_before)
@@ -2665,13 +2685,13 @@ func _test_game_scene() -> void:
 	var outside := BattleSetup.ARENA.get_center() + Vector2(120, 0)
 	var foot_count: int = _gm().session.army.get_owned(&"footman")
 	_check("an unselected roster row can be dragged", _emit_roster_press(game, &"footman") and view.is_dragging() and not view.is_placed(&"footman") and not view.is_type_selected(&"footman"))
-	view.pointer_move(outside)
-	_check("releasing an unselected drag outside changes nothing", not view.pointer_up(outside, false) and not view.is_placed(&"footman") and not view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
+	view.pointer_move(_at(view, outside))
+	_check("releasing an unselected drag outside changes nothing", not view.pointer_up(_at(view, outside), false) and not view.is_placed(&"footman") and not view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
 	_check("pressing a roster row starts a drag without placing anyone", _emit_roster_press(game, &"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty())
-	view.pointer_move(drop)
-	_check("the drag preview follows the cursor with the owned formation", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop)) and view.drag_preview_positions().size() == foot_count)
+	view.pointer_move(_at(view, drop))
+	_check("the drag preview follows the cursor with the owned formation", view.is_drag_preview_valid() and _near_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop)) and view.drag_preview_positions().size() == foot_count)
 	_check("a preview creates no simulation units", view.get_simulation() == null and units_node.get_child_count() == 0 and _gm().session.army.to_dict() == army_before)
-	_check("releasing over the roster holds the type in reserve", view.pointer_up(drop, true) and view.is_type_selected(&"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty() and _gm().session.army.to_dict() == army_before)
+	_check("releasing over the roster holds the type in reserve", view.pointer_up(_at(view, drop), true) and view.is_type_selected(&"footman") and not view.is_placed(&"footman") and view.drag_preview_positions().is_empty() and _gm().session.army.to_dict() == army_before)
 	await process_frame
 	var foot_row: Control = game.find_child("RosterEntry_footman", true, false)
 	_check("a reserved type is marked without a permanent formation row", game.find_child("RosterStatus_footman", true, false).text == "Reserve" and foot_row.tooltip_text.find("Footman") != -1 and foot_row.tooltip_text.find("In reserve") != -1 and game.find_child("UnitSymbol_footman", true, false) != null and game.find_child("RosterCount_footman", true, false).text.begins_with("×") and not game.find_child("FormationPicker_footman", true, false).visible)
@@ -2695,47 +2715,47 @@ func _test_game_scene() -> void:
 	game.close_formation_selector()
 	_check("closing the selector keeps the chosen formation", not picker.visible and view.formation_of(&"footman") == &"line" and not view.is_placed(&"footman"))
 	_check("pressing the roster row again", _press_roster(game, &"footman"))
-	view.pointer_move(outside)
-	_check("an outside cursor shows the formation but is not a valid drop", not view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, outside)) and not view.is_placed(&"footman"))
-	_check("releasing outside leaves the reserve selection unplaced", not view.pointer_up(outside, false) and not view.has_placements() and view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
+	view.pointer_move(_at(view, outside))
+	_check("an outside cursor shows the formation but is not a valid drop", not view.is_drag_preview_valid() and _near_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, outside)) and not view.is_placed(&"footman"))
+	_check("releasing outside leaves the reserve selection unplaced", not view.pointer_up(_at(view, outside), false) and not view.has_placements() and view.is_type_selected(&"footman") and _gm().session.army.to_dict() == army_before)
 
 	_check("dragging a roster entry onto the battlefield deploys it", _drag_roster(game, &"footman", drop))
-	_check("the formation appears at the drop", _same_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(_gm().session.army.get_owned(&"footman"), drop)))
+	_check("the formation appears at the drop", _near_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(_gm().session.army.get_owned(&"footman"), drop)))
 	await process_frame
 	_check("a deployed type leaves the available roster", game.find_child("RosterStatus_footman", true, false).text == "Field" and foot_row.tooltip_text.find("On the field") != -1 and not _drag_roster(game, &"footman", drop))
 	_check("deployment does not change ownership", _gm().session.army.to_dict() == army_before and not game.get_node("%StartBattleButton").disabled)
 
 	var placed_points: PackedVector2Array = view.preview_positions(&"footman")
 	var grabbed: Vector2 = placed_points[0]
-	view.pointer_down(grabbed)
-	view.pointer_move(grabbed + Vector2(500, 0))
+	view.pointer_down(_at(view, grabbed))
+	view.pointer_move(_at(view, grabbed + Vector2(500, 0)))
 	_check("moving a formation previews the new arrangement without committing it", not view.is_drag_preview_valid() and _same_positions(view.preview_positions(&"footman"), placed_points) and view.drag_preview_positions().size() == foot_count)
-	_check("an invalid formation drop puts it back", not view.pointer_up(grabbed + Vector2(500, 0), false) and _same_positions(view.preview_positions(&"footman"), placed_points))
-	view.pointer_down(grabbed)
-	view.pointer_move(grabbed + Vector2(0, -24))
-	_check("a formation can be previewed on a valid spot", view.is_drag_preview_valid() and _same_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
-	_check("releasing on that spot commits it", view.pointer_up(grabbed + Vector2(0, -24), false) and _same_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
+	_check("an invalid formation drop puts it back", not view.pointer_up(_at(view, grabbed + Vector2(500, 0)), false) and _same_positions(view.preview_positions(&"footman"), placed_points))
+	view.pointer_down(_at(view, grabbed))
+	view.pointer_move(_at(view, grabbed + Vector2(0, -24)))
+	_check("a formation can be previewed on a valid spot", view.is_drag_preview_valid() and _near_positions(view.drag_preview_positions(), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
+	_check("releasing on that spot commits it", view.pointer_up(_at(view, grabbed + Vector2(0, -24)), false) and _near_positions(view.preview_positions(&"footman"), BattleSetup.positions_around(foot_count, drop + Vector2(0, -24))))
 	var shifted_points: PackedVector2Array = view.preview_positions(&"footman")
-	view.pointer_down(shifted_points[0])
-	view.pointer_move(shifted_points[0] + Vector2(0, 24))
-	view.pointer_up(shifted_points[0] + Vector2(0, 24), false)
+	view.pointer_down(_at(view, shifted_points[0]))
+	view.pointer_move(_at(view, shifted_points[0] + Vector2(0, 24)))
+	view.pointer_up(_at(view, shifted_points[0] + Vector2(0, 24)), false)
 	_check("the formation can be moved back to where it was", _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
 
 	_check("pressing the other roster row", _press_roster(game, &"goblin_grunt"))
-	view.pointer_move(drop)
+	view.pointer_move(_at(view, drop))
 	_check("a preview that would overlap is invalid and does not move the other formation", not view.is_drag_preview_valid() and _same_positions(view.preview_positions(&"footman"), placed_points) and view.drag_preview_positions().size() == _gm().session.army.get_owned(&"goblin_grunt"))
-	_check("releasing an overlapping drop cancels it", not view.pointer_up(drop, false) and not view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
+	_check("releasing an overlapping drop cancels it", not view.pointer_up(_at(view, drop), false) and not view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
 	var goblin_count: int = _gm().session.army.get_owned(&"goblin_grunt")
 	var goblin_drop := Vector2.ZERO
 	_check("pressing the goblin row to place it beside the footmen", _press_roster(game, &"goblin_grunt"))
 	for step in 16:
 		var candidate := BattleSetup.block_center(goblin_count) + Vector2(-48.0 * step, 80.0)
-		view.pointer_move(candidate)
+		view.pointer_move(_at(view, candidate))
 		if view.is_drag_preview_valid():
 			goblin_drop = candidate
 			break
 	_check("a second formation has a valid preview", goblin_drop != Vector2.ZERO and view.is_drag_preview_valid())
-	_check("dropping the second formation keeps the first one", view.pointer_up(goblin_drop, false) and view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
+	_check("dropping the second formation keeps the first one", view.pointer_up(_at(view, goblin_drop), false) and view.is_placed(&"goblin_grunt") and _same_positions(view.preview_positions(&"footman"), placed_points))
 	game.open_formation_selector(&"footman", true)
 	var both_picker = game.find_child("FormationPicker_footman", true, false)
 	var both_shapes := true
@@ -2747,12 +2767,12 @@ func _test_game_scene() -> void:
 	game.close_formation_selector()
 	_check("a second deployed type still offers all five formations", both_shapes and not both_picker.visible and view.formation_of(&"footman") == shape_before and _same_positions(view.preview_positions(&"footman"), placed_points))
 	var goblin_points: PackedVector2Array = view.preview_positions(&"goblin_grunt")
-	view.pointer_down(grabbed)
-	view.pointer_move(grabbed + Vector2(0, -16))
+	view.pointer_down(_at(view, grabbed))
+	view.pointer_move(_at(view, grabbed + Vector2(0, -16)))
 	_check("dragging one formation leaves the other where it was committed", _same_positions(view.preview_positions(&"goblin_grunt"), goblin_points) and view.get_simulation() == null)
-	view.pointer_up(grabbed, false)
-	view.pointer_down(goblin_points[0])
-	_check("sending the second formation back to the roster removes only that one", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt") and not view.is_type_selected(&"goblin_grunt") and view.is_type_selected(&"footman") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
+	view.pointer_up(_at(view, grabbed), false)
+	view.pointer_down(_at(view, goblin_points[0]))
+	_check("sending the second formation back to the roster removes only that one", view.pointer_up(_at(view, goblin_points[0]), true) and not view.is_placed(&"goblin_grunt") and not view.is_type_selected(&"goblin_grunt") and view.is_type_selected(&"footman") and _same_positions(view.preview_positions(&"footman"), placed_points) and _gm().session.army.to_dict() == army_before)
 
 	game = await _exercise_reinforcements(game, drop, army_before)
 	view = game.get_node("%BattleView")
@@ -2885,8 +2905,8 @@ func _test_army_screen() -> void:
 	var footmen_owned := session.army.get_owned(&"footman")
 	_place_for_battle(game, [&"footman", &"goblin_grunt"])
 	var goblin_points: PackedVector2Array = view.preview_positions(&"goblin_grunt")
-	view.pointer_down(goblin_points[0])
-	_check("dragging a formation back to the roster undeploys it", view.pointer_up(goblin_points[0], true) and not view.is_placed(&"goblin_grunt"))
+	view.pointer_down(_at(view, goblin_points[0]))
+	_check("dragging a formation back to the roster undeploys it", view.pointer_up(_at(view, goblin_points[0]), true) and not view.is_placed(&"goblin_grunt"))
 	_check("returning a formation keeps ownership", session.army.get_owned(&"footman") == footmen_owned and session.army.get_owned(&"goblin_grunt") == goblins_owned and session.army.to_dict() == army_before)
 	_place_for_battle(game, [&"goblin_grunt"])
 	_check("repositioning does not change the army", session.army.to_dict() == army_before and view.get_simulation() == null)
@@ -3129,7 +3149,7 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	var units_node: Node = view.get_node("%Units")
 	var foot_count: int = _gm().session.army.get_owned(&"footman")
 	var wedge: FormationData = _content.get_formation(&"wedge")
-	_check("changing a placed formation redraws it at the same centre", view.set_formation(&"footman", &"wedge") and _same_positions(view.preview_positions(&"footman"), FormationLayout.positions(wedge, foot_count, Vector2.RIGHT, drop)))
+	_check("changing a placed formation redraws it at the same centre", view.set_formation(&"footman", &"wedge") and _near_positions(view.preview_positions(&"footman"), FormationLayout.positions(wedge, foot_count, Vector2.RIGHT, drop)))
 	_check("each selected type keeps its own formation", view.select_type(&"goblin_grunt") and view.set_formation(&"goblin_grunt", &"column") and view.formation_of(&"goblin_grunt") == &"column" and view.formation_of(&"footman") == &"wedge" and not view.is_placed(&"goblin_grunt"))
 	_check("the line can be restored", view.set_formation(&"footman", &"line"))
 	view.return_to_roster(&"footman")
@@ -3146,12 +3166,12 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	for delta_x in [-320.0, -280.0, -240.0, -200.0]:
 		var grabbed: Vector2 = view.preview_positions(&"footman")[0]
 		var cursor := grabbed + Vector2(delta_x, 0.0)
-		view.pointer_down(grabbed)
-		view.pointer_move(cursor)
-		if view.is_drag_preview_valid() and view.pointer_up(cursor, false):
+		view.pointer_down(_at(view, grabbed))
+		view.pointer_move(_at(view, cursor))
+		if view.is_drag_preview_valid() and view.pointer_up(_at(view, cursor), false):
 			moved = true
 			break
-		view.pointer_up(cursor, false)
+		view.pointer_up(_at(view, cursor), false)
 	_check("the placed formation can stand in the reinforcement lane", moved and view.is_placed(&"footman"))
 	if not view.is_type_selected(&"goblin_grunt"):
 		view.select_type(&"goblin_grunt")
@@ -3209,7 +3229,8 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	var connected: bool = units_node.get_child_count() == simulation.units.size() and units_node.get_child_count() == size_before + ArmyState.MAX_POPULATION
 	for index in range(size_before, simulation.units.size()):
 		var child: Node = units_node.get_child(index)
-		if not child is UnitView or child.position != simulation.units[index].position:
+		var soldier := child as UnitView
+		if soldier == null or soldier.position.distance_to(soldier.projection.project(simulation.units[index].position)) > 0.01:
 			connected = false
 	_check("forty reinforcements spawn on the edge without moving the fight", arrived and unmoved and targets_kept and simulation.alive_count(BattleUnit.Team.FRIENDLY) == friendly_before + ArmyState.MAX_POPULATION, "units %d" % simulation.units.size())
 	_check("new unit views are connected before the next tick", connected, "views %d units %d" % [units_node.get_child_count(), simulation.units.size()])
@@ -3330,6 +3351,10 @@ func _press_roster(game: Node, unit_id: StringName) -> bool:
 
 
 ## Selects a type, presses its row, then releases over a battlefield point.
+func _at(view, point: Vector2) -> Vector2:
+	return view.projection.project(point)
+
+
 func _drag_roster(game: Node, unit_id: StringName, drop_center: Vector2) -> bool:
 	var view = game.get_node("%BattleView")
 	if game.find_child("RosterEntry_%s" % unit_id, true, false) == null:
@@ -3337,7 +3362,7 @@ func _drag_roster(game: Node, unit_id: StringName, drop_center: Vector2) -> bool
 	if not view.is_type_selected(unit_id):
 		view.select_type(unit_id)
 	_emit_roster_press(game, unit_id)
-	return view.pointer_up(drop_center, false)
+	return view.pointer_up(view.projection.project(drop_center), false)
 
 
 func _place_for_battle(game: Node, unit_ids: Array) -> void:
@@ -3980,6 +4005,200 @@ func _finish(simulation: BattleSimulation, outcome: BattleSimulation.Result) -> 
 	simulation.result = outcome
 
 
+func _test_battlefield_projection() -> void:
+	print("--- battlefield projection ---")
+	var identity := BattlefieldProjection.new()
+	identity.y_scale = 1.0
+	identity.shear = 0.0
+	var sample := Vector2(412.5, 267.25)
+	_check("identity projection preserves battlefield coordinates", identity.preserves_circles() and identity.project(sample).distance_to(sample) <= 0.0001 and identity.unproject(sample).distance_to(sample) <= 0.0001 and identity.project_radius(18.0).distance_to(Vector2(18.0, 18.0)) <= 0.0001)
+	var elevated := BattlefieldProjection.new()
+	_check("a new projection uses the elevated ground plane", is_equal_approx(elevated.y_scale, BattlefieldProjection.REST_Y_SCALE) and is_equal_approx(elevated.shear, BattlefieldProjection.REST_SHEAR) and elevated.unproject(elevated.project(sample)).distance_to(sample) <= 0.001)
+
+	var tilted := BattlefieldProjection.new()
+	tilted.y_scale = 0.62
+	tilted.shear = -0.37
+	tilted.height_scale = 1.8
+	var round_trip := true
+	var lifted_ok := true
+	for spot in [Vector2.ZERO, Vector2(40, 90), Vector2(1240, 680), Vector2(-20, 15), Vector2(640, 385)]:
+		if tilted.unproject(tilted.project(spot)).distance_to(spot) > 0.001:
+			round_trip = false
+		var lifted: Vector2 = tilted.project(spot, 14.0)
+		var ground := lifted + Vector2(0.0, 14.0 * tilted.height_scale)
+		if tilted.unproject(ground).distance_to(spot) > 0.001:
+			lifted_ok = false
+		if absf(lifted.x - tilted.project(spot).x) > 0.001 or absf(lifted.y - (tilted.project(spot).y - 14.0 * tilted.height_scale)) > 0.001:
+			lifted_ok = false
+		if (tilted.ground_transform(0.0) * spot).distance_to(tilted.project(spot)) > 0.001:
+			round_trip = false
+	_check("project then unproject recovers the logical ground point", round_trip)
+	_check("height lifts the picture without changing ground recovery", lifted_ok)
+
+	var flat := BattlefieldProjection.new()
+	flat.y_scale = 0.5
+	flat.shear = 0.0
+	var scaled: Vector2 = flat.project(Vector2(80.0, 40.0))
+	_check("y scaling squashes battlefield depth", scaled.distance_to(Vector2(80.0, 20.0)) <= 0.001 and flat.unproject(scaled).distance_to(Vector2(80.0, 40.0)) <= 0.001 and flat.project_radius(40.0).distance_to(Vector2(40.0, 20.0)) <= 0.001)
+
+	var sheared := BattlefieldProjection.new()
+	sheared.y_scale = 1.0
+	sheared.shear = 0.25
+	var shifted: Vector2 = sheared.project(Vector2(100.0, 40.0))
+	_check("horizontal shear slides a point by its logical depth", shifted.distance_to(Vector2(110.0, 40.0)) <= 0.001 and sheared.unproject(shifted).distance_to(Vector2(100.0, 40.0)) <= 0.001)
+
+	var ring := tilted.project_circle(Vector2(100.0, 80.0), 30.0)
+	var on_circle := ring.size() >= 8
+	for point in ring:
+		if absf(tilted.unproject(point).distance_to(Vector2(100.0, 80.0)) - 30.0) > 0.05:
+			on_circle = false
+	var radii := tilted.project_radius(30.0)
+	var along := 30.0 * sqrt(tilted.shear * tilted.shear + tilted.y_scale * tilted.y_scale)
+	_check("a logical radius projects into the ground plane's shape", on_circle and absf(radii.x - 30.0) <= 0.05 and absf(radii.y - along) <= 0.05)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(220.0, 310.0))
+	var alone := UnitView.new()
+	root.add_child(alone)
+	alone.setup(soldier, flat)
+	await process_frame
+	_check("a unit view stands on the projected position", alone.position.distance_to(flat.project(soldier.position)) <= 0.01 and alone.position.distance_to(soldier.position) > 1.0)
+	alone.queue_free()
+
+	var left: Dictionary = _form_battle(&"line", 3, Vector2(280.0, 300.0))
+	var right: Dictionary = _form_battle(&"line", 3, Vector2(280.0, 300.0))
+	_add_enemy(left["sim"], Vector2(900.0, 300.0))
+	_add_enemy(right["sim"], Vector2(900.0, 300.0))
+	_tick_for(left["sim"], 1.0)
+	tilted.project(left["sim"].units[0].position, 6.0)
+	_tick_for(right["sim"], 1.0)
+	var same_fight := true
+	for index in left["sim"].units.size():
+		var a: BattleUnit = left["sim"].units[index]
+		var b: BattleUnit = right["sim"].units[index]
+		if a.position.distance_to(b.position) > 0.001 or a.health != b.health:
+			same_fight = false
+	_check("combat keeps its logical coordinates beside the projection", same_fight and left["sim"].units[0].position.distance_to(tilted.project(left["sim"].units[0].position)) > 1.0)
+
+	_gm().ensure_session()
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	await process_frame
+	var opening: Vector2 = field.projection.project(Vector2(12.0, 34.0))
+	_check("the battlefield view starts from the elevated projection", is_equal_approx(field.projection.y_scale, BattlefieldProjection.REST_Y_SCALE) and is_equal_approx(field.projection.shear, BattlefieldProjection.REST_SHEAR) and field.projection.unproject(opening).distance_to(Vector2(12.0, 34.0)) <= 0.01)
+	var viewport := Vector2(1280, 720)
+	var spot := Vector2(360.0, 400.0)
+	var saved_widget: Vector2 = field.position
+	field.position = Vector2(220.0, 30.0)
+	var screen: Vector2 = field.screen_from_logical(spot, viewport)
+	var recovered: Vector2 = field.logical_from_screen(screen, viewport)
+	_check("screen coordinates round-trip through the camera without the design offset", recovered.distance_to(spot) <= 0.05 and field.position.distance_to(Vector2(220.0, 30.0)) <= 0.01)
+	field.position = saved_widget
+	field.set_view_zoom(1.25)
+	var zoomed: Vector2 = field.logical_from_screen(screen, viewport)
+	var centre_logical: Vector2 = field.logical_from_screen(viewport * 0.5, viewport)
+	_check("zooming changes which ground point lies under a screen pixel", field.view_zoom() > 1.2 and zoomed.distance_to(spot) > 1.0 and centre_logical.distance_to(field.projection.unproject(field.camera_position())) <= 0.05)
+	var aim := Vector2(260.0, 340.0)
+	var aim_visual: Vector2 = field.projection.project(field.logical_from_screen(field.screen_from_logical(aim, viewport), viewport))
+	var aimed: bool = field.begin_roster_drag(&"goblin_grunt")
+	field.pointer_move(aim_visual)
+	aimed = aimed and field.pointer_up(aim_visual, false)
+	var aimed_points: PackedVector2Array = field.preview_positions(&"goblin_grunt")
+	var aimed_expected := FormationLayout.positions(_content.get_formation(&"line"), _gm().session.army.get_owned(&"goblin_grunt"), Vector2.RIGHT, aim)
+	var aimed_ok := aimed and aimed_points.size() == aimed_expected.size()
+	for index in mini(aimed_points.size(), aimed_expected.size()):
+		if aimed_points[index].distance_to(aimed_expected[index]) > 0.05:
+			aimed_ok = false
+	_check("a drop at a zoomed camera still lands on the logical centre", aimed_ok)
+	if field.is_placed(&"goblin_grunt"):
+		field.return_to_roster(&"goblin_grunt")
+	field.reset_view()
+	var framed: Rect2 = field.projected_arena_bounds()
+	_check("the camera frames the projected field", is_equal_approx(field.view_zoom(), 1.0) and field.camera_position().distance_to(framed.get_center()) <= 1.0)
+	field.pan_view(Vector2(2000.0, 2000.0))
+	_check("panning stays on the battlefield and does not move the widget", field.camera_position().distance_to(framed.get_center()) < framed.size.length() and field.position.distance_to(saved_widget) <= 0.01)
+	field.reset_view()
+	field.projection.y_scale = 0.65
+	field.projection.shear = 0.15
+	field.projection.height_scale = 1.4
+	var drop := Vector2(300.0, 360.0)
+	var placed: bool = field.drop_from_roster(&"footman", drop)
+	await process_frame
+	var logical_points: PackedVector2Array = field.preview_positions(&"footman")
+	var previews_match := placed and logical_points.size() > 0
+	var previews_moved := false
+	for point in logical_points:
+		var visual: Vector2 = field.projection.project(point)
+		var found := false
+		for drawn in field.projected_preview_points:
+			if drawn.distance_to(visual) <= 0.01:
+				found = true
+		if not found:
+			previews_match = false
+		if visual.distance_to(point) > 1.0:
+			previews_moved = true
+	_check("formation previews are drawn through the projection", previews_match and previews_moved)
+
+	field.projection.y_scale = 1.0
+	field.projection.shear = -0.5
+	var outside := Vector2(700.0, 200.0)
+	var outside_visual: Vector2 = field.projection.project(outside)
+	var rejected := BattleSetup.in_friendly_half(outside_visual) and not BattleSetup.in_friendly_half(outside)
+	rejected = rejected and field.begin_roster_drag(&"goblin_grunt")
+	rejected = rejected and not field.pointer_up(outside_visual, false) and not field.is_placed(&"goblin_grunt")
+	_check("a cursor over the friendly half is rejected when its logical point is not", rejected)
+
+	field.projection.y_scale = 0.7
+	field.projection.shear = 0.8
+	var inside := Vector2(400.0, 400.0)
+	var inside_visual: Vector2 = field.projection.project(inside)
+	var accepted := BattleSetup.in_friendly_half(inside) and not BattleSetup.in_friendly_half(inside_visual)
+	accepted = accepted and field.begin_roster_drag(&"goblin_grunt")
+	field.pointer_move(inside_visual)
+	accepted = accepted and field.is_drag_preview_valid()
+	accepted = accepted and field.pointer_up(inside_visual, false)
+	var expected := FormationLayout.positions(_content.get_formation(&"line"), _gm().session.army.get_owned(&"goblin_grunt"), Vector2.RIGHT, inside)
+	var got: PackedVector2Array = field.preview_positions(&"goblin_grunt")
+	var at_logical := got.size() == expected.size() and got.size() > 0
+	for index in mini(got.size(), expected.size()):
+		if got[index].distance_to(expected[index]) > 0.05:
+			at_logical = false
+	_check("placement validation uses the unprojected logical centre", accepted and at_logical and got[0].distance_to(inside_visual) > 20.0)
+
+	field.begin_trial(&"environment")
+	field.advance_battle(field.START_DELAY)
+	field.advance_battle(0.2)
+	await process_frame
+	var trial: BattleSimulation = field.get_simulation()
+	var units_node: Node = field.get_node("%Units")
+	var views_match: bool = trial != null and units_node.get_child_count() == trial.units.size() and trial.units.size() > 0
+	for index in mini(units_node.get_child_count(), trial.units.size()):
+		var body := units_node.get_child(index) as UnitView
+		if body == null or body.position.distance_to(field.projection.project(trial.units[index].position)) > 0.01:
+			views_match = false
+		elif body.position.distance_to(trial.units[index].position) <= 1.0:
+			views_match = false
+	var markers: Array = field.hazard_markers()
+	var bomb_drawn: bool = markers.size() >= 1 and markers[0]["position"].distance_to(field.projection.project(trial.bombs[0].position)) <= 0.01 and markers[0]["impact"].distance_to(field.projection.project(trial.bombs[0].impact)) <= 0.01 and markers[0]["position"].distance_to(trial.bombs[0].position) > 1.0
+	var effects: Array = field.hazard_effect_positions()
+	var cloud_drawn := false
+	for effect in trial.effects:
+		var visual: Vector2 = field.projection.project(effect.position)
+		for drawn in effects:
+			if drawn.distance_to(visual) <= 0.01 and drawn.distance_to(effect.position) > 1.0:
+				cloud_drawn = true
+	_check("soldiers, bombs and clouds use the projected battlefield", views_match and bomb_drawn and cloud_drawn)
+
+	var objective_at := Vector2(510.0, 360.0)
+	field._start_delay_remaining = 30.0
+	field._simulation = _objective_battle(40, objective_at, 2)
+	field.queue_redraw()
+	await process_frame
+	_check("the objective is drawn at its projected position", field.objective_has_visual and field.objective_visual_position.distance_to(field.projection.project(objective_at)) <= 0.01 and field.objective_visual_position.distance_to(objective_at) > 1.0)
+	field.queue_free()
+	await process_frame
+
+
 func _test_development_trials() -> void:
 	print("--- development trials ---")
 	_gm().return_to_main_menu()
@@ -3994,18 +4213,18 @@ func _test_development_trials() -> void:
 	var view = game.get_node("%BattleView")
 	var sim: BattleSimulation = view.get_simulation()
 	var campaign: CampaignState = _gm().session.campaign
-	_check("the hazard trial starts with a bomb and no campaign node", game.name == "Game" and sim != null and sim.bombs.size() == 1 and sim.terrain.data.kind == TerrainData.Kind.DRY and sim.effects.is_empty() and campaign.get_current_node() == null and campaign.region == null and not game.get_node("%ArmyButton").visible and not game.get_node("Roster").visible)
+	_check("the hazard trial starts with a bomb and no campaign node", game.name == "Game" and sim != null and sim.bombs.size() == 1 and sim.terrain.data.kind == TerrainData.Kind.DRY and sim.effects.is_empty() and campaign.get_current_node() == null and campaign.region == null and not game.get_node("%ArmyButton").visible and not game.get_node("%Roster").visible)
 	var launched: Vector2 = sim.bombs[0].position
 	view.advance_battle(view.START_DELAY)
 	view.advance_battle(0.3)
 	await process_frame
 	var markers: Array[Dictionary] = view.hazard_markers()
-	_check("the hazard bomb is drawn on its simulation position while it travels", markers.size() == 1 and markers[0]["position"] == sim.bombs[0].position and markers[0]["position"].distance_to(launched) > 20.0 and markers[0]["radius"] >= 12.0 and markers[0]["impact"] == sim.bombs[0].impact)
+	_check("the hazard bomb is drawn on its projected position while it travels", markers.size() == 1 and markers[0]["position"].distance_to(view.projection.project(sim.bombs[0].position)) <= 0.01 and markers[0]["position"].distance_to(view.projection.project(launched)) > 15.0 and markers[0]["radius"] >= 12.0 and markers[0]["impact"].distance_to(view.projection.project(sim.bombs[0].impact)) <= 0.01)
 	var seen: Vector2 = markers[0]["position"]
 	view.advance_battle(0.3)
 	await process_frame
 	markers = view.hazard_markers()
-	_check("the drawn bomb follows the next simulation step", markers.size() == 1 and markers[0]["position"] == sim.bombs[0].position and markers[0]["position"].distance_to(seen) > 10.0)
+	_check("the drawn bomb follows the next simulation step", markers.size() == 1 and markers[0]["position"].distance_to(view.projection.project(sim.bombs[0].position)) <= 0.01 and markers[0]["position"].distance_to(seen) > 8.0)
 	var first: BattleSimulation = sim
 	game.get_node("%RestartButton").pressed.emit()
 	await process_frame

@@ -52,6 +52,12 @@ const BOMB_RADIUS := 13.0
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
+## Resting zoom shows the projected field inside 1280x720. The wheel stays in this range.
+const MIN_ZOOM := 0.85
+const MAX_ZOOM := 1.4
+const ZOOM_STEP := 1.08
+## Extra world pixels the camera may show past the projected arena.
+const CAMERA_MARGIN := 64.0
 
 ## Pause before the fight starts, so you can see the starting formations. Only
 ## delays when time is fed to the simulation; it changes nothing about the fight.
@@ -59,8 +65,18 @@ const START_DELAY := 1.0
 ## Shared impact used by both development hazard fields.
 const TRIAL_IMPACT := Vector2(760.0, 385.0)
 
+@onready var _stage: Node2D = $Stage
+@onready var _camera: Camera2D = %BattlefieldCamera
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
+var _panning := false
+## Logical ground to view space. Identity settings match the simulation's pixels.
+var projection := BattlefieldProjection.new()
+## Preview dots from the last draw, in view space.
+var projected_preview_points := PackedVector2Array()
+## Projected objective centre from the last draw. Valid when objective_has_visual is set.
+var objective_visual_position := Vector2.ZERO
+var objective_has_visual := false
 
 var _simulation: BattleSimulation
 var _encounter: MapNodeData
@@ -74,8 +90,9 @@ var _roster_drag: StringName = &""
 var _formation_drag: StringName = &""
 var _drag_origin := Vector2.ZERO
 var _center_origin := Vector2.ZERO
-## Latest cursor position in this view's coordinates. The preview is not drawn
-## until the pointer has moved (or an existing formation has been grabbed).
+## Latest cursor in logical battlefield coordinates. Visual input is unprojected
+## before it is stored. The preview is not drawn until the pointer has moved
+## (or an existing formation has been grabbed).
 var _drag_cursor := Vector2.ZERO
 var _drag_has_cursor := false
 var _return_zone: Control
@@ -92,12 +109,14 @@ var _hovered_type: StringName = &""
 func _ready() -> void:
 	_hazards = HazardCanvas.new()
 	_hazards.name = "Hazards"
+	_hazards.view = self
 	# Same layer as living soldiers, and later in the tree, so the bomb
 	# paints over bodies without climbing above the rest of the screen.
 	_hazards.z_index = 1
-	add_child(_hazards)
+	_stage.add_child(_hazards)
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
+	reset_view()
 	restart()
 
 
@@ -105,12 +124,134 @@ func set_return_zone(zone: Control) -> void:
 	_return_zone = zone
 
 
-## Keeps the fixed 1280x720 design area (and so the arena) centred when the window
-## is wider or taller than 16:9: the "expand" stretch aspect adds room instead of
-## black bars, anchored top-left. Only moves this view; the arena's own
-## coordinates, which the simulation uses, never change.
+## Keeps the fixed 1280x720 design area centred when the window is wider or taller
+## than 16:9. This moves the whole battlefield widget. The camera pans and zooms
+## inside the stage and does not use this offset.
 func _update_layout() -> void:
 	position = DisplaySettings.design_offset(get_viewport_rect().size)
+
+
+## Points the camera at the projected arena. Does not move this widget.
+func reset_view() -> void:
+	var bounds := projected_arena_bounds()
+	_camera.position = bounds.get_center()
+	_camera.zoom = Vector2.ONE
+	_camera.enabled = true
+	_camera.position_smoothing_enabled = false
+	var margin := CAMERA_MARGIN
+	_camera.limit_left = int(floor(bounds.position.x - margin))
+	_camera.limit_top = int(floor(bounds.position.y - margin))
+	_camera.limit_right = int(ceil(bounds.end.x + margin))
+	_camera.limit_bottom = int(ceil(bounds.end.y + margin))
+	_clamp_camera()
+
+
+func projected_arena_bounds() -> Rect2:
+	var arena := BattleSetup.ARENA
+	var corners := PackedVector2Array([
+		projection.project(arena.position),
+		projection.project(Vector2(arena.end.x, arena.position.y)),
+		projection.project(arena.end),
+		projection.project(Vector2(arena.position.x, arena.end.y)),
+	])
+	var min_point := corners[0]
+	var max_point := corners[0]
+	for corner in corners:
+		min_point = min_point.min(corner)
+		max_point = max_point.max(corner)
+	return Rect2(min_point, max_point - min_point)
+
+
+func camera_position() -> Vector2:
+	return _camera.position
+
+
+func view_zoom() -> float:
+	return _camera.zoom.x
+
+
+func set_view_zoom(value: float) -> void:
+	var zoom := clampf(value, MIN_ZOOM, MAX_ZOOM)
+	_camera.zoom = Vector2(zoom, zoom)
+	_clamp_camera()
+
+
+func pan_view(world_delta: Vector2) -> void:
+	_camera.position += world_delta
+	_clamp_camera()
+
+
+## Screen pixel to a ground point. The widget's design offset cancels out of the
+## camera transform, so only the camera position and zoom are involved.
+func logical_from_screen(screen: Vector2, viewport_size: Vector2) -> Vector2:
+	return projection.unproject(_visual_from_screen(screen, viewport_size))
+
+
+func screen_from_logical(logical: Vector2, viewport_size: Vector2) -> Vector2:
+	var visual := projection.project(logical)
+	return (visual - _camera.position) * _camera.zoom.x + viewport_size * 0.5
+
+
+func _visual_from_screen(screen: Vector2, viewport_size: Vector2 = Vector2.ZERO) -> Vector2:
+	var size := viewport_size if viewport_size != Vector2.ZERO else get_viewport_rect().size
+	var zoom := _camera.zoom.x if not is_zero_approx(_camera.zoom.x) else 1.0
+	return (screen - size * 0.5) / zoom + _camera.position
+
+
+func _clamp_camera() -> void:
+	var bounds := projected_arena_bounds().grow(CAMERA_MARGIN)
+	var zoom := _camera.zoom.x if not is_zero_approx(_camera.zoom.x) else 1.0
+	var half := get_viewport_rect().size / zoom * 0.5
+	_camera.position.x = _clamp_axis(_camera.position.x, bounds.position.x, bounds.end.x, half.x)
+	_camera.position.y = _clamp_axis(_camera.position.y, bounds.position.y, bounds.end.y, half.y)
+
+
+func _clamp_axis(value: float, min_edge: float, max_edge: float, half: float) -> float:
+	var low := min_edge + half
+	var high := max_edge - half
+	if low > high:
+		return (min_edge + max_edge) * 0.5
+	return clampf(value, low, high)
+
+
+func _pointer_over_ui() -> bool:
+	return get_viewport().gui_get_hovered_control() != null
+
+
+func _handle_camera_input(event: InputEvent) -> bool:
+	if is_dragging():
+		return false
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if not button.pressed or _pointer_over_ui():
+				return false
+			var old_zoom := view_zoom()
+			var step := ZOOM_STEP if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / ZOOM_STEP
+			var new_zoom := clampf(old_zoom * step, MIN_ZOOM, MAX_ZOOM)
+			if is_equal_approx(old_zoom, new_zoom):
+				return true
+			var size := get_viewport_rect().size
+			var focal := (button.position - size * 0.5) / old_zoom + _camera.position
+			_camera.zoom = Vector2(new_zoom, new_zoom)
+			var shifted := (button.position - size * 0.5) / new_zoom + _camera.position
+			_camera.position += focal - shifted
+			_clamp_camera()
+			return true
+		if button.button_index == MOUSE_BUTTON_RIGHT:
+			if button.pressed and not _pointer_over_ui():
+				_panning = true
+				return true
+			if not button.pressed and _panning:
+				_panning = false
+				return true
+			return false
+	if event is InputEventMouseMotion and _panning:
+		var motion := event as InputEventMouseMotion
+		var zoom := view_zoom() if not is_zero_approx(view_zoom()) else 1.0
+		pan_view(-motion.relative / zoom)
+		return true
+	return false
 
 
 func _process(delta: float) -> void:
@@ -282,22 +423,23 @@ func begin_roster_drag(unit_id: StringName) -> bool:
 	return true
 
 
-func pointer_down(local_position: Vector2) -> void:
+func pointer_down(visual_position: Vector2) -> void:
 	if _started or _roster_drag != &"":
 		return
-	_formation_drag = _type_at(local_position)
-	_drag_origin = local_position
+	var logical := projection.unproject(visual_position)
+	_formation_drag = _type_at(logical)
+	_drag_origin = logical
 	_center_origin = _centers.get(_formation_drag, Vector2.ZERO)
 	if _formation_drag != &"":
-		_drag_cursor = local_position
+		_drag_cursor = logical
 		_drag_has_cursor = true
 		queue_redraw()
 
 
-func pointer_move(local_position: Vector2) -> void:
+func pointer_move(visual_position: Vector2) -> void:
 	if _started or _drag_unit_id() == &"":
 		return
-	_drag_cursor = local_position
+	_drag_cursor = projection.unproject(visual_position)
 	_drag_has_cursor = true
 	queue_redraw()
 
@@ -305,13 +447,14 @@ func pointer_move(local_position: Vector2) -> void:
 ## Ends the active drag. A roster drop on the friendly half places that type.
 ## Releasing a formation over the roster sends it back. Returns true when the
 ## preparation layout changed.
-func pointer_up(local_position: Vector2, over_roster: bool) -> bool:
+func pointer_up(visual_position: Vector2, over_roster: bool) -> bool:
+	var logical := projection.unproject(visual_position)
 	var changed := false
 	if _roster_drag != &"":
 		var unit_id := _roster_drag
 		var stationary := not _drag_has_cursor
-		if not over_roster and _preview_is_valid(unit_id, local_position, local_position):
-			changed = drop_from_roster(unit_id, local_position)
+		if not over_roster and _preview_is_valid(unit_id, logical, logical):
+			changed = drop_from_roster(unit_id, logical)
 		elif over_roster:
 			changed = hold_in_reserve(unit_id)
 		_clear_drag()
@@ -320,12 +463,12 @@ func pointer_up(local_position: Vector2, over_roster: bool) -> bool:
 		return changed
 	if _formation_drag != &"":
 		var unit_id := _formation_drag
-		var moved := local_position.distance_to(_drag_origin) > CLICK_SLOP
+		var moved := logical.distance_to(_drag_origin) > CLICK_SLOP
 		if over_roster:
 			changed = return_to_roster(unit_id)
 		elif moved:
-			var center := _center_origin + (local_position - _drag_origin)
-			if _preview_is_valid(unit_id, center, local_position):
+			var center := _center_origin + (logical - _drag_origin)
+			if _preview_is_valid(unit_id, center, logical):
 				changed = _move_formation(unit_id, center)
 		else:
 			formation_clicked.emit(unit_id)
@@ -468,39 +611,38 @@ func get_encounter() -> MapNodeData:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _handle_camera_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	if _started or _roster_drag != &"" or not event is InputEventMouseButton:
 		return
 	var mouse := event as InputEventMouseButton
 	if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
 		return
-	var local_event := make_input_local(event) as InputEventMouse
-	if local_event == null:
-		return
-	pointer_down(local_event.position)
+	pointer_down(_visual_from_screen(mouse.position))
 	if _formation_drag != &"":
 		get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:
 	if not _started and _roster_drag == &"" and _formation_drag == &"" and event is InputEventMouseMotion:
-		var hover_event := make_input_local(event) as InputEventMouse
-		if hover_event != null:
-			var hovered := _type_at(hover_event.position)
-			if hovered != _hovered_type:
-				_hovered_type = hovered
-				formation_hovered.emit(hovered)
+		var motion := event as InputEventMouseMotion
+		var hovered := _type_at(projection.unproject(_visual_from_screen(motion.position)))
+		if hovered != _hovered_type:
+			_hovered_type = hovered
+			formation_hovered.emit(hovered)
 	if _started or (_roster_drag == &"" and _formation_drag == &""):
 		return
 	if not (event is InputEventMouseButton or event is InputEventMouseMotion):
 		return
-	var local_event := make_input_local(event) as InputEventMouse
-	if local_event == null:
+	var mouse := event as InputEventMouse
+	if mouse == null:
 		return
 	if event is InputEventMouseMotion:
-		pointer_move(local_event.position)
+		pointer_move(_visual_from_screen(mouse.position))
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		pointer_up(local_event.position, _over_return_zone())
+		pointer_up(_visual_from_screen(mouse.position), _over_return_zone())
 		get_viewport().set_input_as_handled()
 
 
@@ -573,16 +715,18 @@ func _attach_views_from(start_index: int) -> void:
 	for index in range(start_index, _simulation.units.size()):
 		var view: UnitView = UNIT_VIEW_SCENE.instantiate()
 		_units_root.add_child(view)
-		view.setup(_simulation.units[index])
+		view.setup(_simulation.units[index], projection)
 		_views.append(view)
 
 
 func _draw() -> void:
+	projected_preview_points = PackedVector2Array()
+	objective_has_visual = false
 	var arena := BattleSetup.ARENA
-	draw_rect(arena, _ground_color())
-	draw_rect(arena, BORDER_COLOR, false, 2.0)
+	projection.draw_rect(self, arena, _ground_color())
+	projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
 	var center_x := arena.get_center().x
-	draw_line(Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
+	projection.draw_line(self, Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
 	_draw_objective()
 	if _started:
 		return
@@ -632,7 +776,7 @@ func _draw_drag_preview(unit_id: StringName) -> void:
 		_draw_points(points, color)
 		var ring := BattleUnit.DEFAULT_RADIUS + 4.0
 		for point in points:
-			draw_arc(point, ring, 0.0, TAU, 12, PREVIEW_VALID_RING, 2.0)
+			projection.draw_arc(self, point, ring, 0.0, TAU, 12, PREVIEW_VALID_RING, 2.0)
 	else:
 		color.a = PREVIEW_INVALID_ALPHA
 		_draw_points(points, color)
@@ -640,7 +784,8 @@ func _draw_drag_preview(unit_id: StringName) -> void:
 
 func _draw_points(points: PackedVector2Array, color: Color) -> void:
 	for point in points:
-		draw_circle(point, BattleUnit.DEFAULT_RADIUS, color)
+		projected_preview_points.append(projection.project(point))
+		projection.draw_circle(self, point, BattleUnit.DEFAULT_RADIUS, color)
 
 
 func _enemy_count() -> int:
@@ -707,6 +852,13 @@ func hazard_markers() -> Array[Dictionary]:
 	return _hazards.markers.duplicate(true)
 
 
+## Projected centres of the environmental effects painted on the last hazard draw.
+func hazard_effect_positions() -> Array[Vector2]:
+	if _hazards == null:
+		return []
+	return _hazards.effect_points.duplicate()
+
+
 func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:
 	queue_redraw()
 
@@ -720,34 +872,37 @@ func _draw_objective() -> void:
 	if shown.is_empty():
 		return
 	var pos: Vector2 = shown["position"]
+	var visual := projection.project(pos)
+	objective_visual_position = visual
+	objective_has_visual = true
 	var radius: float = shown["radius"]
 	var alive: bool = shown["alive"]
 	var protecting: bool = shown["protect"]
 	if protecting:
-		draw_rect(Rect2(pos.x - radius, pos.y - radius * 0.45, radius * 2.0, radius * 0.9), PROTECT_BODY if alive else OBJECTIVE_BROKEN_COLOR)
-		draw_circle(pos + Vector2(-radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
-		draw_circle(pos + Vector2(radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
+		projection.draw_rect(self, Rect2(pos.x - radius, pos.y - radius * 0.45, radius * 2.0, radius * 0.9), PROTECT_BODY if alive else OBJECTIVE_BROKEN_COLOR)
+		projection.draw_circle(self, pos + Vector2(-radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
+		projection.draw_circle(self, pos + Vector2(radius * 0.55, radius * 0.55), radius * 0.28, PROTECT_WHEEL)
 	else:
-		draw_circle(pos, radius, OBJECTIVE_COLOR if alive else OBJECTIVE_BROKEN_COLOR)
-	draw_arc(pos, radius + 4.0, 0.0, TAU, 24, OBJECTIVE_RING_COLOR, 2.0)
+		projection.draw_circle(self, pos, radius, OBJECTIVE_COLOR if alive else OBJECTIVE_BROKEN_COLOR)
+	projection.draw_arc(self, pos, radius + 4.0, 0.0, TAU, 24, OBJECTIVE_RING_COLOR, 2.0)
 	var font := ThemeDB.fallback_font
 	var label: String = shown["name"]
 	if not alive:
 		label += " destroyed"
-	draw_string(font, pos + Vector2(-64.0, -radius - 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, 128.0, 14, Color(0.95, 0.93, 0.88))
+	draw_string(font, visual + Vector2(-64.0, -radius - 16.0), label, HORIZONTAL_ALIGNMENT_CENTER, 128.0, 14, Color(0.95, 0.93, 0.88))
 	if not alive:
 		return
 	var health: int = shown["health"]
 	var max_health: int = shown["max"]
-	var bar := Rect2(pos.x - 28.0, pos.y + radius + 6.0, 56.0, 6.0)
+	var bar := Rect2(visual.x - 28.0, visual.y + radius + 6.0, 56.0, 6.0)
 	draw_rect(bar, Color(0.12, 0.1, 0.1))
 	var fill := bar
 	fill.size.x = 56.0 * float(health) / float(maxi(1, max_health))
 	draw_rect(fill, Color(0.45, 0.82, 0.42))
-	draw_string(font, pos + Vector2(-28.0, radius + 26.0), "%d/%d" % [health, max_health], HORIZONTAL_ALIGNMENT_CENTER, 56.0, 12, Color(0.92, 0.92, 0.86))
+	draw_string(font, visual + Vector2(-28.0, radius + 26.0), "%d/%d" % [health, max_health], HORIZONTAL_ALIGNMENT_CENTER, 56.0, 12, Color(0.92, 0.92, 0.86))
 	if protecting:
 		var remaining: float = shown["remaining"]
-		draw_string(font, pos + Vector2(-40.0, radius + 42.0), "%.0fs" % ceilf(remaining), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.95, 0.9, 0.7))
+		draw_string(font, visual + Vector2(-40.0, radius + 42.0), "%.0fs" % ceilf(remaining), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 12, Color(0.95, 0.9, 0.7))
 
 
 func _objective_presentation() -> Dictionary:
@@ -791,33 +946,42 @@ func _on_battle_ended(result: BattleSimulation.Result) -> void:
 ## across the field without covering the menus.
 class HazardCanvas extends Node2D:
 	var markers: Array[Dictionary] = []
+	var effect_points: Array[Vector2] = []
+	var view: BattleView
 
 	func _draw() -> void:
 		markers.clear()
-		var battle := get_parent() as BattleView
+		effect_points.clear()
+		var battle := view
 		if battle == null or battle._simulation == null:
 			return
 		var simulation := battle._simulation
+		var ground: BattlefieldProjection = battle.projection
 		for effect in simulation.effects:
 			if not effect.active:
 				continue
+			effect_points.append(ground.project(effect.position))
 			if effect.type == EnvironmentalEffect.Type.BURNING_GROUND:
-				draw_circle(effect.position, effect.radius, BattleView.BURN_COLOR)
-				draw_arc(effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
+				ground.draw_circle(self, effect.position, effect.radius, BattleView.BURN_COLOR)
+				ground.draw_arc(self, effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
 			elif effect.type == EnvironmentalEffect.Type.POISON_CLOUD:
 				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
 				var tint := BattleView.POISON_COLOR
 				tint.a = 0.18 + 0.28 * life
-				draw_circle(effect.position, effect.radius, tint)
-				draw_arc(effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
+				ground.draw_circle(self, effect.position, effect.radius, tint)
+				ground.draw_arc(self, effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
 		for bomb in simulation.bombs:
 			if bomb.telegraphed():
-				draw_arc(bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, BattleView.WARNING_COLOR, 2.5)
-				draw_circle(bomb.position, BattleView.BOMB_RADIUS, BattleView.BOMB_COLOR)
-				draw_arc(bomb.position, BattleView.BOMB_RADIUS, 0.0, TAU, 20, BattleView.BOMB_OUTLINE_COLOR, 2.0)
-				draw_circle(bomb.position, 5.0, BattleView.BOMB_CORE_COLOR)
+				ground.draw_arc(self, bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, BattleView.WARNING_COLOR, 2.5)
+				ground.draw_circle(self, bomb.position, BattleView.BOMB_RADIUS, BattleView.BOMB_COLOR)
+				ground.draw_arc(self, bomb.position, BattleView.BOMB_RADIUS, 0.0, TAU, 20, BattleView.BOMB_OUTLINE_COLOR, 2.0)
+				ground.draw_circle(self, bomb.position, 5.0, BattleView.BOMB_CORE_COLOR)
 				if bomb.phase == FireBomb.Phase.FUSE:
-					draw_arc(bomb.position, BattleView.BOMB_RADIUS + 4.0, 0.0, TAU, 16, BattleView.WARNING_COLOR, 2.0)
-				markers.append({"position": bomb.position, "radius": BattleView.BOMB_RADIUS, "impact": bomb.impact})
+					ground.draw_arc(self, bomb.position, BattleView.BOMB_RADIUS + 4.0, 0.0, TAU, 16, BattleView.WARNING_COLOR, 2.0)
+				markers.append({
+					"position": ground.project(bomb.position),
+					"radius": BattleView.BOMB_RADIUS,
+					"impact": ground.project(bomb.impact),
+				})
 			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
-				draw_circle(bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
+				ground.draw_circle(self, bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
