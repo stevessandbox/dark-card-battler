@@ -10,15 +10,88 @@ extends Resource
 @export var display_name: String = ""
 @export_multiline var description: String = ""
 @export var terrain_id: StringName = &"dry"
-@export var ground_rect: Rect2 = Rect2()
-## Minimum logical padding around the combat arena included in the default camera frame.
-## The frame may grow further to match the screen, but never past ground_rect.
-@export var composition_margin: float = 0.0
+## Multiplier of the baseline arena. Width and height are independent.
+## The resolved rectangle is gameplay data. This resource is not read by the simulation.
+@export var arena_scale: Vector2 = Vector2.ONE
+## Physical ground added on each side, as a fraction of the matching arena axis.
+@export var ground_padding: Vector2 = Vector2(0.29, 0.28)
+## Band the default camera keeps visible around the arena. Independent of the ground.
+@export var composition_margin: Vector2 = Vector2(0.035, 0.06)
 @export var ground_color: Color = Color(0.29, 0.38, 0.24, 1.0)
-@export var road_rect: Rect2 = Rect2()
+## Optional single road, used when `roads` is empty.
+@export var road_anchor: Vector2 = Vector2(0.5, 0.5)
+@export var road_span: Vector2 = Vector2.ZERO
+## Independently placed road stretches. When this is non-empty it replaces the single road.
+@export var roads: Array[RoadSegment] = []
 @export var road_color: Color = Color(0.45, 0.34, 0.22, 1.0)
 @export var scenery: Array[SceneryPiece] = []
 @export var obstacles: Array[BattlefieldObstacle] = []
+
+
+func resolved_arena() -> Rect2:
+	return BattlefieldLayout.resolve_arena(arena_scale)
+
+
+func resolved_margin() -> Vector2:
+	return BattlefieldLayout.resolve_padding(resolved_arena(), composition_margin)
+
+
+func resolved_ground() -> Rect2:
+	return BattlefieldLayout.resolve_ground(resolved_arena(), ground_padding)
+
+
+func resolved_roads() -> Array[Rect2]:
+	var arena := resolved_arena()
+	var rects: Array[Rect2] = []
+	for road in roads:
+		if road == null:
+			continue
+		var rect := BattlefieldLayout.resolve_road(arena, road.anchor, road.span)
+		if rect.size.x > 0.0 and rect.size.y > 0.0:
+			rects.append(rect)
+	if not rects.is_empty():
+		return rects
+	var single := BattlefieldLayout.resolve_road(arena, road_anchor, road_span)
+	if single.size.x > 0.0 and single.size.y > 0.0:
+		rects.append(single)
+	return rects
+
+
+func resolved_road() -> Rect2:
+	var rects := resolved_roads()
+	if rects.is_empty():
+		return Rect2()
+	return rects[0]
+
+
+func resolved_scenery() -> Array[SceneryPiece]:
+	var arena := resolved_arena()
+	var resolved: Array[SceneryPiece] = []
+	for piece in scenery:
+		if piece == null:
+			continue
+		var copies := maxi(piece.repeat_count, 1)
+		for index in copies:
+			var copy := piece.duplicate() as SceneryPiece
+			var anchor := piece.anchor + piece.spacing * float(index)
+			copy.foot = BattlefieldLayout.resolve_point(arena, anchor, piece.outside_distance, piece.jitter, BattlefieldLayout.seed_for(piece.piece_id, index))
+			if copies > 1:
+				copy.piece_id = StringName("%s_%d" % [String(piece.piece_id), index])
+			resolved.append(copy)
+	return resolved
+
+
+func resolved_obstacles() -> Array[BattlefieldObstacle]:
+	var arena := resolved_arena()
+	var resolved: Array[BattlefieldObstacle] = []
+	for obstacle in obstacles:
+		if obstacle == null:
+			continue
+		var copy := obstacle.duplicate() as BattlefieldObstacle
+		if obstacle.area_size != Vector2.ZERO:
+			copy.area = BattlefieldLayout.resolve_obstacle(arena, obstacle.anchor, obstacle.area_size)
+		resolved.append(copy)
+	return resolved
 
 
 func scenery_ids() -> Array[StringName]:

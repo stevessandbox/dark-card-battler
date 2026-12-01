@@ -7,7 +7,8 @@ extends RefCounted
 ## It is also the temporary home of the hard-coded first battle: later,
 ## encounters decide who fights, and create_first_battle() goes away.
 
-const ARENA := Rect2(40.0, 55.0, 1200.0, 660.0)
+## Baseline battlefield. Environments scale this; the centre stays put.
+const ARENA := Rect2(-80.0, -5.0, 1440.0, 780.0)
 ## Distance between neighbouring soldiers in a formation.
 const FORMATION_SPACING := 48.0
 ## Distance from the arena centre line to a team's first column.
@@ -58,11 +59,12 @@ static func create_battle(
 	enemy_stat_multiplier: float = 1.0,
 	formation_offsets: Dictionary = {},
 	enemy_formation: FormationData = null,
-	enemy_doctrine: String = ""
+	enemy_doctrine: String = "",
+	arena: Rect2 = ARENA
 ) -> BattleSimulation:
-	var simulation := BattleSimulation.new(ARENA)
+	var simulation := BattleSimulation.new(arena)
 
-	var layout := friendly_positions(content, army, formation_offsets)
+	var layout := friendly_positions(content, army, formation_offsets, arena)
 	for unit_id in army.get_deployed_ids():
 		if not layout.has(unit_id):
 			continue
@@ -91,12 +93,13 @@ static func create_encounter_battle(
 	content: Object,
 	army: ArmyState,
 	encounter: MapNodeData,
-	formation_offsets: Dictionary = {}
+	formation_offsets: Dictionary = {},
+	arena: Rect2 = ARENA
 ) -> BattleSimulation:
 	var formation_id := &"" if encounter == null else encounter.enemy_formation_id
 	var doctrine_text := "" if encounter == null else encounter.enemy_doctrine
 	var doctrine := EngagementDoctrine.parse(doctrine_text, EngagementDoctrine.Kind.DISCIPLINED)
-	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id), doctrine_text)
+	var simulation := create_battle(content, army, encounter.enemy_id, encounter.enemy_count, encounter.enemy_stat_multiplier, formation_offsets, resolve_enemy_formation(content, formation_id), doctrine_text, arena)
 	if encounter != null:
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier, doctrine)
 		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay, doctrine)
@@ -107,7 +110,7 @@ static func create_encounter_battle(
 
 ## Default friendly blocks plus any per-type offset. Keys are unit ids, values
 ## are the soldier positions. A zero offset reproduces formation_positions().
-static func friendly_positions(content: Object, army: ArmyState, offsets: Dictionary) -> Dictionary:
+static func friendly_positions(content: Object, army: ArmyState, offsets: Dictionary, arena: Rect2 = ARENA) -> Dictionary:
 	var layout := {}
 	if army == null:
 		return layout
@@ -123,10 +126,10 @@ static func friendly_positions(content: Object, army: ArmyState, offsets: Dictio
 		var extra: Vector2 = offsets.get(unit_id, Vector2.ZERO)
 		var shift := Vector2(-column_offset * FORMATION_SPACING, 0.0) + extra
 		var placed := PackedVector2Array()
-		for position in formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY):
+		for position in formation_positions(count, arena, BattleUnit.Team.FRIENDLY):
 			placed.append(position + shift)
 		layout[unit_id] = placed
-		column_offset += _columns_for(count, ARENA)
+		column_offset += _columns_for(count, arena)
 	return layout
 
 
@@ -138,18 +141,19 @@ static func try_shift_formation(
 	army: ArmyState,
 	offsets: Dictionary,
 	unit_id: StringName,
-	proposed: Vector2
+	proposed: Vector2,
+	arena: Rect2 = ARENA
 ) -> Dictionary:
 	if army == null or not army.is_deployed(unit_id):
 		return offsets
 	var trial := offsets.duplicate()
 	trial[unit_id] = proposed
-	var layout: Dictionary = friendly_positions(content, army, trial)
+	var layout: Dictionary = friendly_positions(content, army, trial, arena)
 	if not layout.has(unit_id):
 		return offsets
 	var moved: PackedVector2Array = layout[unit_id]
 	for point in moved:
-		if not _in_friendly_half(point):
+		if not _in_friendly_half(point, arena):
 			return offsets
 	if _blocks_overlap(layout):
 		return offsets
@@ -157,10 +161,10 @@ static func try_shift_formation(
 
 
 ## Centre of the default friendly block for this many soldiers.
-static func block_center(count: int) -> Vector2:
-	var points := formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY)
+static func block_center(count: int, arena: Rect2 = ARENA) -> Vector2:
+	var points := formation_positions(count, arena, BattleUnit.Team.FRIENDLY)
 	if points.is_empty():
-		return ARENA.get_center()
+		return arena.get_center()
 	var total := Vector2.ZERO
 	for point in points:
 		total += point
@@ -170,27 +174,27 @@ static func block_center(count: int) -> Vector2:
 ## A friendly column shifted so its leftmost soldier stands on the left edge.
 ## Reinforcements spawn here and walk in. They are not moved to the centre.
 ## Passing no formation keeps this default block.
-static func reinforcement_positions(count: int) -> PackedVector2Array:
-	return _shift_to_friendly_edge(formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY))
+static func reinforcement_positions(count: int, arena: Rect2 = ARENA) -> PackedVector2Array:
+	return _shift_to_friendly_edge(formation_positions(count, arena, BattleUnit.Team.FRIENDLY), arena)
 
 
 ## The same edge entry, using a chosen formation's shape. Null keeps the default block.
 ## The shape is the normal layout, facing the enemy, centred on the arena's
 ## vertical middle, then shifted so the rearmost soldier stands on the left edge.
-static func reinforcement_positions_for(formation: FormationData, count: int) -> PackedVector2Array:
+static func reinforcement_positions_for(formation: FormationData, count: int, arena: Rect2 = ARENA) -> PackedVector2Array:
 	if formation == null:
-		return reinforcement_positions(count)
-	var centre := Vector2(ARENA.get_center().x, ARENA.get_center().y)
-	return _shift_to_friendly_edge(FormationLayout.positions(formation, count, Vector2.RIGHT, centre))
+		return reinforcement_positions(count, arena)
+	var centre := Vector2(arena.get_center().x, arena.get_center().y)
+	return _shift_to_friendly_edge(FormationLayout.positions(formation, count, Vector2.RIGHT, centre), arena)
 
 
-static func _shift_to_friendly_edge(placed: PackedVector2Array) -> PackedVector2Array:
+static func _shift_to_friendly_edge(placed: PackedVector2Array, arena: Rect2 = ARENA) -> PackedVector2Array:
 	if placed.is_empty():
 		return placed
 	var min_x := placed[0].x
 	for point in placed:
 		min_x = minf(min_x, point.x)
-	var shift := (ARENA.position.x + BattleUnit.DEFAULT_RADIUS) - min_x
+	var shift := (arena.position.x + BattleUnit.DEFAULT_RADIUS) - min_x
 	var shifted := PackedVector2Array()
 	for point in placed:
 		shifted.append(point + Vector2(shift, 0.0))
@@ -212,7 +216,7 @@ static func add_reinforcements(simulation: BattleSimulation, content: Object, ar
 	var ability := _basic_ability(content, unit_data)
 	var before := simulation.units.size()
 	var ids: Array[int] = []
-	for point in reinforcement_positions_for(formation, count):
+	for point in reinforcement_positions_for(formation, count, simulation.arena):
 		var unit := simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
 		ids.append(unit.id)
 	if formation != null and not ids.is_empty():
@@ -221,10 +225,10 @@ static func add_reinforcements(simulation: BattleSimulation, content: Object, ar
 
 
 ## The default block translated so its centre sits on `center`.
-static func positions_around(count: int, center: Vector2) -> PackedVector2Array:
-	var delta := center - block_center(count)
+static func positions_around(count: int, center: Vector2, arena: Rect2 = ARENA) -> PackedVector2Array:
+	var delta := center - block_center(count, arena)
 	var placed := PackedVector2Array()
-	for point in formation_positions(count, ARENA, BattleUnit.Team.FRIENDLY):
+	for point in formation_positions(count, arena, BattleUnit.Team.FRIENDLY):
 		placed.append(point + delta)
 	return placed
 
@@ -232,12 +236,12 @@ static func positions_around(count: int, center: Vector2) -> PackedVector2Array:
 ## Moves or adds one type's formation centre. Rejects anything that leaves the
 ## friendly half or overlaps another placed type. Does not read or change which
 ## types ArmyState has marked deployed.
-static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2, formations: Dictionary = {}) -> Dictionary:
+static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: StringName, center: Vector2, formations: Dictionary = {}, arena: Rect2 = ARENA) -> Dictionary:
 	if army == null or not army.is_available(unit_id) or army.get_owned(unit_id) <= 0:
 		return centers
 	var trial := centers.duplicate()
 	trial[unit_id] = center
-	if not layout_fits(army, trial, formations):
+	if not layout_fits(army, trial, formations, arena):
 		return centers
 	return trial
 
@@ -245,10 +249,10 @@ static func try_place_center(army: ArmyState, centers: Dictionary, unit_id: Stri
 ## True when every soldier of these centres, drawn with the given formations,
 ## stays in the friendly half and the groups do not overlap. A type with no
 ## formation entry keeps the default block.
-static func layout_fits(army: ArmyState, centers: Dictionary, formations: Dictionary = {}) -> bool:
+static func layout_fits(army: ArmyState, centers: Dictionary, formations: Dictionary = {}, arena: Rect2 = ARENA) -> bool:
 	if army == null:
 		return false
-	var layout := _layout_from_centers(army, centers, formations)
+	var layout := _layout_from_centers(army, centers, formations, arena)
 	for unit_id in centers:
 		if army.get_owned(unit_id) <= 0:
 			continue
@@ -256,12 +260,12 @@ static func layout_fits(army: ArmyState, centers: Dictionary, formations: Dictio
 			return false
 		var points: PackedVector2Array = layout[unit_id]
 		for point in points:
-			if not _in_friendly_half(point):
+			if not _in_friendly_half(point, arena):
 				return false
 	return not _blocks_overlap(layout)
 
 
-static func _layout_from_centers(army: ArmyState, centers: Dictionary, formations: Dictionary = {}) -> Dictionary:
+static func _layout_from_centers(army: ArmyState, centers: Dictionary, formations: Dictionary = {}, arena: Rect2 = ARENA) -> Dictionary:
 	var layout := {}
 	for unit_id in centers:
 		var count := army.get_owned(unit_id)
@@ -269,7 +273,7 @@ static func _layout_from_centers(army: ArmyState, centers: Dictionary, formation
 			continue
 		var formation: FormationData = formations.get(unit_id)
 		if formation == null:
-			layout[unit_id] = positions_around(count, centers[unit_id])
+			layout[unit_id] = positions_around(count, centers[unit_id], arena)
 		else:
 			layout[unit_id] = FormationLayout.positions(formation, count, Vector2.RIGHT, centers[unit_id])
 	return layout
@@ -291,10 +295,11 @@ static func create_prepared_battle(
 	counter_response_delay: float = 8.0,
 	objective: BattleObjectiveData = null,
 	terrain_id: StringName = &"",
-	enemy_doctrine: String = ""
+	enemy_doctrine: String = "",
+	arena: Rect2 = ARENA
 ) -> BattleSimulation:
-	var simulation := BattleSimulation.new(ARENA)
-	var layout := _layout_from_centers(army, centers, formations)
+	var simulation := BattleSimulation.new(arena)
+	var layout := _layout_from_centers(army, centers, formations, arena)
 	for unit_id in centers:
 		if not layout.has(unit_id):
 			continue
@@ -329,17 +334,17 @@ static func create_prepared_battle(
 
 
 ## True when a soldier centre sits in the friendly half, inset by a body radius.
-static func in_friendly_half(point: Vector2) -> bool:
-	return _in_friendly_half(point)
+static func in_friendly_half(point: Vector2, arena: Rect2 = ARENA) -> bool:
+	return _in_friendly_half(point, arena)
 
 
-static func _in_friendly_half(point: Vector2) -> bool:
+static func _in_friendly_half(point: Vector2, arena: Rect2 = ARENA) -> bool:
 	var radius := BattleUnit.DEFAULT_RADIUS
-	var center_x := ARENA.get_center().x
-	return point.x >= ARENA.position.x + radius \
+	var center_x := arena.get_center().x
+	return point.x >= arena.position.x + radius \
 		and point.x <= center_x - radius \
-		and point.y >= ARENA.position.y + radius \
-		and point.y <= ARENA.end.y - radius
+		and point.y >= arena.position.y + radius \
+		and point.y <= arena.end.y - radius
 
 
 static func _blocks_overlap(layout: Dictionary) -> bool:
@@ -371,30 +376,30 @@ static func resolve_enemy_formation(content: Object, formation_id: StringName) -
 ## Enemy soldiers in `formation`, facing the player. A Line is centred on the
 ## old enemy column, so its slots match that column. Other shapes use the same
 ## centre, then shift inward if they would leave the enemy half or the arena.
-static func enemy_formation_positions(formation: FormationData, count: int) -> PackedVector2Array:
+static func enemy_formation_positions(formation: FormationData, count: int, arena: Rect2 = ARENA) -> PackedVector2Array:
 	if formation == null or count <= 0:
 		return PackedVector2Array()
-	var legacy := formation_positions(count, ARENA, BattleUnit.Team.ENEMY)
-	return _fit_enemy_half(FormationLayout.positions(formation, count, Vector2.LEFT, _centroid(legacy)))
+	var legacy := formation_positions(count, arena, BattleUnit.Team.ENEMY)
+	return _fit_enemy_half(FormationLayout.positions(formation, count, Vector2.LEFT, _centroid(legacy, arena)), arena)
 
 
 ## A reinforcement block on the enemy edge, facing the player.
 ## entry_offset.y moves it off the vertical centre. entry_offset.x pulls it
 ## in from the edge (negative) or toward it (positive) before the half is fitted.
-static func enemy_entry_positions(formation: FormationData, count: int, entry_offset: Vector2 = Vector2.ZERO) -> PackedVector2Array:
+static func enemy_entry_positions(formation: FormationData, count: int, entry_offset: Vector2 = Vector2.ZERO, arena: Rect2 = ARENA) -> PackedVector2Array:
 	if formation == null or count <= 0:
 		return PackedVector2Array()
-	var centre := Vector2(0.0, ARENA.get_center().y + entry_offset.y)
+	var centre := Vector2(0.0, arena.get_center().y + entry_offset.y)
 	var placed := FormationLayout.positions(formation, count, Vector2.LEFT, centre)
 	var high_x := placed[0].x
 	for point in placed:
 		high_x = maxf(high_x, point.x)
-	var edge_x := ARENA.end.x - BattleUnit.DEFAULT_RADIUS + entry_offset.x
+	var edge_x := arena.end.x - BattleUnit.DEFAULT_RADIUS + entry_offset.x
 	var shift := Vector2(edge_x - high_x, 0.0)
 	var shifted := PackedVector2Array()
 	for point in placed:
 		shifted.append(point + shift)
-	return _fit_enemy_half(shifted)
+	return _fit_enemy_half(shifted, arena)
 
 
 ## Copies wave data onto the simulation. Spawning happens later, from ticks.
@@ -429,7 +434,7 @@ static func schedule_enemy_waves(simulation: BattleSimulation, content: Object, 
 				pending.multipliers.append(multiplier)
 		if pending.unit_data.is_empty():
 			continue
-		pending.positions = enemy_entry_positions(formation, pending.unit_data.size(), wave.entry_offset)
+		pending.positions = enemy_entry_positions(formation, pending.unit_data.size(), wave.entry_offset, simulation.arena)
 		simulation.add_enemy_wave(pending)
 
 
@@ -605,15 +610,15 @@ static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ab
 		spawn_group(simulation, unit_data, ability, BattleUnit.Team.ENEMY, count, stat_multiplier)
 		return
 	var ids: Array[int] = []
-	for point in enemy_formation_positions(formation, count):
+	for point in enemy_formation_positions(formation, count, simulation.arena):
 		ids.append(simulation.add_unit(unit_data, ability, BattleUnit.Team.ENEMY, point, stat_multiplier).id)
 	if not ids.is_empty():
 		simulation.add_group(formation, Vector2.LEFT, ids, doctrine)
 
 
-static func _centroid(points: PackedVector2Array) -> Vector2:
+static func _centroid(points: PackedVector2Array, arena: Rect2 = ARENA) -> Vector2:
 	if points.is_empty():
-		return ARENA.get_center()
+		return arena.get_center()
 	var total := Vector2.ZERO
 	for point in points:
 		total += point
@@ -622,14 +627,14 @@ static func _centroid(points: PackedVector2Array) -> Vector2:
 
 ## Slides a block into the enemy half. Points that still stick out of a block
 ## larger than that half are pulled to the boundary.
-static func _fit_enemy_half(placed: PackedVector2Array) -> PackedVector2Array:
+static func _fit_enemy_half(placed: PackedVector2Array, arena: Rect2 = ARENA) -> PackedVector2Array:
 	if placed.is_empty():
 		return placed
 	var radius := BattleUnit.DEFAULT_RADIUS
-	var min_x := ARENA.get_center().x + radius
-	var max_x := ARENA.end.x - radius
-	var min_y := ARENA.position.y + radius
-	var max_y := ARENA.end.y - radius
+	var min_x := arena.get_center().x + radius
+	var max_x := arena.end.x - radius
+	var min_y := arena.position.y + radius
+	var max_y := arena.end.y - radius
 	var low_x := placed[0].x
 	var high_x := placed[0].x
 	var low_y := placed[0].y

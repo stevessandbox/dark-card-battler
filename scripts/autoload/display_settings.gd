@@ -34,6 +34,12 @@ extends Node
 ## Window calls are skipped under the headless display server (the tests) and when
 ## the game is embedded in the editor's Game tab, where the editor owns the window.
 ## Nothing here is saved to disk yet: every run starts Windowed.
+##
+## A debug build may override that start with a user argument after `--`:
+## `--fullscreen` uses Exclusive Fullscreen at the monitor's own resolution, and
+## `--windowed` keeps the normal window. Release exports ignore both. The Settings
+## panel can still change the mode afterwards. Neither flag changes the logical
+## world size.
 
 signal mode_changed(mode: Mode)
 
@@ -48,6 +54,9 @@ const MIN_WINDOW_SIZE := Vector2i(1280, 720)
 ## A windowed game never starts larger than this share of the usable screen, so
 ## the title bar and borders still fit on small monitors.
 const SCREEN_FILL_LIMIT := 0.9
+## Debug-only launch flags. They are read from the user arguments (after `--`).
+const FULLSCREEN_LAUNCH_ARG := "--fullscreen"
+const WINDOWED_LAUNCH_ARG := "--windowed"
 
 ## Display order and names for the Settings panel.
 const MODE_ORDER: Array[Mode] = [Mode.WINDOWED, Mode.BORDERLESS_WINDOWED, Mode.FULLSCREEN]
@@ -75,6 +84,23 @@ var _has_restore_rect := false
 func _ready() -> void:
 	if can_configure_window():
 		_apply_window_limits()
+	var launch := launch_mode_from_args(OS.get_cmdline_user_args(), OS.is_debug_build())
+	if launch >= 0:
+		set_mode(launch as Mode)
+
+
+## The mode a debug build should start in, or -1 to keep the production default.
+## Release builds always return -1. The last recognised flag wins.
+static func launch_mode_from_args(args: PackedStringArray, debug_build: bool) -> int:
+	if not debug_build:
+		return -1
+	var chosen := -1
+	for arg in args:
+		if arg == FULLSCREEN_LAUNCH_ARG:
+			chosen = Mode.FULLSCREEN
+		elif arg == WINDOWED_LAUNCH_ARG:
+			chosen = Mode.WINDOWED
+	return chosen
 
 
 ## False under the headless display server and while embedded in the editor.

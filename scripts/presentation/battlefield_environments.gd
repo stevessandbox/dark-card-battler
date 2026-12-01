@@ -14,8 +14,9 @@ static func plain_ground() -> BattlefieldEnvironment:
 	environment.display_name = "Open Ground"
 	environment.description = "Bare ground around the combat arena."
 	environment.terrain_id = &"dry"
-	environment.ground_rect = BattleSetup.ARENA.grow(480.0)
-	environment.composition_margin = 48.0
+	environment.arena_scale = Vector2.ONE
+	environment.ground_padding = Vector2(0.29, 0.28)
+	environment.composition_margin = Vector2(0.035, 0.06)
 	environment.ground_color = Color(0.17, 0.22, 0.17, 1.0)
 	return environment
 

@@ -224,27 +224,38 @@ func _framed_position(zoom: float) -> Vector2:
 	return viewport_settings.framed_camera_position(protected_bounds(), available_viewport(), _screen_size(), zoom)
 
 
+func battle_arena() -> Rect2:
+	return _framing_environment().resolved_arena()
+
+
 func projected_arena_bounds() -> Rect2:
-	return BattlefieldViewportSettings.projected_bounds(BattleSetup.ARENA, projection)
+	return BattlefieldViewportSettings.projected_bounds(battle_arena(), projection)
 
 
 ## Visual bounds of the environment ground. The pan range.
 func projected_ground_bounds() -> Rect2:
-	return BattlefieldViewportSettings.projected_bounds(_framing_environment().ground_rect, projection)
+	return BattlefieldViewportSettings.projected_bounds(_framing_environment().resolved_ground(), projection)
 
 
 ## Arena plus composition margin. The automatic camera keeps this inside the safe area.
 func protected_bounds() -> Rect2:
 	_ensure_viewport_settings()
 	var environment := _framing_environment()
-	return viewport_settings.protected_frame(BattleSetup.ARENA, environment.composition_margin, environment.ground_rect, projection)
+	return viewport_settings.protected_frame(environment.resolved_arena(), environment.resolved_margin(), environment.resolved_ground(), projection)
 
 
 ## The fitted picture: arena, composition margin, then the viewport's aspect.
 func composition_bounds() -> Rect2:
 	_ensure_viewport_settings()
 	var environment := _framing_environment()
-	return viewport_settings.composed_frame(BattleSetup.ARENA, environment.composition_margin, environment.ground_rect, projection, available_viewport())
+	return viewport_settings.composed_frame(environment.resolved_arena(), environment.resolved_margin(), environment.resolved_ground(), projection, available_viewport())
+
+
+## The smallest zoom that still shows the arena and its composition margin.
+## Manual zoom uses this instead of a fixed floor, so the first step cannot jump.
+func zoom_floor() -> float:
+	_ensure_viewport_settings()
+	return viewport_settings.fit_zoom(protected_bounds(), available_viewport(), false)
 
 
 func _framing_environment() -> BattlefieldEnvironment:
@@ -263,7 +274,7 @@ func view_zoom() -> float:
 
 func set_view_zoom(value: float) -> void:
 	_ensure_viewport_settings()
-	var zoom := clampf(value, viewport_settings.min_zoom, viewport_settings.max_zoom)
+	var zoom := clampf(value, zoom_floor(), viewport_settings.max_zoom)
 	_camera.zoom = Vector2(zoom, zoom)
 	_view_customized = true
 	_clamp_camera()
@@ -346,7 +357,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 				return false
 			var old_zoom := view_zoom()
 			var step := viewport_settings.zoom_step if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / viewport_settings.zoom_step
-			var new_zoom := clampf(old_zoom * step, viewport_settings.min_zoom, viewport_settings.max_zoom)
+			var new_zoom := clampf(old_zoom * step, zoom_floor(), viewport_settings.max_zoom)
 			if is_equal_approx(old_zoom, new_zoom):
 				return true
 			var size := get_viewport_rect().size
@@ -481,7 +492,7 @@ func set_formation(unit_id: StringName, formation_id: StringName) -> bool:
 		return true
 	var previous: StringName = _formation_ids.get(unit_id, &"")
 	_formation_ids[unit_id] = formation_id
-	if _centers.has(unit_id) and not BattleSetup.layout_fits(GameManager.session.army, _centers, _formation_resources()):
+	if _centers.has(unit_id) and not BattleSetup.layout_fits(GameManager.session.army, _centers, _formation_resources(), battle_arena()):
 		if previous == &"":
 			_formation_ids.erase(unit_id)
 		else:
@@ -613,7 +624,7 @@ func drop_from_roster(unit_id: StringName, drop_center: Vector2) -> bool:
 	var already_selected := _roster.is_selected(unit_id)
 	if not already_selected and not select_type(unit_id):
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center, _formation_resources())
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, drop_center, _formation_resources(), battle_arena())
 	if not updated.has(unit_id) or updated[unit_id] != drop_center:
 		if not already_selected:
 			deselect_type(unit_id)
@@ -674,9 +685,9 @@ func start_battle() -> bool:
 
 	var session := GameManager.session
 	if _encounter != null:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id, _encounter.enemy_doctrine)
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, _formation_resources(), _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id, _encounter.enemy_doctrine, battle_arena())
 	else:
-		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources())
+		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, _centers, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, _formation_resources(), &"", [], [], 8.0, null, &"", "", battle_arena())
 	_connect_simulation()
 
 	var entering: Array[StringName] = []
@@ -824,9 +835,9 @@ func _preview_center() -> Vector2:
 ## A drop is valid when the cursor is in the friendly half and BattleSetup would
 ## keep this centre. The check only reads the committed layout.
 func _preview_is_valid(unit_id: StringName, center: Vector2, cursor: Vector2) -> bool:
-	if GameManager.session == null or not BattleSetup.in_friendly_half(cursor):
+	if GameManager.session == null or not BattleSetup.in_friendly_half(cursor, battle_arena()):
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources())
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources(), battle_arena())
 	return updated.has(unit_id) and updated[unit_id] == center
 
 
@@ -840,7 +851,7 @@ func _clear_drag() -> void:
 func _move_formation(unit_id: StringName, center: Vector2) -> bool:
 	if _started or not _centers.has(unit_id) or GameManager.session == null:
 		return false
-	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources())
+	var updated: Dictionary = BattleSetup.try_place_center(GameManager.session.army, _centers, unit_id, center, _formation_resources(), battle_arena())
 	if not updated.has(unit_id) or updated[unit_id] != center:
 		return false
 	_centers = updated
@@ -876,7 +887,7 @@ func _rebuild_scenery() -> void:
 	_clear_scenery()
 	if _environment == null:
 		return
-	for piece in _environment.scenery:
+	for piece in _environment.resolved_scenery():
 		if piece == null:
 			continue
 		var view := SceneryView.new()
@@ -899,13 +910,13 @@ func _attach_views_from(start_index: int) -> void:
 func _draw() -> void:
 	projected_preview_points = PackedVector2Array()
 	objective_has_visual = false
-	var arena := BattleSetup.ARENA
+	var arena := battle_arena()
 	if _environment != null:
 		var fill := ground_fill_color()
 		projection.draw_rect(self, _visible_ground_rect(), fill)
-		projection.draw_rect(self, _environment.ground_rect, fill)
-		if _environment.road_rect.size.x > 0.0 and _environment.road_rect.size.y > 0.0:
-			projection.draw_rect(self, _environment.road_rect, _environment.road_color)
+		projection.draw_rect(self, _environment.resolved_ground(), fill)
+		for road in _environment.resolved_roads():
+			projection.draw_rect(self, road, _environment.road_color)
 		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)
 	else:
 		projection.draw_rect(self, arena, _ground_color())
@@ -923,7 +934,7 @@ func _draw() -> void:
 			if unit_id == dragging:
 				color.a = PREVIEW_GHOST_ALPHA
 			_draw_points(preview_positions(unit_id), color)
-	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count()), _enemy_color())
+	_draw_points(BattleSetup.enemy_formation_positions(_enemy_formation(), _enemy_count(), battle_arena()), _enemy_color())
 	if dragging != &"" and _drag_has_cursor and session != null:
 		_draw_drag_preview(dragging)
 
@@ -934,7 +945,7 @@ func _points_for(unit_id: StringName, center: Vector2) -> PackedVector2Array:
 		return PackedVector2Array()
 	var formation := _formation_data(unit_id)
 	if formation == null:
-		return BattleSetup.positions_around(session.army.get_owned(unit_id), center)
+		return BattleSetup.positions_around(session.army.get_owned(unit_id), center, battle_arena())
 	return FormationLayout.positions(formation, session.army.get_owned(unit_id), Vector2.RIGHT, center)
 
 
@@ -1026,7 +1037,7 @@ func ground_fill_color() -> Color:
 ## Logical ground under the whole window, including the area behind the HUD.
 func _visible_ground_rect() -> Rect2:
 	if _camera == null:
-		return BattleSetup.ARENA.grow(400.0)
+		return battle_arena().grow(400.0)
 	var size := _screen_size()
 	var corners: Array[Vector2] = [
 		logical_from_screen(Vector2.ZERO, size),

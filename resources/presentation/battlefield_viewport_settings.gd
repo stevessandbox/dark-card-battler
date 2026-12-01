@@ -85,7 +85,8 @@ static func projected_bounds(logical: Rect2, projection: BattlefieldProjection) 
 
 ## Arena plus its composition margin, in view space. This is what the camera
 ## must keep inside the HUD-safe area. It does not grow to fill the window.
-func protected_frame(arena: Rect2, margin: float, ground: Rect2, projection: BattlefieldProjection) -> Rect2:
+## `margin` is logical padding on each side, already resolved from fractions.
+func protected_frame(arena: Rect2, margin: Vector2, ground: Rect2, projection: BattlefieldProjection) -> Rect2:
 	var padded := _padded_arena(arena, margin, ground)
 	return projected_bounds(padded, projection).merge(projected_bounds(arena, projection))
 
@@ -93,7 +94,7 @@ func protected_frame(arena: Rect2, margin: float, ground: Rect2, projection: Bat
 ## The visual rectangle the camera should fit.
 ## Starts at the arena plus `margin`, grows to `available`'s aspect, and stops
 ## at the projected ground. The arena's projected bounds always remain inside.
-func composed_frame(arena: Rect2, margin: float, ground: Rect2, projection: BattlefieldProjection, available: Rect2) -> Rect2:
+func composed_frame(arena: Rect2, margin: Vector2, ground: Rect2, projection: BattlefieldProjection, available: Rect2) -> Rect2:
 	var arena_visual := projected_bounds(arena, projection)
 	var limit := projected_bounds(_limit_rect(arena, ground), projection)
 	var padded := _padded_arena(arena, margin, ground)
@@ -109,8 +110,9 @@ static func _limit_rect(arena: Rect2, ground: Rect2) -> Rect2:
 	return ground.merge(arena)
 
 
-static func _padded_arena(arena: Rect2, margin: float, ground: Rect2) -> Rect2:
-	var padded := arena.grow(maxf(margin, 0.0))
+static func _padded_arena(arena: Rect2, margin: Vector2, ground: Rect2) -> Rect2:
+	var pad := Vector2(maxf(margin.x, 0.0), maxf(margin.y, 0.0))
+	var padded := arena.grow_individual(pad.x, pad.y, pad.x, pad.y)
 	if ground.size.x <= 1.0 or ground.size.y <= 1.0:
 		return padded
 	var confined := padded

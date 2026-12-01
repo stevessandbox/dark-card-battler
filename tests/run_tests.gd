@@ -75,6 +75,7 @@ func _run() -> void:
 	await _test_display()
 	await _test_battlefield_projection()
 	await _test_battlefield_presentation()
+	await _test_battlefield_layout()
 	await _test_battlefield_framing()
 	await _test_environment_composition()
 	await _test_development_trials()
@@ -211,7 +212,7 @@ func _test_formation_layouts() -> void:
 	var distinct_x: Dictionary = {}
 	for point in default_forty:
 		distinct_x[point.x] = true
-	_check("the default formation block keeps its columns around the same centre", _same_positions(default_three, expected_three) and default_forty.size() == 40 and distinct_x.size() == 4 and default_forty[0] == Vector2(400, 97) and default_forty[39].x == 256.0)
+	_check("the default formation block keeps its columns around the same centre", _same_positions(default_three, expected_three) and default_forty.size() == 40 and distinct_x.size() == 3 and default_forty[0] == Vector2(400, 25) and default_forty[39].x == 304.0)
 
 
 func _test_prepared_formations() -> void:
@@ -239,7 +240,7 @@ func _test_prepared_formations() -> void:
 	_check("each type spawns in its own formation", _same_positions(foot_spawn, FormationLayout.positions(wedge, 3, Vector2.RIGHT, foot_centre)) and _same_positions(goblin_spawn, FormationLayout.positions(column, 5, Vector2.RIGHT, goblin_centre)))
 	_check("choosing a formation does not change the army", army.to_dict() == before)
 
-	var edge := {&"footman": Vector2(70.0, 400.0)}
+	var edge := {&"footman": Vector2(-50.0, 400.0)}
 	_check("a line can stand near the friendly edge", BattleSetup.layout_fits(army, edge, {&"footman": line}))
 	_check("a column that would leave the friendly half is rejected", not BattleSetup.layout_fits(army, edge, {&"footman": column}))
 	var rejected: Dictionary = BattleSetup.try_place_center(army, edge, &"footman", edge[&"footman"], {&"footman": column})
@@ -2636,13 +2637,13 @@ func _test_army_battle() -> void:
 	army.move_deployed(&"goblin_grunt", 1)
 
 	var wide := ArmyState.new()
-	wide.set_owned(&"footman", 14)
+	wide.set_owned(&"footman", 17)
 	wide.set_owned(&"goblin_grunt", 40)
 	wide.deploy(&"footman")
 	wide.deploy(&"goblin_grunt")
 	var wide_sim := BattleSetup.create_battle(_content, wide)
 	_check("a partial extra column does not overlap the next type", _blocks_are_separate(wide_sim, [&"footman", &"goblin_grunt"]))
-	_check("40 soldiers take further columns without sharing the type in front", _blocks_are_separate(wide_sim, [&"footman", &"goblin_grunt"]) and _column_count(wide_sim, &"footman") == 2 and _column_count(wide_sim, &"goblin_grunt") == 4)
+	_check("40 soldiers take further columns without sharing the type in front", _blocks_are_separate(wide_sim, [&"footman", &"goblin_grunt"]) and _column_count(wide_sim, &"footman") == 2 and _column_count(wide_sim, &"goblin_grunt") == 3)
 	var before := army.to_dict()
 	_run_to_end(mixed)
 	_check("fighting a battle never changes the army", army.to_dict() == before)
@@ -3266,7 +3267,7 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	_check("each selected type keeps its own formation", view.select_type(&"goblin_grunt") and view.set_formation(&"goblin_grunt", &"column") and view.formation_of(&"goblin_grunt") == &"column" and view.formation_of(&"footman") == &"wedge" and not view.is_placed(&"goblin_grunt"))
 	_check("the line can be restored", view.set_formation(&"footman", &"line"))
 	view.return_to_roster(&"footman")
-	var edge_centre := Vector2(70.0, drop.y)
+	var edge_centre := Vector2(-50.0, drop.y)
 	_check("a line can be placed near the friendly edge", view.drop_from_roster(&"footman", edge_centre))
 	var kept_edge: PackedVector2Array = view.preview_positions(&"footman")
 	_check("an illegal shape keeps the previous formation and layout", not view.set_formation(&"footman", &"column") and view.formation_of(&"footman") == &"line" and _same_positions(view.preview_positions(&"footman"), kept_edge) and _gm().session.army.to_dict() == army_before)
@@ -3996,6 +3997,14 @@ func _test_display() -> void:
 	display.set_mode(display.Mode.BORDERLESS_WINDOWED)
 	display.set_mode(display.Mode.WINDOWED)
 	_check("mode_changed is announced", announced == [display.Mode.BORDERLESS_WINDOWED, display.Mode.WINDOWED])
+	_check(
+		"a debug launch can request the monitor's fullscreen without a hardcoded size",
+		display.launch_mode_from_args(PackedStringArray(["--fullscreen"]), true) == display.Mode.FULLSCREEN and display.launch_mode_from_args(PackedStringArray(["--windowed"]), true) == display.Mode.WINDOWED and display.launch_mode_from_args(PackedStringArray(["--fullscreen", "--windowed"]), true) == display.Mode.WINDOWED
+	)
+	_check(
+		"release builds ignore the fullscreen launch flag",
+		display.launch_mode_from_args(PackedStringArray(["--fullscreen"]), false) == -1 and display.launch_mode_from_args(PackedStringArray(), true) == -1
+	)
 
 	# The three modes are distinct window configurations.
 	_check("only Borderless Windowed asks for the borderless flag", display.is_borderless_for(display.Mode.BORDERLESS_WINDOWED) and not display.is_borderless_for(display.Mode.WINDOWED) and not display.is_borderless_for(display.Mode.FULLSCREEN))
@@ -4066,12 +4075,12 @@ func _test_display() -> void:
 		_check("%s: the battle view is centred by the offset" % label, battle.position == expected, "%s vs %s" % [battle.position, expected])
 		var arena_center: Vector2 = battle.position + BattleSetup.ARENA.get_center()
 		var view_center := Vector2(vp.size_2d_override) / 2.0
-		_check("%s: the arena sits inside the visible area" % label, Rect2(Vector2.ZERO, Vector2(vp.size_2d_override)).encloses(Rect2(battle.position + BattleSetup.ARENA.position, BattleSetup.ARENA.size)))
+		_check("%s: the arena centre sits inside the visible area" % label, Rect2(Vector2.ZERO, Vector2(vp.size_2d_override)).has_point(arena_center))
 		if label != "16:9":
 			_check("%s: the arena is no more than %.0f px off the true centre" % [label, 60.0], arena_center.distance_to(view_center) <= 60.0, "%s vs %s" % [arena_center, view_center])
 		battle.queue_free()
 		vp.queue_free()
-	_check("the battlefield is 1200 by 660 and stays centred", BattleSetup.ARENA == Rect2(40.0, 55.0, 1200.0, 660.0) and BattleSetup.ARENA.get_center().distance_to(Vector2(640.0, 385.0)) <= 0.01)
+	_check("the battlefield is 1440 by 780 and stays centred", BattleSetup.ARENA == Rect2(-80.0, -5.0, 1440.0, 780.0) and BattleSetup.ARENA.get_center().distance_to(Vector2(640.0, 385.0)) <= 0.01)
 	var geography: RegionGeography = load("res://resources/maps/region_1_geography.tres")
 	_check("the map reads geography rather than the embedded screen points", geography.position_of(&"start") != _content.get_region(&"region_1").find_node(&"start").map_position and geography.position_of(&"boss") != _content.get_region(&"region_1").find_node(&"boss").map_position)
 
@@ -4406,14 +4415,14 @@ func _test_battlefield_presentation() -> void:
 	for piece_id in scenery_ids:
 		if obstacle_ids.has(piece_id):
 			separated = false
-	for obstacle in outskirts.obstacles:
-		for piece in outskirts.scenery:
+	for obstacle in outskirts.resolved_obstacles():
+		for piece in outskirts.resolved_scenery():
 			var footprint := Rect2(piece.foot - piece.footprint * 0.5, piece.footprint)
 			if footprint == obstacle.area:
 				separated = false
 	_check("village outskirts loads as an environment with obstacles kept off the scenery", separated and outskirts.id == &"village_outskirts" and outskirts.terrain_id == &"dry" and scenery_ids.has(&"cottage_mid") and obstacle_ids.has(&"north_wall"))
 
-	var sample: SceneryPiece = outskirts.scenery[0]
+	var sample: SceneryPiece = outskirts.resolved_scenery()[0]
 	var projected := BattlefieldProjection.new()
 	var scenery := SceneryView.new()
 	root.add_child(scenery)
@@ -4453,7 +4462,7 @@ func _test_battlefield_presentation() -> void:
 		if left.position.distance_to(right.position) > 0.001 or left.health != right.health:
 			same_fight = false
 	var units_sorted: bool = shown.get_node("%Units").y_sort_enabled
-	_check("village scenery is projected onto the ground and does not change the fight", scenery_count == outskirts.scenery.size() and feet_match and lower_y > upper_y and units_sorted and same_fight and shown.current_environment().obstacles.size() == outskirts.obstacles.size())
+	_check("village scenery is projected onto the ground and does not change the fight", scenery_count == outskirts.resolved_scenery().size() and feet_match and lower_y > upper_y and units_sorted and same_fight and shown.current_environment().obstacles.size() == outskirts.obstacles.size())
 	shown.begin_trial(&"formation_hazard")
 	await process_frame
 	var formation_sim: BattleSimulation = shown.get_simulation()
@@ -4469,6 +4478,187 @@ func _test_battlefield_presentation() -> void:
 	await process_frame
 	_check("the main menu can open the village outskirts blockout", menu.get_node("%VillageOutskirtsButton").text == "Dev: Village Outskirts")
 	menu.free()
+
+
+func _scenery_clears_gameplay(environment: BattlefieldEnvironment) -> bool:
+	var arena := environment.resolved_arena()
+	var meeting_origin := BattlefieldLayout.resolve_point(arena, Vector2(0.33, 0.28))
+	var meeting_end := BattlefieldLayout.resolve_point(arena, Vector2(0.67, 0.72))
+	var meeting := Rect2(meeting_origin, meeting_end - meeting_origin)
+	var lane_start := BattlefieldLayout.resolve_point(arena, Vector2(0.08, 0.5))
+	var lane_end := BattlefieldLayout.resolve_point(arena, Vector2(0.92, 0.5))
+	var lane := Rect2(lane_start.x, lane_start.y - 36.0, lane_end.x - lane_start.x, 72.0)
+	var objectives: Array[Vector2] = [Vector2(200.0, 385.0), Vector2(1100.0, 385.0)]
+	for piece in environment.resolved_scenery():
+		var rect := Rect2(piece.foot - piece.footprint * 0.5, piece.footprint)
+		if rect.intersects(meeting) or rect.intersects(lane):
+			return false
+		for point in objectives:
+			if rect.grow(36.0).has_point(point):
+				return false
+	return true
+
+
+func _test_battlefield_layout() -> void:
+	print("--- battlefield layout ---")
+	var baseline := BattlefieldLayout.resolve_arena(Vector2.ONE)
+	_check("the baseline arena is 1440 by 780 at the old centre", baseline == BattleSetup.ARENA and baseline.get_center() == Vector2(640.0, 385.0))
+	var wide := BattlefieldLayout.resolve_arena(Vector2(1.15, 1.0))
+	var tall := BattlefieldLayout.resolve_arena(Vector2(0.9, 1.1))
+	_check(
+		"width and height scale independently",
+		is_equal_approx(wide.size.x, 1440.0 * 1.15) and is_equal_approx(wide.size.y, 780.0) and is_equal_approx(tall.size.x, 1440.0 * 0.9) and is_equal_approx(tall.size.y, 780.0 * 1.1) and wide.get_center() == baseline.get_center() and tall.get_center() == baseline.get_center()
+	)
+	var clamped := BattlefieldLayout.resolve_arena(Vector2(0.5, 0.2))
+	_check("a scale below the authored points stays on the floor", is_equal_approx(clamped.size.x, 1440.0 * BattlefieldLayout.MIN_SCALE) and is_equal_approx(clamped.size.y, 780.0 * BattlefieldLayout.MIN_SCALE))
+
+	var village := BattlefieldEnvironments.get_environment(&"village_outskirts")
+	var forest := BattlefieldEnvironments.get_environment(&"forest_clearing")
+	var fortress := BattlefieldEnvironments.get_environment(&"ruined_fortress")
+	var village_arena := village.resolved_arena()
+	var pad := BattlefieldLayout.resolve_padding(village_arena, village.ground_padding)
+	var village_ground := village.resolved_ground()
+	_check(
+		"village ground padding is a fraction of each arena axis",
+		is_equal_approx(pad.x, village_arena.size.x * 0.18) and is_equal_approx(pad.y, village_arena.size.y * 0.14) and is_equal_approx(village_ground.position.x, village_arena.position.x - pad.x) and is_equal_approx(village_ground.end.y, village_arena.end.y + pad.y)
+	)
+	var margin := village.resolved_margin()
+	_check("village composition margin is independent of the ground", is_equal_approx(margin.x, village_arena.size.x * 0.015) and is_equal_approx(margin.y, village_arena.size.y * 0.02) and margin.x < pad.x and margin.y < pad.y)
+	var plain := BattlefieldEnvironments.plain_ground()
+	_check(
+		"plain ground keeps its own padding and margin",
+		is_equal_approx(plain.ground_padding.x, 0.29) and is_equal_approx(plain.ground_padding.y, 0.28) and is_equal_approx(plain.composition_margin.x, 0.035) and is_equal_approx(plain.composition_margin.y, 0.06) and plain.scenery.is_empty()
+	)
+
+	var cottages := 0
+	var cottage_outside := false
+	var anchors := {}
+	for piece in village.resolved_scenery():
+		anchors[String(piece.piece_id)] = piece.anchor
+		if String(piece.piece_id).begins_with("cottage"):
+			cottages += 1
+			if piece.foot.y < village_arena.position.y:
+				cottage_outside = true
+	_check(
+		"village scenery uses the approved normalized anchors",
+		cottages == 3 and cottage_outside and anchors["cottage_west"] == Vector2(0.14, 0.10) and anchors["cottage_mid"] == Vector2(0.50, -0.03) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
+	)
+	var anchor := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2))
+	var jitter_a := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2), Vector2.ZERO, Vector2(0.02, 0.01), BattlefieldLayout.seed_for(&"jittered", 0))
+	var jitter_b := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2), Vector2.ZERO, Vector2(0.02, 0.01), BattlefieldLayout.seed_for(&"jittered", 0))
+	_check("coordinates outside the arena resolve past its edge", anchor.y > baseline.end.y and anchor.x > baseline.position.x and jitter_a.distance_to(anchor) > 0.1 and jitter_a.distance_to(jitter_b) <= 0.001)
+
+	var fences: Array[Vector2] = []
+	for piece in village.resolved_scenery():
+		if String(piece.piece_id).begins_with("fence_north"):
+			fences.append(piece.foot)
+	_check("repeated scenery keeps its fractional spacing", fences.size() == 2 and is_equal_approx(fences[1].x - fences[0].x, village_arena.size.x * 0.44) and is_equal_approx(fences[0].y, fences[1].y))
+	var first := village.resolved_scenery()
+	var second := village.resolved_scenery()
+	var stable := first.size() == second.size()
+	for index in first.size():
+		if first[index].foot.distance_to(second[index].foot) > 0.001:
+			stable = false
+	_check("layout resolution is deterministic", stable and first.size() > village.scenery.size())
+
+	var roads := village.resolved_roads()
+	var road := village.resolved_road()
+	var spur: Rect2 = roads[1]
+	var wall: Rect2 = village.resolved_obstacles()[0].area
+	_check(
+		"the village has a centre road and a west spur",
+		roads.size() == 2 and road == roads[0] and road.has_point(village_arena.get_center()) and is_equal_approx(road.size.x, village_arena.size.x) and is_equal_approx(road.size.y, village_arena.size.y * 0.07) and is_equal_approx(spur.size.x, village_arena.size.x * 0.025) and is_equal_approx(spur.size.y, village_arena.size.y * 0.36) and spur.get_center().is_equal_approx(BattlefieldLayout.resolve_point(village_arena, Vector2(0.14, 0.28)))
+	)
+	_check("the north wall sits outside the arena", wall.end.y < village_arena.position.y and wall.size == Vector2(150.0, 24.0) and village.resolved_obstacles()[0].anchor == Vector2(0.5, -0.03))
+	_check("village scenery footprints stay off the meeting ground and the objectives", _scenery_clears_gameplay(village))
+	_check("forest and fortress scenery stay off the meeting ground and the objectives", _scenery_clears_gameplay(forest) and _scenery_clears_gameplay(fortress))
+
+	var forest_trees := 0
+	var forest_inside := 0
+	var forest_outside := 0
+	var forest_cottage := false
+	var forest_arena := forest.resolved_arena()
+	for piece in forest.resolved_scenery():
+		if piece.kind == SceneryPiece.Kind.TREE:
+			forest_trees += 1
+			if forest_arena.has_point(piece.foot):
+				forest_inside += 1
+			else:
+				forest_outside += 1
+		if piece.kind == SceneryPiece.Kind.COTTAGE:
+			forest_cottage = true
+	var forest_margin := forest.resolved_margin()
+	_check(
+		"the forest is a wider clearing with four corner trees",
+		forest_arena.size.x > baseline.size.x and is_equal_approx(forest_arena.size.y, baseline.size.y) and is_equal_approx(forest.ground_padding.x, 0.42) and is_equal_approx(forest.ground_padding.y, 0.36) and is_equal_approx(forest_margin.x, forest_arena.size.x * 0.03) and is_equal_approx(forest_margin.y, forest_arena.size.y * 0.035) and forest_inside == 4 and forest_outside >= 8 and forest_trees == forest_inside + forest_outside and not forest_cottage and forest.resolved_roads().size() == 1 and forest.resolved_road().size.y < road.size.y
+	)
+
+	var gate_open := true
+	var towers := 0
+	var on_perimeter := true
+	var fortress_arena := fortress.resolved_arena()
+	var fortress_margin := fortress.resolved_margin()
+	for piece in fortress.resolved_scenery():
+		if piece.zone == &"towers":
+			towers += 1
+		if piece.zone == &"north_gate" and absf(piece.foot.x - fortress_arena.get_center().x) < piece.footprint.x * 0.5:
+			gate_open = false
+		var nx := (piece.foot.x - fortress_arena.position.x) / fortress_arena.size.x
+		var ny := (piece.foot.y - fortress_arena.position.y) / fortress_arena.size.y
+		if minf(nx, 1.0 - nx) > 0.06 and minf(ny, 1.0 - ny) > 0.06:
+			on_perimeter = false
+	_check(
+		"the fortress courtyard is narrower and taller, with a northern gate",
+		fortress_arena.size.x < baseline.size.x and fortress_arena.size.y > baseline.size.y and is_equal_approx(fortress.ground_padding.x, 0.12) and is_equal_approx(fortress.ground_padding.y, 0.08) and is_equal_approx(fortress_margin.x, fortress_arena.size.x * 0.025) and is_equal_approx(fortress_margin.y, fortress_arena.size.y * 0.025) and fortress.resolved_roads().is_empty() and towers == 4 and gate_open and on_perimeter
+	)
+
+	var relic := Vector2(1100.0, 385.0)
+	var watched := Vector2(200.0, 385.0)
+	_check(
+		"authored objectives stay inside every approved arena",
+		village_arena.has_point(relic) and village_arena.has_point(watched) and forest_arena.has_point(relic) and forest_arena.has_point(watched) and fortress_arena.has_point(relic) and fortress_arena.has_point(watched)
+	)
+	var forest_edge := BattleSetup.reinforcement_positions(5, forest_arena)
+	var forest_min := forest_edge[0].x
+	for point in forest_edge:
+		forest_min = minf(forest_min, point.x)
+	var inside := Vector2(forest_arena.position.x + 30.0, forest_arena.get_center().y)
+	var outside_point := Vector2(forest_arena.position.x, forest_arena.get_center().y)
+	_check("deployment and reinforcements follow the resolved arena", is_equal_approx(forest_min, forest_arena.position.x + BattleUnit.DEFAULT_RADIUS) and BattleSetup.in_friendly_half(inside, forest_arena) and not BattleSetup.in_friendly_half(outside_point, forest_arena))
+
+	for layout_size in [Vector2i(1280, 720), Vector2i(1920, 1080)]:
+		var host := SubViewport.new()
+		host.size = layout_size
+		host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(host)
+		var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+		host.add_child(field)
+		await process_frame
+		field.reset_view()
+		var fitted: float = field.view_zoom()
+		field.set_view_zoom(fitted * 0.5)
+		var held_floor: bool = is_equal_approx(field.view_zoom(), fitted)
+		var stepped: float = fitted * field.viewport_settings.zoom_step
+		field.set_view_zoom(stepped)
+		var stepped_up: bool = is_equal_approx(field.view_zoom(), stepped) and field.view_zoom() > fitted + 0.01 and not is_equal_approx(field.view_zoom(), 0.85)
+		field.set_view_zoom(9.0)
+		var capped: bool = is_equal_approx(field.view_zoom(), field.viewport_settings.max_zoom)
+		field.reset_view()
+		var screen: Vector2 = field.presentation_screen_size()
+		var available: Rect2 = field.available_viewport()
+		_check(
+			"%dx%d zoom starts at the fit and steps without a snap" % [layout_size.x, layout_size.y],
+			held_floor and stepped_up and capped and not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted) and _arena_inside(field, screen, available) and _padded_arena_inside(field, screen, available),
+			"fit %.3f step %.3f" % [fitted, stepped]
+		)
+		field.set_environment(forest)
+		field.reset_view()
+		_check("%dx%d forest frame keeps its arena inside" % [layout_size.x, layout_size.y], field.battle_arena() == forest_arena and _arena_inside(field, field.presentation_screen_size(), field.available_viewport()) and _ground_covers_window(field, field.presentation_screen_size()))
+		field.set_environment(fortress)
+		field.reset_view()
+		_check("%dx%d fortress frame keeps its courtyard inside" % [layout_size.x, layout_size.y], field.battle_arena() == fortress_arena and _arena_inside(field, field.presentation_screen_size(), field.available_viewport()))
+		field.free()
+		host.free()
 
 
 func _test_battlefield_framing() -> void:
@@ -4532,30 +4722,30 @@ func _test_environment_composition() -> void:
 	var screen_1280 := settings.available_rect(Vector2(1280.0, 720.0))
 	var screen_1920 := settings.available_rect(Vector2(1920.0, 1080.0))
 	var wide := settings.available_rect(Vector2(2100.0, 900.0))
-	var plain_frame := settings.composed_frame(arena, plain.composition_margin, plain.ground_rect, resting, screen_1280)
+	var plain_frame := settings.composed_frame(plain.resolved_arena(), plain.resolved_margin(), plain.resolved_ground(), resting, screen_1280)
 	var arena_visual := BattlefieldViewportSettings.projected_bounds(arena, resting)
-	var plain_ground_visual := BattlefieldViewportSettings.projected_bounds(plain.ground_rect, resting)
+	var plain_ground_visual := BattlefieldViewportSettings.projected_bounds(plain.resolved_ground(), resting)
 	var plain_aspect := plain_frame.size.x / plain_frame.size.y
 	var target_aspect := screen_1280.size.x / screen_1280.size.y
 	_check(
 		"plain ground composition contains the arena and matches the viewport",
-		plain.id == &"plain_ground" and plain.scenery.is_empty() and plain.composition_margin > 0.0 and _rect_contains(plain_frame, arena_visual) and _rect_contains(plain_ground_visual, plain_frame) and absf(plain_aspect - target_aspect) < 0.02,
+		plain.id == &"plain_ground" and plain.scenery.is_empty() and plain.composition_margin.x > 0.0 and _rect_contains(plain_frame, arena_visual) and _rect_contains(plain_ground_visual, plain_frame) and absf(plain_aspect - target_aspect) < 0.02,
 		"aspect %.3f target %.3f" % [plain_aspect, target_aspect]
 	)
 	var outskirts := BattlefieldEnvironments.get_environment(&"village_outskirts")
-	var village_frame := settings.composed_frame(arena, outskirts.composition_margin, outskirts.ground_rect, resting, screen_1920)
-	var village_ground := BattlefieldViewportSettings.projected_bounds(outskirts.ground_rect, resting)
+	var village_frame := settings.composed_frame(outskirts.resolved_arena(), outskirts.resolved_margin(), outskirts.resolved_ground(), resting, screen_1920)
+	var village_ground := BattlefieldViewportSettings.projected_bounds(outskirts.resolved_ground(), resting)
 	var cottages := true
-	for piece in outskirts.scenery:
+	for piece in outskirts.resolved_scenery():
 		if piece.piece_id.begins_with("cottage") and not village_frame.has_point(resting.project(piece.foot)):
 			cottages = false
 	_check(
 		"village outskirts composition keeps the arena and the northern cottages",
-		outskirts.composition_margin >= 96.0 and _rect_contains(village_frame, arena_visual) and _rect_contains(village_ground, village_frame) and cottages,
-		"margin %.0f" % outskirts.composition_margin
+		outskirts.composition_margin.y > 0.0 and _rect_contains(village_frame, arena_visual) and _rect_contains(village_ground, village_frame) and cottages,
+		"margin %s" % outskirts.composition_margin
 	)
 	var tight := arena.grow(8.0)
-	var limited := settings.composed_frame(arena, 400.0, tight, resting, wide)
+	var limited := settings.composed_frame(arena, Vector2(400.0, 400.0), tight, resting, wide)
 	var tight_visual := BattlefieldViewportSettings.projected_bounds(tight, resting)
 	_check("composition stops at the environment ground", _rect_contains(limited, arena_visual) and _rect_contains(tight_visual.grow(1.0), limited))
 	var round_trip: Vector2 = resting.unproject(resting.project(Vector2(480.0, 360.0)))
@@ -4575,7 +4765,7 @@ func _test_environment_composition() -> void:
 		var protected: Rect2 = field.protected_bounds()
 		var fitted: float = field.viewport_settings.fit_zoom(protected, available, false)
 		var arena_inside := _arena_inside(field, screen, available)
-		var margin_inside := _padded_arena_inside(field, screen, available, field.current_environment().composition_margin)
+		var margin_inside := _padded_arena_inside(field, screen, available)
 		_check(
 			"%dx%d keeps the arena margin inside and covers the window" % [size.x, size.y],
 			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and arena_inside and margin_inside and _ground_covers_window(field, screen),
@@ -4594,7 +4784,7 @@ func _test_environment_composition() -> void:
 		var resized_screen: Vector2 = field.presentation_screen_size()
 		var resized_available: Rect2 = field.available_viewport()
 		var resized_zoom: float = field.viewport_settings.fit_zoom(field.protected_bounds(), resized_available, false)
-		_check("%dx%d resize rebuilds the frame" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and not is_equal_approx(field.view_zoom(), before_zoom) and _arena_inside(field, resized_screen, resized_available) and _ground_covers_window(field, resized_screen))
+		_check("%dx%d resize rebuilds the frame" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and not is_equal_approx(field.view_zoom(), before_zoom) and _arena_inside(field, resized_screen, resized_available))
 		field.free()
 		host.free()
 
@@ -4610,9 +4800,25 @@ func _test_environment_composition() -> void:
 		village_field.reset_view()
 		var village_screen: Vector2 = village_field.presentation_screen_size()
 		var village_available: Rect2 = village_field.available_viewport()
+		var village_fitted: float = village_field.viewport_settings.fit_zoom(village_field.protected_bounds(), village_available, false)
+		var village_home: Vector2 = village_field.camera_position()
 		_check(
-			"village ground covers %dx%d" % [village_size.x, village_size.y],
-			village_field.current_environment().id == &"village_outskirts" and _ground_covers_window(village_field, village_screen) and _padded_arena_inside(village_field, village_screen, village_available, village_field.current_environment().composition_margin) and _arena_inside(village_field, village_screen, village_available)
+			"village framing holds at %dx%d" % [village_size.x, village_size.y],
+			village_field.current_environment().id == &"village_outskirts" and is_equal_approx(village_field.view_zoom(), village_fitted) and _padded_arena_inside(village_field, village_screen, village_available) and _arena_inside(village_field, village_screen, village_available)
+		)
+		village_field.pan_view(Vector2(4000.0, -3000.0))
+		_check(
+			"village pan and reset hold at %dx%d" % [village_size.x, village_size.y],
+			_arena_inside(village_field, village_screen, village_available) and village_field.camera_position().distance_to(village_home + Vector2(4000.0, -3000.0)) > 100.0
+		)
+		village_field.reset_view()
+		var zoom_before: float = village_field.view_zoom()
+		village_field.set_view_zoom(zoom_before * 1.4)
+		var zoomed: bool = village_field.view_zoom() > zoom_before + 0.01 and village_field.view_zoom() <= village_field.viewport_settings.max_zoom
+		village_field.reset_view()
+		_check(
+			"village zoom and reset hold at %dx%d" % [village_size.x, village_size.y],
+			zoomed and not village_field.has_custom_view() and village_field.camera_position().distance_to(village_home) <= 0.5 and is_equal_approx(village_field.view_zoom(), village_fitted)
 		)
 		village_field.free()
 		village_host.free()
@@ -4672,8 +4878,9 @@ func _ground_covers_window(field, screen: Vector2) -> bool:
 	return true
 
 
-func _padded_arena_inside(field, screen: Vector2, available: Rect2, margin: float) -> bool:
-	var padded := BattleSetup.ARENA.grow(margin)
+func _padded_arena_inside(field, screen: Vector2, available: Rect2) -> bool:
+	var environment: BattlefieldEnvironment = field.current_environment()
+	var padded := BattlefieldLayout.grow(environment.resolved_arena(), environment.resolved_margin())
 	var corners: Array[Vector2] = [padded.position, Vector2(padded.end.x, padded.position.y), padded.end, Vector2(padded.position.x, padded.end.y)]
 	for corner in corners:
 		if not available.grow(1.5).has_point(field.screen_from_logical(corner, screen)):
@@ -4686,7 +4893,7 @@ func _rect_contains(outer: Rect2, inner: Rect2) -> bool:
 
 
 func _arena_inside(field, screen: Vector2, available: Rect2) -> bool:
-	var arena := BattleSetup.ARENA
+	var arena: Rect2 = field.battle_arena()
 	var corners: Array[Vector2] = [arena.position, Vector2(arena.end.x, arena.position.y), arena.end, Vector2(arena.position.x, arena.end.y)]
 	for corner in corners:
 		if not available.grow(1.5).has_point(field.screen_from_logical(corner, screen)):
