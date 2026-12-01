@@ -1294,7 +1294,6 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if formation == null:
 		return
 	var slot := group.slot_position(unit.home_offset)
-	var threat_id := _nearest_enemy_within(unit, formation.threat_radius)
 	var flexible := _uses_flexible(group)
 	# Flexible ignores the formation's engaging-rank limit. Disciplined does not.
 	var may_chase := flexible or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
@@ -1304,22 +1303,31 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		_refresh_objective_target(unit)
 		target_id = unit.target_id
 		defending = target_id != BattleUnit.OBJECTIVE_TARGET
-	elif may_chase and _has_valid_target(unit):
-		target_id = unit.target_id
-	elif may_chase:
-		target_id = _grouped_target(unit, group)
-		if flexible and target_id == BattleUnit.NO_TARGET:
-			target_id = _melee_target(unit)
-			defending = target_id != BattleUnit.NO_TARGET
-		elif not flexible and target_id == BattleUnit.NO_TARGET:
-			target_id = _support_target(unit, group)
-			defending = target_id != BattleUnit.NO_TARGET
-	elif threat_id != BattleUnit.NO_TARGET:
-		target_id = threat_id
-		defending = unit.rank >= formation.engage_ranks or formation.engage == FormationData.EngageMode.LOCAL
-	elif not flexible:
-		target_id = _support_target(unit, group)
-		defending = target_id != BattleUnit.NO_TARGET
+	else:
+		var personal := _personal_threat(unit, group)
+		var proposal := BattleUnit.NO_TARGET
+		var local_contact := false
+		if may_chase:
+			proposal = _grouped_target(unit, group)
+			if flexible and proposal == BattleUnit.NO_TARGET:
+				proposal = _melee_target(unit)
+				local_contact = proposal != BattleUnit.NO_TARGET
+			elif not flexible and proposal == BattleUnit.NO_TARGET:
+				# Support names a shared fight. It does not drop the slot leash.
+				proposal = _support_target(unit, group)
+		elif personal != BattleUnit.NO_TARGET:
+			proposal = personal
+		elif not flexible:
+			proposal = _support_target(unit, group)
+		if personal != BattleUnit.NO_TARGET and personal != proposal and (_significantly_closer(unit, personal, proposal) or _blocks_approach(unit, personal, proposal) or _outside_immediate(unit, group, proposal)):
+			proposal = personal
+			local_contact = false
+		if _retain_target(unit, group, proposal, personal):
+			proposal = unit.target_id
+		target_id = proposal
+		# A rear or local soldier may step out to an enemy who has reached them.
+		# Joining someone else's fight stays on the leash.
+		defending = local_contact or (not may_chase and personal != BattleUnit.NO_TARGET and target_id == personal)
 	if target_id == BattleUnit.NO_TARGET:
 		unit.target_id = BattleUnit.NO_TARGET
 		unit.flexible_commit = false
@@ -1793,6 +1801,9 @@ func _grouped_target(unit: BattleUnit, group: FormationGroup) -> int:
 ## A kept nearby target may sit a little outside the acquire radius so a
 ## soldier on the boundary does not drop the fight and pick it up again.
 const FLEXIBLE_RELEASE := 24.0
+## A living target is kept when the alternative is not at least this much closer.
+## Same width as the flexible release band, so two nearly equal fights do not swap.
+const TARGET_RETAIN_MARGIN := 24.0
 
 
 func _flexible_reaches(unit: BattleUnit, _releasing: bool) -> bool:
@@ -1897,12 +1908,16 @@ func _formation_already_fighting(group: FormationGroup, target_id: int) -> bool:
 func _flexible_prefers(unit: BattleUnit, candidate_id: int, distance: float, best_id: int, best_attackers: int, best_distance: float) -> bool:
 	if best_id == BattleUnit.NO_TARGET:
 		return true
-	var attackers := _flexible_attackers(unit.team, candidate_id, unit.id)
-	if attackers != best_attackers:
-		return attackers < best_attackers
-	if absf(distance - best_distance) > 0.5:
-		return distance < best_distance
-	return candidate_id < best_id
+	# Attacker count breaks ties between fights that are already similarly close.
+	# A much nearer enemy stays the fight even when someone else is already on them.
+	if absf(distance - best_distance) <= TARGET_RETAIN_MARGIN:
+		var attackers := _flexible_attackers(unit.team, candidate_id, unit.id)
+		if attackers != best_attackers:
+			return attackers < best_attackers
+		if absf(distance - best_distance) > 0.5:
+			return distance < best_distance
+		return candidate_id < best_id
+	return distance < best_distance
 
 
 ## Anyone already committed to this target, whether or not they are in range yet.
@@ -1933,6 +1948,154 @@ func _melee_target(unit: BattleUnit) -> int:
 	return best_id
 
 
+func _gap_between(unit: BattleUnit, other: BattleUnit) -> float:
+	return unit.position.distance_to(other.position) - unit.radius - other.radius
+
+
+func _gap_to_target(unit: BattleUnit, target_id: int) -> float:
+	if target_id == BattleUnit.NO_TARGET:
+		return INF
+	return unit.position.distance_to(_hostile_position(target_id)) - unit.radius - _hostile_radius(target_id)
+
+
+## Within the retain margin, the enemy with fewer soldiers already committed wins.
+## Outside it, the nearer enemy wins. Equal gaps keep the lower id.
+func _prefers_engagement(unit: BattleUnit, other_id: int, gap: float, best_id: int, best_gap: float) -> bool:
+	if best_id == BattleUnit.NO_TARGET:
+		return true
+	if absf(gap - best_gap) <= TARGET_RETAIN_MARGIN:
+		var attackers := _flexible_attackers(unit.team, other_id, unit.id)
+		var best_attackers := _flexible_attackers(unit.team, best_id, unit.id)
+		if attackers != best_attackers:
+			return attackers < best_attackers
+		if absf(gap - best_gap) > 0.5:
+			return gap < best_gap
+		return other_id < best_id
+	return gap < best_gap
+
+
+func _significantly_closer(unit: BattleUnit, candidate_id: int, current_id: int) -> bool:
+	if candidate_id == BattleUnit.NO_TARGET or candidate_id == current_id:
+		return false
+	return _gap_to_target(unit, candidate_id) + TARGET_RETAIN_MARGIN < _gap_to_target(unit, current_id)
+
+
+## An enemy inside this soldier's threat radius who is also a legal fight for
+## their formation. A lane enemy must be in the lane. A forward rank must be ahead.
+## A rear or local soldier may answer anyone who has reached their own radius.
+func _personal_threat(unit: BattleUnit, group: FormationGroup) -> int:
+	var formation := group.formation
+	var radius := _immediate_radius(unit, formation)
+	if formation == null or radius <= 0.0:
+		return BattleUnit.NO_TARGET
+	var best_id := BattleUnit.NO_TARGET
+	var best_gap := INF
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		if unit.position.distance_to(other.position) > radius:
+			continue
+		if not _threat_allowed(unit, group, other):
+			continue
+		var gap := _gap_between(unit, other)
+		if _prefers_engagement(unit, other.id, gap, best_id, best_gap):
+			best_gap = gap
+			best_id = other.id
+	return best_id
+
+
+func _threat_allowed(unit: BattleUnit, group: FormationGroup, enemy: BattleUnit) -> bool:
+	var formation := group.formation
+	if formation == null:
+		return false
+	var chasing := _uses_flexible(group) or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
+	if not chasing or formation.engage == FormationData.EngageMode.LOCAL:
+		return true
+	if formation.engage == FormationData.EngageMode.LANE:
+		return _in_engagement_lane(unit, group, enemy.position)
+	return (enemy.position - unit.position).dot(group.facing) > 0.0
+
+
+func _retain_target(unit: BattleUnit, group: FormationGroup, proposal: int, personal: int) -> bool:
+	if not _target_remains_legal(unit, group, unit.target_id):
+		return false
+	if personal != BattleUnit.NO_TARGET and personal != unit.target_id:
+		if _blocks_approach(unit, personal, unit.target_id) or _outside_immediate(unit, group, unit.target_id):
+			return false
+	if _significantly_closer(unit, personal, unit.target_id):
+		return false
+	if _blocks_approach(unit, proposal, unit.target_id):
+		return false
+	if _significantly_closer(unit, proposal, unit.target_id):
+		return false
+	return true
+
+
+## The other enemy stands in the corridor between this soldier and the target.
+func _blocks_approach(unit: BattleUnit, blocker_id: int, target_id: int) -> bool:
+	if blocker_id == BattleUnit.NO_TARGET or blocker_id == target_id or target_id == BattleUnit.NO_TARGET:
+		return false
+	var to_target := _hostile_position(target_id) - unit.position
+	var span := to_target.length()
+	if span <= 0.01:
+		return false
+	var forward := to_target / span
+	var to_block := _hostile_position(blocker_id) - unit.position
+	var along := to_block.dot(forward)
+	if along <= unit.radius:
+		return false
+	var lateral := (to_block - forward * along).length()
+	var corridor := unit.radius + _hostile_radius(blocker_id)
+	if lateral > corridor:
+		return false
+	return along + _hostile_radius(blocker_id) < span - _hostile_radius(target_id)
+
+
+func _outside_immediate(unit: BattleUnit, group: FormationGroup, target_id: int) -> bool:
+	if target_id == BattleUnit.NO_TARGET or target_id == BattleUnit.OBJECTIVE_TARGET:
+		return false
+	var formation := group.formation
+	if formation == null:
+		return false
+	var radius := _immediate_radius(unit, formation)
+	if radius <= 0.0:
+		return false
+	return unit.position.distance_to(_hostile_position(target_id)) > radius
+
+
+## Line and forward formations use their threat radius. Loose already searches that
+## wide bubble through its own local and support rules, so an immediate threat
+## there is contact plus the same 12px release used when a fight is dropped.
+func _immediate_radius(unit: BattleUnit, formation: FormationData) -> float:
+	if formation == null:
+		return 0.0
+	if formation.engage == FormationData.EngageMode.LOCAL:
+		return _contact_range(unit) + unit.radius + BattleUnit.DEFAULT_RADIUS + 12.0
+	return formation.threat_radius
+
+
+func _target_remains_legal(unit: BattleUnit, group: FormationGroup, target_id: int) -> bool:
+	if not _has_valid_target(unit) or unit.target_id != target_id:
+		return false
+	if target_id == BattleUnit.OBJECTIVE_TARGET:
+		return true
+	if target_id < 0 or target_id >= units.size():
+		return false
+	if _uses_flexible(group):
+		return true
+	var enemy: BattleUnit = units[target_id]
+	var formation := group.formation
+	if formation == null:
+		return false
+	if _support_candidate(unit, group, enemy):
+		return true
+	if formation.engage == FormationData.EngageMode.LANE and unit.rank < formation.engage_ranks:
+		return _in_engagement_lane(unit, group, enemy.position)
+	if formation.engage == FormationData.EngageMode.FRONT and unit.rank < formation.engage_ranks:
+		return (enemy.position - unit.position).dot(group.facing) > 0.0
+	return unit.position.distance_to(enemy.position) <= formation.threat_radius + TARGET_RETAIN_MARGIN
+
+
 func _nearest_in_lane(unit: BattleUnit, group: FormationGroup) -> int:
 	var lane := group.formation.lane_width
 	if lane <= 0.0:
@@ -1940,7 +2103,7 @@ func _nearest_in_lane(unit: BattleUnit, group: FormationGroup) -> int:
 	var across := -group.facing.orthogonal()
 	var slot := group.slot_position(unit.home_offset)
 	var best_id := BattleUnit.NO_TARGET
-	var best_distance_sq := INF
+	var best_gap := INF
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
@@ -1949,20 +2112,22 @@ func _nearest_in_lane(unit: BattleUnit, group: FormationGroup) -> int:
 			continue
 		if absf(to_slot.dot(across)) > lane:
 			continue
-		var distance_sq := unit.position.distance_squared_to(other.position)
-		if distance_sq < best_distance_sq:
-			best_distance_sq = distance_sq
+		var gap := _gap_between(unit, other)
+		if _prefers_engagement(unit, other.id, gap, best_id, best_gap):
+			best_gap = gap
 			best_id = other.id
+	var best_distance_sq := INF if best_id == BattleUnit.NO_TARGET else unit.position.distance_squared_to(units[best_id].position)
 	return _consider_objective(unit.position, best_id, best_distance_sq, unit.team, group.facing, slot, across, lane)
 
 
 func _nearest_ahead_of(unit: BattleUnit, facing: Vector2) -> int:
-	return _nearest_ahead_of_point(unit.position, facing, unit.team)
+	return _nearest_ahead_of_point(unit.position, facing, unit.team, unit)
 
 
-func _nearest_ahead_of_point(origin: Vector2, facing: Vector2, team: BattleUnit.Team) -> int:
+func _nearest_ahead_of_point(origin: Vector2, facing: Vector2, team: BattleUnit.Team, seeker: BattleUnit = null) -> int:
 	var best_id := BattleUnit.NO_TARGET
 	var best_distance_sq := INF
+	var best_gap := INF
 	for other in units:
 		if not other.alive or other.team == team:
 			continue
@@ -1970,7 +2135,13 @@ func _nearest_ahead_of_point(origin: Vector2, facing: Vector2, team: BattleUnit.
 		if to_other.dot(facing) <= 0.0:
 			continue
 		var distance_sq := to_other.length_squared()
-		if distance_sq < best_distance_sq:
+		if seeker != null:
+			var gap := _gap_between(seeker, other)
+			if _prefers_engagement(seeker, other.id, gap, best_id, best_gap):
+				best_gap = gap
+				best_distance_sq = distance_sq
+				best_id = other.id
+		elif distance_sq < best_distance_sq:
 			best_distance_sq = distance_sq
 			best_id = other.id
 	return _consider_objective(origin, best_id, best_distance_sq, team, facing)
@@ -1987,22 +2158,6 @@ func _nearest_enemy_from_point(origin: Vector2, team: BattleUnit.Team) -> int:
 			best_distance_sq = distance_sq
 			best_id = other.id
 	return _consider_objective(origin, best_id, best_distance_sq, team, Vector2.ZERO)
-
-
-func _nearest_enemy_within(unit: BattleUnit, radius: float) -> int:
-	if radius <= 0.0:
-		return BattleUnit.NO_TARGET
-	var limit_sq := radius * radius
-	var best_id := BattleUnit.NO_TARGET
-	var best_distance_sq := limit_sq
-	for other in units:
-		if not other.alive or other.team == unit.team:
-			continue
-		var distance_sq := unit.position.distance_squared_to(other.position)
-		if distance_sq <= limit_sq and (best_id == BattleUnit.NO_TARGET or distance_sq < best_distance_sq):
-			best_distance_sq = distance_sq
-			best_id = other.id
-	return _consider_objective(unit.position, best_id, best_distance_sq, unit.team, Vector2.ZERO, Vector2.INF, Vector2.ZERO, -1.0, limit_sq)
 
 
 func _enemy_in_attack_range(unit: BattleUnit) -> bool:
