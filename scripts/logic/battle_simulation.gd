@@ -1161,7 +1161,8 @@ func _uses_flexible(group: FormationGroup) -> bool:
 
 
 ## Hold the anchor for the whole local fight, including the walk in, and while
-## soldiers are still returning to their slots. A distant march does not hold it.
+## a soldier is still more than a body-width past the slot leash. A neighbour's
+## shove can leave someone a few pixels past that leash; that does not hold it.
 func _flexible_group_holding(group: FormationGroup) -> bool:
 	var coming_home := false
 	for member_id in group.member_ids:
@@ -1170,9 +1171,15 @@ func _flexible_group_holding(group: FormationGroup) -> bool:
 			continue
 		if _flexible_fight(member, group):
 			return true
-		if _outside_home(member, group):
+		if _returning_to_slot(member, group):
 			coming_home = true
 	return coming_home
+
+
+## The combat leash is unchanged. Waiting on a walk home starts only after the
+## soldier is past that leash by their own body diameter.
+func _returning_to_slot(unit: BattleUnit, group: FormationGroup) -> bool:
+	return unit.position.distance_to(group.slot_position(unit.home_offset)) > _slot_leash(unit, group) + unit.radius * 2.0
 
 
 func _in_melee_with_current_target(unit: BattleUnit) -> bool:

@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
+	_test_flexible_regroup_threshold()
 	_test_coordinated_support()
 	_test_formation_identity()
 	_test_enemy_formations()
@@ -1257,6 +1258,74 @@ func _test_strategic_movement() -> void:
 	var anchor_after_warning: float = hazard_group.anchor.x
 	_tick_for(hazard["sim"], 0.8)
 	_check("a bomb pauses the march without replacing its destination", saw_evade and hazard_group.strategic_unit_id == hazard_destination and hazard_destination == hazard_enemy.id and anchor_after_warning < anchor_at_warning + 12.0 and hazard_group.anchor.x > anchor_after_warning + 15.0)
+
+
+func _test_flexible_regroup_threshold() -> void:
+	print("--- flexible regroup threshold ---")
+	var held := _form_battle(&"line", 4, Vector2(400.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var held_group: FormationGroup = held["group"]
+	var held_far := _add_statue(held["sim"], Vector2(1100.0, 400.0))
+	held_far.attack = 0
+	var held_soldier: BattleUnit = held["sim"].units[held_group.member_ids[0]]
+	var held_leash := held_soldier.radius + held_soldier.attack_range
+	var held_slack := held_soldier.radius * 2.0
+	held_soldier.position = held_group.slot_position(held_soldier.home_offset) - held_group.facing * (held_leash + held_slack + 100.0)
+	var held_gap_before := held_soldier.position.distance_to(held_group.slot_position(held_soldier.home_offset))
+	var held_anchor: float = held_group.anchor.x
+	_tick_for(held["sim"], 1.0)
+	var held_gap_after := held_soldier.position.distance_to(held_group.slot_position(held_soldier.home_offset))
+	_check(
+		"a soldier substantially past the slot leash holds a flexible formation while returning",
+		held_group.strategic_unit_id == held_far.id and held_group.strategic_active and absf(held_group.anchor.x - held_anchor) < 2.0 and held_gap_after < held_gap_before - 30.0 and held_gap_after > held_leash + held_slack,
+		"anchor %.1f gap %.1f to %.1f slack %.1f" % [held_group.anchor.x - held_anchor, held_gap_before, held_gap_after, held_slack]
+	)
+
+	var slight := _form_battle(&"line", 4, Vector2(400.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var slight_group: FormationGroup = slight["group"]
+	var slight_far := _add_statue(slight["sim"], Vector2(1100.0, 400.0))
+	slight_far.attack = 0
+	slight["sim"].tick()
+	var slight_soldier: BattleUnit = slight["sim"].units[slight_group.member_ids[0]]
+	var slight_leash := slight_soldier.radius + slight_soldier.attack_range + float(slight_soldier.rank) * slight_group.formation.depth_spacing
+	var slight_slack := slight_soldier.radius * 2.0
+	slight_soldier.position = slight_group.slot_position(slight_soldier.home_offset) + slight_group.facing * (slight_leash + 8.0)
+	var slight_excess := slight_soldier.position.distance_to(slight_group.slot_position(slight_soldier.home_offset)) - slight_leash
+	var slight_anchor: float = slight_group.anchor.x
+	_tick_for(slight["sim"], 1.5)
+	_check(
+		"a soldier only slightly beyond the slot leash does not hold the formation",
+		slight_excess > 4.0 and slight_excess < slight_slack and slight_group.strategic_unit_id == slight_far.id and slight_group.anchor.x > slight_anchor + 50.0,
+		"excess %.1f slack %.1f advance %.1f" % [slight_excess, slight_slack, slight_group.anchor.x - slight_anchor]
+	)
+
+	var crowd := _form_battle(&"column", 6, Vector2(420.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var crowd_group: FormationGroup = crowd["group"]
+	var crowd_far := _add_statue(crowd["sim"], Vector2(1100.0, 400.0))
+	crowd_far.attack = 0
+	crowd["sim"].tick()
+	var crowd_leader: BattleUnit = crowd["sim"].units[crowd_group.member_ids[0]]
+	var crowd_leash := crowd_leader.radius + crowd_leader.attack_range + float(crowd_leader.rank) * crowd_group.formation.depth_spacing
+	var crowd_slack := crowd_leader.radius * 2.0
+	for member_id in crowd_group.member_ids:
+		var member: BattleUnit = crowd["sim"].units[member_id]
+		var member_leash := member.radius + member.attack_range + float(member.rank) * crowd_group.formation.depth_spacing
+		member.position = crowd_group.slot_position(member.home_offset) + crowd_group.facing * member_leash
+	var crowd_anchor: float = crowd_group.anchor.x
+	var minor_ticks := 0
+	var worst_excess := 0.0
+	var steps := int(round(2.5 / BattleSimulation.TICK_SECONDS))
+	for _step in steps:
+		crowd_leader.position = crowd_group.slot_position(crowd_leader.home_offset) + crowd_group.facing * (crowd_leash + 10.0)
+		crowd["sim"].tick()
+		var excess := crowd_leader.position.distance_to(crowd_group.slot_position(crowd_leader.home_offset)) - crowd_leash
+		worst_excess = maxf(worst_excess, excess)
+		if excess > 4.0 and excess <= crowd_slack:
+			minor_ticks += 1
+	_check(
+		"neighbouring soldiers cannot stall a flexible march with a minor shove",
+		crowd_group.strategic_unit_id == crowd_far.id and crowd_group.anchor.x > crowd_anchor + 80.0 and minor_ticks > steps / 2 and worst_excess <= crowd_slack,
+		"advance %.1f minor %d/%d worst %.1f slack %.1f" % [crowd_group.anchor.x - crowd_anchor, minor_ticks, steps, worst_excess, crowd_slack]
+	)
 
 
 func _enemy_body(sim: BattleSimulation, formation_id: StringName, count: int, centre: Vector2) -> FormationGroup:
@@ -5249,8 +5318,10 @@ func _test_evasion_recovery() -> void:
 	distant.move_speed = 0.0
 	distant.attack = 0
 	var march_group := march.add_group(line, Vector2.RIGHT, [marcher.id], EngagementDoctrine.Kind.FLEXIBLE)
-	var march_bomb := Vector2(420.0, 340.0)
-	march.launch_fire_bomb(march_bomb + Vector2(-30.0, 0.0), march_bomb, _warning_bomb())
+	var march_bomb := Vector2(420.0, 380.0)
+	var march_profile := _warning_bomb()
+	march_profile.fuse_duration = 2.2
+	march.launch_fire_bomb(march_bomb + Vector2(-30.0, 0.0), march_bomb, march_profile)
 	while march.bombs[0].phase != FireBomb.Phase.FUSE and march.tick_count < 30:
 		march.tick()
 	var anchor_during := march_group.anchor
@@ -5262,7 +5333,7 @@ func _test_evasion_recovery() -> void:
 	var slot_gap: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
 	_tick_for(march, 0.3)
 	var still_out: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
-	_check("a flexible anchor waits while soldiers are still walking home", slot_gap > 20.0 and still_out > 12.0 and march_group.anchor.distance_to(returning) < 0.01 and not marcher.evading)
+	_check("a flexible anchor waits while soldiers are still walking home", slot_gap > 20.0 and still_out > 12.0 and march_group.anchor.distance_to(returning) < 0.01 and not marcher.evading, "gap %.1f still %.1f moved %.2f evading %s" % [slot_gap, still_out, march_group.anchor.distance_to(returning), str(marcher.evading)])
 	_tick_for(march, 0.8)
 	var nearer: float = marcher.position.distance_to(march_group.slot_position(marcher.home_offset))
 	var before_resume := march_group.anchor
