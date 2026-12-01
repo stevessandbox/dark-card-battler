@@ -6,7 +6,8 @@ extends Control
 ## selects that type and places its formation. Releasing the drag back on the
 ## roster holds the type in reserve. Dragging a formation back here deselects
 ## it. Once the fight is running, a selected type still in reserve can be
-## called in from the edge. A finished battle asks GameManager to record
+## called in from the edge. During combat every owned type that has not
+## entered offers Call In. A finished battle asks GameManager to record
 ## survivors. This scene does not edit the army itself.
 ##
 ## The formation selector is UI state. Opening or closing it does not change
@@ -36,6 +37,7 @@ var _reinforce_buttons := {}
 var _formation_pickers := {}
 var _selector_unit: StringName = &""
 var _selector_pinned := false
+var _roster_collapsed := false
 
 
 func _ready() -> void:
@@ -50,6 +52,7 @@ func _ready() -> void:
 	_battle_view.formation_clicked.connect(_on_formation_clicked)
 	_battle_view.roster_clicked.connect(_on_roster_clicked)
 	_battle_view.set_return_zone(%Roster)
+	%RosterToggle.pressed.connect(_on_roster_toggle)
 	_popover.mouse_exited.connect(_on_popover_unhover)
 	_popover.gui_input.connect(_on_popover_input)
 	_result_label.hide()
@@ -72,13 +75,9 @@ func _sync_battlefield_frame() -> void:
 	var bar := $Screen/TopBar as Control
 	if bar != null and bar.get_global_rect().end.y > 1.0:
 		insets.y = maxf(insets.y, bar.get_global_rect().end.y + settings.frame_margin)
-	if %Roster.visible:
-		var roster_edge: float = %Roster.get_global_rect().end.x
-		if roster_edge > 1.0:
-			insets.x = maxf(insets.x, roster_edge + settings.frame_margin)
-		else:
-			insets.x = maxf(insets.x, settings.roster_inset)
 	_battle_view.set_screen_insets(insets)
+	_layout_roster_card()
+	_paint_backdrop()
 
 
 func _process(_delta: float) -> void:
@@ -87,6 +86,8 @@ func _process(_delta: float) -> void:
 	if not preparing and _selector_unit != &"":
 		close_formation_selector()
 	_refresh_roster(preparing)
+	_layout_roster_card()
+	_paint_backdrop()
 	var simulation := _battle_view.get_simulation()
 	if simulation == null:
 		_status_label.text = "Place your army, then start the battle"
@@ -296,19 +297,26 @@ func _refresh_roster(preparing: bool) -> void:
 		var unit_name := unit_data.display_name if unit_data != null else String(unit_id)
 		var count_label: Label = _count_labels[unit_id]
 		count_label.text = "×%d" % owned
+		var fighting := false
+		var simulation := _battle_view.get_simulation()
+		if not preparing and simulation != null:
+			fighting = simulation.result == BattleSimulation.Result.ONGOING
+		var entered := _battle_view.has_type_entered(unit_id)
 		if on_field:
 			status.text = "Field"
+		elif fighting and not entered:
+			status.text = "Available"
 		elif selected:
 			status.text = "Reserve"
 		else:
 			status.text = "Drag out"
-		var state := "On the field" if on_field else ("In reserve" if selected else "Not selected")
+		var state := "On the field" if on_field else ("Available to call in" if fighting and not entered else ("In reserve" if selected else "Not selected"))
 		var row: Control = _rows[unit_id]
 		row.tooltip_text = "%s\nOwned %d\n%s\nDrag onto the battlefield" % [unit_name, owned, state]
 		var symbol: UnitSymbol = _symbols[unit_id]
 		symbol.set_status(on_field, selected and not on_field)
 		var reinforce_button: Button = _reinforce_buttons[unit_id]
-		reinforce_button.visible = not preparing and selected and not _battle_view.has_type_entered(unit_id)
+		reinforce_button.visible = fighting and owned > 0 and not entered
 		reinforce_button.disabled = not _battle_view.can_reinforce(unit_id)
 		var picker: FormationPicker = _formation_pickers[unit_id]
 		var show_picker := _selector_unit == unit_id and selected
@@ -319,12 +327,67 @@ func _refresh_roster(preparing: bool) -> void:
 			row.modulate = Color(0.9, 1.0, 0.92)
 		elif selected:
 			row.modulate = Color(1.0, 0.98, 0.9)
-		elif preparing:
+		elif preparing or fighting:
 			row.modulate = Color.WHITE
 		else:
 			row.modulate = Color(1, 1, 1, 0.45)
+	_refresh_summary()
 	if _selector_unit != &"":
 		_position_popover(_selector_unit)
+
+
+func _refresh_summary() -> void:
+	var summary: Label = %RosterSummary
+	var session := GameManager.session
+	if session == null:
+		summary.text = ""
+		return
+	var field_parts: PackedStringArray = []
+	var reserve_parts: PackedStringArray = []
+	for unit_id: StringName in _status_labels:
+		var owned: int = session.army.get_owned(unit_id)
+		if owned <= 0:
+			continue
+		var unit_data := GameData.get_unit(unit_id)
+		var unit_name := unit_data.display_name if unit_data != null else String(unit_id)
+		var on_field := _battle_view.is_placed(unit_id) or _battle_view.has_type_entered(unit_id)
+		var piece := "%d %s" % [owned, unit_name]
+		if on_field:
+			field_parts.append(piece)
+		else:
+			reserve_parts.append(piece)
+	var field_text := "Nothing on the field" if field_parts.is_empty() else " · ".join(field_parts) + " on the field"
+	var reserve_text := "Nothing in reserve" if reserve_parts.is_empty() else " · ".join(reserve_parts) + " in reserve"
+	summary.text = "%s · %s" % [field_text, reserve_text]
+
+
+func _on_roster_toggle() -> void:
+	_roster_collapsed = not _roster_collapsed
+	_apply_roster_collapse()
+
+
+func _apply_roster_collapse() -> void:
+	%RosterTitle.visible = not _roster_collapsed
+	%RosterRows.visible = not _roster_collapsed
+	%StartBattleButton.visible = not _roster_collapsed
+	%RosterSummary.visible = _roster_collapsed
+	%RosterToggle.text = "Show" if _roster_collapsed else "Hide"
+	_layout_roster_card()
+
+
+func _layout_roster_card() -> void:
+	var card: Control = %Roster
+	if not card.visible:
+		return
+	card.position = Vector2(16.0, 84.0)
+	card.size = card.get_combined_minimum_size()
+
+
+func _paint_backdrop() -> void:
+	var backdrop := $Backdrop/Background as ColorRect
+	if backdrop == null:
+		return
+	backdrop.color = _battle_view.ground_fill_color()
 
 
 func _position_popover(unit_id: StringName) -> void:

@@ -44,7 +44,7 @@ func available_rect(screen_size: Vector2, override_insets: Vector4 = Vector4(-1.
 	return Rect2(origin, size)
 
 
-func fit_zoom(content: Rect2, available: Rect2) -> float:
+func fit_zoom(content: Rect2, available: Rect2, respect_minimum := true) -> float:
 	if not auto_fit:
 		return clampf(1.0, min_zoom, max_zoom)
 	var room := available.size - Vector2.ONE * frame_margin * 2.0
@@ -54,7 +54,9 @@ func fit_zoom(content: Rect2, available: Rect2) -> float:
 	var zoom_x := room.x / content_size.x
 	var zoom_y := room.y / content_size.y
 	var zoom := minf(zoom_x, zoom_y) if frame_mode == FrameMode.FIT_INSIDE else maxf(zoom_x, zoom_y)
-	return clampf(zoom, min_zoom, max_zoom)
+	if respect_minimum:
+		return clampf(zoom, min_zoom, max_zoom)
+	return minf(zoom, max_zoom)
 
 
 ## Camera position that puts `content`'s centre on the available area's centre.
@@ -79,6 +81,13 @@ static func projected_bounds(logical: Rect2, projection: BattlefieldProjection) 
 		min_point = min_point.min(corner)
 		max_point = max_point.max(corner)
 	return Rect2(min_point, max_point - min_point)
+
+
+## Arena plus its composition margin, in view space. This is what the camera
+## must keep inside the HUD-safe area. It does not grow to fill the window.
+func protected_frame(arena: Rect2, margin: float, ground: Rect2, projection: BattlefieldProjection) -> Rect2:
+	var padded := _padded_arena(arena, margin, ground)
+	return projected_bounds(padded, projection).merge(projected_bounds(arena, projection))
 
 
 ## The visual rectangle the camera should fit.

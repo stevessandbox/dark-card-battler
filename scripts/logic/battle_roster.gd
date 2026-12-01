@@ -65,6 +65,18 @@ func lock_in(entering: Array[StringName]) -> void:
 			_entered.append(unit_id)
 
 
+## Adds a type that was not reserved before the fight, so the existing
+## call-in path can bring it in. Refuses a type that already entered.
+func include_for_reinforcement(unit_id: StringName) -> bool:
+	if not _locked or unit_id == &"" or has_entered(unit_id):
+		return false
+	if not is_selected(unit_id):
+		if count() >= MAX_TYPES:
+			return false
+		_selected.append(unit_id)
+	return can_enter(unit_id)
+
+
 ## True when a locked, selected type has not entered yet.
 func can_enter(unit_id: StringName) -> bool:
 	return _locked and is_selected(unit_id) and not has_entered(unit_id)

@@ -34,20 +34,35 @@ layer = 1
 
 [node name="Roster" type="PanelContainer" parent="Screen"]
 unique_name_in_owner = true
-layout_mode = 1
-anchors_preset = 0
-anchor_bottom = 1.0
-offset_left = 8.0
-offset_top = 72.0
-offset_right = 196.0
-offset_bottom = -8.0
+layout_mode = 0
+offset_left = 16.0
+offset_top = 84.0
+offset_right = 248.0
+offset_bottom = 220.0
 mouse_filter = 0
 
 [node name="RosterBox" type="VBoxContainer" parent="Screen/Roster"]
 layout_mode = 2
+custom_minimum_size = Vector2(220, 0)
 theme_override_constants/separation = 4
 
+[node name="RosterToggle" type="Button" parent="Screen/Roster/RosterBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+text = "Hide"
+
+[node name="RosterSummary" type="Label" parent="Screen/Roster/RosterBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+custom_minimum_size = Vector2(220, 0)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 2
+text = ""
+
 [node name="RosterTitle" type="Label" parent="Screen/Roster/RosterBox"]
+unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.95, 0.76, 0.2, 1)
 theme_override_font_sizes/font_size = 13

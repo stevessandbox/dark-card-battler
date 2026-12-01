@@ -201,9 +201,11 @@ func _apply_automatic_frame() -> void:
 	if _camera == null:
 		return
 	_ensure_viewport_settings()
-	var content := composition_bounds()
+	var content := protected_bounds()
 	var available := available_viewport()
-	var zoom := viewport_settings.fit_zoom(content, available)
+	# The manual minimum can sit above this fit. Raising the automatic zoom
+	# to that minimum would crop the arena's composition margin.
+	var zoom := viewport_settings.fit_zoom(content, available, false)
 	_camera.zoom = Vector2(zoom, zoom)
 	_camera.position = viewport_settings.framed_camera_position(content, available, _screen_size(), zoom)
 	_apply_camera_limits()
@@ -219,7 +221,7 @@ func _apply_camera_limits() -> void:
 
 
 func _framed_position(zoom: float) -> Vector2:
-	return viewport_settings.framed_camera_position(composition_bounds(), available_viewport(), _screen_size(), zoom)
+	return viewport_settings.framed_camera_position(protected_bounds(), available_viewport(), _screen_size(), zoom)
 
 
 func projected_arena_bounds() -> Rect2:
@@ -229,6 +231,13 @@ func projected_arena_bounds() -> Rect2:
 ## Visual bounds of the environment ground. The pan range.
 func projected_ground_bounds() -> Rect2:
 	return BattlefieldViewportSettings.projected_bounds(_framing_environment().ground_rect, projection)
+
+
+## Arena plus composition margin. The automatic camera keeps this inside the safe area.
+func protected_bounds() -> Rect2:
+	_ensure_viewport_settings()
+	var environment := _framing_environment()
+	return viewport_settings.protected_frame(BattleSetup.ARENA, environment.composition_margin, environment.ground_rect, projection)
 
 
 ## The fitted picture: arena, composition margin, then the viewport's aspect.
@@ -501,7 +510,11 @@ func can_reinforce(unit_id: StringName) -> bool:
 		return false
 	if GameManager.session == null or GameManager.session.army.get_owned(unit_id) <= 0:
 		return false
-	return _roster.can_enter(unit_id)
+	if _roster.has_entered(unit_id):
+		return false
+	if _roster.is_selected(unit_id):
+		return _roster.can_enter(unit_id)
+	return _roster.count() < BattleRoster.MAX_TYPES
 
 
 ## Brings in every owned soldier of a selected type that has not entered yet.
@@ -510,6 +523,10 @@ func can_reinforce(unit_id: StringName) -> bool:
 func reinforce(unit_id: StringName) -> bool:
 	if not can_reinforce(unit_id):
 		return false
+	if not _roster.is_selected(unit_id) and not _roster.include_for_reinforcement(unit_id):
+		return false
+	if not _formation_ids.has(unit_id):
+		_formation_ids[unit_id] = DEFAULT_FORMATION
 	var added := BattleSetup.add_reinforcements(_simulation, GameData, GameManager.session.army, unit_id, _formation_data(unit_id))
 	if added <= 0:
 		return false
@@ -884,9 +901,8 @@ func _draw() -> void:
 	objective_has_visual = false
 	var arena := BattleSetup.ARENA
 	if _environment != null:
-		var fill := _environment.ground_color
-		if _ground_color() == SNOW_GROUND:
-			fill = SNOW_GROUND
+		var fill := ground_fill_color()
+		projection.draw_rect(self, _visible_ground_rect(), fill)
 		projection.draw_rect(self, _environment.ground_rect, fill)
 		if _environment.road_rect.size.x > 0.0 and _environment.road_rect.size.y > 0.0:
 			projection.draw_rect(self, _environment.road_rect, _environment.road_color)
@@ -999,6 +1015,31 @@ func _on_unit_died(unit_id: int) -> void:
 
 func _on_enemy_wave_arrived(start_index: int) -> void:
 	_attach_views_from(start_index)
+
+
+func ground_fill_color() -> Color:
+	if _environment != null and _ground_color() != SNOW_GROUND:
+		return _environment.ground_color
+	return _ground_color()
+
+
+## Logical ground under the whole window, including the area behind the HUD.
+func _visible_ground_rect() -> Rect2:
+	if _camera == null:
+		return BattleSetup.ARENA.grow(400.0)
+	var size := _screen_size()
+	var corners: Array[Vector2] = [
+		logical_from_screen(Vector2.ZERO, size),
+		logical_from_screen(Vector2(size.x, 0.0), size),
+		logical_from_screen(size, size),
+		logical_from_screen(Vector2(0.0, size.y), size),
+	]
+	var min_point := corners[0]
+	var max_point := corners[0]
+	for corner in corners:
+		min_point = min_point.min(corner)
+		max_point = max_point.max(corner)
+	return Rect2(min_point, max_point - min_point).grow(24.0)
 
 
 func _ground_color() -> Color:

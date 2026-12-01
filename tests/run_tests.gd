@@ -2755,6 +2755,18 @@ func _test_game_scene() -> void:
 	var game := current_scene
 	_check("game scene loads", game != null and game.name == "Game")
 	var view = game.get_node("%BattleView")
+	var safe: Rect2 = view.available_viewport()
+	var card: Control = game.get_node("%Roster")
+	_check("the preparation card does not narrow the battlefield", safe.position.x <= 20.0 and card.position.x < 40.0 and card.size.y > 40.0 and card.size.y < 420.0, "inset %.1f card %s" % [safe.position.x, card.size])
+	var goblin_call := game.find_child("ReinforceButton_goblin_grunt", true, false) as Button
+	_check("call in stays hidden during preparation", goblin_call != null and not goblin_call.visible)
+	game.get_node("%RosterToggle").pressed.emit()
+	await process_frame
+	var summary: Label = game.get_node("%RosterSummary")
+	_check("the preparation card collapses to a summary", not game.get_node("%RosterRows").visible and summary.visible and summary.text.find("Footman") != -1 and summary.text.find("reserve") != -1, summary.text)
+	game.get_node("%RosterToggle").pressed.emit()
+	await process_frame
+	_check("the preparation card expands again", game.get_node("%RosterRows").visible and not summary.visible and card.get_global_rect().has_point(card.global_position + Vector2(8.0, 8.0)))
 	var units_node: Node = view.get_node("%Units")
 	var roster: Control = game.get_node("%Roster")
 	var roster_at: Vector2 = roster.global_position
@@ -3290,6 +3302,8 @@ func _exercise_reinforcements(game: Node, drop: Vector2, army_before: Dictionary
 	await process_frame
 	var early_button := game.find_child("ReinforceButton_goblin_grunt", true, false) as Button
 	_check("the call-in control waits out the opening delay", early_button != null and early_button.visible and early_button.disabled)
+	var deployed_button := game.find_child("ReinforceButton_footman", true, false) as Button
+	_check("a deployed type has no call-in control", deployed_button != null and not deployed_button.visible)
 	view.advance_battle(view.START_DELAY)
 	await process_frame
 	_check("an unselected type cannot reinforce", not view.reinforce(&"knight") and not view.can_reinforce(&"knight"))
@@ -4215,11 +4229,11 @@ func _test_battlefield_projection() -> void:
 	if field.is_placed(&"goblin_grunt"):
 		field.return_to_roster(&"goblin_grunt")
 	field.reset_view()
-	var framed: Rect2 = field.composition_bounds()
+	var framed: Rect2 = field.protected_bounds()
 	var frame_screen: Vector2 = field.presentation_screen_size()
 	var frame_available: Rect2 = field.available_viewport()
 	var frame_settings: BattlefieldViewportSettings = field.viewport_settings
-	var frame_zoom: float = frame_settings.fit_zoom(framed, frame_available)
+	var frame_zoom: float = frame_settings.fit_zoom(framed, frame_available, false)
 	var arena_screen: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), frame_screen)
 	_check("the camera frames the composition in the available viewport", is_equal_approx(field.view_zoom(), frame_zoom) and arena_screen.distance_to(frame_available.get_center()) <= 2.0, "zoom %.3f expected %.3f at %s vs %s" % [field.view_zoom(), frame_zoom, arena_screen, frame_available.get_center()])
 	field.pan_view(Vector2(2000.0, 2000.0))
@@ -4360,9 +4374,9 @@ func _test_battlefield_presentation() -> void:
 		field.reset_view()
 		var screen_size: Vector2 = field.presentation_screen_size()
 		var available: Rect2 = field.available_viewport()
-		var bounds: Rect2 = field.composition_bounds()
+		var bounds: Rect2 = field.protected_bounds()
 		var view_settings: BattlefieldViewportSettings = field.viewport_settings
-		var expected: float = view_settings.fit_zoom(bounds, available)
+		var expected: float = view_settings.fit_zoom(bounds, available, false)
 		var centre: Vector2 = field.screen_from_logical(BattleSetup.ARENA.get_center(), screen_size)
 		var logical := Vector2(420.0, 360.0)
 		var screen_point: Vector2 = field.screen_from_logical(logical, screen_size)
@@ -4492,11 +4506,10 @@ func _test_battlefield_framing() -> void:
 		_check("%dx%d shows every corner of the playable arena" % [size.x, size.y], corner_detail == "" and screen.distance_to(Vector2(size)) <= 1.0, corner_detail)
 		_check("%dx%d keeps a soldier on screen at every arena edge" % [size.x, size.y], edge_detail == "" and view_rect.size.x > 0.0, edge_detail)
 		var fitted_zoom: float = field.view_zoom()
-		var shown: Vector2 = field.composition_bounds().size * fitted_zoom
 		var available: Rect2 = field.available_viewport()
-		var width_use: float = shown.x / available.size.x
-		var height_use: float = shown.y / available.size.y
-		_check("%dx%d fills the safe viewport with the composition" % [size.x, size.y], width_use >= 0.95 and height_use >= 0.95, "width %.1f%% height %.1f%%" % [width_use * 100.0, height_use * 100.0])
+		var covered := _ground_covers_window(field, screen)
+		var margin_inside := _arena_inside(field, screen, available)
+		_check("%dx%d ground covers the window and keeps the arena inside" % [size.x, size.y], covered and margin_inside and fitted_zoom > 0.2, "zoom %.3f" % fitted_zoom)
 		var fitted_camera: Vector2 = field.camera_position()
 		var closer: float = minf(fitted_zoom * 1.15, field.viewport_settings.max_zoom)
 		field.set_view_zoom(closer)
@@ -4559,14 +4572,14 @@ func _test_environment_composition() -> void:
 		field.reset_view()
 		var screen: Vector2 = field.presentation_screen_size()
 		var available: Rect2 = field.available_viewport()
-		var composition: Rect2 = field.composition_bounds()
-		var fitted: float = field.viewport_settings.fit_zoom(composition, available)
-		var shown: Vector2 = composition.size * field.view_zoom()
+		var protected: Rect2 = field.protected_bounds()
+		var fitted: float = field.viewport_settings.fit_zoom(protected, available, false)
 		var arena_inside := _arena_inside(field, screen, available)
+		var margin_inside := _padded_arena_inside(field, screen, available, field.current_environment().composition_margin)
 		_check(
-			"%dx%d fits the composition and keeps the arena visible" % [size.x, size.y],
-			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and shown.x / available.size.x >= 0.95 and shown.y / available.size.y >= 0.95 and arena_inside,
-			"zoom %.3f fill %.1f%% %.1f%%" % [field.view_zoom(), shown.x / available.size.x * 100.0, shown.y / available.size.y * 100.0]
+			"%dx%d keeps the arena margin inside and covers the window" % [size.x, size.y],
+			field.current_environment().id == &"plain_ground" and is_equal_approx(field.view_zoom(), fitted) and arena_inside and margin_inside and _ground_covers_window(field, screen),
+			"zoom %.3f" % field.view_zoom()
 		)
 		var home: Vector2 = field.camera_position()
 		field.pan_view(Vector2(4000.0, -3000.0))
@@ -4575,17 +4588,34 @@ func _test_environment_composition() -> void:
 		_check("%dx%d pan stays on the ground and keeps the arena visible" % [size.x, size.y], panned_inside and ground.grow(1.0).has_point(field.camera_position()) and field.camera_position().distance_to(home + Vector2(4000.0, -3000.0)) > 100.0)
 		field.reset_view()
 		_check("%dx%d reset restores the composition" % [size.x, size.y], not field.has_custom_view() and field.camera_position().distance_to(home) <= 0.5 and is_equal_approx(field.view_zoom(), fitted))
-		var before_frame: Rect2 = field.composition_bounds()
-		host.size = Vector2i(size.x + 240, size.y)
+		var before_zoom: float = field.view_zoom()
+		host.size = Vector2i(size.x, size.y + 180)
 		field.call("_update_layout")
+		var resized_screen: Vector2 = field.presentation_screen_size()
 		var resized_available: Rect2 = field.available_viewport()
-		var resized: Rect2 = field.composition_bounds()
-		var resized_zoom: float = field.viewport_settings.fit_zoom(resized, resized_available)
-		var resized_aspect := resized.size.x / resized.size.y
-		var target_resized := resized_available.size.x / resized_available.size.y
-		_check("%dx%d resize rebuilds the composition" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and resized.size.x > before_frame.size.x + 20.0 and absf(resized_aspect - target_resized) < 0.02 and _arena_inside(field, field.presentation_screen_size(), resized_available))
+		var resized_zoom: float = field.viewport_settings.fit_zoom(field.protected_bounds(), resized_available, false)
+		_check("%dx%d resize rebuilds the frame" % [size.x, size.y], not field.has_custom_view() and is_equal_approx(field.view_zoom(), resized_zoom) and not is_equal_approx(field.view_zoom(), before_zoom) and _arena_inside(field, resized_screen, resized_available) and _ground_covers_window(field, resized_screen))
 		field.free()
 		host.free()
+
+	for village_size in [Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2100, 900)]:
+		var village_host := SubViewport.new()
+		village_host.size = village_size
+		village_host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		root.add_child(village_host)
+		var village_field = load("res://scenes/battle/battle_view.tscn").instantiate()
+		village_host.add_child(village_field)
+		await process_frame
+		village_field.begin_trial(&"village_outskirts")
+		village_field.reset_view()
+		var village_screen: Vector2 = village_field.presentation_screen_size()
+		var village_available: Rect2 = village_field.available_viewport()
+		_check(
+			"village ground covers %dx%d" % [village_size.x, village_size.y],
+			village_field.current_environment().id == &"village_outskirts" and _ground_covers_window(village_field, village_screen) and _padded_arena_inside(village_field, village_screen, village_available, village_field.current_environment().composition_margin) and _arena_inside(village_field, village_screen, village_available)
+		)
+		village_field.free()
+		village_host.free()
 
 	var choice = load("res://scenes/battle/battle_view.tscn").instantiate()
 	root.add_child(choice)
@@ -4608,6 +4638,47 @@ func _test_environment_composition() -> void:
 		"env %s" % choice.current_environment().id
 	)
 	choice.free()
+
+	_gm().ensure_session()
+	var army_snapshot: Dictionary = _gm().session.army.to_dict()
+	_gm().session.army.set_owned(&"footman", 3)
+	_gm().session.army.set_owned(&"goblin_grunt", 5)
+	var call_host := SubViewport.new()
+	call_host.size = Vector2i(1280, 720)
+	call_host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(call_host)
+	var call_field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	call_host.add_child(call_field)
+	await process_frame
+	var called_drop := Vector2(400.0, 385.0)
+	_check("an owned type can be called in without a reserve gesture", call_field.drop_from_roster(&"footman", called_drop) and not call_field.is_type_selected(&"goblin_grunt") and call_field.start_battle())
+	_check("call in waits during the opening delay", not call_field.can_reinforce(&"goblin_grunt"))
+	call_field.advance_battle(call_field.START_DELAY)
+	var before_call: int = call_field.get_simulation().units.size()
+	var called_in: bool = call_field.reinforce(&"goblin_grunt")
+	_check("calling in an owned type uses the reinforcement path once", called_in and call_field.get_simulation().units.size() == before_call + 5 and call_field.has_type_entered(&"goblin_grunt") and not call_field.can_reinforce(&"goblin_grunt") and not call_field.can_reinforce(&"footman"))
+	call_field.free()
+	call_host.free()
+	_gm().session.army = ArmyState.from_dict(army_snapshot)
+
+
+func _ground_covers_window(field, screen: Vector2) -> bool:
+	var ground: Rect2 = field.projected_ground_bounds().grow(2.0)
+	var corners: Array[Vector2] = [Vector2.ZERO, Vector2(screen.x, 0.0), screen, Vector2(0.0, screen.y)]
+	for corner in corners:
+		var logical: Vector2 = field.logical_from_screen(corner, screen)
+		if not ground.has_point(field.projection.project(logical)):
+			return false
+	return true
+
+
+func _padded_arena_inside(field, screen: Vector2, available: Rect2, margin: float) -> bool:
+	var padded := BattleSetup.ARENA.grow(margin)
+	var corners: Array[Vector2] = [padded.position, Vector2(padded.end.x, padded.position.y), padded.end, Vector2(padded.position.x, padded.end.y)]
+	for corner in corners:
+		if not available.grow(1.5).has_point(field.screen_from_logical(corner, screen)):
+			return false
+	return true
 
 
 func _rect_contains(outer: Rect2, inner: Rect2) -> bool:
