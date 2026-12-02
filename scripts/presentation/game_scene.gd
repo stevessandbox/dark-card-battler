@@ -585,13 +585,15 @@ func _on_restart_pressed() -> void:
 
 
 func _on_battle_ended(result: BattleSimulation.Result) -> void:
-	GameManager.commit_finished_battle(_battle_view.get_simulation())
+	var trial := _battle_view.running_trial() != &""
+	if not trial:
+		GameManager.commit_finished_battle(_battle_view.get_simulation())
 	if result == BattleSimulation.Result.VICTORY:
 		_result_label.text = "VICTORY"
 		_result_label.add_theme_color_override("font_color", VICTORY_COLOR)
-		# A won campaign encounter is finished and paid once. Defeat pays nothing
-		# and leaves the node open, so Restart fights it again with the survivors.
-		if _battle_view.get_encounter() != null:
+		# A won campaign encounter is finished and paid once. A trial never pays
+		# and never resolves a node. Defeat pays nothing either.
+		if not trial and _battle_view.get_encounter() != null:
 			var reward := GameManager.resolve_current_node()
 			if reward > 0:
 				_result_label.text = "VICTORY  +%d Provisions" % reward

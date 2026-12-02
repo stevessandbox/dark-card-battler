@@ -89,6 +89,7 @@ func _run() -> void:
 	await _test_battlefield_framing()
 	await _test_environment_composition()
 	await _test_development_trials()
+	await _test_defined_trial_session()
 	await _test_ranged_combat()
 	_test_battlefield_bounds()
 	_test_strategic_turn()
@@ -6097,6 +6098,90 @@ func _offscreen_bodies(field, screen: Vector2, points: Array[Vector2], radius: f
 		if at.x - reach < 0.0 or at.y - reach < 0.0 or at.x + reach > screen.x or at.y + reach > screen.y:
 			return "point %s screen %s reach %.1f" % [point, at, reach]
 	return ""
+
+
+func _test_defined_trial_session() -> void:
+	print("--- defined trial session ---")
+	_gm().return_to_main_menu()
+	for _frame in 3:
+		await process_frame
+	_gm().start_development_trial(&"not_a_trial")
+	for _frame in 3:
+		await process_frame
+	_check("an unknown trial id does not open a battle", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+	_gm().start_development_trial(&"loader_fixture")
+	for _frame in 3:
+		await process_frame
+	var game := current_scene
+	var view = game.get_node("%BattleView")
+	var sim: BattleSimulation = view.get_simulation()
+	var fresh := BattleSetup.create_defined_trial(_content, _content.get_trial(&"loader_fixture"))
+	var same_opening := sim != null and sim.units.size() == fresh.units.size() and sim.groups.size() == fresh.groups.size() and sim.objective != null and sim.objective.id == &"loader_relic" and sim.terrain.data.id == &"dry"
+	for index in mini(sim.units.size(), fresh.units.size()):
+		if sim.units[index].position.distance_to(fresh.units[index].position) > 0.01 or sim.units[index].data.id != fresh.units[index].data.id:
+			same_opening = false
+	_check("a data trial opens through the battle view", game.name == "Game" and view.running_trial() == &"loader_fixture" and _gm().development_trial == &"loader_fixture" and same_opening and view.current_environment().id == &"village_outskirts")
+	var kept: BattleSimulation = sim
+	view.begin_trial(&"not_a_trial")
+	_check("a bad id does not replace the running trial", view.get_simulation() == kept and view.running_trial() == &"loader_fixture")
+	sim.units[0].position += Vector2(40.0, 0.0)
+	sim.objective.health = 1
+	game.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	var restarted: BattleSimulation = view.get_simulation()
+	var rebuilt: bool = restarted != sim and restarted.tick_count == 0 and restarted.units.size() == fresh.units.size() and restarted.objective.health == restarted.objective.max_health and view.current_environment().id == &"village_outskirts"
+	for index in mini(restarted.units.size(), fresh.units.size()):
+		if restarted.units[index].position.distance_to(fresh.units[index].position) > 0.01 or not restarted.units[index].alive:
+			rebuilt = false
+	_check("restart rebuilds the data trial from its definition", rebuilt and view.running_trial() == &"loader_fixture")
+	game.get_node("%BackButton").pressed.emit()
+	for _frame in 3:
+		await process_frame
+	_check("leaving a data trial clears the trial and the session", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+	_gm().start_development_trial(&"plain_fixture")
+	for _frame in 3:
+		await process_frame
+	var plain_game := current_scene
+	var plain_view = plain_game.get_node("%BattleView")
+	var plain: BattleSimulation = plain_view.get_simulation()
+	_check("a trial without an environment uses plain ground", plain_view.current_environment().id == &"plain_ground" and plain.units.size() == 2 and plain.objective == null)
+	var army_before: int = _gm().session.army.get_owned(&"footman")
+	var provisions_before: int = _gm().session.provisions
+	for unit in plain.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			plain.inflict_damage(unit, unit.health)
+	plain.tick()
+	await process_frame
+	_check("finishing a trial does not commit casualties, pay Provisions, or resolve a node", plain.result == BattleSimulation.Result.DEFEAT and _gm().session.army.get_owned(&"footman") == army_before and _gm().session.provisions == provisions_before and _gm().session.campaign.get_current_node() == null and _gm().session.campaign.region == null and not plain_game.get_node("%ContinueButton").visible and plain_game.get_node("%RestartButton").visible)
+	plain_game.get_node("%RestartButton").pressed.emit()
+	await process_frame
+	var prepared: BattlePreparation = _gm().session.preparation
+	_check("restarting the plain trial restores both soldiers and leaves preparation empty", plain_view.get_simulation() != plain and plain_view.get_simulation().units.size() == 2 and plain_view.get_simulation().units[0].alive and plain_view.get_simulation().units[1].alive and prepared.unit_ids().is_empty())
+
+	_gm().start_new_game()
+	for _frame in 3:
+		await process_frame
+	_gm().select_node(&"start")
+	for _frame in 3:
+		await process_frame
+	var campaign_game := current_scene
+	var dropped := _drag_roster(campaign_game, &"footman", Vector2(420.0, 400.0))
+	await _begin_fight(campaign_game)
+	var campaign_view = campaign_game.get_node("%BattleView")
+	var campaign_sim: BattleSimulation = campaign_view.get_simulation()
+	var friendlies := 0
+	if campaign_sim != null:
+		for unit in campaign_sim.units:
+			if unit.team == BattleUnit.Team.FRIENDLY:
+				friendlies += 1
+				campaign_sim.inflict_damage(unit, unit.health)
+		campaign_sim.tick()
+	await process_frame
+	_check("a campaign defeat still commits casualties and does not pay or resolve the node", dropped and friendlies == 3 and campaign_view.running_trial() == &"" and campaign_sim.result == BattleSimulation.Result.DEFEAT and _gm().session.army.get_owned(&"footman") == 0 and _gm().session.provisions == 60 and _gm().session.campaign.get_current_node().id == &"start" and _gm().session.campaign.get_completed_ids().is_empty() and not campaign_game.get_node("%ContinueButton").visible)
+	_gm().return_to_main_menu()
+	for _frame in 3:
+		await process_frame
 
 
 func _test_development_trials() -> void:

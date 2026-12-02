@@ -118,10 +118,13 @@ func ensure_session() -> GameSession:
 	return session
 
 
-## Opens a fixed hazard field. The campaign is not entered and no node is selected.
+## Opens a development field or a loaded trial. The campaign is not entered and
+## no node is selected. An id that is neither is ignored.
 func start_development_trial(trial_id: StringName) -> void:
-	if trial_id != &"hazard" and trial_id != &"environment" and trial_id != &"snow" and trial_id != &"formation_hazard" and trial_id != &"village_outskirts" and trial_id != &"archer_support" and trial_id != &"ranged_formation" and trial_id != &"enemy_wedge":
-		return
+	if not BattleSetup.is_scripted_development_trial(trial_id):
+		var defined := GameData.get_trial(trial_id)
+		if defined == null or not defined.validate(GameData).is_empty():
+			return
 	session = GameSession.new()
 	development_trial = trial_id
 	if _change_scene(GAME_SCENE):

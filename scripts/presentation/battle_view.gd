@@ -726,7 +726,7 @@ func restart() -> void:
 	_centers.clear()
 	_roster.reset()
 	_formation_ids.clear()
-	if _preparation_bound and GameManager.session != null:
+	if trial == &"" and _preparation_bound and GameManager.session != null:
 		var session := GameManager.session
 		session.preparation = BattlePreparation.new(_bound_encounter)
 		session.preparation_generation += 1
@@ -778,9 +778,20 @@ func get_simulation() -> BattleSimulation:
 	return _simulation
 
 
-## Starts one of the fixed hazard fields. Not a campaign encounter: nothing is
-## placed from the army, and restart builds the same field again.
+## Starts a loaded trial, or one of the eight development fields.
+## An unknown id leaves the current battle alone. Restart builds the same field again.
 func begin_trial(trial_id: StringName) -> void:
+	var defined: TrialData = null
+	var simulation: BattleSimulation = null
+	if BattleSetup.is_scripted_development_trial(trial_id):
+		simulation = BattleSetup.create_scripted_development_trial(GameData, trial_id, TRIAL_IMPACT)
+	else:
+		defined = GameData.get_trial(trial_id)
+		if defined == null or not defined.validate(GameData).is_empty():
+			return
+		simulation = BattleSetup.create_defined_trial(GameData, defined)
+	if simulation == null:
+		return
 	_clear_views()
 	_clear_scenery()
 	_environment = null
@@ -794,28 +805,16 @@ func begin_trial(trial_id: StringName) -> void:
 	_trial_id = trial_id
 	_encounter = null
 	_start_delay_remaining = START_DELAY
-	var profile: FireBombProfile = GameData.get_ability(&"fire_bomb").fire_bomb
-	if trial_id == &"environment":
-		_simulation = BattleSetup.create_environment_trial(GameData, &"dry", profile, TRIAL_IMPACT)
-	elif trial_id == &"snow":
-		_simulation = BattleSetup.create_hazard_trial(GameData, &"snow", profile, TRIAL_IMPACT)
-	elif trial_id == &"formation_hazard":
-		_simulation = BattleSetup.create_formation_hazard_trial(GameData, profile)
-	elif trial_id == &"village_outskirts":
-		_simulation = BattleSetup.create_first_battle(GameData)
-	elif trial_id == &"archer_support":
-		_simulation = BattleSetup.create_archer_support_trial(GameData)
-	elif trial_id == &"ranged_formation":
-		_simulation = BattleSetup.create_ranged_formation_trial(GameData)
-	elif trial_id == &"enemy_wedge":
-		_simulation = BattleSetup.create_enemy_wedge_trial(GameData)
-	else:
-		_simulation = BattleSetup.create_hazard_trial(GameData, &"dry", profile, TRIAL_IMPACT)
+	_simulation = simulation
 	_connect_simulation()
 	_attach_views_from(0)
 	_apply_environment_choice()
 	queue_redraw()
 	_refresh_hazards()
+
+
+func running_trial() -> StringName:
+	return _trial_id
 
 
 func _connect_simulation() -> void:
@@ -832,12 +831,16 @@ func _connect_simulation() -> void:
 
 ## The campaign encounter being fought, or null when this battle is not part of
 ## the campaign (opened on its own, or the current node is not a fight).
-## Village trial, then the encounter's environment id, then the plain ground.
+## Village trial, then a loaded trial's environment, then the encounter, then plain ground.
 ## terrain_id is not read here.
 func _apply_environment_choice() -> void:
 	var chosen: BattlefieldEnvironment = null
 	if _trial_id == &"village_outskirts":
 		chosen = BattlefieldEnvironments.get_environment(&"village_outskirts")
+	elif _trial_id != &"" and not BattleSetup.is_scripted_development_trial(_trial_id):
+		var defined := GameData.get_trial(_trial_id)
+		if defined != null and defined.environment_id != &"":
+			chosen = BattlefieldEnvironments.get_environment(defined.environment_id)
 	elif _encounter != null and _encounter.environment_id != &"":
 		chosen = BattlefieldEnvironments.get_environment(_encounter.environment_id)
 	if chosen == null:

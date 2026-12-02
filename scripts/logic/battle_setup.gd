@@ -468,6 +468,37 @@ static func apply_terrain(simulation: BattleSimulation, content: Object, terrain
 		simulation.terrain.data = data
 
 
+## The eight hand-built development fields. A data trial is not one of these.
+static func is_scripted_development_trial(trial_id: StringName) -> bool:
+	return trial_id == &"hazard" or trial_id == &"environment" or trial_id == &"snow" or trial_id == &"formation_hazard" or trial_id == &"village_outskirts" or trial_id == &"archer_support" or trial_id == &"ranged_formation" or trial_id == &"enemy_wedge"
+
+
+## Builds one of the eight development fields. Any other id returns null.
+static func create_scripted_development_trial(content: Object, trial_id: StringName, impact: Vector2) -> BattleSimulation:
+	var profile: FireBombProfile = null
+	if content != null:
+		var bomb: AbilityData = content.get_ability(&"fire_bomb")
+		if bomb != null:
+			profile = bomb.fire_bomb
+	if trial_id == &"environment":
+		return create_environment_trial(content, &"dry", profile, impact)
+	if trial_id == &"snow":
+		return create_hazard_trial(content, &"snow", profile, impact)
+	if trial_id == &"formation_hazard":
+		return create_formation_hazard_trial(content, profile)
+	if trial_id == &"village_outskirts":
+		return create_first_battle(content)
+	if trial_id == &"archer_support":
+		return create_archer_support_trial(content)
+	if trial_id == &"ranged_formation":
+		return create_ranged_formation_trial(content)
+	if trial_id == &"enemy_wedge":
+		return create_enemy_wedge_trial(content)
+	if trial_id == &"hazard":
+		return create_hazard_trial(content, &"dry", profile, impact)
+	return null
+
+
 ## A small field with one friendly, one enemy in the burst, and one enemy in a
 ## formation who can see the warning. Not a campaign node.
 static func create_hazard_trial(content: Object, terrain_id: StringName, profile: FireBombProfile, impact: Vector2) -> BattleSimulation:
