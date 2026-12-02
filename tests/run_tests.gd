@@ -28,6 +28,7 @@ func _run() -> void:
 	await process_frame
 	_content = root.get_node("GameData")
 	_test_data()
+	_test_defined_trials()
 	_test_unit_families()
 	_test_unit_classifications()
 	_test_body_and_standoff()
@@ -3352,6 +3353,80 @@ func _test_body_and_standoff() -> void:
 	var small_wall := walled.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(wall_x, 460.0))
 	var small_wall_group := walled.add_group(_formation(&"line"), Vector2.RIGHT, [small_wall.id])
 	_check("retreat treats two of the formation's own radii as the wall", walled._retreat_step(large_wall_group, Vector2(12.0, 0.0)).x == 0.0 and walled._retreat_step(small_wall_group, Vector2(12.0, 0.0)).x == 12.0)
+
+
+func _test_defined_trials() -> void:
+	print("--- defined trials ---")
+	var loaded: TrialData = _content.get_trial(&"loader_fixture")
+	_check("a trial definition loads and an unknown id does not", loaded != null and loaded.display_name == "Loader Fixture" and loaded.category_id == &"formation" and loaded.sort_order == 10 and loaded.blocks.size() == 2 and _content.get_trial(&"not_a_trial") == null)
+	var friendly: TrialBlock = loaded.blocks[0]
+	var enemy: TrialBlock = loaded.blocks[1]
+	_check("trial blocks name both sides", friendly.team == BattleUnit.Team.FRIENDLY and friendly.unit_id == &"footman" and friendly.count == 4 and enemy.team == BattleUnit.Team.ENEMY and enemy.unit_id == &"goblin_grunt" and enemy.count == 3)
+	var session := GameSession.new()
+	var provisions_before := session.provisions
+	var footmen_before := session.army.get_owned(&"footman")
+	var built := BattleSetup.create_defined_trial(_content, loaded)
+	var friendly_positions := FormationLayout.positions(_formation(&"phalanx"), 4, Vector2.RIGHT, Vector2(320, 400))
+	var enemy_positions := FormationLayout.positions(_formation(&"line"), 3, Vector2.LEFT, Vector2(980, 400))
+	var placed := built != null and built.units.size() == 7 and built.groups.size() == 2
+	if placed:
+		var friends: FormationGroup = built.groups[0]
+		var foes: FormationGroup = built.groups[1]
+		placed = friends.formation.id == &"phalanx" and friends.doctrine == EngagementDoctrine.Kind.DISCIPLINED and friends.facing.dot(Vector2.RIGHT) > 0.99 and friends.member_ids.size() == 4
+		placed = placed and foes.formation.id == &"line" and foes.doctrine == EngagementDoctrine.Kind.FLEXIBLE and foes.facing.dot(Vector2.LEFT) > 0.99 and foes.member_ids.size() == 3
+		for index in friendly_positions.size():
+			var soldier: BattleUnit = built.units[friends.member_ids[index]]
+			if soldier.team != BattleUnit.Team.FRIENDLY or soldier.data.id != &"footman" or soldier.position.distance_to(friendly_positions[index]) > 0.01:
+				placed = false
+		for index in enemy_positions.size():
+			var soldier: BattleUnit = built.units[foes.member_ids[index]]
+			if soldier.team != BattleUnit.Team.ENEMY or soldier.data.id != &"goblin_grunt" or soldier.position.distance_to(enemy_positions[index]) > 0.01:
+				placed = false
+	_check("a defined trial places both blocks with formation, facing and doctrine", placed)
+	_check("optional terrain and objective are applied, and the environment id stays on the trial", built != null and built.terrain.data != null and built.terrain.data.id == &"dry" and built.objective != null and built.objective.id == &"loader_relic" and built.objective.max_health == 40 and built.objective.position == Vector2(860, 400) and loaded.environment_id == &"village_outskirts" and BattlefieldEnvironments.get_environment(loaded.environment_id) != null)
+	_check("building a trial does not spend a campaign army", session.provisions == provisions_before and session.army.get_owned(&"footman") == footmen_before and session.army.get_owned(&"goblin_grunt") == 5 and session.campaign.get_current_node() == null)
+
+	var bare := TrialData.new()
+	bare.id = &"bare_blocks"
+	bare.category_id = &"unit"
+	var wedge := TrialBlock.new()
+	wedge.team = BattleUnit.Team.ENEMY
+	wedge.unit_id = &"goblin_grunt"
+	wedge.count = 2
+	wedge.formation_id = &"wedge"
+	wedge.doctrine = EngagementDoctrine.Kind.FLEXIBLE
+	wedge.centre = Vector2(200, 180)
+	wedge.facing = Vector2.LEFT
+	bare.blocks = [wedge]
+	var bare_battle := BattleSetup.create_defined_trial(_content, bare)
+	_check("a trial without terrain or an objective still fields its block", bare_battle != null and bare_battle.units.size() == 2 and bare_battle.terrain.data == null and bare_battle.objective == null and bare.environment_id == &"" and bare_battle.groups[0].formation.id == &"wedge")
+
+	var broken := TrialData.new()
+	broken.id = &""
+	broken.category_id = &"siege"
+	var missing := TrialBlock.new()
+	missing.unit_id = &"not_a_unit"
+	missing.count = 0
+	missing.formation_id = &"not_a_formation"
+	missing.facing = Vector2.ZERO
+	broken.blocks = [missing]
+	broken.terrain_id = &"not_terrain"
+	broken.environment_id = &"not_an_environment"
+	var elimination := BattleObjectiveData.new()
+	elimination.id = &"none"
+	elimination.kind = BattleObjectiveData.Kind.ELIMINATION
+	broken.objective = elimination
+	var problems := broken.validate(_content)
+	var copy := loaded.duplicate()
+	_check("invalid trials report the bad reference, count, category and objective", problems.has("trial id is empty") and problems.has("unknown category 'siege'") and problems.has("block 1 has a unit count below 1") and problems.has("block 1 has no facing") and problems.has("block 1 references unknown unit 'not_a_unit'") and problems.has("block 1 references unknown formation 'not_a_formation'") and problems.has("unknown terrain 'not_terrain'") and problems.has("unknown environment 'not_an_environment'") and problems.has("objective is not a destroy or protect objective") and BattleSetup.create_defined_trial(_content, broken) == null)
+	_check("duplicate trial ids are reported", TrialData.duplicate_id_errors([loaded, copy]).has("duplicate trial id 'loader_fixture'"))
+
+	var support := BattleSetup.create_archer_support_trial(_content)
+	var support_counts := {}
+	for unit in support.units:
+		support_counts[unit.data.id] = int(support_counts.get(unit.data.id, 0)) + 1
+	var wedge_trial := BattleSetup.create_enemy_wedge_trial(_content)
+	_check("development trial builders are unchanged", support.objective == null and support_counts[&"footman"] == 6 and support_counts[&"archer"] == 4 and support_counts[&"goblin_grunt"] == 6 and wedge_trial.units.size() == 14 and wedge_trial.groups.size() == 3)
 
 
 func _test_unit_families() -> void:

@@ -581,6 +581,23 @@ static func create_enemy_wedge_trial(content: Object) -> BattleSimulation:
 	return simulation
 
 
+## Builds a battle from a trial definition. Returns null when the definition
+## is missing or invalid, so a bad trial never spawns a partial army.
+## environment_id stays on the definition for the view. Counts come from the
+## blocks, not from an army or an encounter.
+static func create_defined_trial(content: Object, trial: TrialData) -> BattleSimulation:
+	if content == null or trial == null or not trial.validate(content).is_empty():
+		return null
+	var simulation := BattleSimulation.new(ARENA)
+	apply_terrain(simulation, content, trial.terrain_id)
+	for block in trial.blocks:
+		var unit_data: UnitData = content.get_unit(block.unit_id)
+		var formation: FormationData = content.get_formation(block.formation_id)
+		_add_formed_block(simulation, unit_data, _basic_ability(content, unit_data), block.team, formation, block.facing, block.centre, block.count, block.doctrine)
+	attach_objective(simulation, trial.objective)
+	return simulation
+
+
 static func _add_formed_block(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, team: BattleUnit.Team, formation: FormationData, facing: Vector2, centre: Vector2, count: int, doctrine: int) -> void:
 	var ids: Array[int] = []
 	for point in FormationLayout.positions(formation, count, facing, centre):

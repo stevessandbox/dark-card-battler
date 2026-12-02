@@ -1,0 +1,46 @@
+[gd_resource type="Resource" script_class="TrialData" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/trial_data.gd" id="1_trial"]
+[ext_resource type="Script" path="res://resources/definitions/trial_block.gd" id="2_block"]
+[ext_resource type="Script" path="res://resources/definitions/battle_objective_data.gd" id="3_objective"]
+
+[sub_resource type="Resource" id="block_friendly"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"footman"
+count = 4
+formation_id = &"phalanx"
+doctrine = 1
+centre = Vector2(320, 400)
+facing = Vector2(1, 0)
+
+[sub_resource type="Resource" id="block_enemy"]
+script = ExtResource("2_block")
+team = 1
+unit_id = &"goblin_grunt"
+count = 3
+formation_id = &"line"
+doctrine = 0
+centre = Vector2(980, 400)
+facing = Vector2(-1, 0)
+
+[sub_resource type="Resource" id="objective"]
+script = ExtResource("3_objective")
+id = &"loader_relic"
+display_name = "Loader Relic"
+kind = 1
+max_health = 40
+radius = 20.0
+position = Vector2(860, 400)
+
+[resource]
+script = ExtResource("1_trial")
+sort_order = 10
+category_id = &"formation"
+blocks = Array[TrialBlock]([SubResource("block_friendly"), SubResource("block_enemy")])
+terrain_id = &"dry"
+environment_id = &"village_outskirts"
+objective = SubResource("objective")
+id = &"loader_fixture"
+display_name = "Loader Fixture"
+description = "Confirms that a trial definition loads. Not a player scenario."

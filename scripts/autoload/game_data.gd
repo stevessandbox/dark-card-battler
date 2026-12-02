@@ -18,6 +18,7 @@ const CATEGORY_TERRAIN := &"terrain"
 const CATEGORY_EVOLUTIONS := &"evolutions"
 const CATEGORY_FAMILIES := &"families"
 const CATEGORY_CLASSIFICATIONS := &"classifications"
+const CATEGORY_TRIALS := &"trials"
 
 const DATA_ROOT := "res://data/"
 
@@ -26,7 +27,7 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES, CATEGORY_CLASSIFICATIONS]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES, CATEGORY_CLASSIFICATIONS, CATEGORY_TRIALS]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
@@ -36,6 +37,16 @@ func _ready() -> void:
 			push_error("GameData: unit '%s' is invalid: %s." % [unit.id, problem])
 		for problem in unit.body_errors():
 			push_error("GameData: unit '%s' is invalid: %s." % [unit.id, problem])
+	var trials: Array[TrialData] = []
+	for definition in get_all(CATEGORY_TRIALS):
+		var trial := definition as TrialData
+		if trial == null:
+			continue
+		trials.append(trial)
+		for problem in trial.validate(self):
+			push_error("GameData: trial '%s' is invalid: %s." % [trial.id, problem])
+	for problem in TrialData.duplicate_id_errors(trials):
+		push_error("GameData: %s." % problem)
 
 
 func get_definition(category: StringName, id: StringName) -> GameDefinition:
@@ -104,6 +115,10 @@ func get_family(id: StringName) -> UnitFamily:
 
 func get_classification(id: StringName) -> UnitClassification:
 	return get_definition(CATEGORY_CLASSIFICATIONS, id) as UnitClassification
+
+
+func get_trial(id: StringName) -> TrialData:
+	return get_definition(CATEGORY_TRIALS, id) as TrialData
 
 
 func _load_category(category: StringName) -> void:
