@@ -19,6 +19,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 ### Completed
 
 **Stage 1 — Unit Classification Foundation**
+
 - [x] Added `UnitClassification`, extending `GameDefinition`.
 - [x] Added seven classifications: Colossal, Stalker, Siege, Soldier, Specialist, Arcane and Monstrosity.
 - [x] Added `classification_ids: Array[StringName]` to `UnitData`.
@@ -27,6 +28,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [x] Existing unit resources remain unclassified.
 
 **Stage 2 — Body Radius and Standoff Behaviour**
+
 - [x] Added configurable `UnitData.body_radius`, defaulting to 14.
 - [x] Copied body radius into runtime `BattleUnit`.
 - [x] Updated engagement spacing to account for both bodies.
@@ -36,6 +38,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [x] Preserved existing targeting preferences, formation cohesion and slot leashes.
 
 ### Remaining stages
+
 - [ ] **Stage 3 — Alchemist:** Arcane + Specialist; Human Infantry; Fire Bomb; 2 Archers → 1 Alchemist.
 - [ ] **Stage 4 — Hobgoblin:** 2 Goblin Grunts → 1 Hobgoblin; straightforward Soldier behaviour.
 - [ ] **Stage 5 — Archetypes and instincts:** reusable behaviour foundation.
@@ -45,6 +48,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [ ] **Stage 9 — Crossbowman:** 2 Archers → 1 Crossbowman; heavier, slower bolt with armour-relevant damage.
 
 ### Agreed archetype / instinct scope
+
 - Archetype target preference: nearest or wounded.
 - Trample as a reusable behaviour.
 - Leap as a separate ability/action with range and cooldown; no damage inherent to Leap.
@@ -58,6 +62,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 ## 2. Battle Trials
 
 ### Completed — Stage 1: Trial Data Foundation
+
 - [x] Added `TrialData` and `TrialBlock`.
 - [x] Added GameData loading and lookup for `res://data/trials/`.
 - [x] Added trial definition validation.
@@ -67,6 +72,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [x] Added `loader_fixture.tres` as a test fixture, not a player-facing scenario.
 
 ### Completed — Stage 2: Battle Integration and Campaign Isolation
+
 - [x] `BattleView.begin_trial()` launches data-driven trials.
 - [x] Preserved all eight existing scripted development trials.
 - [x] Integrated data-trial environment presentation.
@@ -78,6 +84,7 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [x] Added `plain_fixture.tres` for testing the no-environment fallback.
 
 ### Next — Stage 3: Player-facing Trials Selection Screen
+
 - [ ] Add one **Battle Trials** button to the main menu.
 - [ ] Add a `TRIALS` GameManager state.
 - [ ] Create `scenes/trials/trials_screen.tscn`.
@@ -93,16 +100,18 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 - [ ] Test navigation, launch, restart, fixture exclusion and campaign isolation.
 
 ### Initial player-facing trials
-| Trial | Category | Intended focus |
-|---|---|---|
-| Shield Wall | Formation | Phalanx behaviour and formation resilience |
-| Colossus | Unit | Large body interactions against organised formations |
-| Hunter | Unit | Target selection and pursuit |
-| Marksman | Unit | Ranged engagement distances and standoff behaviour |
+
+| Trial       | Category  | Intended focus                                       |
+| ----------- | --------- | ---------------------------------------------------- |
+| Shield Wall | Formation | Phalanx behaviour and formation resilience           |
+| Colossus    | Unit      | Large body interactions against organised formations |
+| Hunter      | Unit      | Target selection and pursuit                         |
+| Marksman    | Unit      | Ranged engagement distances and standoff behaviour   |
 
 Use only existing units and mechanics for the first versions. Do not imply that weather or obstacles affect simulation until those mechanics are implemented.
 
 ### Later Trials improvements
+
 - [ ] Pause controls.
 - [ ] Battle-speed controls.
 - [ ] More formation matchups.
@@ -116,6 +125,7 @@ Use only existing units and mechanics for the first versions. Do not imply that 
 ## 3. Combat mechanics and battlefield systems
 
 ### Physical interactions and formations
+
 - [ ] Design and implement mass and push resistance.
 - [ ] Design and implement physical pushing / displacement.
 - [ ] Introduce formation cohesion or structural integrity.
@@ -126,6 +136,7 @@ Use only existing units and mechanics for the first versions. Do not imply that 
 **Design principle:** size alone should not determine battlefield dominance. A Colossus may push a Knight Phalanx slightly without immediately breaking or scattering it. Formation discipline, mass, positioning, damage and attacks from multiple directions should interact.
 
 Potential shared concepts to investigate:
+
 - Body mass.
 - Push strength.
 - Push resistance.
@@ -133,6 +144,7 @@ Potential shared concepts to investigate:
 - Displacement recovery.
 
 ### Obstacles
+
 - [ ] Define logical obstacle geometry independently of scenery.
 - [ ] Add collision and movement constraints.
 - [ ] Add obstacle-aware pathfinding / routing.
@@ -144,6 +156,7 @@ Potential shared concepts to investigate:
 **Known current state:** environment obstacle data and visual blockouts exist, but the battle simulation does not currently use obstacles for collision, pathfinding, cover or destructibility.
 
 ### Weather and surface conditions
+
 - [ ] Implement weather gameplay effects for rain, snow, ashfall, fog, wind and storms.
 - [ ] Use run seed + encounter identity for deterministic weather selection and stable retries.
 - [ ] Implement surface conditions such as wetness, puddles, mud, snow accumulation and scorching.
@@ -164,30 +177,35 @@ Potential shared concepts to investigate:
 These are user-proposed roster and evolution concepts. Detailed stats, body sizes, recruitment methods, abilities and balancing are not all finalized. Earlier assistant-proposed numerical stat values are not approved.
 
 ### Wolves
+
 - 2 Wolves → 1 Direwolf.
 - 2 Direwolves → 1 Greatwolf.
 - 2 Direwolves → 1 Werewolf.
 - Greatwolf and Werewolf are alternative branches.
 
 ### Boars
+
 - 3 Boars → 1 Snortbucket.
 - Alternative: 3 Boars → 1 Barb Flinger.
 - 3 Snortbuckets → 1 Boarking.
 - 2 Barb Flingers → 1 Boar Nomad.
 
 ### Elves
+
 - 2 Elves → 1 Spellblade OR 1 Ranger.
 - 3 Elf Guardians → 1 Elf Commander (guardian-oriented branch).
 - 3 Elf Rangers → 1 Elf Commander (ranger-oriented branch).
 - The two Commander variants should have distinct internal identities and different behaviour/stat profiles, even if their display names are similar.
 
 ### Tinkers / Gnomes
+
 - 3 Tinkers → 1 Experimentician (spelling/name to confirm).
 - 6 Experimenticians → 1 Bombardier.
 - 4 Experimenticians → 1 Techmagos.
 - Turret/node limits, duration, health, placement and other details remain to be designed.
 
 ### Centaurs
+
 - 2 Centaurs → 1 Centaur Guardian.
 - 2 Centaur Guardians → 1 Centaur Archer.
 - 3 Centaur Guardians → 1 Centaur Champion.
@@ -195,23 +213,27 @@ These are user-proposed roster and evolution concepts. Detailed stats, body size
 - Khan aura should not stack with other Khans; exact limit and implementation remain to be designed.
 
 ### Drakes / Dragons
+
 - 3 Drakes → 1 Adolescent Dragon.
 - 5 Drakes → 1 Drake Tender.
 - 8 Adolescent Dragons → 1 Dragon.
 - Dragon consumption/healing rules and vulnerabilities need careful balancing.
 
 ### Hags / Witches
+
 - 4 Hags → 1 Witch.
 - 3 Witches → 1 High Witch OR 1 Dark Witch.
 - Charm, fear, explosion and quicksand effects need precise rules before implementation.
 
 ### Burrow Worms
+
 - 2 Burrow Worms → 1 Adolescent Worm.
 - 3 Adolescent Worms → 1 Great Worm.
 - 5 Adolescent Worms → 1 Wriggler.
 - Burrowing, acid, consumption and roaming/knockback behaviours need detailed design.
 
 ### Giants
+
 - Each Giant occupies **2 capacity slots** against the existing 40-slot unit-type cap.
 - 3 Giants → 1 Colossus.
 - 3 Colossus → 1 Giant King.
@@ -220,6 +242,7 @@ These are user-proposed roster and evolution concepts. Detailed stats, body size
 - Detailed stats and abilities remain open.
 
 ### Existing related creature concepts
+
 - Wolf: Stalker + Monstrosity; wounded-target preference; Leap and Bite.
 - Boar: bipedal boar creature; prior concept included Bite with healing on kill.
 - Brute: Colossal + Monstrosity; Trample archetype; physical-contact displacement is a future mechanic.
@@ -242,6 +265,7 @@ These are user-proposed roster and evolution concepts. Detailed stats, body size
 - [ ] Display relevant matchup information in Army Management.
 
 Known proposed relationship:
+
 - Dragons are vulnerable to Giants.
 - Giants are proposed to be effective against Dragons.
 
@@ -303,8 +327,27 @@ The princess encounter is intended to offer two morally ambiguous paths with dif
 - [ ] Improve battle feedback and readability.
 - [ ] Continue keeping presentation separate from simulation logic so art can be replaced later.
 
+### Art direction and first character prototype
+
+**Approved visual direction:** painterly grimdark 2D fantasy, three-quarter battlefield view, simplified hybrid cutout animation. Prioritise strong silhouettes, readable characters at actual gameplay scale, muted earthy colours, worn materials and atmospheric lighting. Keep animation deliberately lightweight so development time stays focused on gameplay systems, weather and narrative.
+
+- [ ] Create a reusable character art specification and visual consistency guide.
+- [ ] Create the first Knight character illustration as a clean transparent-background asset.
+- [ ] Integrate the Knight into the existing Godot battlefield using Cursor-created scenes and scripts.
+- [ ] Validate the Knight's scale, perspective, silhouette and readability in actual battles.
+- [ ] Add a small set of reusable presentation animations: idle, walk, attack, hit and death.
+- [ ] Use simple cutout movement, pivots and occasional alternate poses; avoid elaborate skeletal rigs and exhaustive component extraction.
+- [ ] Keep combat simulation independent of character artwork and animation.
+- [ ] Once the Knight pipeline is validated, test the visual approach across a Goblin, Wolf and Giant before expanding production.
+
+**Prototype animation targets (guidelines, not mandatory frame counts):** idle 4 poses, walk 6, attack 5, hit 3 and death 6. Use fewer frames or simpler movement wherever it looks convincing.
+
+**Workflow:** generate/prepare artwork, integrate through project files in Cursor, then open Godot to visually inspect the result. Manual editor animation work should be avoided where it can be authored in scenes, scripts or animation resources.
+
 ### Audio milestone reminder
+
 Explore satisfying ASMR-style sound effects for the Black Reliquary:
+
 - Mechanical clicks and ratcheting.
 - Reel movement.
 - Locks engaging.
