@@ -296,6 +296,16 @@ func _is_ranged(unit: BattleUnit) -> bool:
 	return unit != null and unit.ability_kind == AbilityData.Kind.RANGED and unit.projectile_speed > 0.0
 
 
+## Edge gap this soldier walks to. Preferred distance holds them short of the
+## target, and never beyond the distance at which the weapon can still land.
+## Zero means the weapon reach itself. Callers measure edge after both bodies.
+func _hold_edge(unit: BattleUnit) -> float:
+	var reach := _attack_reach(unit)
+	if unit.preferred_distance > 0.0:
+		return minf(unit.preferred_distance, reach)
+	return reach
+
+
 ## Distance that counts as standing in a fight. Ranged units keep their weapon
 ## range for shooting and use this shorter reach for formation rules.
 func _contact_range(unit: BattleUnit) -> float:
@@ -569,14 +579,18 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
 		return
 
-	# In range: stand still and attack whenever the cooldown allows.
+	# At the hold gap: stand and attack. A shorter preferred distance keeps
+	# walking through weapon range until that gap, and can attack on the way.
 	var reach := _attack_reach(unit)
-	if edge_distance <= reach:
+	var hold := _hold_edge(unit)
+	if edge_distance <= hold:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
-		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
+		if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
 			_pending_attacks.append(Vector2i(unit.id, unit.target_id))
 		return
+	if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
+		_pending_attacks.append(Vector2i(unit.id, unit.target_id))
 
 	# Strafing out of a jam. Progress is not measured while doing this.
 	if unit.sidestep_remaining > 0.0:
@@ -586,8 +600,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_relocate(unit, unit.position + strafe)
 		return
 
-	# Walk toward the target, never overshooting the point where it is in range.
-	var step := minf(unit.move_speed * dt, edge_distance - reach)
+	# Walk toward the hold gap, never toward the target's centre.
+	var step := minf(unit.move_speed * dt, edge_distance - hold)
 	_relocate(unit, unit.position + direction * step)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
@@ -773,10 +787,11 @@ func _consider_objective(origin: Vector2, best_id: int, best_sq: float, team: Ba
 	return best_id
 
 
-## Centre distance at which a nearby soldier counts as an immediate fight.
-## Formations use their threat radius. Ungrouped soldiers use attack reach.
-func _engagement_limit(unit: BattleUnit) -> float:
-	var melee := _contact_range(unit) + unit.radius + BattleUnit.DEFAULT_RADIUS
+## Centre distance at which this enemy counts as an immediate fight.
+## A formation threat radius stays a centre-distance rule. The body term uses
+## both radii, so a larger enemy is reached when the gap closes, not at 14.
+func _engagement_limit(unit: BattleUnit, other_radius: float) -> float:
+	var melee := _contact_range(unit) + unit.radius + other_radius
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return melee
 	var formation := groups[unit.group_id].formation
@@ -785,30 +800,25 @@ func _engagement_limit(unit: BattleUnit) -> float:
 	return maxf(formation.threat_radius, melee)
 
 
-## A little past the engagement limit, so a soldier on the boundary does not
-## swap between the objective and the same enemy every tick.
-func _release_limit(unit: BattleUnit) -> float:
-	return _engagement_limit(unit) + 12.0
-
-
 func _sticky_enemy(unit: BattleUnit) -> bool:
 	if unit.target_id < 0 or unit.target_id >= units.size():
 		return false
 	var current := units[unit.target_id]
 	if not current.alive or current.team == unit.team:
 		return false
-	return unit.position.distance_to(current.position) <= _release_limit(unit)
+	return unit.position.distance_to(current.position) <= _engagement_limit(unit, current.radius) + 12.0
 
 
 func _nearest_engaged_enemy(unit: BattleUnit) -> int:
-	var limit := _engagement_limit(unit)
 	var best_id := BattleUnit.NO_TARGET
-	var best_distance := limit
+	var best_distance := INF
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
 		var distance := unit.position.distance_to(other.position)
-		if distance <= limit and (best_id == BattleUnit.NO_TARGET or distance < best_distance):
+		if distance > _engagement_limit(unit, other.radius):
+			continue
+		if best_id == BattleUnit.NO_TARGET or distance < best_distance:
 			best_distance = distance
 			best_id = other.id
 	return best_id
@@ -1356,17 +1366,20 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
 		return
 	var reach := _attack_reach(unit)
+	var hold := _hold_edge(unit)
 	# A leftover shorter than the movement snap never closes, so the soldier
 	# would stand just outside range until the enemy stepped in.
-	var gap := edge_distance - reach
+	var gap := edge_distance - hold
 	if gap > 0.0 and gap <= 0.01:
 		_relocate(unit, unit.position + direction * gap)
-		edge_distance = reach
-	if edge_distance <= reach:
-		if unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
+		edge_distance = hold
+	if edge_distance <= hold:
+		if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
 			_pending_attacks.append(Vector2i(unit.id, target_id))
 		return
-	var desired := unit.position + direction * maxf(0.0, edge_distance - reach)
+	if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
+		_pending_attacks.append(Vector2i(unit.id, target_id))
+	var desired := unit.position + direction * maxf(0.0, edge_distance - hold)
 	# A committed Flexible soldier may cross the old per-slot radius to reach
 	# the formation's fight. A Disciplined soldier may take one spacing step
 	# past the leash when that is enough to reach the assigned target.
@@ -1413,7 +1426,7 @@ func _group_preferred_distance(group: FormationGroup) -> float:
 	for member_id in group.member_ids:
 		var member := units[member_id]
 		if member.alive:
-			preferred = maxf(preferred, member.preferred_distance)
+			preferred = maxf(preferred, _hold_edge(member))
 	return preferred
 
 
@@ -1571,7 +1584,7 @@ func _retreat_step(group: FormationGroup, step: Vector2) -> Vector2:
 	# A body already within two radii of a wall has nowhere useful to retreat.
 	# Dropping the inward part stops a pursuer who slips past from dragging
 	# the line back into the field.
-	var touch := BattleUnit.DEFAULT_RADIUS * 2.0
+	var touch := _widest_radius(group) * 2.0
 	if low.x <= arena.position.x + touch and kept.x > 0.0:
 		kept.x = 0.0
 	elif high.x >= arena.end.x - touch and kept.x < 0.0:
@@ -1606,8 +1619,8 @@ func _update_ranged_soldier(unit: BattleUnit, group: FormationGroup, direction: 
 	var reach := _attack_reach(unit)
 	if edge_distance <= reach and unit.cooldown_remaining <= 0.0:
 		_launch_ranged(unit, unit.target_id)
-	var preferred := unit.preferred_distance if unit.preferred_distance > 0.0 else reach
-	var desired := unit.position + direction * (edge_distance - preferred)
+	var hold := _hold_edge(unit)
+	var desired := unit.position + direction * (edge_distance - hold)
 	var speed_scale := 1.0
 	if group != null and group.formation != null:
 		speed_scale = group.formation.move_speed_scale
@@ -1985,15 +1998,14 @@ func _significantly_closer(unit: BattleUnit, candidate_id: int, current_id: int)
 ## A rear or local soldier may answer anyone who has reached their own radius.
 func _personal_threat(unit: BattleUnit, group: FormationGroup) -> int:
 	var formation := group.formation
-	var radius := _immediate_radius(unit, formation)
-	if formation == null or radius <= 0.0:
+	if formation == null or _immediate_radius(unit, formation, 0.0) <= 0.0:
 		return BattleUnit.NO_TARGET
 	var best_id := BattleUnit.NO_TARGET
 	var best_gap := INF
 	for other in units:
 		if not other.alive or other.team == unit.team:
 			continue
-		if unit.position.distance_to(other.position) > radius:
+		if unit.position.distance_to(other.position) > _immediate_radius(unit, formation, other.radius):
 			continue
 		if not _threat_allowed(unit, group, other):
 			continue
@@ -2057,7 +2069,7 @@ func _outside_immediate(unit: BattleUnit, group: FormationGroup, target_id: int)
 	var formation := group.formation
 	if formation == null:
 		return false
-	var radius := _immediate_radius(unit, formation)
+	var radius := _immediate_radius(unit, formation, _hostile_radius(target_id))
 	if radius <= 0.0:
 		return false
 	return unit.position.distance_to(_hostile_position(target_id)) > radius
@@ -2066,11 +2078,11 @@ func _outside_immediate(unit: BattleUnit, group: FormationGroup, target_id: int)
 ## Line and forward formations use their threat radius. Loose already searches that
 ## wide bubble through its own local and support rules, so an immediate threat
 ## there is contact plus the same 12px release used when a fight is dropped.
-func _immediate_radius(unit: BattleUnit, formation: FormationData) -> float:
+func _immediate_radius(unit: BattleUnit, formation: FormationData, other_radius: float) -> float:
 	if formation == null:
 		return 0.0
 	if formation.engage == FormationData.EngageMode.LOCAL:
-		return _contact_range(unit) + unit.radius + BattleUnit.DEFAULT_RADIUS + 12.0
+		return _contact_range(unit) + unit.radius + other_radius + 12.0
 	return formation.threat_radius
 
 
@@ -2206,11 +2218,31 @@ func _objective_blocks_front(group: FormationGroup) -> bool:
 ## The formation has reached its strategic point when the anchor, not a
 ## single soldier, is within contact range of that point.
 func _anchor_reached(group: FormationGroup, sample: BattleUnit, distance: float) -> bool:
-	var target_radius := BattleUnit.DEFAULT_RADIUS
-	if group.strategic_unit_id >= 0 and group.strategic_unit_id < units.size():
-		target_radius = units[group.strategic_unit_id].radius
-	var edge := distance - sample.radius - target_radius
+	var edge := distance - sample.radius - _strategic_body_radius(group)
 	return edge <= _contact_range(sample)
+
+
+## Body used when the anchor decides it has reached its destination.
+## A soldier, the widest body in a chased formation, or the objective itself.
+func _strategic_body_radius(group: FormationGroup) -> float:
+	if group.strategic_unit_id >= 0 and group.strategic_unit_id < units.size():
+		return units[group.strategic_unit_id].radius
+	if group.strategic_objective and objective != null:
+		return objective.radius
+	if group.strategic_group_id >= 0 and group.strategic_group_id < groups.size():
+		return _widest_radius(groups[group.strategic_group_id])
+	return BattleUnit.DEFAULT_RADIUS
+
+
+func _widest_radius(group: FormationGroup) -> float:
+	var widest := 0.0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive:
+			widest = maxf(widest, member.radius)
+	if widest <= 0.0:
+		return BattleUnit.DEFAULT_RADIUS
+	return widest
 
 
 func _front_in_contact(group: FormationGroup) -> bool:

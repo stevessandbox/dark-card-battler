@@ -21,9 +21,12 @@ extends GameDefinition
 ## effective cooldown = ability cooldown / attack_speed. 2.0 attacks twice as
 ## often as 1.0. Attack frequency only; it never affects walking.
 @export var attack_speed: float = 1.0
-## Edge distance a ranged unit tries to keep from a hostile. 0 means it has no
-## standoff and closes to attack range, which is every melee unit.
+## Edge distance a unit tries to keep from a hostile. 0 means it closes to
+## attack range. A positive value is never used past the distance it can attack.
 @export var preferred_distance: float = 0.0
+## Logical body radius in pixels. Spacing, reach and battlefield edges use it.
+## It is not a sprite size. 14 is the size every current unit already fights at.
+@export var body_radius: float = 14.0
 ## Chance, from 0 to 1, that this soldier avoids a direct hit. Area effects
 ## ignore it. 0 never rolls, so a unit without evasion fights as before.
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
@@ -61,4 +64,12 @@ func classification_errors(content: Object) -> Array[String]:
 		seen[classification_id] = true
 		if content == null or content.get_classification(classification_id) == null:
 			errors.append("unknown classification '%s'" % classification_id)
+	return errors
+
+
+## Problems with body_radius. A missing value stays at the historical 14.
+func body_errors() -> Array[String]:
+	var errors: Array[String] = []
+	if not is_finite(body_radius) or body_radius <= 0.0:
+		errors.append("body radius must be greater than 0")
 	return errors

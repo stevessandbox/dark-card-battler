@@ -34,6 +34,8 @@ func _ready() -> void:
 	for unit: UnitData in get_all(CATEGORY_UNITS):
 		for problem in unit.classification_errors(self):
 			push_error("GameData: unit '%s' is invalid: %s." % [unit.id, problem])
+		for problem in unit.body_errors():
+			push_error("GameData: unit '%s' is invalid: %s." % [unit.id, problem])
 
 
 func get_definition(category: StringName, id: StringName) -> GameDefinition:

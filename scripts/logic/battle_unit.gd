@@ -94,6 +94,8 @@ func _init(
 	move_speed = unit_data.move_speed
 	attack_range = unit_data.attack_range
 	preferred_distance = maxf(0.0, unit_data.preferred_distance)
+	if is_finite(unit_data.body_radius) and unit_data.body_radius > 0.0:
+		radius = unit_data.body_radius
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 
 	var base_cooldown := 1.0

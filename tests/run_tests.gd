@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_data()
 	_test_unit_families()
 	_test_unit_classifications()
+	_test_body_and_standoff()
 	_test_formation_layouts()
 	_test_prepared_formations()
 	_test_formation_combat()
@@ -3173,6 +3174,184 @@ func _test_unit_classifications() -> void:
 	_tick_for(plain, 2.0)
 	_tick_for(marked, 2.0)
 	_check("classifications do not change a fight", _fingerprint(plain) == _fingerprint(marked) and plain.units[0].health == marked.units[0].health and plain.units[1].target_id == marked.units[1].target_id)
+
+
+func _test_body_and_standoff() -> void:
+	print("--- body radius and standoff ---")
+	var shipped_radius := true
+	for definition in _content.get_all(&"units"):
+		var data := definition as UnitData
+		if data == null or not is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) or not data.body_errors().is_empty():
+			shipped_radius = false
+	var historical := BattleSimulation.new(BattleSetup.ARENA)
+	var explicit := BattleSimulation.new(BattleSetup.ARENA)
+	var sized: UnitData = _unit(&"footman").duplicate()
+	sized.body_radius = BattleUnit.DEFAULT_RADIUS
+	var sized_foe: UnitData = _unit(&"goblin_grunt").duplicate()
+	sized_foe.body_radius = BattleUnit.DEFAULT_RADIUS
+	historical.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 420.0))
+	historical.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 420.0))
+	explicit.add_unit(sized, _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 420.0))
+	explicit.add_unit(sized_foe, _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 420.0))
+	_tick_for(historical, 2.0)
+	_tick_for(explicit, 2.0)
+	_check("the default body radius keeps the current fight", shipped_radius and is_equal_approx(historical.units[0].radius, BattleUnit.DEFAULT_RADIUS) and _fingerprint(historical) == _fingerprint(explicit))
+
+	var wide_data: UnitData = _unit(&"footman").duplicate()
+	wide_data.body_radius = 36.0
+	var slim_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	slim_data.body_radius = 11.0
+	var sized_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var wide := sized_fight.add_unit(wide_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 400.0))
+	var slim := sized_fight.add_unit(slim_data, _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	slim.move_speed = 0.0
+	slim.attack = 0
+	_check("a custom body radius is copied onto the runtime unit", is_equal_approx(wide.radius, 36.0) and is_equal_approx(slim.radius, 11.0))
+	_tick_for(sized_fight, 6.0)
+	var closed := wide.position.distance_to(slim.position) - wide.radius - slim.radius
+	_check("different bodies meet without sharing a centre", wide.position.distance_to(slim.position) >= wide.radius + slim.radius - 0.5 and closed <= wide.attack_range + 0.5 and slim.health < slim.max_health, "edge %.2f" % closed)
+
+	var blank: UnitData = _unit(&"footman").duplicate()
+	blank.body_radius = 0.0
+	var negative: UnitData = _unit(&"footman").duplicate()
+	negative.body_radius = -4.0
+	var broken: UnitData = _unit(&"footman").duplicate()
+	broken.body_radius = NAN
+	var rejected := BattleSimulation.new(BattleSetup.ARENA)
+	var fallback := rejected.add_unit(blank, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	_check("a radius that is not positive is rejected and does not shrink the body", blank.body_errors().has("body radius must be greater than 0") and negative.body_errors().has("body radius must be greater than 0") and broken.body_errors().has("body radius must be greater than 0") and is_equal_approx(fallback.radius, BattleUnit.DEFAULT_RADIUS))
+
+	var measured: UnitData = _unit(&"footman").duplicate()
+	measured.attack_range = 80.0
+	measured.preferred_distance = 28.0
+	measured.body_radius = 16.0
+	var post_data: UnitData = _unit(&"goblin_grunt").duplicate()
+	post_data.body_radius = 20.0
+	post_data.move_speed = 0.0
+	var hold_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var measurer := hold_fight.add_unit(measured, _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 360.0))
+	var post := hold_fight.add_unit(post_data, _strike(), BattleUnit.Team.ENEMY, Vector2(640.0, 360.0))
+	post.attack = 0
+	_tick_for(hold_fight, 7.0)
+	var held_edge := measurer.position.distance_to(post.position) - measurer.radius - post.radius
+	_check("melee closes to its preferred gap and still strikes", absf(held_edge - 28.0) < 1.5 and held_edge <= measurer.attack_range and post.health < post.max_health and measurer.position.distance_to(post.position) > measurer.radius + post.radius, "edge %.2f" % held_edge)
+
+	var far_shot: UnitData = _unit(&"archer").duplicate()
+	far_shot.preferred_distance = 90.0
+	var bow := BattleSimulation.new(BattleSetup.ARENA)
+	var near_archer := bow.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 500.0))
+	var far_archer := bow.add_unit(far_shot, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 620.0))
+	var near_mark := _add_statue(bow, Vector2(860.0, 500.0))
+	var far_mark := _add_statue(bow, Vector2(860.0, 620.0))
+	_tick_for(bow, 8.0)
+	var near_edge := near_archer.position.distance_to(near_mark.position) - near_archer.radius - near_mark.radius
+	var far_edge := far_archer.position.distance_to(far_mark.position) - far_archer.radius - far_mark.radius
+	_check("each ranged unit holds its own distance and still shoots", absf(near_edge - 180.0) < 1.5 and absf(far_edge - 90.0) < 1.5 and near_edge < near_archer.attack_range and far_edge < far_archer.attack_range and near_mark.health < near_mark.max_health and far_mark.health < far_mark.max_health, "near %.1f far %.1f" % [near_edge, far_edge])
+
+	var formed := _form_battle(&"line", 5, Vector2(420.0, 400.0))
+	var formed_sim: BattleSimulation = formed["sim"]
+	var formed_group: FormationGroup = formed["group"]
+	var homes: Array[Vector2] = []
+	for member_id in formed_group.member_ids:
+		var member: BattleUnit = formed_sim.units[member_id]
+		homes.append(member.home_offset)
+	_tick_for(formed_sim, 1.5)
+	var on_slots := true
+	for index in formed_group.member_ids.size():
+		var member: BattleUnit = formed_sim.units[formed_group.member_ids[index]]
+		if not is_equal_approx(member.radius, BattleUnit.DEFAULT_RADIUS) or member.home_offset != homes[index]:
+			on_slots = false
+		if member.position.distance_to(formed_group.slot_position(member.home_offset)) > member.radius:
+			on_slots = false
+	var bulky: UnitData = _unit(&"footman").duplicate()
+	bulky.body_radius = 30.0
+	var bulky_points := FormationLayout.positions(_formation(&"line"), 5, Vector2.RIGHT, Vector2(420.0, 400.0))
+	var plain_points := FormationLayout.positions(_formation(&"line"), 5, Vector2.RIGHT, Vector2(420.0, 400.0))
+	var bulky_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var bulky_ids: Array[int] = []
+	for point in bulky_points:
+		bulky_ids.append(bulky_sim.add_unit(bulky, _strike(), BattleUnit.Team.FRIENDLY, point).id)
+	var bulky_group := bulky_sim.add_group(_formation(&"line"), Vector2.RIGHT, bulky_ids)
+	var same_slots := bulky_points == plain_points and bulky_group.member_ids.size() == formed_group.member_ids.size()
+	for index in bulky_group.member_ids.size():
+		var bulky_member: BattleUnit = bulky_sim.units[bulky_group.member_ids[index]]
+		var plain_member: BattleUnit = formed_sim.units[formed_group.member_ids[index]]
+		if bulky_member.home_offset != plain_member.home_offset:
+			same_slots = false
+	_check("formation slots and cohesion ignore the new radius field", on_slots and same_slots)
+
+	var choice := BattleSimulation.new(BattleSetup.ARENA)
+	var chooser := choice.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var by_centre := _add_statue(choice, Vector2(480.0, 400.0))
+	by_centre.radius = 8.0
+	var by_edge := _add_statue(choice, Vector2(500.0, 400.0))
+	by_edge.radius = 40.0
+	_tick_for(choice, 0.1)
+	_check("target choice still uses the nearer centre", chooser.target_id == by_centre.id and chooser.target_id != by_edge.id)
+
+	var overreach: UnitData = _unit(&"archer").duplicate()
+	overreach.preferred_distance = 400.0
+	var anchor_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var anchor_ids: Array[int] = []
+	for point in FormationLayout.positions(_formation(&"line"), 3, Vector2.RIGHT, Vector2(360.0, 280.0)):
+		anchor_ids.append(anchor_fight.add_unit(overreach, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
+	var anchor_group := anchor_fight.add_group(_formation(&"line"), Vector2.RIGHT, anchor_ids)
+	var anchor_mark := _add_statue(anchor_fight, Vector2(1100.0, 280.0))
+	var ordinary := BattleSimulation.new(BattleSetup.ARENA)
+	var ordinary_ids: Array[int] = []
+	for point in FormationLayout.positions(_formation(&"line"), 3, Vector2.RIGHT, Vector2(360.0, 480.0)):
+		ordinary_ids.append(ordinary.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
+	var ordinary_group := ordinary.add_group(_formation(&"line"), Vector2.RIGHT, ordinary_ids)
+	_tick_for(anchor_fight, 8.0)
+	var anchor_edge := INF
+	for member_id in anchor_group.member_ids:
+		var member: BattleUnit = anchor_fight.units[member_id]
+		anchor_edge = minf(anchor_edge, member.position.distance_to(anchor_mark.position) - member.radius - anchor_mark.radius)
+	_check("a ranged anchor uses the same hold as its soldiers", is_equal_approx(anchor_fight._group_preferred_distance(anchor_group), 250.0) and is_equal_approx(ordinary._group_preferred_distance(ordinary_group), 180.0) and absf(anchor_edge - 250.0) < BattleSimulation.RANGED_HOLD_BAND and anchor_mark.health < anchor_mark.max_health, "edge %.1f" % anchor_edge)
+
+	var loose_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var loose_group := _friendly_body(loose_fight, &"loose", 1, Vector2(400.0, 400.0))
+	var bulky_threat := _add_statue(loose_fight, Vector2(470.0, 400.0))
+	bulky_threat.radius = 40.0
+	var plain_threat := _add_statue(loose_fight, Vector2(480.0, 400.0))
+	var watcher: BattleUnit = loose_fight.units[loose_group.member_ids[0]]
+	_tick_for(loose_fight, 0.1)
+	var unchanged := BattleSimulation.new(BattleSetup.ARENA)
+	var unchanged_group := _friendly_body(unchanged, &"loose", 1, Vector2(400.0, 400.0))
+	var normal_threat := _add_statue(unchanged, Vector2(470.0, 400.0))
+	var unchanged_watcher: BattleUnit = unchanged.units[unchanged_group.member_ids[0]]
+	_tick_for(unchanged, 0.1)
+	_check("an immediate threat uses both bodies and a normal body does not grow the bubble", watcher.target_id == bulky_threat.id and watcher.target_id != plain_threat.id and unchanged_watcher.target_id != normal_threat.id)
+
+	var chase := BattleSimulation.new(BattleSetup.ARENA)
+	var chasers := _friendly_body(chase, &"line", 3, Vector2(300.0, 360.0))
+	var wide_enemy: UnitData = _unit(&"goblin_grunt").duplicate()
+	wide_enemy.body_radius = 40.0
+	wide_enemy.move_speed = 0.0
+	var wide_ids: Array[int] = []
+	for point in FormationLayout.positions(_formation(&"line"), 1, Vector2.LEFT, Vector2(760.0, 360.0)):
+		wide_ids.append(chase.add_unit(wide_enemy, _strike(), BattleUnit.Team.ENEMY, point).id)
+	var wide_group := chase.add_group(_formation(&"line"), Vector2.LEFT, wide_ids)
+	var relic := _objective_data(100, Vector2(980.0, 360.0))
+	relic.radius = 26.0
+	var objective_chase := BattleSimulation.new(BattleSetup.ARENA)
+	var objective_group := _friendly_body(objective_chase, &"line", 3, Vector2(300.0, 520.0))
+	objective_chase.objective = BattleObjective.from_data(relic)
+	_tick_for(chase, 0.05)
+	_tick_for(objective_chase, 0.05)
+	var chase_sample: BattleUnit = chase.units[chasers.member_ids[0]]
+	var objective_sample: BattleUnit = objective_chase.units[objective_group.member_ids[0]]
+	_check("arrival uses the chased formation or the objective, not a body of 14", chasers.strategic_group_id == wide_group.id and chasers.strategic_unit_id < 0 and is_equal_approx(chase._strategic_body_radius(chasers), 40.0) and chase._anchor_reached(chasers, chase_sample, 70.0) and not chase._anchor_reached(chasers, chase_sample, 90.0) and objective_group.strategic_objective and is_equal_approx(objective_chase._strategic_body_radius(objective_group), 26.0) and objective_chase._anchor_reached(objective_group, objective_sample, 54.0) and not objective_chase._anchor_reached(objective_group, objective_sample, 70.0))
+
+	var walled := BattleSimulation.new(BattleSetup.ARENA)
+	var large_body: UnitData = _unit(&"footman").duplicate()
+	large_body.body_radius = 30.0
+	var wall_x := BattleSetup.ARENA.position.x + 70.0
+	var large_wall := walled.add_unit(large_body, _strike(), BattleUnit.Team.FRIENDLY, Vector2(wall_x, 300.0))
+	var large_wall_group := walled.add_group(_formation(&"line"), Vector2.RIGHT, [large_wall.id])
+	var small_wall := walled.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(wall_x, 460.0))
+	var small_wall_group := walled.add_group(_formation(&"line"), Vector2.RIGHT, [small_wall.id])
+	_check("retreat treats two of the formation's own radii as the wall", walled._retreat_step(large_wall_group, Vector2(12.0, 0.0)).x == 0.0 and walled._retreat_step(small_wall_group, Vector2(12.0, 0.0)).x == 12.0)
 
 
 func _test_unit_families() -> void:
