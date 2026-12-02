@@ -37,7 +37,28 @@ extends GameDefinition
 ## What the unit does in battle, such as "infantry" or "ranged". Descriptive
 ## only. UnitCatalog, evolution, and deployment do not read it.
 @export var combat_role: StringName = &""
+## UnitClassification ids. Empty means unclassified. Several are allowed.
+## Descriptive only. Combat, evolution, preparation, and the army catalog do not read them.
+@export var classification_ids: Array[StringName] = []
 ## Order inside the family browser. Lower comes first.
 @export var roster_order: int = 0
 ## Placeholder tint used until real art exists.
 @export var placeholder_color: Color = Color.WHITE
+
+
+## Problems with classification_ids. An empty list is valid. `content` is anything
+## with get_classification(id), normally the GameData autoload.
+func classification_errors(content: Object) -> Array[String]:
+	var errors: Array[String] = []
+	var seen := {}
+	for classification_id in classification_ids:
+		if classification_id == &"":
+			errors.append("a classification id is empty")
+			continue
+		if seen.has(classification_id):
+			errors.append("duplicate classification '%s'" % classification_id)
+			continue
+		seen[classification_id] = true
+		if content == null or content.get_classification(classification_id) == null:
+			errors.append("unknown classification '%s'" % classification_id)
+	return errors

@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="UnitClassification" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_classification.gd" id="1_classification"]
+
+[resource]
+script = ExtResource("1_classification")
+sort_order = 10
+id = &"colossal"
+display_name = "Colossal"
+description = "A body large enough to dominate the space around it."

@@ -29,6 +29,7 @@ func _run() -> void:
 	_content = root.get_node("GameData")
 	_test_data()
 	_test_unit_families()
+	_test_unit_classifications()
 	_test_formation_layouts()
 	_test_prepared_formations()
 	_test_formation_combat()
@@ -3114,6 +3115,64 @@ func _field(army: ArmyState, ids: Array, offsets: Dictionary = {}) -> BattlePrep
 
 func _none() -> BattlePreparation:
 	return BattlePreparation.new()
+
+
+func _test_unit_classifications() -> void:
+	print("--- unit classifications ---")
+	var expected := [&"colossal", &"stalker", &"siege", &"soldier", &"specialist", &"arcane", &"monstrosity"]
+	var loaded: Array[UnitClassification] = []
+	var ids := {}
+	for definition in _content.get_all(&"classifications"):
+		var classification := definition as UnitClassification
+		if classification != null:
+			loaded.append(classification)
+			ids[classification.id] = true
+	loaded.sort_custom(func(a: UnitClassification, b: UnitClassification) -> bool:
+		if a.sort_order == b.sort_order:
+			return String(a.id) < String(b.id)
+		return a.sort_order < b.sort_order
+	)
+	var names: Array[String] = []
+	var ordered: Array[StringName] = []
+	var metadata := true
+	for classification in loaded:
+		names.append(classification.display_name)
+		ordered.append(classification.id)
+		if classification.display_name == "" or classification.description == "" or classification.sort_order <= 0:
+			metadata = false
+	_check("the seven classifications load with unique ids and authored order", loaded.size() == 7 and ids.size() == 7 and ordered == expected and names == ["Colossal", "Stalker", "Siege", "Soldier", "Specialist", "Arcane", "Monstrosity"] and metadata)
+	_check("classification lookup finds a label and misses an unknown one", _content.get_classification(&"arcane").display_name == "Arcane" and _content.get_classification(&"dragon") == null)
+
+	var shipped_clear := true
+	for definition in _content.get_all(&"units"):
+		var unit := definition as UnitData
+		if unit == null or not unit.classification_ids.is_empty() or not unit.classification_errors(_content).is_empty():
+			shipped_clear = false
+	_check("shipped units stay unclassified and valid", shipped_clear)
+
+	var tagged: UnitData = _unit(&"footman").duplicate()
+	tagged.classification_ids = [&"colossal", &"arcane"]
+	var bare: UnitData = _unit(&"goblin_grunt").duplicate()
+	bare.classification_ids = []
+	var missing: UnitData = _unit(&"footman").duplicate()
+	missing.classification_ids = [&"soldier", &"not_a_class"]
+	var repeated: UnitData = _unit(&"footman").duplicate()
+	repeated.classification_ids = [&"siege", &"siege"]
+	var blank: UnitData = _unit(&"footman").duplicate()
+	blank.classification_ids = [&""]
+	_check("a unit may carry several classifications or none", tagged.classification_errors(_content).is_empty() and tagged.classification_ids == [&"colossal", &"arcane"] and bare.classification_errors(_content).is_empty())
+	_check("validation reports an unknown, duplicate, or empty classification id", missing.classification_errors(_content).has("unknown classification 'not_a_class'") and repeated.classification_errors(_content).has("duplicate classification 'siege'") and blank.classification_errors(_content).has("a classification id is empty"))
+	_check("tagging a copy does not reclassify the shipped unit", _unit(&"footman").classification_ids.is_empty() and _unit(&"footman").family_id == &"human_infantry" and UnitEvolution.recipes_for(_content, &"footman").size() == 2)
+
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var marked := BattleSimulation.new(BattleSetup.ARENA)
+	plain.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	plain.add_unit(_unit(&"goblin_grunt"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	marked.add_unit(tagged, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	marked.add_unit(bare, _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	_tick_for(plain, 2.0)
+	_tick_for(marked, 2.0)
+	_check("classifications do not change a fight", _fingerprint(plain) == _fingerprint(marked) and plain.units[0].health == marked.units[0].health and plain.units[1].target_id == marked.units[1].target_id)
 
 
 func _test_unit_families() -> void:

@@ -17,6 +17,7 @@ const CATEGORY_FORMATIONS := &"formations"
 const CATEGORY_TERRAIN := &"terrain"
 const CATEGORY_EVOLUTIONS := &"evolutions"
 const CATEGORY_FAMILIES := &"families"
+const CATEGORY_CLASSIFICATIONS := &"classifications"
 
 const DATA_ROOT := "res://data/"
 
@@ -25,11 +26,14 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES, CATEGORY_CLASSIFICATIONS]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
 			push_error("GameData: region '%s' is invalid: %s." % [region.id, problem])
+	for unit: UnitData in get_all(CATEGORY_UNITS):
+		for problem in unit.classification_errors(self):
+			push_error("GameData: unit '%s' is invalid: %s." % [unit.id, problem])
 
 
 func get_definition(category: StringName, id: StringName) -> GameDefinition:
@@ -94,6 +98,10 @@ func get_evolution(id: StringName) -> EvolutionRecipe:
 
 func get_family(id: StringName) -> UnitFamily:
 	return get_definition(CATEGORY_FAMILIES, id) as UnitFamily
+
+
+func get_classification(id: StringName) -> UnitClassification:
+	return get_definition(CATEGORY_CLASSIFICATIONS, id) as UnitClassification
 
 
 func _load_category(category: StringName) -> void:
