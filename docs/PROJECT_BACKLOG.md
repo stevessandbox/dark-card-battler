@@ -309,6 +309,11 @@ The princess encounter is intended to offer two morally ambiguous paths with dif
 - [ ] Improve Army Management and preparation UX.
 - [ ] Hide preparation UI while dragging a unit so the battlefield is not obstructed.
 - [ ] Fix formation picker remaining open when its family is collapsed.
+- [ ] Make formation options appear on hover over a unit row, whether or not that unit type is currently deployed; hovering should preview/select formation options without requiring deployment first.
+- [ ] Separate click-to-select from drag-to-deploy in the preparation roster: a click selects the unit type but does not place it on the battlefield; an intentional drag-and-drop performs deployment.
+- [ ] Ensure clicking or selecting a unit does not accidentally trigger deployment, and preserve existing deployment limits and formation assignment behaviour.
+- [ ] Improve reinforcement entry presentation so reinforcements spawn just outside the visible battlefield boundary and march in from the appropriate edge in their assigned formation, rather than appearing at the arena's starting edge.
+- [ ] Keep reinforcement spawn position distinct from the group's intended battlefield destination; preserve formation while entering and ensure off-screen spawning does not cause units to become stuck or excluded from combat.
 - [ ] Fix Main Menu label clipping on ultrawide displays.
 - [ ] Add more unit visual variety.
 - [ ] Improve battlefield scenery and environmental presentation.
