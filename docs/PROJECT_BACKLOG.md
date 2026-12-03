@@ -1,6 +1,6 @@
 # Auto Battler — Project Backlog
 
-_Last consolidated: 2 December 2026_
+_Last consolidated: 3 December 2026_
 
 This is the working backlog for the auto-battler project. It distinguishes implemented work, approved design direction, and ideas that still need design decisions. Update it as milestones are completed.
 
@@ -8,8 +8,8 @@ This is the working backlog for the auto-battler project. It distinguishes imple
 
 - **Engine:** Godot 4.7.2
 - **Project path:** `D:\\GitHubRepos\\auto-battler`
-- **Latest reported test result:** 1,109 checks, 0 failed
-- **Cursor usage:** $9.77 of the $10 additional-usage allowance consumed; pause Cursor work until the allowance resets.
+- **Latest reported test result:** 1,118 checks, 0 failed (reported after the Knight melee-range correction to 12; a proposed increase to 18 is not confirmed implemented or tested).
+- **Cursor usage:** Pause further Cursor work until the allowance resets; current remaining allowance is unconfirmed.
 - **Development approach:** functional systems first, then gameplay feel and balance, then visual polish. Keep implementation prompts tightly scoped and inspect architecture before larger changes.
 
 ---
@@ -111,6 +111,15 @@ Use only existing units and mechanics for the first versions. Do not imply that 
 - [ ] Boss and special-objective trials.
 - [ ] Consider migrating scripted development trials to data or retaining them as developer-only tools.
 
+### Added developer trial — Knight Battle
+- [x] Added `data/trials/knight_battle.tres` as a normal data-driven trial using the existing `data/units/knight.tres` definition.
+- [x] Fields 8 friendly Knights and 8 enemy Knights in Line formations on plain ground.
+- [x] Isolated from campaign army, Provisions, casualties and node progression.
+- [x] Temporary debug shortcut `Ctrl+Shift+K` launches `GameManager.start_development_trial(&"knight_battle")`.
+- [x] Trial composition and isolation checks are included in the reported 1,118-check suite.
+- [ ] Validate sprite overlap, attack transitions and formation readability in a live battle.
+- [ ] Revisit melee spacing after visual inspection. Attack range 12 resolved the original separation/reach oscillation; increasing it to 18 was proposed but is not confirmed implemented or tested.
+
 ---
 
 ## 3. Combat mechanics and battlefield systems
@@ -155,6 +164,22 @@ Potential shared concepts to investigate:
 **Observed current behaviour:** soldiers can dodge the initial Fire Bomb blast, but may subsequently walk into the Burning Ground it leaves behind. Poison Clouds currently do not cause avoidance. The desired improvement is persistent, spatial hazard awareness: soldiers should consider the danger zone while choosing where to move, not merely react to the initial impact.
 
 **Design guardrail:** avoid making units freeze or abandon combat whenever a hazard appears. Prefer a safe alternative route or a brief reposition when practical; allow deliberate risk when no safe route exists or when tactical priorities justify it. Keep this separate from projectile-telegraph evasion so both immediate reactions and ongoing hazard navigation can be tuned independently.
+
+### Death, corpses and battlefield aftermath
+- [ ] Add hit reactions without changing combat calculations or attack timing.
+- [ ] Add unit-specific death animations and grounded final poses.
+- [ ] Separate corpse presentation from living `UnitView` and the combat simulation.
+- [ ] Leave corpses at their death positions for a meaningful period during and after battle.
+- [ ] Add directional blood splatters at the point of death.
+- [ ] Add irregular, gradually spreading blood marks/pools beneath bodies; avoid perfect circular shapes.
+- [ ] Vary aftermath by weapon impact, creature size and body type where appropriate.
+- [ ] Explore rain washing/diffusing blood, snow partially covering bodies and blood, and fire affecting corpse presentation.
+- [ ] Consider distinct aftermath for quadrupeds, Giants and undead.
+- [ ] Define corpse lifetime, cleanup/fade policy and performance limits for large battles.
+
+**Architecture direction:** simulation reports damage and death; presentation plays reactions/death animations, then leaves an independent cosmetic corpse. Corpses must not participate in targeting, formations, collision or combat calculations. Keep blood effects cosmetic initially.
+
+**Visual direction:** prefer irregular directional splatter plus a smaller irregular pool/ground stain over a single clean circular pool. The battlefield should tell the story of the fight after combat ends.
 
 ### Weather and surface conditions
 - [ ] Implement weather gameplay effects for rain, snow, ashfall, fog, wind and storms.
@@ -321,22 +346,60 @@ The princess encounter is intended to offer two morally ambiguous paths with dif
 - [ ] Improve battle feedback and readability.
 - [ ] Continue keeping presentation separate from simulation logic so art can be replaced later.
 
-### Art direction and first character prototype
+### Environment rendering and combined battlefield presentation
+- [ ] Bring existing environment presentation resources into live battles; validate Village Outskirts, Forest Clearing and Ruined Fortress.
+- [ ] Verify backgrounds, ground textures, roads, scenery, obstacle blockouts and atmosphere render in the correct projected space and depth.
+- [ ] Preserve logical battlefield coordinates and keep environment presentation separate from simulation.
+- [ ] Add visible weather presentation for authored states where appropriate: rain, fog, snow, blizzard, ashfall, wind and storms.
+- [ ] Render temporary surface conditions distinctly from permanent terrain and atmospheric weather: wetness, puddles, mud, snow accumulation and scorched/burning ground.
+- [ ] Connect existing hazard presentation (Fire Bomb, Burning Ground and Poison Cloud) to environment visuals.
+- [ ] Create a repeatable environment/weather visual test scenario, or extend developer trials, so the same army can be inspected across conditions without entering the campaign.
+- [ ] Test Knights and later other character types against scenery, weather, ground conditions, shadows and hazards together.
+- [ ] Validate visual layering, sprite ground contact, projection, camera composition and readability in each environment.
+- [ ] Keep weather presentation distinct from gameplay effects until simulation rules are implemented.
 
-**Approved visual direction:** painterly grimdark 2D fantasy, three-quarter battlefield view, simplified hybrid cutout animation. Prioritise strong silhouettes, readable characters at actual gameplay scale, muted earthy colours, worn materials and atmospheric lighting. Keep animation deliberately lightweight so development time stays focused on gameplay systems, weather and narrative.
+**Suggested test set:** Village Outskirts (rain/mud), Forest Clearing (fog), Ruined Fortress, and a snowy/blizzard test using an appropriate environment. These are test combinations, not a commitment that every weather type can occur in every region.
 
+### Art direction and character animation pipeline
+
+**Approved direction:** grimdark fantasy character art with readable silhouettes, worn materials and restrained colours, presented in the existing three-quarter battlefield perspective. Current experimentation has produced detailed pixel-art Knight sprites; validate this approach in-game before committing the entire roster to one production style. Prioritise readability at actual battlefield scale.
+
+#### Knight prototype — completed
+- [x] Generated transparent Knight source artwork and separate walking/attack sprite sheets.
+- [x] Extracted and organised individual transparent PNG frames under `assets/units/human/knight/animations/`.
+- [x] Created an isolated Knight animation test scene with idle, walk, attack, facing flip and adjustable scale.
+- [x] Identified and removed the two neutral standing frames from the walking loop; `walk_02` through `walk_08` form the continuous loop. `walk_01` remains idle; `walk_09` is unused.
+- [x] Added a battlefield scale laboratory with 2×, 1.5×, 1×, 0.75× and 0.5× presets, ground reference, shadow and placeholder soldiers.
+- [x] Integrated Knight presentation into `UnitView`; other unit types retain placeholder circles.
+- [x] Added attack presentation through the existing `play_attack()` event path.
+- [x] Added movement/stride synchronisation based on actual logical displacement. Current prototype uses a 48-logical-pixel stride, approximately 9 FPS at 60 px/s; below 8 px/s it returns to idle.
+- [x] Kept simulation authoritative: presentation follows actual movement and does not alter movement, damage or cooldowns.
+- [x] Added the data-driven 8v8 Knight Battle trial for live presentation testing.
+- [ ] Validate Knight sprite overlap, attack recovery and formation readability in a live trial.
+- [ ] Revisit Knight attack range: 12 is the last confirmed tested value; 18 was proposed to increase visible spacing but is not confirmed implemented.
+
+#### Reusable character pipeline — remaining
 - [ ] Create a reusable character art specification and visual consistency guide.
-- [ ] Create the first Knight character illustration as a clean transparent-background asset.
-- [ ] Integrate the Knight into the existing Godot battlefield using Cursor-created scenes and scripts.
-- [ ] Validate the Knight's scale, perspective, silhouette and readability in actual battles.
-- [ ] Add a small set of reusable presentation animations: idle, walk, attack, hit and death.
-- [ ] Use simple cutout movement, pivots and occasional alternate poses; avoid elaborate skeletal rigs and exhaustive component extraction.
+- [ ] Establish configurable per-unit sprite scale, ground anchoring and presentation offsets.
+- [ ] Generalise stride synchronisation so cadence and footstep phase correspond to actual distance travelled for each unit/body type; avoid foot sliding or apparent over/under-travel.
+- [ ] Add hit reactions and death animations.
+- [ ] Add a lightweight stationary/holding presentation: use a static pose as the default rather than requiring a dedicated idle animation sheet for every unit.
+- [ ] Add a post-battle presentation state for victory/aftermath screens: surviving units remain at their actual final battlefield positions and show subtle breathing or other restrained life; wounded units may have slumped poses, mounted units/animals may shift weight, and unusual unit types may have fitting ambient motion.
+- [ ] Keep post-battle breathing/ambient motion cosmetic only; the battle simulation is finished and must not be affected.
 - [ ] Keep combat simulation independent of character artwork and animation.
-- [ ] Once the Knight pipeline is validated, test the visual approach across a Goblin, Wolf and Giant before expanding production.
+- [ ] Introduce the Footman as the baseline Human Infantry character, then validate the pipeline across Goblin, Wolf and Giant before expanding production.
+- [ ] Preserve distinct visual identities for evolved units (e.g. Knight, mounted Warden, Ravager), while retaining a recognisable shared visual language within their originating family.
+- [ ] Maintain a cohesive Human family look across human units: shared design language, materials, palette, heraldry/cultural details and worldbuilding cues, while allowing each unit's role and evolution to have its own silhouette and equipment.
 
-**Prototype animation targets (guidelines, not mandatory frame counts):** idle 4 poses, walk 6, attack 5, hit 3 and death 6. Use fewer frames or simpler movement wherever it looks convincing.
+**Animation philosophy:** use a small number of well-chosen frames, simple cutout movement, pivots and occasional alternate poses. Avoid elaborate skeletal rigs and exhaustive component extraction. Adjust frame selection and cadence before regenerating artwork. Units may have a target yet remain stationary while holding a disciplined formation, so distinguish movement from animation state. A static holding pose is sufficient for most ordinary pauses; reserve subtle breathing/ambient animation for presentation moments where it adds life, especially post-battle. Do not spend production effort on full idle sheets for every unit unless a unit's personality calls for it.
 
-**Workflow:** generate/prepare artwork, integrate through project files in Cursor, then open Godot to visually inspect the result. Manual editor animation work should be avoided where it can be authored in scenes, scripts or animation resources.
+#### Human family identity and mounted-unit taxonomy — design decision
+- [ ] Create a Human family visual guide and keep a consistent recognisable look across its roster, even as equipment, roles and silhouettes vary.
+- [ ] Clarify the distinction between a unit's originating family (e.g. Human) and its battlefield role/classification (e.g. Infantry, Cavalry, Ranged, Specialist).
+- [ ] Treat a mounted Warden as cavalry by battlefield role; mounted troops are not ordinarily infantry. Decide whether Warden belongs to a broader Human family with a Cavalry branch, or whether the current “Human Infantry” grouping should be renamed/split. Do not force a mounted unit into the Infantry category merely because it is human.
+- [ ] Preserve Warden's established mounted identity and the lore that surviving horses are scarce and reserved for important warriors.
+
+**Workflow:** generate/prepare artwork, integrate through project files in Cursor, then inspect in Godot at actual gameplay scale. Prefer scene/script/resource-authored animation setup over repetitive manual editor work.
 
 ### Audio milestone reminder
 Explore satisfying ASMR-style sound effects for the Black Reliquary:
@@ -352,21 +415,25 @@ The Reliquary should feel tactile, ancient and mysterious.
 
 ## 9. Recommended implementation order
 
-This is a suggested sequence, not a requirement to implement every item before revisiting priorities.
+This is a suggested sequence, not a requirement to implement every item before revisiting priorities. Reassess against the current playable build and available development budget.
 
-1. [ ] Battle Trials Stage 3 — player-facing selection screen and four initial trials.
-2. [ ] Trial usability and additional repeatable scenarios.
-3. [ ] Alchemist.
-4. [ ] Hobgoblin.
-5. [ ] Archetypes and instincts.
-6. [ ] Wolf, Boar and Brute.
-7. [ ] Orc, Goblin Chief and Crossbowman.
-8. [ ] Obstacle system.
-9. [ ] Hazard awareness and persistent hazard avoidance.
-10. [ ] Physical interactions and formation cohesion.
-11. [ ] Larger roster and family/unit counter balancing.
-12. [ ] Weather simulation and environmental gameplay.
-13. [ ] Campaign expansion and progression.
+1. [ ] Confirm/adjust Knight attack range after visual inspection; preserve the last validated melee behaviour.
+2. [ ] Validate Knight Battle trial live, including attack transitions, spacing and formation readability.
+3. [ ] Environment rendering in live battles; verify existing environment resources and projection.
+4. [ ] Weather and surface-condition visual presentation.
+5. [ ] Repeatable environment/weather visual test scenario.
+6. [ ] Hit reactions, death animation, corpse persistence and blood aftermath.
+7. [ ] Footman baseline character and reusable character animation pipeline.
+8. [ ] Battle Trials Stage 3 — player-facing selection screen and four initial trials.
+9. [ ] Trial usability and additional repeatable scenarios.
+10. [ ] Alchemist and Hobgoblin.
+11. [ ] Archetypes and instincts; Wolf, Boar and Brute.
+12. [ ] Orc, Goblin Chief and Crossbowman.
+13. [ ] Obstacle system and hazard awareness/persistent hazard avoidance.
+14. [ ] Physical interactions and formation cohesion.
+15. [ ] Larger roster and family/unit counter balancing.
+16. [ ] Weather simulation and environmental gameplay.
+17. [ ] Campaign expansion and progression.
 
 Run large-scale battle and performance validation alongside obstacle and physical-interaction development rather than leaving it until the very end.
 
@@ -393,4 +460,4 @@ Run large-scale battle and performance validation alongside obstacle and physica
 
 ## Current next action
 
-**Resume with Battle Trials Stage 3.** Use the prepared implementation prompt for the Trials selection screen, main-menu entry, four initial data-driven scenarios, and fixture exclusion.
+**After the Cursor allowance resets, validate the Knight Battle trial and proceed with combined battlefield presentation:** first render existing environments in live battles, then add weather/surface-condition presentation and a repeatable environment test scenario. Keep hit/death/corpse aftermath and the Footman pipeline queued behind those validation steps. Battle Trials Stage 3 remains planned and can be reprioritised against the current visual milestone.
