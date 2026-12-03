@@ -83,6 +83,7 @@ func _run() -> void:
 	await _test_reward_flow()
 	await _test_display()
 	await _test_battlefield_projection()
+	await _test_knight_presentation()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
 	await _test_environment_presentation()
@@ -5321,6 +5322,78 @@ func _test_battlefield_projection() -> void:
 	_check("the objective is drawn at its projected position", field.objective_has_visual and field.objective_visual_position.distance_to(field.projection.project(objective_at)) <= 0.01 and field.objective_visual_position.distance_to(objective_at) > 1.0)
 	field.queue_free()
 	await process_frame
+
+
+func _test_knight_presentation() -> void:
+	print("--- knight presentation ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var footman := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 300.0))
+	var enemy := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(820.0, 300.0))
+	var foot_view := UnitView.new()
+	var knight_view := UnitView.new()
+	var enemy_view := UnitView.new()
+	root.add_child(foot_view)
+	root.add_child(knight_view)
+	root.add_child(enemy_view)
+	foot_view.setup(footman)
+	knight_view.setup(knight)
+	enemy_view.setup(enemy)
+	foot_view.set_process(false)
+	knight_view.set_process(false)
+	enemy_view.set_process(false)
+	var sprite := knight_view.get_node_or_null("KnightSprite") as KnightBattleSprite
+	var enemy_sprite := enemy_view.get_node_or_null("KnightSprite") as KnightBattleSprite
+	var idle_path := ""
+	var walk_start := ""
+	var walk_end := ""
+	if sprite != null:
+		idle_path = sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+		walk_start = sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+		walk_end = sprite.sprite_frames.get_frame_texture(&"walk", 6).resource_path
+	var planted := sprite != null and is_equal_approx(sprite.position.y, -KnightBattleSprite.FEET_OFFSET * KnightBattleSprite.DISPLAY_SCALE)
+	_check(
+		"only a Knight replaces the placeholder, and both teams share the frames",
+		foot_view.get_node_or_null("KnightSprite") == null and foot_view.get_child_count() == 0 and sprite != null and enemy_sprite != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"walk") == 7 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and idle_path.ends_with("walk_01.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_08.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, KnightBattleSprite.DISPLAY_SCALE)
+	)
+	_check(
+		"the Knight view stays on the projected logical position",
+		knight_view.position.distance_to(knight_view.projection.project(knight.position)) <= 0.01
+	)
+	var health_before := knight.health
+	var cooldown_before := knight.cooldown_remaining
+	knight_view.play_attack()
+	knight.position += Vector2(6.0, 0.0)
+	sprite.sync(knight, 0.1)
+	_check(
+		"the swing plays without changing health or the attack cooldown",
+		sprite.animation == &"attack" and knight.health == health_before and is_equal_approx(knight.cooldown_remaining, cooldown_before)
+	)
+	sprite.sync(knight, 0.1)
+	sprite.emit_signal("animation_finished")
+	sprite.play(&"walk")
+	sprite.frame = 4
+	knight.position += Vector2(6.0, 0.0)
+	sprite.sync(knight, 0.1)
+	var half_scale := sprite.speed_scale
+	var phase := sprite.frame
+	knight.position += Vector2(12.0, 0.0)
+	sprite.sync(knight, 0.1)
+	var reference := KnightBattleSprite.reference_speed()
+	_check(
+		"walk speed follows distance travelled and keeps the current frame",
+		sprite.animation == &"walk" and sprite.frame == phase and is_equal_approx(half_scale, 60.0 / reference) and is_equal_approx(sprite.speed_scale, 120.0 / reference)
+	)
+	sprite.sync(knight, 0.1)
+	knight.facing = Vector2.LEFT
+	sprite.sync(knight, 0.1)
+	var facing_left: bool = sprite.flip_h and sprite.animation == &"idle"
+	knight.facing = Vector2.RIGHT
+	sprite.sync(knight, 0.1)
+	_check("a Knight stands idle when it stops and faces the way it is looking", facing_left and not sprite.flip_h and sprite.animation == &"idle")
+	foot_view.queue_free()
+	knight_view.queue_free()
+	enemy_view.queue_free()
 
 
 func _test_battlefield_presentation() -> void:

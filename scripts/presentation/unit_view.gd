@@ -1,10 +1,11 @@
 class_name UnitView
 extends Node2D
-## Draws one soldier with placeholder shapes and animates it.
+## Draws one soldier and animates it.
 ##
 ## Display only: it reads a BattleUnit's state every frame and never changes it.
+## Knights use their frame sets. Every other unit keeps the placeholder shapes.
 ## All effects are cosmetic and each one means one thing:
-##   attack -> the attacker lunges and a thin white slash arc appears in front of it
+##   attack -> the attacker lunges; a Knight also plays its swing frames
 ##   damage -> the victim flashes white, recoils away from the attacker, and a
 ##             damage number floats up
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
@@ -55,6 +56,7 @@ var _death_progress := -1.0
 var _numbers: Array[Dictionary] = []
 var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
+var _knight: KnightBattleSprite
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -63,11 +65,22 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 		projection = shared
 	position = projection.project(unit.position)
 	z_index = Z_ALIVE
+	if KnightBattleSprite.matches(unit):
+		_knight = KnightBattleSprite.new()
+		_knight.bind(self)
 	queue_redraw()
+
+
+func unit_facing() -> Vector2:
+	if _unit == null:
+		return Vector2.RIGHT
+	return _unit.facing
 
 
 func play_attack() -> void:
 	_lunge_remaining = LUNGE_DURATION
+	if _knight != null:
+		_knight.play_strike()
 
 
 ## Call before play_hit() to say which way the victim should recoil.
@@ -116,6 +129,10 @@ func _process(delta: float) -> void:
 
 	position = projection.project(_unit.position + offset)
 
+	if _knight != null:
+		_knight.sync(_unit, delta)
+		_knight.apply_body(_shown_alpha(), _flash_remaining > 0.0, _death_progress)
+
 	if _death_progress >= 1.0 and _numbers.is_empty():
 		visible = false
 		set_process(false)
@@ -132,6 +149,9 @@ func _draw() -> void:
 		return
 	_drawn_health = _unit.health
 	_drawn_facing = _unit.facing
+	if _knight != null:
+		_knight.queue_status()
+		return
 
 	var friendly := _unit.team == BattleUnit.Team.FRIENDLY
 	var body_color := _unit.data.placeholder_color
@@ -169,20 +189,48 @@ func _draw() -> void:
 			var angle := facing_visual.angle()
 			draw_arc(facing_visual * (radius + 4.0), radius * 0.8, angle - 0.9, angle + 0.9, 10, Color(1.0, 1.0, 1.0, slash_alpha), 2.0, true)
 
-		var ratio := float(_unit.health) / float(_unit.max_health)
-		var bar_origin := Vector2(-BAR_SIZE.x * 0.5, -radius - BAR_GAP - BAR_SIZE.y)
-		draw_rect(Rect2(bar_origin - Vector2.ONE, BAR_SIZE + Vector2(2.0, 2.0)), BAR_BACKGROUND)
-		draw_rect(Rect2(bar_origin, Vector2(BAR_SIZE.x * ratio, BAR_SIZE.y)), BAR_EMPTY.lerp(BAR_FULL, ratio))
+		_paint_bar(self, radius, alpha)
 
+	_paint_numbers(self, radius, alpha)
+
+
+## Health bar and damage numbers for a Knight. The sprite covers this node's own draw.
+func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
+	if _unit == null or _death_progress >= 1.0:
+		return
+	var alpha := _shown_alpha()
+	if _death_progress < 0.0:
+		_paint_bar(canvas, crown, alpha)
+	_paint_numbers(canvas, crown, alpha)
+
+
+func _shown_alpha() -> float:
+	if _death_progress < 0.0:
+		return 1.0
+	return 1.0 - _death_progress
+
+
+func _paint_bar(canvas: CanvasItem, crown: float, alpha: float) -> void:
+	var ratio := float(_unit.health) / float(_unit.max_health)
+	var bar_origin := Vector2(-BAR_SIZE.x * 0.5, -crown - BAR_GAP - BAR_SIZE.y)
+	var background := Color(BAR_BACKGROUND, BAR_BACKGROUND.a * alpha)
+	var fill := BAR_EMPTY.lerp(BAR_FULL, ratio)
+	fill.a = alpha
+	canvas.draw_rect(Rect2(bar_origin - Vector2.ONE, BAR_SIZE + Vector2(2.0, 2.0)), background)
+	canvas.draw_rect(Rect2(bar_origin, Vector2(BAR_SIZE.x * ratio, BAR_SIZE.y)), fill)
+
+
+func _paint_numbers(canvas: CanvasItem, crown: float, alpha: float) -> void:
 	var font := ThemeDB.fallback_font
+	var friendly := _unit.team == BattleUnit.Team.FRIENDLY
 	var number_color := FRIENDLY_NUMBER if friendly else ENEMY_NUMBER
 	for number in _numbers:
 		var age_ratio: float = number["age"] / NUMBER_DURATION
-		var text_position := Vector2(-20.0, -radius - BAR_GAP - BAR_SIZE.y - 4.0 - NUMBER_RISE * age_ratio)
-		var text_color := Color(number_color, 1.0 - age_ratio * age_ratio)
+		var text_position := Vector2(-20.0, -crown - BAR_GAP - BAR_SIZE.y - 4.0 - NUMBER_RISE * age_ratio)
+		var text_color := Color(number_color, (1.0 - age_ratio * age_ratio) * alpha)
 		var outline_color := Color(0.0, 0.0, 0.0, text_color.a)
-		draw_string_outline(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, 4, outline_color)
-		draw_string(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, text_color)
+		canvas.draw_string_outline(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, 4, outline_color)
+		canvas.draw_string(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, text_color)
 
 
 ## Logical offset mapped into this soldier's local view space.
