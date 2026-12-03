@@ -7,6 +7,7 @@ script = ExtResource("1_unit")
 max_health = 120
 attack = 12
 defense = 3
+attack_range = 18.0
 ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.435, 0.659, 0.863, 1)
 id = &"knight"

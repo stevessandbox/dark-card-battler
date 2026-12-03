@@ -3423,6 +3423,52 @@ func _test_defined_trials() -> void:
 	_check("invalid trials report the bad reference, count, category and objective", problems.has("trial id is empty") and problems.has("unknown category 'siege'") and problems.has("block 1 has a unit count below 1") and problems.has("block 1 has no facing") and problems.has("block 1 references unknown unit 'not_a_unit'") and problems.has("block 1 references unknown formation 'not_a_formation'") and problems.has("unknown terrain 'not_terrain'") and problems.has("unknown environment 'not_an_environment'") and problems.has("objective is not a destroy or protect objective") and BattleSetup.create_defined_trial(_content, broken) == null)
 	_check("duplicate trial ids are reported", TrialData.duplicate_id_errors([loaded, copy]).has("duplicate trial id 'loader_fixture'"))
 
+	var knight_trial: TrialData = _content.get_trial(&"knight_battle")
+	var knight_battle := BattleSetup.create_defined_trial(_content, knight_trial)
+	var catalog: UnitData = _unit(&"knight")
+	var knight_lines := knight_trial != null and knight_trial.validate(_content).is_empty() and knight_battle != null and knight_battle.units.size() == 16 and knight_battle.groups.size() == 2 and knight_battle.objective == null
+	if knight_lines:
+		knight_lines = knight_battle.groups[0].formation.id == &"line" and knight_battle.groups[0].doctrine == EngagementDoctrine.Kind.DISCIPLINED and knight_battle.groups[0].member_ids.size() == 8 and knight_battle.groups[0].facing.dot(Vector2.RIGHT) > 0.99
+		knight_lines = knight_lines and knight_battle.groups[1].formation.id == &"line" and knight_battle.groups[1].doctrine == EngagementDoctrine.Kind.DISCIPLINED and knight_battle.groups[1].member_ids.size() == 8 and knight_battle.groups[1].facing.dot(Vector2.LEFT) > 0.99
+		for unit in knight_battle.units:
+			if unit.data != catalog or unit.data.ability_ids[0] != &"strike":
+				knight_lines = false
+	var friend_x: float = knight_battle.groups[0].anchor.x
+	var foe_x: float = knight_battle.groups[1].anchor.x
+	_tick_for(knight_battle, 1.5)
+	_check("the knight trial uses the existing Knight in two lines of eight", knight_lines and knight_battle.groups[0].anchor.x > friend_x + 20.0 and knight_battle.groups[1].anchor.x < foe_x - 20.0 and knight_battle.alive_count(BattleUnit.Team.FRIENDLY) == 8 and knight_battle.alive_count(BattleUnit.Team.ENEMY) == 8)
+	_check("the knight reach matches the other melee units", is_equal_approx(catalog.attack_range, 18.0) and is_equal_approx(_unit(&"footman").attack_range, 18.0) and is_equal_approx(_unit(&"goblin_grunt").attack_range, 18.0))
+	_tick_for(knight_battle, 8.0)
+	var friend_hurt := false
+	var foe_hurt := false
+	var in_reach := true
+	var friend_max_x := -INF
+	var foe_min_x := INF
+	for unit in knight_battle.units:
+		if not unit.alive:
+			in_reach = false
+			continue
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			friend_max_x = maxf(friend_max_x, unit.position.x)
+			if unit.health < unit.max_health:
+				friend_hurt = true
+		else:
+			foe_min_x = minf(foe_min_x, unit.position.x)
+			if unit.health < unit.max_health:
+				foe_hurt = true
+		if unit.target_id < 0 or unit.target_id >= knight_battle.units.size():
+			in_reach = false
+			continue
+		var target: BattleUnit = knight_battle.units[unit.target_id]
+		var edge := unit.position.distance_to(target.position) - unit.radius - target.radius
+		if edge > unit.attack_range + 1.5:
+			in_reach = false
+	var settled_friend_x: float = knight_battle.groups[0].anchor.x
+	var settled_foe_x: float = knight_battle.groups[1].anchor.x
+	_tick_for(knight_battle, 1.0)
+	var anchors_held: bool = absf(knight_battle.groups[0].anchor.x - settled_friend_x) < 4.0 and absf(knight_battle.groups[1].anchor.x - settled_foe_x) < 4.0 and settled_friend_x < settled_foe_x
+	_check("both knight lines stand in reach and do not walk through each other", friend_hurt and foe_hurt and in_reach and friend_max_x < foe_min_x and anchors_held, "friend %.1f foe %.1f" % [friend_max_x, foe_min_x])
+
 	var support := BattleSetup.create_archer_support_trial(_content)
 	var support_counts := {}
 	for unit in support.units:
@@ -6231,6 +6277,37 @@ func _test_defined_trial_session() -> void:
 	await process_frame
 	var prepared: BattlePreparation = _gm().session.preparation
 	_check("restarting the plain trial restores both soldiers and leaves preparation empty", plain_view.get_simulation() != plain and plain_view.get_simulation().units.size() == 2 and plain_view.get_simulation().units[0].alive and plain_view.get_simulation().units[1].alive and prepared.unit_ids().is_empty())
+
+	_gm().start_development_trial(&"knight_battle")
+	for _frame in 3:
+		await process_frame
+	var knight_game := current_scene
+	var knight_view = knight_game.get_node("%BattleView")
+	var knight_sim: BattleSimulation = knight_view.get_simulation()
+	var knight_friends := 0
+	var knight_foes := 0
+	var knight_sprites := 0
+	var knight_facing := true
+	if knight_sim != null:
+		for unit in knight_sim.units:
+			if unit.data != _unit(&"knight"):
+				knight_facing = false
+			if unit.team == BattleUnit.Team.FRIENDLY:
+				knight_friends += 1
+				if unit.facing.x <= 0.0:
+					knight_facing = false
+			else:
+				knight_foes += 1
+				if unit.facing.x >= 0.0:
+					knight_facing = false
+		var knight_units: Node = knight_view.get_node("%Units")
+		for child in knight_units.get_children():
+			if child.get_node_or_null("KnightSprite") != null:
+				knight_sprites += 1
+	_check(
+		"the knight trial launches through the battle view and stays out of the campaign",
+		knight_game.name == "Game" and knight_view.running_trial() == &"knight_battle" and knight_view.current_environment().id == &"plain_ground" and knight_friends == 8 and knight_foes == 8 and knight_sprites == 16 and knight_facing and _gm().development_trial == &"knight_battle" and _gm().session.army.get_owned(&"knight") == 0 and _gm().session.army.get_owned(&"footman") == 3 and _gm().session.provisions == 60 and _gm().session.campaign.get_current_node() == null and _gm().session.campaign.region == null
+	)
 
 	_gm().start_new_game()
 	for _frame in 3:

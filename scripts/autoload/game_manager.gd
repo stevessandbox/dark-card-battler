@@ -143,6 +143,17 @@ func quit_game() -> void:
 	get_tree().quit()
 
 
+## Temporary debug shortcut for the Knight battle trial. Debug builds only.
+func _unhandled_input(event: InputEvent) -> void:
+	if not OS.is_debug_build() or not event is InputEventKey:
+		return
+	var key := event as InputEventKey
+	if not key.pressed or key.echo or not key.ctrl_pressed or not key.shift_pressed or key.keycode != KEY_K:
+		return
+	get_viewport().set_input_as_handled()
+	start_development_trial(&"knight_battle")
+
+
 func _change_scene(path: String) -> bool:
 	var error := get_tree().change_scene_to_file(path)
 	if error != OK:
