@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 5 December 2026 (updated with weight-based presentation, impact interactions and Warden artwork)*
+*Last consolidated: 6 December 2026 (updated with impact reactions, knockback, ranged-projectile architecture, and Scumbucket presentation work)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -51,20 +51,18 @@ that still need design decisions. Update it as milestones are completed.
 -   [ ] **Stage 3 --- Alchemist:** a separate future family, not an
     Archer evolution. Define its family identity, recruitment and
     specialist behaviours before implementation.
--   [ ] **Stage 4 --- Hobgoblin:** 2 Goblin Grunts → 1 Hobgoblin;
-    straightforward Soldier behaviour.
--   [ ] **Stage 5 --- Archetypes and instincts:** reusable behaviour
+-   [ ] **Stage 4 --- Archetypes and instincts:** reusable behaviour
     foundation.
--   [ ] **Stage 6 --- Wolf, Boar and Brute:** creature bodies and agreed
+-   [ ] **Stage 5 --- Wolf, Boar and Brute:** creature bodies and agreed
     behaviours.
--   [ ] **Stage 7 --- Orc:** define and implement after the preceding
-    foundations.
--   [ ] **Stage 8 --- Goblin Chief:** define leadership behaviour before
-    implementation; do not infer it from Specialist classification.
--   [ ] **Stage 9 --- Archer branches:** 2 Archers → 1 Crossbowman; 4
+-   [ ] **Stage 6 --- Archer branches:** 2 Archers → 1 Crossbowman; 4
     Archers → 1 Ballista. Define the Crossbowman's mobile ranged role
     and the Ballista's heavy siege role before implementation. Ballista
     access may require a rare technology/quest unlock.
+
+Goblin roster work is tracked separately below. The former
+Grunt/Hobgoblin/Orc tree is superseded; finalize the revised Goblin
+hierarchy and recipes before implementation.
 
 ### Agreed archetype / instinct scope
 
@@ -219,10 +217,20 @@ not absolute control. These are design directions to prototype; exact
 command vocabulary, targeting rules, priority details and balance values
 are not finalized.
 
-### Battlefield size and deployment orientation
+### Battlefield size, camera and deployment orientation
 
 -   [ ] Revisit the playable battlefield dimensions; the current arena
     is a starting point, not a locked final size.
+-   [ ] Prototype larger, connected battlefields that the player can
+    pan across; use encounter-specific scale rather than enlarging every
+    battle uniformly.
+-   [ ] Add player-controlled camera panning and optional zoom; assess
+    how distant action and objectives remain readable.
+-   [ ] Initially let combat continue while the player pans. Evaluate
+    event notifications, directional indicators or optional camera
+    focus assistance without taking control away unnecessarily.
+-   [ ] Test compact skirmishes, medium multi-objective engagements and
+    large multi-stage battles as distinct encounter formats.
 -   [ ] Evaluate more room for flanking, cavalry manoeuvres, rear-line
     support, hazards, objectives and reinforcement entry.
 -   [ ] Consider encounter-specific battlefield dimensions rather than
@@ -250,6 +258,52 @@ These battlefield and command ideas are approved directions to explore,
 not finalized mechanics or implementation commitments. Prototype
 selectively after the current core milestones rather than expanding
 scope immediately.
+
+### Battlefield exploration, territorial control and forward deployment
+
+**Approved design direction to prototype:** battles may unfold across a
+larger map that is initially only partly visible. The player advances,
+discovers what lies ahead, secures ground and expands the areas from
+which additional friendly forces can be deployed. This makes reserves,
+reconnaissance, objectives and narrative pacing meaningful parts of battle.
+
+-   [ ] Prototype a battlefield with three connected sections: initial
+    deployment area, contested middle ground and enemy stronghold/objective.
+-   [ ] Add fog of war or equivalent visibility so unexplored areas
+    conceal enemy positions and encounter details.
+-   [ ] Let friendly units reveal nearby territory as they advance;
+    define visibility radius and possible scouting differences by unit.
+-   [ ] Distinguish **discovered** territory from **secured** territory.
+    Seeing an area does not automatically grant deployment rights.
+-   [ ] Define contested and secured states, including what enemy
+    presence or objective conditions prevent an area being secured.
+-   [ ] Expand friendly deployment zones as the army advances and
+    secures suitable ground.
+-   [ ] Allow the player to hold units in reserve and deploy them into
+    newly available zones, making timing and placement meaningful.
+-   [ ] Prevent deployment into invalid, occupied or actively contested
+    positions unless a specific mechanic permits it.
+-   [ ] Explore multi-stage objectives distributed across the map:
+    secure an approach, rescue prisoners, destroy supplies, confront
+    an enemy commander, and similar narrative objectives.
+-   [ ] Support triggers tied to reaching, revealing or securing
+    locations: ambushes, reinforcements, defensive lines and discoveries.
+-   [ ] Provide clear feedback for revealed areas, secured ground,
+    expanded deployment zones and available reserves.
+-   [ ] Ensure important events remain legible when the camera is
+    elsewhere; test subtle alerts or optional camera focus.
+-   [ ] Tune travel time so larger maps create meaningful advances
+    rather than long stretches of uneventful walking.
+
+**Important distinction:** visibility is not ownership. A unit can scout
+an enemy position from a distance, revealing it to the player, while the
+ground remains contested and unavailable for friendly deployment until
+the army advances and secures it.
+
+**Initial prototype:** use a three-section map and limited reserves.
+Test the loop advance → reveal → contest → secure → expand deployment
+→ commit reinforcements. Whether the camera automatically focuses on
+important events remains an open UX decision.
 
 ### Area-of-effect (AoE) damage and multi-target attacks
 
@@ -316,6 +370,48 @@ Examples to guide the design, not finalized rules:
 -   Giants should convey enormous momentum and mass, and smaller attackers should not easily move them.
 
 Keep this principle reusable across the roster. Exact values, formulas, animation timing, collision rules and effects remain to be prototyped.
+
+### Unit-specific impact reactions and knockback
+
+**Approved design direction:** use a shared impact-resolution foundation while allowing each unit type to express hits through its own animation, displacement response, stagger and recovery. A universal hit animation or identical knockback response should not erase unit personality.
+
+-   [ ] Build on the separation between simulation displacement and visual hit reaction described above; do not encode actual knockback distance solely in an animation sheet.
+-   [ ] Let attack/impact strength determine whether a hit causes only a reaction, a stagger/interruption, physical displacement, or a combination of these.
+-   [ ] Make displacement depend on the impact relative to the target's mass, resistance, armour/stance and relevant attack properties.
+-   [ ] Give unit types distinct reaction profiles and, where useful, distinct animations. Examples: a Scumbucket may recoil while clutching its bucket; a Slimebug may fall onto its backside; a Hobgoblin may stagger behind its shield; a Giant may barely react to a minor hit.
+-   [ ] Define stagger separately from displacement: a unit may be interrupted or briefly lose its action without being pushed a significant distance.
+-   [ ] Define recovery behaviour so the unit transitions back into movement, attacking or formation behaviour cleanly.
+-   [ ] Support impact-specific exceptions and resistance rather than assuming every attack produces the same result on every target.
+-   [ ] Keep animation, displacement, stagger and recovery coordinated so presentation never implies a stronger gameplay result than the simulation actually resolved.
+
+**Illustrative Scumbucket response:** retain the generated hit-reaction animation in which he becomes startled and clutches his bucket. For sufficiently heavy impacts, pair that reaction with a separate short backwards slide/knockback. The slide is a simulation/presentation displacement result, not movement that must be baked into the hit animation. Ordinary hits need not cause displacement.
+
+Exact impact thresholds, distances, interruption durations, resistance rules and per-unit animation choices remain to be prototyped.
+
+### Ranged attacks and projectile presentation
+
+**Approved design direction:** ranged character animations communicate the firing action, while projectile creation, travel and impact are handled independently. This should be a shared configurable foundation for all ranged units, not a Ballista-only exception.
+
+-   [ ] Identify and document the projectile release frame/event for every ranged attack animation.
+-   [ ] Trigger projectile creation independently from the character animation, using the configured release frame/event rather than hardcoding timing into unit-specific logic.
+-   [ ] Keep projectile movement, collision and impact resolution independent of the firing animation so the character can complete its recovery animation while the projectile remains in flight.
+-   [ ] Allow an attack animation to define multiple release events when an attack launches more than one projectile.
+-   [ ] Build a reusable trajectory layer using a launch position, destination/target position, flight duration and configurable arc/gravity parameters.
+-   [ ] Make trajectory height and flight duration respond to travel distance where appropriate: shorter shots can use shallower arcs, while longer shots can use higher/longer trajectories.
+-   [ ] Account for target movement where appropriate so projectiles can travel toward a valid predicted or updated target position rather than always aiming at a stale location.
+-   [ ] Give each projectile a configurable profile for relevant properties such as speed, visual scale, mass/weight and impact force. Keep mass distinct from speed; a heavy projectile can still travel quickly.
+-   [ ] Add special projectile behaviours only when a unit requires them, such as viscous movement, homing, bouncing, splitting or distinctive trails. Do not build every special behaviour into the initial shared system.
+-   [ ] Keep projectile collision, impact effects and resulting damage/displacement separate from the character's firing animation.
+
+**Illustrative projectile identities — not finalized physics or balance rules:**
+-   Scumbucket sludge: a lobbed, irregular glob with a heavier/viscous feel and an appropriate splatter on impact.
+-   Archer arrow: a relatively direct ballistic arc.
+-   Crossbow bolt: fast and comparatively flat.
+-   Ballista bolt: heavy and powerful, with a more pronounced trajectory/drop over distance.
+-   Witch spell: unit-specific magical travel behaviour.
+-   Dragon fireball: potentially curved or homing if that behaviour suits the eventual design.
+
+Use convincing, readable trajectories rather than a detailed physics simulation. Exact formulas, projectile profiles, release timings, target-leading rules and special behaviours remain to be prototyped.
 
 ### Obstacles
 
@@ -439,6 +535,26 @@ exists or when tactical priorities justify it. Keep this separate from
 projectile-telegraph evasion so both immediate reactions and ongoing
 hazard navigation can be tuned independently.
 
+### Per-unit status effects and presentation
+
+**Approved design direction:** status effects are communicated at the
+individual soldier level within formations. Affected soldiers change
+their behaviour and presentation while unaffected members continue
+fighting; formations adapt to the active members that remain.
+
+-   [ ] Establish reusable per-unit visual states/effects for burning,
+    freezing, poisoning and future status effects.
+-   [ ] Prefer reusable overlays, particles and status-driven presentation
+    over separate full animation sheets for every unit/status combination.
+-   [ ] Apply effects individually within formations; unaffected soldiers
+    continue their normal behaviour.
+-   [ ] Make formation movement, cohesion and combat strength respond
+    appropriately as individual members become impaired.
+-   [ ] Keep gameplay status state authoritative; visuals must communicate
+    actual status rather than imply unimplemented effects.
+-   [ ] Define each status's rules, duration, stacking, resistance,
+    cleansing and counterplay during its own design pass.
+
 ### Weather and surface conditions
 
 -   [ ] Implement weather gameplay effects for rain, snow, ashfall, fog,
@@ -543,6 +659,94 @@ approved.
 -   Giant King and Giant Shaman are alternative branches.
 -   Detailed stats and abilities remain open.
 
+### Goblins
+
+**Revised working evolution direction:** this supersedes the former
+Grunt → Hobgoblin → Orc concept. Goblins are a grotesque, vicious,
+mischievous dark-fantasy faction whose society is built around predation,
+pillaging, trafficking, petty status and internal competition. The
+Scumbucket branch represents money, debt, bribery and slavery/forced
+labour. Handle trafficking and enslavement through grim implication and
+narrative consequences rather than graphic depiction.
+
+```text
+                         SLIMEBUG
+                         /      \\
+                        /        \\
+                SCUMBUCKET      HOBGOBLIN
+                  /    \\             |
+                 /      \\            |
+           SCUMQUEEN  BUSINESS     CHIEFTAIN
+                       GOBBER
+```
+
+-   **Slimebug:** basic low-status melee Goblin and menial member of
+    Goblin society. At 50% health it flees for 5 seconds, leaving slime
+    behind that slows enemies pursuing it.
+-   **Scumbucket:** ranged Goblin that throws buckets of filth. Narratively
+    a creditor/opportunist seeking quick profit. The Scumbucket lineage
+    establishes the faction's distinctive big-nosed appearance.
+-   **Hobgoblin:** tougher melee Goblin armed with a scimitar; still nasty.
+-   **Scumqueen:** evolves from multiple Scumbuckets (exact quantity
+    undecided). Sits in a floating bucket of filth and commands broken
+    human slaves who fight for her. On death, spreads poisonous filth
+    over an area.
+-   **Business Gobber:** evolves from multiple Scumbuckets (exact
+    quantity undecided). Attacks with a suitcase; each hit has a proposed
+    20% chance to bribe an enemy unit to fight for the Goblins for
+    10 seconds.
+-   **Goblin Chieftain:** 10 Hobgoblins → 1 Goblin Chieftain. High health
+    and damage, with an aura that buffs nearby Goblins.
+
+**Scumbucket branch identity and mechanics to explore:**
+-   [ ] Develop money, debt, extortion, bribery and opportunistic profit
+    as a coherent combat and narrative identity.
+-   [ ] Explore Provisions interactions that make this branch distinct,
+    such as generating, demanding or spending Provisions through
+    battlefield abilities. No specific mechanic is approved yet.
+-   [ ] Explore slavery/forced-labour mechanics through the Scumqueen's
+    entourage and other suitable narrative or combat interactions.
+-   [ ] Define whether slave fighters count toward the unit cap and how
+    their deaths, persistence and control work.
+-   [ ] Define Business Gobber bribery rules: eligible targets, allegiance
+    and AI changes, repeat-bribe handling, boss/special-unit resistance,
+    expiration and return to original allegiance.
+-   [ ] Define Scumqueen entourage size, behaviour, survivability and
+    death handling.
+-   [ ] Define Scumqueen death-hazard radius, duration, damage/status
+    behaviour and friendly-fire rules.
+-   [ ] Decide exact Scumbucket quantities and Provisions costs for
+    Scumqueen and Business Gobber evolutions.
+-   [ ] Keep the Scumbucket economic/exploitative identity distinct from
+    the Hobgoblin/Chieftain brute-force military branch.
+
+**Named Goblin story characters and social hierarchy:**
+-   Slimebug is the standard unit type; **Slimebug Smallwade-y** is a
+    separate unique named special story character, a minor leader who
+    gained status through shamelessly flattering the Chieftain.
+-   **The Scapegoat** is a separate Goblin character repeatedly blamed
+    for others' failures. He may eventually defect and join the Solace
+    army after being abandoned by Smallwade-y; exact name, unit type and
+    story events remain open.
+-   A female rival Goblin leader is being developed, with a distinctive
+    large/bulbous nose, an arrogant and status-conscious attitude, her
+    own group/warband and a rivalry with Smallwade-y. Her name and exact
+    role remain open.
+-   The Goblin Chieftain is the faction's central tribal authority, but
+    personality, intelligence and governing style are not finalized.
+-   The wider social/military hierarchy and relationships between
+    warbands remain open; do not assume named story characters are
+    ordinary evolution units.
+
+**Goblin campaign context:** Goblins prey on vulnerable settlements,
+pillaging, terrorising and kidnapping children for trafficking. The
+player's Reluctant Vessel has a traumatic history involving a Goblin
+attack; she later recognises Smallwade-y by a distinctive feature he
+does not remember her for. Keep the assault off-screen and non-graphic.
+The unknown army that destroyed her home remains a separate unresolved
+mystery; do not assume it is connected to Goblins or the player's
+imprisonment.
+
 ### Existing related creature concepts
 
 -   Wolf: Stalker + Monstrosity; wounded-target preference; Leap and
@@ -637,9 +841,35 @@ discovered epic/legendary evolutions.
 
 - Footman → Archer OR Knight.
 - Archer → Crossbowman OR Ballista.
-- Knight → Warden OR Ravager.
+- Knight → Warden OR Justiciar.
 - Later in the campaign, introduce epic or legendary units derived from
-  the advanced branches: Crossbowman, Ballista, Warden and Ravager.
+  the advanced branches: Crossbowman, Ballista, Warden and Justiciar.
+
+Ravager is reserved for a future darker-aligned Human faction, not the
+current Solace roster.
+
+### Solace Justiciar and Ordo Verus
+
+-   The Justiciar belongs to **Ordo Verus** (working meaning: Order of
+    Truth), a religious order serving the forgotten god associated with
+    Solace. The deity, doctrine and iconography remain open.
+-   The original Justiciar begins as a lone, distrusted outsider whose
+    faith is rejected by the Solace army. During a defining battle he
+    proves himself; the troops accept him and his faith, triggering an
+    army-wide buff. Additional Justiciars become available afterwards.
+-   **Divine Zeal:** each attack converts 20% of damage dealt into a
+    shared healing pool distributed among up to 5 nearby wounded allies.
+-   **Reckless Zealot:** actively seeks combat and does not retreat
+    simply because his health is low.
+-   **Last Testament:** below 30% health, begins a 6-second healing cast;
+    if he survives the cast, fully restores his own health. Once per
+    combat.
+-   Appearance direction: blackened steel, restrained antique gold,
+    gold cross/sunburst chest insignia, black shoulder mantle,
+    greatsword and small circular shield. Original and recruitable
+    Justiciars share the same visual identity.
+-   Exact healing radius/distribution, cast presentation, army-wide
+    buff, unlock event and balance remain to be finalized.
 
 The tree is a working roster direction. Exact recipes, unit counts,
 Provisions costs, stats, abilities and unlock conditions remain open.
@@ -767,6 +997,16 @@ choice.
 - [ ] Prototype movement transitions between trot and gallop, with gradual acceleration as a later nice-to-have.
 - [ ] Later, develop dedicated charge-impact presentation that coordinates the Warden's follow-through/recovery with the target's hit reaction and actual simulation displacement. Do not treat the existing lance-charge movement animation as the complete impact interaction.
 
+### Goblin Scumbucket presentation assets
+
+- [x] Create and approve the Scumbucket base character design, preserving the green Scumbucket lineage identity and distinctive large-nosed appearance.
+- [x] Create Scumbucket idle, walk and attack animation sheets.
+- [x] Create a Scumbucket hit-reaction animation in which he becomes startled and clutches his bucket; use this as the unit's reaction presentation, with heavy-hit sliding/knockback handled separately by the impact system.
+- [ ] Create the Scumbucket death animation, including an appropriate final pose and bucket/sludge presentation.
+- [ ] Create a separate sludge projectile asset and impact/splatter presentation; do not require the character attack sheet to contain the projectile.
+- [ ] Verify and document the exact sludge release frame/event from the attack animation when the sheet is processed for integration.
+- [ ] Integrate the Scumbucket artwork, animations and separate projectile into Godot.
+
 ### Solace Ballista presentation assets
 
 - [x] Create a compact, two-crew Solace Ballista base illustration.
@@ -780,8 +1020,9 @@ choice.
 - [ ] Integrate the Ballista artwork and animations into Godot.
 - [ ] Clean up the small stray white line in the Ballista idle sheet
       during sprite processing if it remains visible.
-- [ ] Trigger the Ballista projectile independently from its firing
-      animation, spawning it at the release frame.
+- [ ] Configure the Ballista's release frame/event through the shared
+      ranged-projectile system; spawn its projectile independently from
+      the firing animation.
 - [ ] On a Ballista hit, combine the target's hit reaction with a separate
       knockback/displacement effect; tune displacement by unit size and
       resistance rather than baking movement into the hit animation.
@@ -935,19 +1176,22 @@ before revisiting priorities.
 3.  [ ] Define the evolution discovery/unlock framework before adding
     more campaign-gated evolution content.
 4.  [ ] Alchemist as a separate family.
-5.  [ ] Hobgoblin.
-6.  [ ] Archetypes and instincts.
-7.  [ ] Wolf, Boar and Brute.
-8.  [ ] Orc, Goblin Chief and Archer branches (Crossbowman and
-    Ballista).
+5.  [ ] Archetypes and instincts.
+6.  [ ] Wolf, Boar and Brute.
+7.  [ ] Goblin family implementation, beginning with Slimebug and
+    progressing through the revised branches after hierarchy and recipes
+    are finalized.
+8.  [ ] Archer branches (Crossbowman and Ballista).
 9.  [ ] Prototype shared ranged threat response, active flanking and
     Warden/Crossbowman-specific behaviours.
 10. [ ] Obstacle system.
 11. [ ] Hazard awareness and persistent hazard avoidance.
 12. [ ] Physical interactions and formation cohesion.
-13. [ ] Larger roster and family/unit counter balancing.
-14. [ ] Weather simulation and environmental gameplay.
-15. [ ] Campaign expansion and progression.
+13. [ ] Prototype battlefield exploration, territorial control and
+    forward deployment after core battle systems are stable.
+14. [ ] Larger roster and family/unit counter balancing.
+15. [ ] Weather simulation and environmental gameplay.
+16. [ ] Campaign expansion and progression.
 
 Run large-scale battle and performance validation alongside obstacle and
 physical-interaction development rather than leaving it until the very
