@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 6 December 2026 (updated with impact reactions, knockback, ranged-projectile architecture, and Scumbucket presentation work)*
+*Last consolidated: 6 December 2026 (updated with Goblin/Slave art progress, per-unit visual scaling, and the next integration session)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -1007,6 +1007,53 @@ choice.
 - [ ] Verify and document the exact sludge release frame/event from the attack animation when the sheet is processed for integration.
 - [ ] Integrate the Scumbucket artwork, animations and separate projectile into Godot.
 
+### Goblin Slave and Slimebug presentation assets
+
+- [x] Create the Human Slave character animation sheets for the
+      Scumqueen's entourage.
+- [x] Create and approve the Slimebug character artwork and animation
+      sheets.
+- [ ] Integrate the Human Slave artwork and animations into Godot and
+      connect the slave fighters to the Scumqueen entourage system.
+- [ ] Integrate the Slimebug artwork and animations into Godot.
+- [ ] Validate the Slimebug's 50%-health flee behaviour and five-second
+      slime trail presentation against the actual gameplay implementation.
+
+### Goblin Chieftain presentation assets
+
+- [ ] Complete the Goblin Chieftain character artwork and animation
+      set. The working design is a tall, lean, feral-but-regal Goblin
+      with a large axe for melee combat and three strung-together skulls
+      used to cast an occasional nearby-enemy debuff.
+- [ ] Create the Chieftain's skull-raising magical cast animation,
+      named **Invocation**.
+- [ ] Integrate the Chieftain artwork and animations into Godot.
+- [ ] Connect the Invocation animation to the eventual nearby-enemy
+      debuff behaviour and verify its timing and readability.
+
+### Per-unit visual scaling and sprite integration
+
+**Approved presentation requirement:** imported spritesheets may share
+the same source canvas dimensions without implying that every character
+should appear at the same in-game size. Establish each unit's visual
+scale independently while preserving a consistent ground anchor.
+
+- [ ] Inspect the existing sprite import, animation and rendering
+      pipeline before choosing where per-unit scale configuration belongs.
+- [ ] Establish a baseline in-game visual size using the Solace Footman.
+- [ ] Add configurable per-unit visual scale and ground-anchor/offset
+      settings; keep source spritesheets unchanged.
+- [ ] Compare units side by side in the actual battlefield and tune
+      their relative visual sizes for silhouette, readability and
+      believable proportions.
+- [ ] Keep visual scale separate from gameplay body radius, collision
+      footprint and engagement spacing. Change those gameplay values
+      only when the unit's actual physical footprint warrants it.
+- [ ] Record and validate final scale settings for each integrated unit.
+- [ ] Test that scaling does not cause foot sliding, ground penetration,
+      floating, animation jitter or inconsistent positioning between
+      animation states.
+
 ### Solace Ballista presentation assets
 
 - [x] Create a compact, two-crew Solace Ballista base illustration.
@@ -1227,8 +1274,26 @@ end.
 
 ## Current next action
 
-**Resume with Battle Trials Stage 3.** Use the prepared implementation
-prompt for the Trials selection screen, main-menu entry, four initial
-data-driven scenarios, and fixture exclusion. After that, prioritise
-the campaign-gated evolution framework and prototype reusable unit
+**Next work session: transition from PixelLab production to Godot
+integration (7 December 2026).** First confirm that the Cursor additional-
+usage allowance has reset; the last checkpoint recorded $9.77 of the
+$10 allowance consumed and instructed us to pause Cursor work until it
+resets.
+
+Once available:
+
+1. Inspect the existing sprite/animation rendering pipeline and identify
+   the safest place for per-unit visual scale and ground-anchor settings.
+2. Establish a Footman visual-size baseline and integrate one completed
+   Goblin unit as a scale/readability test. Keep visual scale separate
+   from body radius and collision behaviour.
+3. Begin the shared ranged-projectile implementation, starting with the
+   Scumbucket sludge projectile: animation release event, independent
+   projectile travel/collision, and impact/splatter presentation.
+4. Continue integrating the completed Goblin animation assets, including
+   the Human Slave and Slimebug, without expanding the art scope.
+
+Keep Battle Trials Stage 3 as the next major standalone gameplay/UI
+milestone after this focused asset-integration and projectile pass.
+Then prioritise the campaign-gated evolution framework and reusable unit
 behaviour foundations before implementing the full Solace roster.
