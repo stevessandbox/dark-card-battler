@@ -1,200 +1,123 @@
 class_name BloodRainView
 extends Node2D
-## Falling blood. Each droplet is its own point in view space with a downward velocity.
+## The Blood Rain sprite sheet, centred on each caster.
 ##
-## Spawn points are chosen inside the gameplay circle, uniformly, not on its rim.
-## The streak is drawn straight down the screen. The caster only affects where new
-## droplets are born. Droplets already falling are not moved sideways.
+## One looping AnimatedSprite2D per active rain. Frames advance with simulation
+## time, so a tactical pause holds the picture. The sheet is fitted to the
+## gameplay diameter and drawn behind living soldiers.
 
 
-const TARGET_DROPS := 90
+const SHEET_PATH := "res://assets/animation/blood_rain/blood_rain_spritesheet.png"
+const FRAME_SIZE := 256
+const COLUMNS := 5
+const FRAME_COUNT := 25
+## Same rate as the Chieftain's Invocation. A 25-frame weather loop at this
+## speed stays readable; the hit clips in this project are quicker than that.
+const PLAYBACK_FPS := 10.0
+## The sheet's edges sit on the gameplay circle. It does not spill past it.
+const FIT_SCALE := 1.0
+const OPACITY := 0.7
 
 ## The battle view. Untyped so this script does not pull the battle scene into headless test compilation.
 var view
 
-var _drops: Array[Dictionary] = []
-var _splashes: Array[Dictionary] = []
+## Tunable copies of the defaults. The battle view leaves these at the constants above.
+@export var playback_fps := PLAYBACK_FPS
+@export var fit_scale := FIT_SCALE
+@export var opacity := OPACITY
+
 var _elapsed := -1.0
-var _serial := 1
 var _projection: BattlefieldProjection
+var _sprites: Dictionary = {}
+var _frames: SpriteFrames
 
 
-static func edge_alpha(distance: float, radius: float) -> float:
-	if radius <= 0.0:
-		return 0.0
-	var t := distance / radius
-	if t >= 1.0:
-		return 0.0
-	if t <= 0.55:
-		return 1.0
-	var edge := (t - 0.55) / 0.45
-	return 1.0 - edge * edge * (3.0 - 2.0 * edge)
+## Frame index for a simulation clock. The sheet loops in row-major order.
+static func frame_index(elapsed: float, fps: float = PLAYBACK_FPS) -> int:
+	var rate := fps if fps > 0.0 else PLAYBACK_FPS
+	var index := int(floor(elapsed * rate)) % FRAME_COUNT
+	if index < 0:
+		index += FRAME_COUNT
+	return index
 
 
-static func _hash01(n: int) -> float:
-	var mixed := (n * 1103515245 + 12345) & 0x7fffffff
-	return float(mixed) / 2147483647.0
+static func sheet_frames() -> SpriteFrames:
+	var built := SpriteFrames.new()
+	built.add_animation(&"rain")
+	built.set_animation_loop(&"rain", true)
+	built.set_animation_speed(&"rain", PLAYBACK_FPS)
+	var sheet := load(SHEET_PATH) as Texture2D
+	for index in FRAME_COUNT:
+		var column := index % COLUMNS
+		var row := int(index / COLUMNS)
+		var region := AtlasTexture.new()
+		region.atlas = sheet
+		region.region = Rect2(column * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE)
+		built.add_frame(&"rain", region)
+	return built
 
 
-## Steps the rainfall to this simulation time. `ground` maps the caster into view space.
-## A backwards clock, such as a rebuilt battle, starts the rain over.
+func effect_for(rain_id: int) -> AnimatedSprite2D:
+	if not _sprites.has(rain_id):
+		return null
+	return _sprites[rain_id]
+
+
+## Shows one sprite per active rain and removes the rest.
+## A backwards clock, such as a rebuilt battle, clears the sprites.
 func present(elapsed: float, rains: Array, ground: BattlefieldProjection = null) -> void:
 	if ground != null:
 		_projection = ground
 	elif _projection == null:
 		_projection = BattlefieldProjection.new()
-	var dt := 0.0
-	if _elapsed < 0.0:
-		dt = 0.0
-	elif elapsed + 0.000001 < _elapsed:
-		dt = 0.0
-		_drops.clear()
-		_splashes.clear()
-	else:
-		dt = elapsed - _elapsed
+	if _elapsed >= 0.0 and elapsed + 0.000001 < _elapsed:
+		_clear_sprites()
 	_elapsed = elapsed
 	var living := {}
 	for rain in rains:
 		if rain == null or not rain.active or float(rain.radius) <= 0.0:
 			continue
 		living[rain.id] = rain
-	_advance(dt, living)
-	for rain_id in living:
-		_top_up(living[rain_id])
-
-
-func live_droplets() -> Array[Dictionary]:
-	var copy: Array[Dictionary] = []
-	for drop in _drops:
-		copy.append(drop.duplicate())
-	return copy
-
-
-func splash_count() -> int:
-	return _splashes.size()
-
-
-func _unit(rain_id: int) -> float:
-	_serial += 1
-	return _hash01(rain_id * 10007 + _serial * 13)
-
-
-## A point inside the circle. X and Y come from separate bits, then points outside the disk are rejected.
-## Consecutive values from one linear hash sit on a ring, which is the pattern this avoids.
-func _interior(rain_id: int, radius: float) -> Vector2:
-	var limit := radius * 0.9
-	for _attempt in 8:
-		var sample := _pair(rain_id)
-		var x := (sample.x * 2.0 - 1.0) * limit
-		var y := (sample.y * 2.0 - 1.0) * limit
-		if x * x + y * y <= limit * limit:
-			return Vector2(x, y)
-	return Vector2.ZERO
-
-
-func _pair(rain_id: int) -> Vector2:
-	_serial += 1
-	var n := rain_id * 10007 + _serial * 13
-	n = (n ^ (n >> 16)) * 0x7feb352d
-	n = n & 0xffffffff
-	n = (n ^ (n >> 15)) * 0x846ca68b
-	n = n & 0xffffffff
-	n = (n ^ (n >> 16)) & 0xffffffff
-	return Vector2(float(n & 0xffff) / 65535.0, float((n >> 16) & 0xffff) / 65535.0)
-
-
-func _advance(dt: float, living: Dictionary) -> void:
-	var kept: Array[Dictionary] = []
-	var impacts: Array[Dictionary] = []
-	for drop in _drops:
-		if not living.has(drop["rain_id"]):
-			continue
-		var pos: Vector2 = drop["pos"]
-		pos.x += float(drop["vx"]) * dt
-		pos.y += float(drop["vy"]) * dt
-		if pos.y >= float(drop["floor_y"]):
-			impacts.append({
-				"rain_id": drop["rain_id"],
-				"pos": Vector2(pos.x, float(drop["floor_y"])),
-				"age": 0.0,
-				"life": 0.14,
-				"radius": drop["splash"],
-				"alpha": drop["alpha"],
-			})
-			continue
-		drop["pos"] = pos
-		kept.append(drop)
-	_drops = kept
-	var fading: Array[Dictionary] = []
-	for splash in _splashes:
-		var rain_id: int = splash["rain_id"]
+		_place(rain, elapsed)
+	var stale: Array[int] = []
+	for rain_id in _sprites.keys():
 		if not living.has(rain_id):
-			continue
-		splash["age"] = float(splash["age"]) + dt
-		if float(splash["age"]) < float(splash["life"]):
-			fading.append(splash)
-	_splashes = fading
-	for impact in impacts:
-		_splashes.append(impact)
+			stale.append(int(rain_id))
+	for rain_id in stale:
+		var sprite: AnimatedSprite2D = _sprites[rain_id]
+		_sprites.erase(rain_id)
+		sprite.free()
 
 
-func _top_up(rain) -> void:
-	var have := 0
-	for drop in _drops:
-		if drop["rain_id"] == rain.id:
-			have += 1
-	var stagger := have == 0
-	while have < TARGET_DROPS:
-		_drops.append(_spawn(rain, stagger))
-		have += 1
-
-
-## Born above a random interior point, then falls in +Y view pixels. vx stays 0.
-func _spawn(rain, stagger: bool) -> Dictionary:
-	var rain_id: int = rain.id
+func _place(rain, elapsed: float) -> void:
+	var sprite := _ensure(int(rain.id))
 	var radius := float(rain.radius)
-	var offset := _interior(rain_id, radius)
-	var logical: Vector2 = rain.position + offset
-	var floor_point := _projection.project(logical)
-	var height := 140.0 + _unit(rain_id) * 80.0
-	var progress := 0.0
-	if stagger:
-		progress = minf(_unit(rain_id) * height, height - 12.0)
-	var dist := offset.length()
-	return {
-		"id": _serial,
-		"rain_id": rain_id,
-		"logical": logical,
-		"pos": Vector2(floor_point.x, floor_point.y - height + progress),
-		"floor_y": floor_point.y,
-		"vx": 0.0,
-		"vy": 220.0 + _unit(rain_id) * 160.0,
-		"length": 36.0 + _unit(rain_id) * 28.0,
-		"width": 2.4 + _unit(rain_id) * 1.1,
-		"alpha": (0.82 + _unit(rain_id) * 0.16) * edge_alpha(dist, radius),
-		"splash": 2.6 + _unit(rain_id) * 1.4,
-	}
+	var span := _projection.project_radius(radius)
+	sprite.position = _projection.project(rain.position)
+	sprite.scale = Vector2(span.x * 2.0 / float(FRAME_SIZE), span.y * 2.0 / float(FRAME_SIZE)) * fit_scale
+	sprite.modulate = Color(1.0, 1.0, 1.0, opacity)
+	sprite.frame = frame_index(elapsed, playback_fps)
 
 
-func _draw() -> void:
-	for drop in _drops:
-		var fade: float = drop["alpha"]
-		if fade <= 0.03:
-			continue
-		var pos: Vector2 = drop["pos"]
-		var length: float = drop["length"]
-		var width: float = drop["width"]
-		var tail := Vector2(pos.x, pos.y - length)
-		draw_line(tail, pos, Color(0.93, 0.04, 0.07, fade), width, true)
-		draw_circle(pos, maxf(1.4, width * 0.45), Color(1.0, 0.12, 0.1, fade))
-	for splash in _splashes:
-		var life: float = splash["life"]
-		if life <= 0.0:
-			continue
-		var age: float = splash["age"]
-		var fade := (1.0 - age / life) * float(splash["alpha"]) * 0.45
-		if fade <= 0.02:
-			continue
-		var radius: float = float(splash["radius"]) * (0.5 + 0.5 * age / life)
-		var at: Vector2 = splash["pos"]
-		draw_circle(at, radius, Color(0.75, 0.08, 0.1, fade))
+func _ensure(rain_id: int) -> AnimatedSprite2D:
+	if _sprites.has(rain_id):
+		return _sprites[rain_id]
+	if _frames == null:
+		_frames = sheet_frames()
+	var sprite := AnimatedSprite2D.new()
+	sprite.name = "Rain%d" % rain_id
+	sprite.centered = true
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.sprite_frames = _frames
+	sprite.animation = &"rain"
+	sprite.stop()
+	add_child(sprite)
+	_sprites[rain_id] = sprite
+	return sprite
+
+
+func _clear_sprites() -> void:
+	for rain_id in _sprites.keys():
+		var sprite: AnimatedSprite2D = _sprites[rain_id]
+		sprite.free()
+	_sprites.clear()

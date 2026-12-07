@@ -6708,13 +6708,14 @@ func _test_blood_rain() -> void:
 	var fresh := ArmyState.new()
 	var invocation := UnitBattleSprite.presentation_for(&"chieftain")
 	var cast: UnitClip = invocation.clip(&"invocation") if invocation != null else null
+	var gait: UnitClip = invocation.clip(&"walk") if invocation != null else null
 	_check(
 		"Blood Rain is a 200px goblin aura on a 30 second cooldown",
 		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 200.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
 	)
 	_check(
 		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain")
+		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -6831,85 +6832,41 @@ func _test_blood_rain() -> void:
 	cast_rain.id = rain.id
 	cast_rain.position = rain.position
 	cast_rain.radius = rain.radius
-	shower.present(sim.elapsed, [cast_rain])
-	var born_drops := shower.live_droplets()
-	var inside := born_drops.size() == BloodRainView.TARGET_DROPS
-	var drop_mean := 0.0
-	var drop_min_x := 99999.0
-	var drop_max_x := -99999.0
-	var drop_min_y := 99999.0
-	var drop_max_y := -99999.0
-	var inner_count := 0
-	var outer_count := 0
-	var rim_count := 0
-	var drop_shortest := 99.0
-	var drop_longest := 0.0
-	var born_at := {}
-	var heart_count := 0
-	var sideways := 0
-	for born_drop in born_drops:
-		var landing: Vector2 = born_drop["logical"]
-		var landing_distance := landing.distance_to(cast_rain.position)
-		if landing_distance > cast_rain.radius:
-			inside = false
-		if landing_distance > cast_rain.radius * 0.92:
-			rim_count += 1
-		if landing_distance < cast_rain.radius * 0.35:
-			heart_count += 1
-		if landing_distance < cast_rain.radius * 0.45:
-			inner_count += 1
-		elif landing_distance > cast_rain.radius * 0.7:
-			outer_count += 1
-		if absf(float(born_drop["vx"])) > 0.001 or float(born_drop["vy"]) < 100.0:
-			sideways += 1
-		var born_head: Vector2 = born_drop["pos"]
-		if born_head.y >= float(born_drop["floor_y"]):
-			inside = false
-		drop_mean += landing_distance
-		drop_min_x = minf(drop_min_x, landing.x)
-		drop_max_x = maxf(drop_max_x, landing.x)
-		drop_min_y = minf(drop_min_y, landing.y)
-		drop_max_y = maxf(drop_max_y, landing.y)
-		var streak: float = born_drop["length"]
-		drop_shortest = minf(drop_shortest, streak)
-		drop_longest = maxf(drop_longest, streak)
-		born_at[born_drop["id"]] = born_drop["pos"]
-	if born_drops.size() > 0:
-		drop_mean /= float(born_drops.size())
-	shower.present(sim.elapsed + 0.2, [cast_rain])
-	var fell_count := 0
-	for fallen_drop in shower.live_droplets():
-		if not born_at.has(fallen_drop["id"]):
-			continue
-		var born_pos: Vector2 = born_at[fallen_drop["id"]]
-		var fallen_pos: Vector2 = fallen_drop["pos"]
-		if absf(fallen_pos.x - born_pos.x) < 0.01 and fallen_pos.y > born_pos.y + 8.0:
-			fell_count += 1
-	var held_at := {}
-	for held_drop in shower.live_droplets():
-		held_at[held_drop["id"]] = held_drop
+	var sheet_ground := BattlefieldProjection.new()
+	shower.present(sim.elapsed, [cast_rain], sheet_ground)
+	var sheet_sprite := shower.effect_for(cast_rain.id)
+	var sheet_span := sheet_ground.project_radius(cast_rain.radius)
+	var sheet_scale := Vector2(sheet_span.x * 2.0 / float(BloodRainView.FRAME_SIZE), sheet_span.y * 2.0 / float(BloodRainView.FRAME_SIZE)) * BloodRainView.FIT_SCALE
+	var first_cell := sheet_sprite.sprite_frames.get_frame_texture(&"rain", 0) as AtlasTexture if sheet_sprite != null else null
+	var next_row := sheet_sprite.sprite_frames.get_frame_texture(&"rain", BloodRainView.COLUMNS) as AtlasTexture if sheet_sprite != null else null
+	var last_cell := sheet_sprite.sprite_frames.get_frame_texture(&"rain", BloodRainView.FRAME_COUNT - 1) as AtlasTexture if sheet_sprite != null else null
+	var shown_frame := sheet_sprite.frame if sheet_sprite != null else -1
+	var sheet_loop := false
+	var sheet_count := 0
+	var sheet_speed := 0.0
+	var sheet_centered := false
+	var sheet_fitted := false
+	var sheet_tint := false
+	if sheet_sprite != null:
+		sheet_count = sheet_sprite.sprite_frames.get_frame_count(&"rain")
+		sheet_loop = sheet_sprite.sprite_frames.get_animation_loop(&"rain")
+		sheet_speed = sheet_sprite.sprite_frames.get_animation_speed(&"rain")
+		sheet_centered = sheet_sprite.centered
+		sheet_fitted = sheet_sprite.scale.is_equal_approx(sheet_scale)
+		sheet_tint = is_equal_approx(sheet_sprite.modulate.a, BloodRainView.OPACITY) and sheet_sprite.modulate.r == 1.0 and sheet_sprite.modulate.g == 1.0 and sheet_sprite.modulate.b == 1.0
+	shower.present(sim.elapsed + 0.2, [cast_rain], sheet_ground)
+	var later_frame := sheet_sprite.frame if sheet_sprite != null else -1
 	cast_rain.position = rain.position + Vector2(70.0, 0.0)
-	shower.present(sim.elapsed + 0.35, [cast_rain])
-	var stayed_count := 0
-	for stayed_drop in shower.live_droplets():
-		if not held_at.has(stayed_drop["id"]):
-			continue
-		var held_drop: Dictionary = held_at[stayed_drop["id"]]
-		var held_pos: Vector2 = held_drop["pos"]
-		var stayed_pos: Vector2 = stayed_drop["pos"]
-		var held_speed: float = held_drop["vy"]
-		if absf(stayed_pos.x - held_pos.x) < 0.01 and absf(stayed_pos.y - (held_pos.y + held_speed * 0.15)) < 0.05:
-			stayed_count += 1
-	shower.present(sim.elapsed + 1.7, [cast_rain])
-	var splashed: bool = shower.splash_count() > 0 and shower.live_droplets().size() == BloodRainView.TARGET_DROPS
+	shower.present(sim.elapsed + 0.35, [cast_rain], sheet_ground)
+	var followed_sheet := sheet_sprite != null and sheet_sprite.position.is_equal_approx(sheet_ground.project(cast_rain.position))
 	cast_rain.active = false
-	shower.present(sim.elapsed + 1.85, [cast_rain])
-	var cleared: bool = shower.live_droplets().is_empty() and shower.splash_count() == 0
+	shower.present(sim.elapsed + 0.5, [cast_rain], sheet_ground)
+	var cleared := shower.effect_for(cast_rain.id) == null
 	shower.free()
 	_check(
-		"the rain falls downward inside a soft area and keeps falling when the Chieftain moves",
-		followed and inside and rim_count == 0 and sideways == 0 and heart_count >= 8 and drop_mean > cast_rain.radius * 0.45 and drop_mean < cast_rain.radius * 0.72 and drop_max_x - drop_min_x > 100.0 and drop_max_y - drop_min_y > 100.0 and drop_longest - drop_shortest > 4.0 and fell_count > 40 and stayed_count > 20 and splashed and cleared and BloodRainView.edge_alpha(0.0, 200.0) > BloodRainView.edge_alpha(190.0, 200.0) and is_equal_approx(BloodRainView.edge_alpha(200.0, 200.0), 0.0),
-		"follow=%s inside=%s heart=%d mean=%.1f fell=%d stayed=%d side=%d splash=%s" % [followed, inside, heart_count, drop_mean, fell_count, stayed_count, sideways, splashed]
+		"the rain sheet loops over the gameplay circle, follows the Chieftain, and leaves with the rain",
+		followed and sheet_count == BloodRainView.FRAME_COUNT and sheet_loop and is_equal_approx(sheet_speed, BloodRainView.PLAYBACK_FPS) and first_cell != null and first_cell.atlas != null and first_cell.region == Rect2(0, 0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and next_row != null and next_row.region == Rect2(0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and last_cell != null and last_cell.region == Rect2(BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and sheet_centered and sheet_fitted and sheet_tint and shown_frame == BloodRainView.frame_index(sim.elapsed) and later_frame == BloodRainView.frame_index(sim.elapsed + 0.2) and followed_sheet and cleared,
+		"frame %d -> %d scale %s atlas %s" % [shown_frame, later_frame, sheet_scale, first_cell != null and first_cell.atlas != null]
 	)
 
 	sim.paused = true
