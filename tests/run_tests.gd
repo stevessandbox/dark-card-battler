@@ -85,6 +85,7 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	await _test_knight_presentation()
 	_test_scumbucket_presentation()
+	_test_projectiles()
 	_test_slimebug_flee()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
@@ -5651,6 +5652,152 @@ func _test_scumbucket_presentation() -> void:
 	)
 	for view in views:
 		view.queue_free()
+
+
+func _hold_battle(sim: BattleSimulation) -> void:
+	_still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), sim)
+	_still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(80.0, 640.0), sim)
+
+
+func _still_soldier(unit_id: StringName, team: BattleUnit.Team, point: Vector2, sim: BattleSimulation) -> BattleUnit:
+	var data: UnitData = _unit(unit_id).duplicate()
+	data.move_speed = 0.0
+	data.attack = 0
+	data.attack_range = 0.0
+	return sim.add_unit(data, null, team, point)
+
+
+func _test_projectiles() -> void:
+	print("--- projectiles ---")
+	var sludge: ProjectileProfile = load("res://data/projectiles/sludge.tres")
+	_check(
+		"sludge is a provisional arcing ground shot released on frame 11",
+		sludge.trajectory == ProjectileProfile.Trajectory.ARC and sludge.impact == ProjectileProfile.Impact.GROUND and sludge.release_frame == 11 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and sludge.impact_damage == 6 and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0)
+	)
+	var fast := ProjectileProfile.new()
+	fast.speed = 240.0
+	var slow := ProjectileProfile.new()
+	slow.speed = 120.0
+	var straight := BattleSimulation.new(BattleSetup.ARENA)
+	var fast_shot := straight.launch_projectile(Vector2(100.0, 400.0), Vector2(700.0, 400.0), BattleUnit.Team.FRIENDLY, -1, -1, fast, 0)
+	var slow_shot := straight.launch_projectile(Vector2(100.0, 460.0), Vector2(700.0, 460.0), BattleUnit.Team.FRIENDLY, -1, -1, slow, 0)
+	straight.tick()
+	_check(
+		"direct shots travel in a straight line and a faster shot covers more ground",
+		is_equal_approx(fast_shot.position.y, 400.0) and is_equal_approx(slow_shot.position.y, 460.0) and is_equal_approx(fast_shot.position.x - 100.0, 240.0 / 60.0) and is_equal_approx(slow_shot.position.x - 100.0, 120.0 / 60.0) and fast_shot.visual_elevation() == 0.0
+	)
+
+	var high := sludge.duplicate()
+	high.arc_height = 120.0
+	var low := sludge.duplicate()
+	low.arc_height = 24.0
+	var lofted := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(lofted)
+	var high_shot := lofted.launch_projectile(Vector2(200.0, 300.0), Vector2(560.0, 300.0), BattleUnit.Team.FRIENDLY, -1, -1, high, 0)
+	var low_shot := lofted.launch_projectile(Vector2(200.0, 300.0), Vector2(560.0, 300.0), BattleUnit.Team.FRIENDLY, -1, -1, low, 0)
+	for _step in 21:
+		lofted.tick()
+	var along: float = 21.0 * BattleSimulation.TICK_SECONDS / high.travel_duration
+	var expected_ground := high_shot.origin.lerp(high_shot.aim, along)
+	_check(
+		"arc height changes elevation and leaves the ground track unchanged",
+		high_shot.position.distance_to(low_shot.position) < 0.01 and high_shot.position.distance_to(expected_ground) < 0.5 and high_shot.visual_elevation() > low_shot.visual_elevation() + 40.0 and is_equal_approx(high_shot.position.y, high_shot.origin.y)
+	)
+
+	var brief := sludge.duplicate()
+	brief.travel_duration = 0.2
+	var quicker := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(quicker)
+	var brief_shot := quicker.launch_projectile(Vector2(200.0, 300.0), Vector2(500.0, 300.0), BattleUnit.Team.FRIENDLY, -1, -1, brief, 0)
+	var long_shot := quicker.launch_projectile(Vector2(200.0, 360.0), Vector2(500.0, 360.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	for _step in 20:
+		quicker.tick()
+	_check(
+		"a shorter flight arrives first while the longer one is still in the air",
+		brief_shot.arrived and not brief_shot.active and not long_shot.arrived and long_shot.active and brief_shot.visual_elevation() == 0.0 and long_shot.visual_elevation() > 0.0 and brief_shot.position.distance_to(brief_shot.aim) < 0.01
+	)
+
+	var impact := BattleSimulation.new(BattleSetup.ARENA)
+	var lob_profile: ProjectileProfile = sludge.duplicate()
+	lob_profile.impact_radius = 80.0
+	var thrower := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0), impact)
+	var victim := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(640.0, 400.0), impact)
+	var ally := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(640.0, 438.0), impact)
+	var bystander := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(640.0, 560.0), impact)
+	var health_before := victim.health
+	var ally_before := ally.health
+	var bystander_before := bystander.health
+	impact.arm_projectile(thrower, victim.position, lob_profile)
+	for _early in 54:
+		impact.tick()
+	_check("the sludge waits through the frames before the release", impact.projectiles.is_empty() and victim.health == health_before)
+	impact.tick()
+	var lob: Projectile = impact.projectiles[0]
+	var parked := lob.position
+	_check("frame 11 releases one sludge projectile on the ground track", impact.projectiles.size() == 1 and lob.trajectory == Projectile.Trajectory.ARC and lob.visual_elevation() > 0.0 and is_equal_approx(lob.position.y, lob.origin.y))
+	var guard := 0
+	while lob.active and guard < 80:
+		impact.tick()
+		guard += 1
+	_check(
+		"impact damages each enemy in the radius once and leaves a slime patch",
+		lob.arrived and not lob.active and lob.hit and lob.visual_elevation() == 0.0 and victim.health == health_before - sludge.impact_damage and ally.health == ally_before and bystander.health == bystander_before and impact.effects.size() == 1 and impact.effects[0].type == EnvironmentalEffect.Type.SLIME and impact.effects[0].position.distance_to(victim.position) < 0.01 and is_equal_approx(impact.effects[0].radius, lob_profile.impact_radius)
+	)
+	var after_hit := victim.health
+	for _later in 20:
+		impact.tick()
+	_check("a landed projectile does not hit again and stays where it impacted", victim.health == after_hit and not lob.active and lob.position.distance_to(lob.aim) < 0.01 and lob.position.distance_to(parked) > 10.0)
+	victim.move_speed = 0.0
+	impact.tick()
+	_check("the sludge patch slows the enemy who is standing in it", is_equal_approx(victim.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER) and ally.slime_slow_remaining == 0.0)
+
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(missed)
+	var mover := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 400.0), missed)
+	var aimed := mover.position
+	var dodge := ProjectileProfile.new()
+	dodge.speed = 200.0
+	dodge.impact = ProjectileProfile.Impact.UNIT
+	var dodge_shot := missed.launch_projectile(Vector2(200.0, 400.0), aimed, BattleUnit.Team.FRIENDLY, -1, mover.id, dodge, 9)
+	mover.position = Vector2(700.0, 200.0)
+	var dodge_steps := 0
+	while dodge_shot.active and dodge_steps < 200:
+		missed.tick()
+		dodge_steps += 1
+	_check("a direct shot does not follow a target that leaves the aim point", dodge_shot.arrived and not dodge_shot.hit and mover.health == mover.max_health and dodge_shot.position.distance_to(aimed) < 0.01)
+
+	var crowd := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(crowd)
+	var first := crowd.launch_projectile(Vector2(100.0, 280.0), Vector2(400.0, 280.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var second := crowd.launch_projectile(Vector2(100.0, 400.0), Vector2(460.0, 400.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var third := crowd.launch_projectile(Vector2(100.0, 520.0), Vector2(520.0, 520.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	_check("several projectiles can be in the air together", first.active and second.active and third.active and crowd.projectiles.size() == 3)
+	for _step in 50:
+		crowd.tick()
+	_check(
+		"simultaneous shots each land on their own destination",
+		first.arrived and second.arrived and third.arrived and not first.active and first.position.distance_to(first.aim) < 0.01 and second.position.distance_to(second.aim) < 0.01 and third.position.distance_to(third.aim) < 0.01 and crowd.effects.size() == 3
+	)
+
+	var animated := BattleSimulation.new(BattleSetup.ARENA)
+	var bucket := animated.add_unit(_scumbucket_harness(), null, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	bucket.move_speed = 0.0
+	bucket.attack = 0
+	animated.arm_projectile(bucket, Vector2(620.0, 400.0), sludge)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(bucket)
+	view.set_process(false)
+	view.attack_released.connect(func() -> void: animated.release_armed_throw(bucket.id))
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	sprite.play_strike()
+	sprite.frame = 10
+	sprite.sync(bucket, 0.1)
+	sprite.sync(bucket, 0.1)
+	_check("the attack frame releases one sludge shot and does not repeat", animated.projectiles.size() == 1)
+	_tick_for(animated, 2.0)
+	_check("the release timer does not launch a second shot after the frame", animated.projectiles.size() == 1)
+	view.queue_free()
 
 
 func _test_slimebug_flee() -> void:

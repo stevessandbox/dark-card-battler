@@ -80,6 +80,7 @@ var objective: BattleObjective
 var terrain := BattlefieldTerrain.new()
 var bombs: Array[FireBomb] = []
 var projectiles: Array[Projectile] = []
+var _armed_throws: Array[ArmedThrow] = []
 var effects: Array[EnvironmentalEffect] = []
 var _has_evade := false
 
@@ -364,6 +365,83 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	return true
 
 
+## Starts an attack whose projectile waits for the profile's release frame.
+## The animation signal or the simulation timer can release it, and only once.
+func arm_projectile(unit: BattleUnit, destination: Vector2, profile: ProjectileProfile, target_id: int = BattleUnit.NO_TARGET) -> void:
+	if unit == null or profile == null or result != Result.ONGOING:
+		return
+	for armed in _armed_throws:
+		if armed.unit_id == unit.id and not armed.released:
+			armed.released = true
+	var armed := ArmedThrow.new()
+	armed.unit_id = unit.id
+	armed.team = unit.team
+	armed.destination = destination
+	armed.profile = profile
+	armed.target_id = target_id
+	armed.damage = profile.impact_damage
+	if profile.release_frame <= 1:
+		armed.remaining = 0.0
+	else:
+		armed.remaining = float(profile.release_frame - 1) / maxf(profile.release_fps, 0.01)
+	_armed_throws.append(armed)
+	unit_attacked.emit(unit.id, BattleUnit.NO_TARGET)
+	if armed.remaining <= 0.0:
+		_release_throw(armed)
+
+
+## Releases the armed throw for this soldier if the animation reached its frame.
+## A second call, or the timer afterwards, does not launch another shot.
+func release_armed_throw(unit_id: int) -> void:
+	if result != Result.ONGOING:
+		return
+	for armed in _armed_throws:
+		if armed.unit_id == unit_id and not armed.released:
+			_release_throw(armed)
+			return
+
+
+func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Team, source_id: int, target_id: int, profile: ProjectileProfile, damage: int = 0) -> Projectile:
+	var shot := Projectile.new()
+	shot.id = _next_projectile_id
+	_next_projectile_id += 1
+	shot.source_id = source_id
+	shot.team = team
+	shot.target_id = target_id
+	shot.aim = destination
+	shot.damage = damage if profile == null or profile.impact == ProjectileProfile.Impact.UNIT else profile.impact_damage
+	shot.active = true
+	var travel := destination - from
+	var direction := travel.normalized() if travel.length_squared() > 0.0001 else Vector2.RIGHT
+	var forward := 0.0 if profile == null else maxf(profile.launch_forward, 0.0)
+	shot.origin = from + direction * forward
+	shot.position = shot.origin
+	shot.direction = direction
+	if profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC:
+		shot.trajectory = Projectile.Trajectory.ARC
+		shot.impact = Projectile.Impact.GROUND if profile.impact == ProjectileProfile.Impact.GROUND else Projectile.Impact.UNIT
+		shot.travel_duration = profile.travel_duration if profile.travel_duration > 0.0 else travel.length() / maxf(profile.speed, 1.0)
+		shot.arc_height = maxf(profile.arc_height, 0.0)
+		shot.launch_height = maxf(profile.launch_height, 0.0)
+		shot.spin_speed = profile.spin_speed
+		shot.visual_scale = maxf(profile.visual_scale, 0.1)
+		shot.impact_radius = maxf(profile.impact_radius, 0.0)
+		shot.speed = profile.speed
+		shot.impact_lifetime = maxf(profile.impact_lifetime, 0.0)
+		shot.remaining_lifetime = shot.travel_duration + TICK_SECONDS
+	else:
+		var pace := 420.0 if profile == null else maxf(profile.speed, 1.0)
+		shot.trajectory = Projectile.Trajectory.DIRECT
+		shot.impact = Projectile.Impact.GROUND if profile != null and profile.impact == ProjectileProfile.Impact.GROUND else Projectile.Impact.UNIT
+		shot.speed = pace
+		shot.impact_radius = 0.0 if profile == null else maxf(profile.impact_radius, 0.0)
+		shot.impact_lifetime = 0.0 if profile == null else maxf(profile.impact_lifetime, 0.0)
+		shot.remaining_lifetime = travel.length() / maxf(pace, 1.0) + TICK_SECONDS
+	projectiles.append(shot)
+	projectile_launched.emit(shot.id, source_id, target_id)
+	return shot
+
+
 func _advance_projectiles() -> void:
 	if result != Result.ONGOING:
 		return
@@ -377,6 +455,9 @@ func _advance_projectiles() -> void:
 
 func _resolve_projectile(shot: Projectile) -> void:
 	shot.active = false
+	if shot.impact == Projectile.Impact.GROUND:
+		_resolve_ground_impact(shot)
+		return
 	var landed := false
 	if shot.arrived and result == Result.ONGOING:
 		var target := get_unit(shot.target_id)
@@ -387,6 +468,25 @@ func _resolve_projectile(shot: Projectile) -> void:
 					landed = true
 					shot.hit = true
 					inflict_damage(target, shot.damage)
+	projectile_resolved.emit(shot.id, shot.target_id, landed)
+	_check_result()
+
+
+func _resolve_ground_impact(shot: Projectile) -> void:
+	var landed := false
+	if shot.arrived and result == Result.ONGOING:
+		shot.impact_elapsed = elapsed
+		for unit in units:
+			if not unit.alive or unit.team == shot.team:
+				continue
+			if unit.position.distance_to(shot.position) > shot.impact_radius:
+				continue
+			landed = true
+			shot.hit = true
+			if shot.damage > 0:
+				inflict_damage(unit, shot.damage)
+		if shot.impact_radius > 0.0:
+			_add_sludge_patch(shot.position, shot.impact_radius, shot.impact_lifetime, shot.team)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
 
@@ -468,6 +568,44 @@ func add_slime_patch(at: Vector2, owner_team: BattleUnit.Team) -> EnvironmentalE
 	effect.born_tick = tick_count
 	effects.append(effect)
 	return effect
+
+
+func _add_sludge_patch(at: Vector2, patch_radius: float, lifetime: float, owner_team: BattleUnit.Team) -> EnvironmentalEffect:
+	var effect := EnvironmentalEffect.new()
+	effect.id = effects.size()
+	effect.type = EnvironmentalEffect.Type.SLIME
+	effect.position = at
+	effect.radius = patch_radius
+	effect.remaining = lifetime
+	effect.duration = lifetime
+	effect.damage_per_tick = 0
+	effect.move_scale = SLIME_SLOW_SCALE
+	effect.owner_team = owner_team
+	effect.active = lifetime > 0.0
+	effect.born_tick = tick_count
+	effects.append(effect)
+	return effect
+
+
+func _advance_armed_throws() -> void:
+	if result != Result.ONGOING:
+		return
+	for armed in _armed_throws:
+		if armed.released:
+			continue
+		armed.remaining = maxf(0.0, armed.remaining - TICK_SECONDS)
+		if armed.remaining <= 0.0:
+			_release_throw(armed)
+
+
+func _release_throw(armed: ArmedThrow) -> void:
+	if armed.released or result != Result.ONGOING:
+		return
+	armed.released = true
+	var unit := get_unit(armed.unit_id)
+	if unit == null or not unit.alive:
+		return
+	launch_projectile(unit.position, armed.destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
 
 
 func _apply_effects() -> void:
@@ -568,6 +706,7 @@ func tick() -> void:
 	release_counter_reinforcement()
 	_advance_bombs()
 	_advance_projectiles()
+	_advance_armed_throws()
 	_update_groups(TICK_SECONDS)
 	for unit in units:
 		if unit.alive:
@@ -2452,3 +2591,15 @@ static func _rotate_toward(current: Vector2, desired: Vector2, max_radians: floa
 		return current
 	var angle := current.angle_to(desired)
 	return current.rotated(clampf(angle, -max_radians, max_radians)).normalized()
+
+
+class ArmedThrow:
+	extends RefCounted
+	var unit_id := -1
+	var team: BattleUnit.Team = BattleUnit.Team.FRIENDLY
+	var destination := Vector2.ZERO
+	var profile: ProjectileProfile
+	var target_id := -1
+	var damage := 0
+	var remaining := 0.0
+	var released := false

@@ -1012,10 +1012,10 @@ choice.
 - [x] Create Scumbucket idle, walk and attack animation sheets.
 - [x] Create a Scumbucket hit-reaction animation in which he becomes startled and clutches his bucket; use this as the unit's reaction presentation, with heavy-hit sliding/knockback handled separately by the impact system.
 - [x] Create the Scumbucket death animation, including an appropriate final pose and bucket/sludge presentation. Seventeen frames are on disk, ending with him on his back beside the spilled bucket.
-- [ ] Create a separate sludge projectile asset and impact/splatter presentation. The current attack sheet already draws the stream on frames 11–13; a later projectile should not require a second copy of that stream inside the character frames.
-- [x] Verify and document the sludge release frame. Attack frame 11 is the first frame where sludge leaves his hand. Frames 12 and 13 are the follow-through. No projectile event was added.
+- [ ] Create a separate painted sludge projectile asset. The prototype draws a placeholder blob, shadow and impact splatter. The attack sheet still contains its own splosh on frames 11–13.
+- [x] Verify and document the sludge release frame. Attack frame 11 is the first frame where sludge leaves his hand. Frames 12 and 13 stay in the attack sheet as the throwing splosh. The sprite emits one release there, and the simulation timer matches 10/11 seconds if no view is playing.
 - [x] Integrate the Scumbucket artwork and animations into Godot through the shared unit presentation. Scale 0.44, ground offset 119, shadow 100 by 22 offset (0, 4), stride 39 at 9 fps. Idle is 13 frames at 8 fps, walk 13 at 9, attack 13 at 11, hit 13 at 14, and death 17 at 24. There is no production unit resource yet; the comparison scene and presentation test place him beside Knight and Slimebug.
-- [ ] Integrate the separate sludge projectile into Godot. Do not start that from the presentation pass.
+- [x] Integrate a reusable projectile flight, demonstrated with Scumbucket sludge. Direct shots stay straight. Arcs separate ground position from visual height. Impact deals a provisional 6 damage once and leaves a 22 px slime patch for 4 seconds. Arc height 72, launch height 46, flight 0.7 seconds. Archer arrows are unchanged. Other projectile types are not configured.
 
 ### Goblin Slave and Slimebug presentation assets
 
@@ -1317,9 +1317,9 @@ Once available:
 3. Begin the shared ranged-projectile implementation, starting with the
    Scumbucket sludge projectile: animation release event, independent
    projectile travel/collision, and impact/splatter presentation.
-   Scumbucket's character presentation is already integrated. The throw
-   leaves his hand on attack frame 11. The projectile itself is not
-   started.
+   Scumbucket's character presentation and the sludge flight prototype
+   are integrated. The throw leaves his hand on attack frame 11. Painted
+   projectile art, and the other ranged unit types, are still open.
 4. Continue integrating the completed Goblin animation assets, including
    the Human Slave and Slimebug, without expanding the art scope.
 

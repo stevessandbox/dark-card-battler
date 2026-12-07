@@ -1,0 +1,37 @@
+class_name ProjectileProfile
+extends Resource
+## How one kind of shot flies and what it does on arrival.
+##
+## Combat reads this. Drawing reads the same numbers and does not decide
+## whether the shot hit. Direct shots are the archer's straight flight.
+## Arcing shots are thrown sludge, rocks and siege shots. Only sludge is
+## configured today.
+
+enum Trajectory { DIRECT, ARC }
+enum Impact { UNIT, GROUND }
+
+@export var trajectory: Trajectory = Trajectory.DIRECT
+## Logical pixels per second. Used when travel_duration is 0.
+@export var speed: float = 420.0
+## Seconds from launch to the destination. Zero means speed decides.
+@export var travel_duration: float = 0.0
+## Extra height, in logical pixels, above the line from the hand to the ground.
+## The peak is this value plus half the launch height. It never moves the ground point.
+@export var arc_height: float = 0.0
+## Visual height at the moment of release. The ground point stays under it.
+@export var launch_height: float = 0.0
+## Logical pixels in front of the soldier where the ground track starts.
+@export var launch_forward: float = 0.0
+## Radians per second added to the flight angle. Presentation only.
+@export var spin_speed: float = 0.0
+## Drawn size relative to the placeholder blob. Presentation only.
+@export var visual_scale: float = 1.0
+@export var impact: Impact = Impact.UNIT
+## Provisional direct damage applied once, to enemies standing in the impact.
+## Zero leaves the arrival as a ground effect with no hit points.
+@export var impact_damage: int = 0
+@export var impact_radius: float = 0.0
+@export var impact_lifetime: float = 0.0
+## 1-based attack frame that releases the shot. Zero releases immediately.
+@export var release_frame: int = 0
+@export var release_fps: float = 11.0

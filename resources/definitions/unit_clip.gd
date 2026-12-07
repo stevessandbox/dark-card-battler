@@ -14,3 +14,5 @@ extends Resource
 @export var last_frame: int = 1
 @export var fps: float = 8.0
 @export var loop: bool = false
+## 1-based frame that may release a projectile. Zero means this clip never does.
+@export var release_frame: int = 0

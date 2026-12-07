@@ -14,10 +14,13 @@ var _shadow: Polygon2D
 var _marks: Node2D
 var _last_logical := Vector2.ZERO
 var _has_sample := false
+signal attack_released
+
 var _attacking := false
 var _hitting := false
 var _dying := false
 var _last_speed := 0.0
+var _release_sent := false
 
 
 static func presentation_for(unit_id: StringName) -> UnitPresentation:
@@ -80,6 +83,7 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_has_sample = true
 	_last_speed = speed
 	_apply_facing(unit.facing)
+	_poll_release()
 	if _attacking or _hitting or _dying:
 		return
 	_sync_locomotion(speed)
@@ -90,8 +94,10 @@ func play_strike() -> void:
 		return
 	_hitting = false
 	_attacking = true
+	_release_sent = false
 	speed_scale = 1.0
 	play(&"attack")
+	_poll_release()
 
 
 func play_hit() -> void:
@@ -142,6 +148,18 @@ func visual_crown() -> float:
 func queue_status() -> void:
 	if _marks != null:
 		_marks.queue_redraw()
+
+
+func _poll_release() -> void:
+	if not _attacking or _release_sent or presentation == null:
+		return
+	var clip := presentation.clip(&"attack")
+	if clip == null or clip.release_frame <= 0:
+		return
+	if frame + clip.first_frame < clip.release_frame:
+		return
+	_release_sent = true
+	attack_released.emit()
 
 
 func _sync_locomotion(speed: float) -> void:

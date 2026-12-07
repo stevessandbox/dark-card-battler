@@ -1000,6 +1000,8 @@ func _attach_views_from(start_index: int) -> void:
 		var view: UnitView = UNIT_VIEW_SCENE.instantiate()
 		_units_root.add_child(view)
 		view.setup(_simulation.units[index], projection)
+		var unit_id := _simulation.units[index].id
+		view.attack_released.connect(_on_attack_released.bind(unit_id))
 		_views.append(view)
 
 
@@ -1220,6 +1222,11 @@ func _enemy_color() -> Color:
 func _unit_color(unit_id: StringName) -> Color:
 	var unit_data := GameData.get_unit(unit_id)
 	return unit_data.placeholder_color if unit_data != null else PREVIEW_ENEMY
+
+
+func _on_attack_released(unit_id: int) -> void:
+	if _simulation != null:
+		_simulation.release_armed_throw(unit_id)
 
 
 func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
@@ -1462,9 +1469,21 @@ class HazardCanvas extends Node2D:
 			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
 				ground.draw_circle(self, bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
 		for shot in simulation.projectiles:
+			if shot.impact == Projectile.Impact.GROUND and shot.arrived and shot.impact_elapsed >= 0.0 and simulation.elapsed - shot.impact_elapsed < 0.4:
+				var splatter := Color(0.45, 0.62, 0.16, 0.55)
+				ground.draw_circle(self, shot.position, 14.0, splatter)
+				ground.draw_circle(self, shot.position + shot.direction * 8.0, 7.0, Color(0.32, 0.28, 0.1, 0.45))
 			if not shot.active:
 				continue
 			projectile_points.append(ground.project(shot.position))
-			var tail := shot.position - shot.direction * 10.0
-			ground.draw_line(self, tail, shot.position, BattleView.PROJECTILE_COLOR, 2.0)
-			ground.draw_circle(self, shot.position, 3.5, BattleView.PROJECTILE_COLOR)
+			if shot.trajectory == Projectile.Trajectory.ARC:
+				ground.draw_circle(self, shot.position, 4.0, Color(0.0, 0.0, 0.0, 0.28))
+				var lift := shot.visual_elevation()
+				var blob := Color(0.42, 0.55, 0.14, 0.9)
+				var wobble := shot.direction.orthogonal() * sin(shot.visual_rotation()) * 4.0 * shot.visual_scale
+				ground.draw_circle(self, shot.position + wobble, 6.5 * shot.visual_scale, blob, lift)
+				ground.draw_circle(self, shot.position - wobble * 0.4, 3.5 * shot.visual_scale, Color(0.28, 0.22, 0.08, 0.8), lift)
+			else:
+				var tail := shot.position - shot.direction * 10.0
+				ground.draw_line(self, tail, shot.position, BattleView.PROJECTILE_COLOR, 2.0)
+				ground.draw_circle(self, shot.position, 3.5, BattleView.PROJECTILE_COLOR)

@@ -1,5 +1,7 @@
 class_name UnitView
 extends Node2D
+
+signal attack_released
 ## Draws one soldier and animates it.
 ##
 ## Display only: it reads a BattleUnit's state every frame and never changes it.
@@ -69,6 +71,7 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	_sprite = UnitBattleSprite.create_for(unit)
 	if _sprite != null:
 		_sprite.bind(self)
+		_sprite.attack_released.connect(func() -> void: attack_released.emit())
 	queue_redraw()
 
 
