@@ -53,6 +53,20 @@ const STUCK_TIME_LIMIT := 0.4
 const SIDESTEP_DURATION := 0.35
 const SIDESTEP_SPEED_RATIO := 0.6
 
+## Provisional Slimebug panic. These are tuning values, not final balance.
+const SLIMEBUG_ID := &"slimebug"
+const SLIME_FLEE_HEALTH_RATIO := 0.5
+const SLIME_FLEE_SECONDS := 5.0
+## World pixels travelled between slime patches. Time alone never drops one.
+const SLIME_PATCH_INTERVAL := 28.0
+const SLIME_PATCH_RADIUS := 16.0
+const SLIME_PATCH_SECONDS := 6.0
+## 0.6 means a 40 percent movement slow. Overlapping patches do not multiply it.
+const SLIME_SLOW_SCALE := 0.6
+## How long the slow lingers after a soldier leaves a patch. Staying inside refreshes it.
+const SLIME_SLOW_LINGER := 0.5
+const SLIME_PANIC_SECONDS := 0.45
+
 ## Walkable area. Units are kept inside it.
 var arena: Rect2
 ## Every unit ever added, alive or dead. unit.id == index in this array.
@@ -261,6 +275,8 @@ func inflict_damage(unit: BattleUnit, amount: int) -> void:
 	unit_damaged.emit(unit.id, amount)
 	if unit.health == 0:
 		unit.alive = false
+		unit.flee_remaining = 0.0
+		unit.flee_panic_remaining = 0.0
 		_alive_counts[unit.team] -= 1
 		unit_died.emit(unit.id)
 
@@ -435,6 +451,25 @@ func add_poison_cloud(at: Vector2, cloud_radius: float, cloud_duration: float, d
 	return effect
 
 
+## A slime patch left by a fleeing Slimebug. It slows the other team only.
+## The patch stays where it was dropped and does not follow the soldier.
+func add_slime_patch(at: Vector2, owner_team: BattleUnit.Team) -> EnvironmentalEffect:
+	var effect := EnvironmentalEffect.new()
+	effect.id = effects.size()
+	effect.type = EnvironmentalEffect.Type.SLIME
+	effect.position = at
+	effect.radius = SLIME_PATCH_RADIUS
+	effect.remaining = SLIME_PATCH_SECONDS
+	effect.duration = SLIME_PATCH_SECONDS
+	effect.damage_per_tick = 0
+	effect.move_scale = SLIME_SLOW_SCALE
+	effect.owner_team = owner_team
+	effect.active = true
+	effect.born_tick = tick_count
+	effects.append(effect)
+	return effect
+
+
 func _apply_effects() -> void:
 	for effect in effects:
 		effect.apply(self)
@@ -551,12 +586,21 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if unit.group_id != BattleUnit.NO_GROUP:
 		_update_grouped_unit(unit, dt)
 		return
+	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.move_step_requested = 0.0
+	_refresh_slime_slow(unit, dt)
+	var panicking := _tick_flee(unit, dt)
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
 	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
+		if panicking:
+			_lay_slime(unit, origin)
+		return
+	if panicking:
+		_step_flee(unit, dt)
+		_lay_slime(unit, origin)
 		return
 
 	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
@@ -596,12 +640,12 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if unit.sidestep_remaining > 0.0:
 		unit.sidestep_remaining -= dt
 		var side := 1.0 if unit.id % 2 == 0 else -1.0
-		var strafe := direction.orthogonal() * side * unit.move_speed * SIDESTEP_SPEED_RATIO * dt
+		var strafe := direction.orthogonal() * side * _travel_speed(unit) * SIDESTEP_SPEED_RATIO * dt
 		_relocate(unit, unit.position + strafe)
 		return
 
 	# Walk toward the hold gap, never toward the target's centre.
-	var step := minf(unit.move_speed * dt, edge_distance - hold)
+	var step := minf(_travel_speed(unit) * dt, edge_distance - hold)
 	_relocate(unit, unit.position + direction * step)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
@@ -1290,14 +1334,23 @@ func _update_groups(dt: float) -> void:
 
 
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
+	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.move_step_requested = 0.0
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
+	_refresh_slime_slow(unit, dt)
+	var panicking := _tick_flee(unit, dt)
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
 	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
+		if panicking:
+			_lay_slime(unit, origin)
+		return
+	if panicking:
+		_step_flee(unit, dt)
+		_lay_slime(unit, origin)
 		return
 	var group := groups[unit.group_id]
 	var formation := group.formation
@@ -1394,12 +1447,118 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
 
 
+func _travel_speed(unit: BattleUnit) -> float:
+	if unit.slime_slow_remaining > 0.0:
+		return unit.move_speed * SLIME_SLOW_SCALE
+	return unit.move_speed
+
+
+func _refresh_slime_slow(unit: BattleUnit, dt: float) -> void:
+	var inside := false
+	for effect in effects:
+		if effect.type != EnvironmentalEffect.Type.SLIME or not effect.active or effect.owner_team == unit.team:
+			continue
+		if effect.covers(unit.position):
+			inside = true
+			break
+	if inside:
+		unit.slime_slow_remaining = SLIME_SLOW_LINGER
+	else:
+		unit.slime_slow_remaining = maxf(0.0, unit.slime_slow_remaining - dt)
+
+
+## Starts the once-per-combat panic and counts its timer. True while this tick is spent fleeing.
+func _tick_flee(unit: BattleUnit, dt: float) -> bool:
+	if unit.flee_panic_remaining > 0.0:
+		unit.flee_panic_remaining = maxf(0.0, unit.flee_panic_remaining - dt)
+	if unit.data != null and unit.data.id == SLIMEBUG_ID and not unit.flee_used and unit.health > 0 and float(unit.health) <= float(unit.max_health) * SLIME_FLEE_HEALTH_RATIO:
+		unit.flee_used = true
+		unit.flee_remaining = SLIME_FLEE_SECONDS
+		unit.flee_panic_remaining = SLIME_PANIC_SECONDS
+		unit.slime_travel = 0.0
+	if unit.flee_remaining <= 0.0001:
+		unit.flee_remaining = 0.0
+		return false
+	unit.flee_remaining = maxf(0.0, unit.flee_remaining - dt)
+	if unit.flee_remaining <= 0.0001:
+		unit.flee_remaining = 0.0
+	unit.target_id = BattleUnit.NO_TARGET
+	return true
+
+
+func _step_flee(unit: BattleUnit, dt: float) -> void:
+	var destination := _flee_destination(unit)
+	var delta := destination - unit.position
+	if delta.length_squared() > 0.01:
+		unit.facing = delta.normalized()
+	_move_toward(unit, destination, dt, 1.0, 1.0)
+
+
+## Away from nearby enemies, weighted so the closest threat counts most.
+## A cancelled sum falls back to the nearest enemy, then off the field edge.
+func _flee_pressure(unit: BattleUnit) -> Vector2:
+	var pressure := Vector2.ZERO
+	var nearest := Vector2.ZERO
+	var nearest_distance := INF
+	var found := false
+	for other in units:
+		if other == unit or not other.alive or other.team == unit.team:
+			continue
+		found = true
+		var away := unit.position - other.position
+		var distance := away.length()
+		if distance < 1.0:
+			away = Vector2.from_angle(float(unit.id) * 0.7)
+			distance = 1.0
+		away = away / distance
+		if distance < nearest_distance:
+			nearest_distance = distance
+			nearest = away
+		if distance <= 320.0:
+			pressure += away / maxf(distance, 24.0)
+	if pressure.length_squared() > 0.0001:
+		return pressure.normalized()
+	if found and nearest.length_squared() > 0.0001:
+		return nearest
+	return Vector2.LEFT if unit.team == BattleUnit.Team.FRIENDLY else Vector2.RIGHT
+
+
+func _flee_destination(unit: BattleUnit) -> Vector2:
+	var direction := _flee_pressure(unit)
+	var reach := maxf(unit.move_speed * SLIME_FLEE_SECONDS, 48.0)
+	var goal := _clamp_to_arena(unit.position + direction * reach, unit.radius)
+	if goal.distance_to(unit.position) >= 4.0:
+		return goal
+	var side := direction.orthogonal()
+	var left := _clamp_to_arena(unit.position + side * reach, unit.radius)
+	var right := _clamp_to_arena(unit.position - side * reach, unit.radius)
+	return left if left.distance_to(unit.position) >= right.distance_to(unit.position) else right
+
+
+func _lay_slime(unit: BattleUnit, origin: Vector2) -> void:
+	if unit.data == null or unit.data.id != SLIMEBUG_ID:
+		return
+	var travelled := origin.distance_to(unit.position)
+	if travelled <= 0.01:
+		return
+	var direction := (unit.position - origin) / travelled
+	unit.slime_travel += travelled
+	while unit.slime_travel >= SLIME_PATCH_INTERVAL:
+		var beyond := unit.slime_travel - SLIME_PATCH_INTERVAL
+		_add_slime_patch(unit.position - direction * beyond, unit.team)
+		unit.slime_travel = beyond
+
+
+func _add_slime_patch(at: Vector2, owner_team: BattleUnit.Team) -> void:
+	add_slime_patch(at, owner_team)
+
+
 func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale: float, pace: float) -> void:
 	var delta := destination - unit.position
 	var distance := delta.length()
 	if distance <= 0.01:
 		return
-	var step := minf(unit.move_speed * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
+	var step := minf(_travel_speed(unit) * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
 	_relocate(unit, unit.position + delta / distance * step)
 	unit.move_step_requested = step
 

@@ -72,6 +72,15 @@ var flexible_commit := false
 ## False only while this soldier is still walking in from outside the arena.
 ## The first time their centre is inside the playable rect, this stays true.
 var bounds_entered := false
+## Slimebug panic. flee_used stays set for the rest of the combat.
+var flee_used := false
+var flee_remaining := 0.0
+## Distance travelled since the last slime patch, in world pixels.
+var slime_travel := 0.0
+## Seconds of movement slow left from standing in enemy slime.
+var slime_slow_remaining := 0.0
+## Brief readable cue when the panic starts. Presentation only reads it.
+var flee_panic_remaining := 0.0
 
 
 func _init(

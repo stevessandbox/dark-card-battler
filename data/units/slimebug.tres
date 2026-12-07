@@ -17,4 +17,4 @@ family_id = &"goblin_infantry"
 combat_role = &"infantry"
 roster_order = 10
 display_name = "Slimebug"
-description = "A small, quick raider that attacks often but hits weakly."
+description = "A small, quick raider that attacks often but hits weakly. At half health it panics, flees for five seconds, and leaves slowing slime behind."

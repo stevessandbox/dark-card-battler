@@ -143,7 +143,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 
-	if _unit.health != _drawn_health or _unit.facing != _drawn_facing:
+	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0:
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
@@ -197,6 +197,7 @@ func _draw() -> void:
 		_paint_bar(self, radius, alpha)
 
 	_paint_numbers(self, radius, alpha)
+	_paint_panic(self, radius)
 
 
 ## Health bar and damage numbers for a presented sprite. The sprite covers this node's own draw.
@@ -207,6 +208,15 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	if _death_progress < 0.0:
 		_paint_bar(canvas, crown, alpha)
 	_paint_numbers(canvas, crown, alpha)
+	_paint_panic(canvas, crown)
+
+
+func _paint_panic(canvas: CanvasItem, crown: float) -> void:
+	if _unit == null or _unit.flee_panic_remaining <= 0.0:
+		return
+	var font := ThemeDB.fallback_font
+	var mark := Color(0.62, 0.78, 0.22)
+	canvas.draw_string(font, Vector2(-5.0, -crown - 16.0), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, mark)
 
 
 func _shown_alpha() -> float:

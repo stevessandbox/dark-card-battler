@@ -84,6 +84,8 @@ func _run() -> void:
 	await _test_display()
 	await _test_battlefield_projection()
 	await _test_knight_presentation()
+	_test_scumbucket_presentation()
+	_test_slimebug_flee()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
 	await _test_environment_presentation()
@@ -720,7 +722,7 @@ func _test_engagement_doctrine() -> void:
 	var enemy_points := FormationLayout.positions(enemy_wedge, 6, Vector2.LEFT, Vector2(860.0, 400.0))
 	var enemy_ids: Array[int] = []
 	for point in enemy_points:
-		enemy_ids.append(enemy_sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, point).id)
+		enemy_ids.append(enemy_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, point).id)
 	var enemy_body := enemy_sim.add_group(enemy_wedge, Vector2.LEFT, enemy_ids, EngagementDoctrine.Kind.FLEXIBLE)
 	var enemy_homes := {}
 	for member_id in enemy_body.member_ids:
@@ -2518,7 +2520,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle still lasts 542 ticks", sim.tick_count == 542, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 889 ticks", sim.tick_count == 889, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
@@ -5561,6 +5563,322 @@ func _test_knight_presentation() -> void:
 	foot_view.queue_free()
 	knight_view.queue_free()
 	enemy_view.queue_free()
+
+
+func _scumbucket_harness() -> UnitData:
+	var data := UnitData.new()
+	data.id = &"scumbucket"
+	data.display_name = "Scumbucket"
+	data.description = "Presentation harness only. Not a combat unit."
+	return data
+
+
+func _test_scumbucket_presentation() -> void:
+	print("--- scumbucket presentation ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 360.0))
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(340.0, 360.0))
+	var buckets: Array[BattleUnit] = []
+	for index in 3:
+		buckets.append(sim.add_unit(_scumbucket_harness(), _strike(), BattleUnit.Team.FRIENDLY, Vector2(520.0 + float(index) * 80.0, 360.0)))
+	var foe := sim.add_unit(_scumbucket_harness(), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 360.0))
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var views: Array[UnitView] = []
+	for unit in sim.units:
+		var view: UnitView = scene.instantiate()
+		root.add_child(view)
+		view.setup(unit, BattlefieldProjection.new())
+		view.set_process(false)
+		views.append(view)
+	var knight_sprite := views[0].get_node("UnitSprite") as UnitBattleSprite
+	var bug_sprite := views[1].get_node("UnitSprite") as UnitBattleSprite
+	var sprites: Array[UnitBattleSprite] = []
+	for index in 3:
+		sprites.append(views[index + 2].get_node("UnitSprite") as UnitBattleSprite)
+	var foe_sprite := views[5].get_node("UnitSprite") as UnitBattleSprite
+	var attack_path := sprites[0].sprite_frames.get_frame_texture(&"attack", 10).resource_path
+	var planted := true
+	for sprite in sprites:
+		if not is_equal_approx(sprite.position.y, -119.0 * 0.44) or not is_equal_approx(sprite.scale.x, 0.44):
+			planted = false
+	_check(
+		"Scumbucket loads his own frames beside Knight and Slimebug",
+		sprites[0].sprite_frames != knight_sprite.sprite_frames and sprites[0].sprite_frames != bug_sprite.sprite_frames and sprites[0].sprite_frames == sprites[1].sprite_frames and sprites[0].sprite_frames.get_frame_count(&"idle") == 13 and sprites[0].sprite_frames.get_frame_count(&"walk") == 13 and sprites[0].sprite_frames.get_frame_count(&"attack") == 13 and sprites[0].sprite_frames.get_frame_count(&"hit") == 13 and sprites[0].sprite_frames.get_frame_count(&"death") == 17 and attack_path.ends_with("scumbucket_attack_11.png") and planted and is_equal_approx(sprites[0].presentation.visual_scale, 0.44) and is_equal_approx(sprites[0].presentation.ground_offset, 119.0) and is_equal_approx(sprites[0].presentation.shadow_width, 100.0) and is_equal_approx(sprites[0].presentation.shadow_height, 22.0) and is_equal_approx(sprites[0].presentation.shadow_offset.y, 4.0) and is_equal_approx(sprites[0].reference_speed(), 27.0) and sprites[0].sprite_frames.get_animation_loop(&"idle") and sprites[0].sprite_frames.get_animation_loop(&"walk") and not sprites[0].sprite_frames.get_animation_loop(&"attack") and not sprites[0].sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"walk"), 9.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"death"), 24.0) and not foe_sprite.flip_h == false and foe_sprite.flip_h and not sprites[0].flip_h
+	)
+	var radii: Array[float] = []
+	for unit in sim.units:
+		radii.append(unit.radius)
+	sprites[0].sync(buckets[0], 0.1)
+	buckets[0].position += Vector2(2.7, 0.0)
+	sprites[0].sync(buckets[0], 0.1)
+	var walk_scale := sprites[0].speed_scale
+	var walk_frame := sprites[0].frame
+	buckets[0].position += Vector2(5.4, 0.0)
+	sprites[0].sync(buckets[0], 0.1)
+	_check(
+		"Scumbucket walk speed follows distance travelled and keeps the current frame",
+		sprites[0].animation == &"walk" and sprites[0].frame == walk_frame and is_equal_approx(walk_scale, 1.0) and is_equal_approx(sprites[0].speed_scale, 2.0)
+	)
+	views[2].play_attack()
+	buckets[0].position += Vector2(20.0, 0.0)
+	sprites[0].sync(buckets[0], 0.1)
+	_check("a Scumbucket attack is not replaced by walking", sprites[0].animation == &"attack")
+	views[2].play_hit(4)
+	_check("a hit does not interrupt the Scumbucket attack", sprites[0].animation == &"attack")
+	sprites[0].emit_signal("animation_finished")
+	_check("a finished Scumbucket attack returns to locomotion", sprites[0].animation == &"walk")
+	views[3].play_hit(4)
+	_check("a Scumbucket hit plays when he is not attacking", sprites[1].animation == &"hit")
+	views[3].play_attack()
+	_check("an attack replaces the Scumbucket hit reaction", sprites[1].animation == &"attack")
+	views[4].play_death()
+	sprites[2].apply_body(0.4, false, 1.0)
+	_check(
+		"death plays the Scumbucket fall without an extra shrink",
+		sprites[2].animation == &"death" and views[4].z_index == UnitView.Z_DEAD and is_equal_approx(sprites[2].scale.x, 0.44)
+	)
+	sprites[2].emit_signal("animation_finished")
+	_check("a finished Scumbucket death does not resume walking", sprites[2].animation == &"death" and sprites[0].animation == &"walk" and sprites[1].animation == &"attack")
+	for _step in 20:
+		sim.tick()
+	var radii_same := true
+	for index in sim.units.size():
+		if not is_equal_approx(sim.units[index].radius, radii[index]):
+			radii_same = false
+	_check(
+		"Scumbucket presentation leaves Knight, Slimebug and collision unchanged",
+		radii_same and is_equal_approx(knight.radius, radii[0]) and is_equal_approx(bug.radius, radii[1]) and is_equal_approx(knight_sprite.presentation.visual_scale, 0.5) and is_equal_approx(bug_sprite.presentation.visual_scale, 0.36) and is_equal_approx(knight_sprite.presentation.ground_offset, 124.0) and is_equal_approx(bug_sprite.presentation.ground_offset, 107.0) and foe.radius == radii[5]
+	)
+	for view in views:
+		view.queue_free()
+
+
+func _test_slimebug_flee() -> void:
+	print("--- slimebug flee ---")
+	var arena := BattleSetup.ARENA
+	var still := _harmless()
+	var held := BattleSimulation.new(arena)
+	var bug := held.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	bug.move_speed = 0.0
+	var threat := held.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	bug.health = 21
+	held.tick()
+	_check("a Slimebug above half health does not flee", not bug.flee_used and bug.flee_remaining == 0.0 and _slime_count(held) == 0)
+	bug.health = 20
+	held.tick()
+	_check(
+		"half health starts one five-second flee",
+		bug.flee_used and is_equal_approx(bug.flee_remaining, BattleSimulation.SLIME_FLEE_SECONDS - BattleSimulation.TICK_SECONDS) and bug.flee_panic_remaining > 0.0
+	)
+	var health_before := threat.health
+	_tick_for(held, BattleSimulation.SLIME_FLEE_SECONDS - BattleSimulation.TICK_SECONDS)
+	_check(
+		"fleeing lasts five simulation seconds without attacking or dropping slime while still",
+		is_equal_approx(bug.flee_remaining, 0.0) and threat.health == health_before and _slime_count(held) == 0
+	)
+	held.tick()
+	_check("the Slimebug attacks again after the panic and does not flee twice", threat.health < health_before and bug.flee_remaining == 0.0)
+	bug.health = 10
+	held.tick()
+	_check("dropping under half health again does not restart the flee", bug.flee_remaining == 0.0 and bug.flee_used)
+
+	var wounded := BattleSimulation.new(arena)
+	var low := wounded.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	low.move_speed = 0.0
+	wounded.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	low.health = 19
+	wounded.tick()
+	_check("health below half also starts the flee", low.flee_used and low.flee_remaining > 0.0)
+
+	var pair := BattleSimulation.new(arena)
+	var first := pair.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 380.0))
+	var second := pair.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 460.0))
+	pair.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(700.0, 420.0))
+	first.health = 20
+	second.health = 8
+	pair.tick()
+	_check("each Slimebug panics on its own", first.flee_used and second.flee_used and first.flee_remaining > 0.0 and second.flee_remaining > 0.0)
+
+	var knight := BattleSimulation.new(arena)
+	var knight_unit := knight.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	knight.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	knight_unit.health = int(knight_unit.max_health * 0.5)
+	knight.tick()
+	_check("a wounded Knight does not flee or leave slime", not knight_unit.flee_used and knight_unit.flee_remaining == 0.0 and _slime_count(knight) == 0)
+
+	var trail := BattleSimulation.new(arena)
+	var runner := trail.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(700.0, 400.0))
+	trail.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(1000.0, 400.0))
+	runner.health = 10
+	var origin := runner.position
+	_tick_for(trail, 1.0)
+	var travelled := origin.distance_to(runner.position)
+	var patches: Array[EnvironmentalEffect] = []
+	for effect in trail.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME:
+			patches.append(effect)
+	var spaced := patches.size() == int(travelled / BattleSimulation.SLIME_PATCH_INTERVAL)
+	var left_behind := patches.size() > 1
+	for effect in patches:
+		if effect.position.x < runner.position.x - 0.5:
+			left_behind = false
+	_check(
+		"slime is dropped by distance travelled and stays where it landed",
+		spaced and left_behind and travelled > BattleSimulation.SLIME_PATCH_INTERVAL,
+		"travelled %.2f patches %d" % [travelled, patches.size()]
+	)
+	var frozen := patches.size()
+	var parked: Array[Vector2] = []
+	for effect in patches:
+		parked.append(effect.position)
+	runner.move_speed = 0.0
+	_tick_for(trail, 0.5)
+	var unmoved := patches.size() == frozen
+	for index in patches.size():
+		if patches[index].position.distance_to(parked[index]) > 0.01:
+			unmoved = false
+	_check("a stationary Slimebug adds no patches and old ones stay put", unmoved)
+	_tick_for(trail, BattleSimulation.SLIME_PATCH_SECONDS)
+	var expired := true
+	for effect in patches:
+		if effect.active:
+			expired = false
+	_check("slime patches expire on their own", expired)
+
+	var wall := BattleSimulation.new(arena)
+	var pinned := wall.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(arena.position.x + 14.0, 400.0))
+	wall.add_unit(still, null, BattleUnit.Team.ENEMY, pinned.position + Vector2(220.0, 0.0))
+	pinned.health = 10
+	var pinned_y := pinned.position.y
+	_tick_for(wall, 0.5)
+	_check(
+		"a flee against the boundary stays inside and takes the open direction",
+		pinned.position.x >= arena.position.x + pinned.radius - 0.01 and not is_equal_approx(pinned.position.y, pinned_y)
+	)
+
+	var grouped := BattleSimulation.new(arena)
+	var member := grouped.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(500.0, 400.0))
+	var dummy := grouped.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(820.0, 400.0))
+	grouped.add_group(_formation(&"line"), Vector2.RIGHT, [member.id])
+	member.health = 12
+	var grouped_before := dummy.health
+	_tick_for(grouped, 0.5)
+	_check(
+		"a Slimebug in a formation flees instead of holding its attack",
+		member.flee_remaining > 0.0 and member.position.x < 500.0 and dummy.health == grouped_before
+	)
+
+	var dying := BattleSimulation.new(arena)
+	var doomed := dying.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(640.0, 400.0))
+	dying.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(960.0, 400.0))
+	doomed.health = 12
+	_tick_for(dying, 0.6)
+	var dropped := _slime_count(dying)
+	dying.inflict_damage(doomed, doomed.health)
+	_tick_for(dying, 0.4)
+	_check(
+		"dying during the flee stops it without removing slime already dropped",
+		not doomed.alive and doomed.flee_remaining == 0.0 and dropped > 0 and _slime_count(dying) == dropped
+	)
+
+	var foot := _unit(&"footman")
+	var slowed := BattleSimulation.new(arena)
+	var enemy_on := slowed.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	slowed.add_unit(still, null, BattleUnit.Team.FRIENDLY, Vector2(900.0, 400.0))
+	slowed.add_slime_patch(enemy_on.position, BattleUnit.Team.FRIENDLY)
+	var enemy_from := enemy_on.position
+	slowed.tick()
+	var enemy_step := enemy_on.position.distance_to(enemy_from)
+	_check(
+		"one enemy standing in slime is slowed",
+		absf(enemy_step - enemy_on.move_speed * BattleSimulation.SLIME_SLOW_SCALE * BattleSimulation.TICK_SECONDS) < 0.02
+	)
+
+	var spared := BattleSimulation.new(arena)
+	var friend_on := spared.add_unit(foot, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	spared.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	spared.add_slime_patch(friend_on.position, BattleUnit.Team.FRIENDLY)
+	var friend_from := friend_on.position
+	spared.tick()
+	_check(
+		"friendly soldiers are not slowed by their own slime",
+		is_equal_approx(friend_on.position.distance_to(friend_from), friend_on.move_speed * BattleSimulation.TICK_SECONDS)
+	)
+
+	var split := BattleSimulation.new(arena)
+	var touched := split.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 360.0))
+	var clear := split.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 520.0))
+	split.add_unit(still, null, BattleUnit.Team.FRIENDLY, Vector2(900.0, 440.0))
+	split.add_slime_patch(touched.position, BattleUnit.Team.FRIENDLY)
+	var touched_from := touched.position
+	var clear_from := clear.position
+	split.tick()
+	_check(
+		"slime slows the soldier inside it and not the rest of the side",
+		absf(touched.position.distance_to(touched_from) - touched.move_speed * BattleSimulation.SLIME_SLOW_SCALE * BattleSimulation.TICK_SECONDS) < 0.02 and absf(clear.position.distance_to(clear_from) - clear.move_speed * BattleSimulation.TICK_SECONDS) < 0.02
+	)
+
+	var column := BattleSimulation.new(arena)
+	var front := column.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 380.0))
+	var rear := column.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 460.0))
+	column.add_unit(still, null, BattleUnit.Team.FRIENDLY, Vector2(980.0, 420.0))
+	column.add_group(_formation(&"line"), Vector2.RIGHT, [front.id, rear.id])
+	column.add_slime_patch(front.position, BattleUnit.Team.FRIENDLY)
+	var front_from := front.position
+	var rear_from := rear.position
+	column.tick()
+	var front_step := front.position.distance_to(front_from)
+	var rear_step := rear.position.distance_to(rear_from)
+	_check(
+		"one soldier in slime does not slow the rest of the formation",
+		front_step < rear_step * 0.75 and rear_step > rear.move_speed * BattleSimulation.TICK_SECONDS * 0.8
+	)
+
+	var stacked := BattleSimulation.new(arena)
+	var buried := stacked.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	stacked.add_unit(still, null, BattleUnit.Team.FRIENDLY, Vector2(900.0, 400.0))
+	stacked.add_slime_patch(buried.position, BattleUnit.Team.FRIENDLY)
+	stacked.add_slime_patch(buried.position, BattleUnit.Team.FRIENDLY)
+	var buried_from := buried.position
+	stacked.tick()
+	_check(
+		"overlapping slime patches do not stack the slow",
+		is_equal_approx(buried.position.distance_to(buried_from), enemy_step) and is_equal_approx(buried.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER)
+	)
+
+	var worn := BattleSimulation.new(arena)
+	var leaver := worn.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	worn.add_unit(still, null, BattleUnit.Team.FRIENDLY, Vector2(900.0, 400.0))
+	worn.add_slime_patch(leaver.position, BattleUnit.Team.FRIENDLY)
+	leaver.move_speed = 0.0
+	worn.tick()
+	_check("standing in slime refreshes the slow instead of stacking time", is_equal_approx(leaver.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER))
+	leaver.position = Vector2(80.0, 80.0)
+	_tick_for(worn, BattleSimulation.SLIME_SLOW_LINGER)
+	leaver.move_speed = foot.move_speed
+	var restored_from := leaver.position
+	worn.tick()
+	_check(
+		"the slow expires and movement returns to the soldier's own speed",
+		leaver.slime_slow_remaining == 0.0 and is_equal_approx(leaver.position.distance_to(restored_from), foot.move_speed * BattleSimulation.TICK_SECONDS)
+	)
+
+
+func _harmless() -> UnitData:
+	var data: UnitData = _unit(&"footman").duplicate()
+	data.move_speed = 0.0
+	data.attack = 0
+	data.attack_range = 0.0
+	data.max_health = 500
+	return data
+
+
+func _slime_count(sim: BattleSimulation) -> int:
+	var count := 0
+	for effect in sim.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME and effect.active:
+			count += 1
+	return count
 
 
 func _test_battlefield_presentation() -> void:

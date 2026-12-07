@@ -2,7 +2,7 @@ class_name EnvironmentalEffect
 extends RefCounted
 ## A temporary patch of battlefield. Not a formation and not a soldier.
 
-enum Type { BURNING_GROUND, POISON_CLOUD }
+enum Type { BURNING_GROUND, POISON_CLOUD, SLIME }
 
 var id := 0
 var type: Type = Type.BURNING_GROUND
@@ -16,6 +16,8 @@ var damage_per_tick := 0
 var damage_interval := 0.0
 ## Reserved for effects that slow or hasten. Burning ground leaves this at 1.
 var move_scale := 1.0
+## Team that dropped a slime patch. That team is not slowed by it.
+var owner_team := -1
 var active := false
 ## Tick the effect was created. It does not damage on that tick.
 var born_tick := -1
@@ -34,7 +36,7 @@ func apply(simulation: BattleSimulation) -> void:
 	if remaining <= 0.0:
 		active = false
 		return
-	if _pulse_ready():
+	if type != Type.SLIME and _pulse_ready():
 		_damage_inside(simulation)
 	remaining -= BattleSimulation.TICK_SECONDS
 	if remaining <= 0.0:

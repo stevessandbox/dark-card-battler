@@ -1,13 +1,16 @@
 extends Control
-## Side-by-side Knight and Slimebug presentation lab.
+## Side-by-side Knight, Slimebug and Scumbucket presentation lab.
 ##
 ## Not used by the campaign. Open this scene directly. Scale and ground offset
 ## change the in-memory presentation only; the imported frames stay as they are.
 ## The knight animation lab remains a separate scene.
+## Scumbucket has no production unit resource yet. This scene only borrows an
+## in-memory id so the shared sprite can load his presentation.
 
 const GROUND_Y := 640.0
-const KNIGHT_X := 460.0
-const SLIME_X := 820.0
+const KNIGHT_X := 280.0
+const SLIME_X := 560.0
+const SCUM_X := 900.0
 const SCALE_PRESETS: Array[float] = [0.35, 0.5, 0.75, 1.0, 1.25]
 
 @onready var _status: Label = %StatusLabel
@@ -23,11 +26,12 @@ func _ready() -> void:
 	var strike: AbilityData = load("res://data/abilities/strike.tres")
 	_add_unit(sim, load("res://data/units/knight.tres"), strike, Vector2(KNIGHT_X, GROUND_Y))
 	_add_unit(sim, load("res://data/units/slimebug.tres"), strike, Vector2(SLIME_X, GROUND_Y))
+	_add_unit(sim, _scumbucket_harness(), strike, Vector2(SCUM_X, GROUND_Y))
 	_refresh_status()
 	if DisplayServer.get_name() == "headless":
 		var problem := _lab_problem()
 		if problem.is_empty():
-			print("presentation lab: knight and slimebug")
+			print("presentation lab: knight, slimebug and scumbucket")
 			get_tree().quit(0)
 		else:
 			push_error("presentation lab: %s" % problem)
@@ -90,6 +94,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_set_scale(SCALE_PRESETS[4])
 
 
+func _scumbucket_harness() -> UnitData:
+	var data := UnitData.new()
+	data.id = &"scumbucket"
+	data.display_name = "Scumbucket"
+	data.description = "Presentation harness only. Not a combat unit."
+	return data
+
+
 func _add_unit(sim: BattleSimulation, data: UnitData, strike: AbilityData, point: Vector2) -> void:
 	var unit := sim.add_unit(data, strike, BattleUnit.Team.FRIENDLY, point)
 	unit.facing = Vector2.RIGHT
@@ -150,33 +162,45 @@ func _draw() -> void:
 
 
 func _lab_problem() -> String:
-	if _views.size() != 2:
-		return "expected two units"
+	if _views.size() != 3:
+		return "expected three units"
 	var knight := _views[0].get_node_or_null("UnitSprite") as UnitBattleSprite
 	var slime := _views[1].get_node_or_null("UnitSprite") as UnitBattleSprite
-	if knight == null or slime == null:
+	var scum := _views[2].get_node_or_null("UnitSprite") as UnitBattleSprite
+	if knight == null or slime == null or scum == null:
 		return "missing sprite"
-	if knight.sprite_frames == slime.sprite_frames:
+	if knight.sprite_frames == slime.sprite_frames or knight.sprite_frames == scum.sprite_frames or slime.sprite_frames == scum.sprite_frames:
 		return "units share one frame set"
-	if knight.sprite_frames.get_frame_count(&"walk") != 7 or slime.sprite_frames.get_frame_count(&"walk") != 9:
+	if knight.sprite_frames.get_frame_count(&"walk") != 7 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 13:
 		return "unexpected walk length"
 	if not slime.sprite_frames.has_animation(&"hit") or not slime.sprite_frames.has_animation(&"death"):
 		return "slimebug is missing hit or death"
 	if knight.sprite_frames.has_animation(&"hit"):
 		return "knight should fall back to the flash instead of a hit clip"
+	if scum.sprite_frames.get_frame_count(&"idle") != 13 or scum.sprite_frames.get_frame_count(&"attack") != 13 or scum.sprite_frames.get_frame_count(&"hit") != 13 or scum.sprite_frames.get_frame_count(&"death") != 17:
+		return "scumbucket is missing frames"
+	if not scum.sprite_frames.get_frame_texture(&"attack", 0).resource_path.ends_with("scumbucket_attack_01.png"):
+		return "scumbucket attack frames did not load"
+	if not is_equal_approx(scum.position.y, -119.0 * 0.44) or not is_equal_approx(scum.presentation.visual_scale, 0.44):
+		return "scumbucket is not planted at his presentation scale"
 	var knight_radius := _units[0].radius
 	var slime_radius := _units[1].radius
+	var scum_radius := _units[2].radius
 	for value in SCALE_PRESETS:
 		knight.presentation.visual_scale = value
 		slime.presentation.visual_scale = value * 0.8
+		scum.presentation.visual_scale = value * 0.88
 		knight.apply_body(1.0, false, -1.0)
 		slime.apply_body(1.0, false, -1.0)
+		scum.apply_body(1.0, false, -1.0)
 		if not is_equal_approx(knight.position.y, -knight.presentation.ground_offset * value):
 			return "knight feet left the ground at scale %.2f" % value
 		if not is_equal_approx(slime.position.y, -slime.presentation.ground_offset * value * 0.8):
 			return "slimebug feet left the ground at scale %.2f" % value
-		if not is_equal_approx(_units[0].radius, knight_radius) or not is_equal_approx(_units[1].radius, slime_radius):
+		if not is_equal_approx(scum.position.y, -scum.presentation.ground_offset * value * 0.88):
+			return "scumbucket feet left the ground at scale %.2f" % value
+		if not is_equal_approx(_units[0].radius, knight_radius) or not is_equal_approx(_units[1].radius, slime_radius) or not is_equal_approx(_units[2].radius, scum_radius):
 			return "visual scale changed a collision radius"
-		if _units[0].position != Vector2(KNIGHT_X, GROUND_Y) or _units[1].position != Vector2(SLIME_X, GROUND_Y):
+		if _units[0].position != Vector2(KNIGHT_X, GROUND_Y) or _units[1].position != Vector2(SLIME_X, GROUND_Y) or _units[2].position != Vector2(SCUM_X, GROUND_Y):
 			return "visual scale moved a logical position"
 	return ""

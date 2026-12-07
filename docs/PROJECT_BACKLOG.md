@@ -683,9 +683,12 @@ narrative consequences rather than graphic depiction.
 
 -   **Slimebug:** basic low-status melee Goblin and menial member of
     Goblin society. The current `slimebug` resource is the renamed Goblin
-    Grunt: same stats, no flee or slime trail yet. At 50% health it is
-    intended to flee for 5 seconds, leaving slime behind that slows
-    enemies pursuing it.
+    Grunt with the same combat stats. Once per combat, at 50% health or
+    below, it stops attacking and flees for 5 simulation seconds, away
+    from nearby enemies. While it actually moves it drops slime every
+    28 px. Each patch has radius 16, lasts 6 seconds, and slows enemies
+    who stand in it to 60% move speed for 0.5 seconds, refreshed rather
+    than stacked. Those numbers are provisional.
 -   **Scumbucket:** ranged Goblin that throws buckets of filth. Narratively
     a creditor/opportunist seeking quick profit. The Scumbucket lineage
     establishes the faction's distinctive big-nosed appearance.
@@ -1008,10 +1011,11 @@ choice.
 - [x] Create and approve the Scumbucket base character design, preserving the green Scumbucket lineage identity and distinctive large-nosed appearance.
 - [x] Create Scumbucket idle, walk and attack animation sheets.
 - [x] Create a Scumbucket hit-reaction animation in which he becomes startled and clutches his bucket; use this as the unit's reaction presentation, with heavy-hit sliding/knockback handled separately by the impact system.
-- [ ] Create the Scumbucket death animation, including an appropriate final pose and bucket/sludge presentation.
-- [ ] Create a separate sludge projectile asset and impact/splatter presentation; do not require the character attack sheet to contain the projectile.
-- [ ] Verify and document the exact sludge release frame/event from the attack animation when the sheet is processed for integration.
-- [ ] Integrate the Scumbucket artwork, animations and separate projectile into Godot.
+- [x] Create the Scumbucket death animation, including an appropriate final pose and bucket/sludge presentation. Seventeen frames are on disk, ending with him on his back beside the spilled bucket.
+- [ ] Create a separate sludge projectile asset and impact/splatter presentation. The current attack sheet already draws the stream on frames 11–13; a later projectile should not require a second copy of that stream inside the character frames.
+- [x] Verify and document the sludge release frame. Attack frame 11 is the first frame where sludge leaves his hand. Frames 12 and 13 are the follow-through. No projectile event was added.
+- [x] Integrate the Scumbucket artwork and animations into Godot through the shared unit presentation. Scale 0.44, ground offset 119, shadow 100 by 22 offset (0, 4), stride 39 at 9 fps. Idle is 13 frames at 8 fps, walk 13 at 9, attack 13 at 11, hit 13 at 14, and death 17 at 24. There is no production unit resource yet; the comparison scene and presentation test place him beside Knight and Slimebug.
+- [ ] Integrate the separate sludge projectile into Godot. Do not start that from the presentation pass.
 
 ### Goblin Slave and Slimebug presentation assets
 
@@ -1025,8 +1029,11 @@ choice.
       the shared unit presentation. Idle, walk, attack, hit and death
       are configured. Beside the Knight at scale 0.5, Slimebug uses
       scale 0.36, ground offset 107, and a 30 px walk stride at 9 fps.
-- [ ] Validate the Slimebug's 50%-health flee behaviour and five-second
-      slime trail presentation against the actual gameplay implementation.
+- [x] Validate the Slimebug's 50%-health flee behaviour and five-second
+      slime trail. Flee is once per combat and uses the normal move step.
+      Patches are distance-based (28 px, radius 16, 6 s). Enemy slow is
+      provisional: 60% speed, 0.5 s linger, no stacking. The ground mark
+      is drawn by the existing hazard canvas and fades with the patch.
 
 ### Goblin Chieftain presentation assets
 
@@ -1053,10 +1060,12 @@ scale independently while preserving a consistent ground anchor.
       Units without a presentation resource keep the placeholder circle.
 - [ ] Establish a baseline in-game visual size using the Solace Footman.
 - [x] Add configurable per-unit visual scale and ground-anchor/offset
-      settings; keep source spritesheets unchanged. Knight and Slimebug
-      each have a `data/presentation` resource. Knight uses the previous
-      battlefield values. Slimebug is tuned smaller: scale 0.36, ground
-      offset 107, shadow 110 by 22, stride 30 at 9 fps.
+      settings; keep source spritesheets unchanged. Knight, Slimebug and
+      Scumbucket each have a `data/presentation` resource. Knight uses the
+      previous battlefield values. Slimebug is tuned smaller: scale 0.36,
+      ground offset 107, shadow 110 by 22, stride 30 at 9 fps. Scumbucket
+      stands between them: scale 0.44, ground offset 119, shadow 100 by
+      22, stride 39 at 9 fps. His head sits near the Knight's shoulder.
 - [ ] Compare units side by side in the actual battlefield and tune
       their relative visual sizes for silhouette, readability and
       believable proportions.
@@ -1308,6 +1317,9 @@ Once available:
 3. Begin the shared ranged-projectile implementation, starting with the
    Scumbucket sludge projectile: animation release event, independent
    projectile travel/collision, and impact/splatter presentation.
+   Scumbucket's character presentation is already integrated. The throw
+   leaves his hand on attack frame 11. The projectile itself is not
+   started.
 4. Continue integrating the completed Goblin animation assets, including
    the Human Slave and Slimebug, without expanding the art scope.
 

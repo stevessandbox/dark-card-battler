@@ -44,6 +44,8 @@ const SNOW_GROUND := Color(0.72, 0.8, 0.86)
 const WARNING_COLOR := Color(0.95, 0.82, 0.25, 0.9)
 const BURN_COLOR := Color(0.95, 0.42, 0.12, 0.45)
 const POISON_COLOR := Color(0.35, 0.75, 0.28, 0.4)
+const SLIME_COLOR := Color(0.38, 0.46, 0.16, 0.72)
+const SLIME_DARK := Color(0.28, 0.22, 0.1, 0.8)
 const BOMB_COLOR := Color(0.96, 0.42, 0.08)
 const BOMB_CORE_COLOR := Color(1.0, 0.92, 0.55)
 const BOMB_OUTLINE_COLOR := Color(0.18, 0.05, 0.02)
@@ -1434,6 +1436,16 @@ class HazardCanvas extends Node2D:
 				tint.a = 0.18 + 0.28 * life
 				ground.draw_circle(self, effect.position, effect.radius, tint)
 				ground.draw_arc(self, effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
+			elif effect.type == EnvironmentalEffect.Type.SLIME:
+				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
+				var blob := BattleView.SLIME_COLOR
+				blob.a = 0.35 + 0.4 * life
+				var dark := BattleView.SLIME_DARK
+				dark.a = 0.25 + 0.35 * life
+				var spin := float(effect.id % 5) * 0.9
+				ground.draw_circle(self, effect.position, effect.radius * 0.72, blob)
+				ground.draw_circle(self, effect.position + Vector2(cos(spin), sin(spin)) * effect.radius * 0.38, effect.radius * 0.46, dark)
+				ground.draw_circle(self, effect.position + Vector2(cos(spin + 2.2), sin(spin + 1.4)) * effect.radius * 0.42, effect.radius * 0.34, blob)
 		for bomb in simulation.bombs:
 			if bomb.telegraphed():
 				ground.draw_arc(self, bomb.impact, bomb.profile.explosion_radius, 0.0, TAU, 36, BattleView.WARNING_COLOR, 2.5)
