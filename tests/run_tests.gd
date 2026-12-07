@@ -45,6 +45,9 @@ func _run() -> void:
 	_test_target_reassessment()
 	_test_target_reacquisition()
 	_test_hit_feedback()
+	_test_impact_sync()
+	_test_melee_contact()
+	_test_diagonal_engagement()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -1739,6 +1742,8 @@ func _test_target_reacquisition() -> void:
 	var front := _add_statue(during_sim, hob.position + Vector2(40.0, 0.0))
 	front.attack = 0
 	during_sim.tick()
+	while front.health == 5000 and hob.attack_motion_remaining > 0.0 and during_sim.tick_count < 90:
+		during_sim.tick()
 	var planted: Vector2 = hob.position
 	var swing_damage: int = front.health
 	var upper := _add_statue(during_sim, hob.position + Vector2(8.0, 34.0))
@@ -1767,7 +1772,8 @@ func _test_target_reacquisition() -> void:
 	marked.attack = 0
 	after_sim.tick()
 	var knight_at: Vector2 = knight.position
-	after_sim.tick()
+	while marked.health == 5000 and knight.attack_motion_remaining > 0.0 and after_sim.tick_count < 90:
+		after_sim.tick()
 	var stayed_planted := knight.position.distance_to(knight_at) < 0.5 and knight.attack_motion_remaining > 0.0
 	var one_hit: int = marked.health
 	while knight.attack_motion_remaining > 0.0 and after_sim.tick_count < 200:
@@ -1874,7 +1880,7 @@ func _test_hit_feedback() -> void:
 	var views := {}
 	views[first.id] = first_view
 	views[second.id] = second_view
-	sim.unit_damaged.connect(func(unit_id: int, amount: int) -> void:
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int) -> void:
 		var shown: UnitView = views[unit_id]
 		shown.play_hit(amount)
 	)
@@ -1955,6 +1961,225 @@ func _test_hit_feedback() -> void:
 	plain_view.queue_free()
 	for family_view in family_views:
 		family_view.queue_free()
+
+
+func _test_impact_sync() -> void:
+	print("--- impact sync ---")
+	var fight := _one_soldier(&"hobgoblin", _strike(), Vector2(420.0, 400.0))
+	var sim: BattleSimulation = fight["sim"]
+	var hob: BattleUnit = fight["unit"]
+	var statue := _add_statue(sim, hob.position + Vector2(40.0, 0.0))
+	statue.attack = 0
+	var other := _add_statue(sim, hob.position + Vector2(40.0, 80.0))
+	other.attack = 0
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	var hob_view := UnitView.new()
+	var statue_view := UnitView.new()
+	var other_view := UnitView.new()
+	root.add_child(hob_view)
+	root.add_child(statue_view)
+	root.add_child(other_view)
+	hob_view.setup(hob)
+	statue_view.setup(statue)
+	other_view.setup(other)
+	var views: Array[UnitView] = []
+	views.resize(sim.units.size())
+	views[hob.id] = hob_view
+	views[statue.id] = statue_view
+	views[other.id] = other_view
+	field._views = views
+	field._simulation = sim
+	sim.unit_attacked.connect(field._on_unit_attacked)
+	sim.unit_damaged.connect(field._on_unit_damaged)
+	var planted: Vector2 = hob.position
+	sim.tick()
+	var hob_sprite := hob_view.get_node("UnitSprite") as UnitBattleSprite
+	var statue_sprite := statue_view.get_node("UnitSprite") as UnitBattleSprite
+	var shadow := statue_view.get_node("Shadow") as Node2D
+	var shadow_at := shadow.position
+	var clip := UnitBattleSprite.attack_clip_seconds(&"hobgoblin")
+	var windup := statue.health == 5000 and statue_view.shown_damage().is_empty() and hob_sprite.animation == &"attack" and hob_sprite.is_striking() and hob_sprite.frame == 0 and is_equal_approx(hob.attack_motion_remaining, clip) and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1)
+	_tick_for(sim, UnitBattleSprite.attack_contact_seconds(&"hobgoblin"))
+	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and statue_view.jolt_offset().x > 3.0 and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
+	_check(
+		"jolt and damage number start on the damage tick, during the swing",
+		during_swing,
+		"hp %d hold %.3f frame %d anim %s numbers %s jolt %s target %d" % [statue.health, hob.attack_motion_remaining, hob_sprite.frame, str(hob_sprite.animation), str(statue_view.shown_damage()), str(statue_view.jolt_offset()), hob.target_id]
+	)
+	var victim_pose := statue_sprite.animation
+	var victim_frame := statue_sprite.frame
+	hob_sprite._on_animation_finished()
+	var after_clip := not hob_sprite.is_striking() and statue_view.shown_damage() == PackedStringArray(["16"]) and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame
+	sim.inflict_damage(statue, 4, hob.id)
+	sim.inflict_damage(other, 7, hob.id)
+	var statue_jolt := statue_view.jolt_offset()
+	var repeated := after_clip and "16" in statue_view.shown_damage() and "4" in statue_view.shown_damage() and other_view.shown_damage() == PackedStringArray(["7"]) and statue_jolt.x > 3.0 and statue_jolt.x <= UnitView.JOLT_DISTANCE + 0.01 and other_view.jolt_offset().length() > 3.0 and other_view.jolt_offset().x < 3.0 and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame and shadow.position == shadow_at and shadow.rotation == 0.0 and not hob_sprite.is_striking() and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id
+	_check(
+		"later hits stay tied to damage after the attack clip has finished",
+		repeated,
+		"numbers %s other %s striking %s" % [str(statue_view.shown_damage()), str(other_view.shown_damage()), str(hob_sprite.is_striking())]
+	)
+	hob_view.queue_free()
+	statue_view.queue_free()
+	other_view.queue_free()
+	field.queue_free()
+
+
+func _test_melee_contact() -> void:
+	print("--- melee contact ---")
+	var contact := UnitBattleSprite.attack_contact_seconds(&"hobgoblin")
+	var knight_contact := UnitBattleSprite.attack_contact_seconds(&"knight")
+	var bug_contact := UnitBattleSprite.attack_contact_seconds(&"slimebug")
+	var clip := UnitBattleSprite.attack_clip_seconds(&"hobgoblin")
+	_check(
+		"melee contact frames sit inside the attack clips",
+		contact > BattleSimulation.TICK_SECONDS and contact < clip and is_equal_approx(contact, 7.0 / 13.0) and is_equal_approx(knight_contact, 4.0 / 11.0) and is_equal_approx(bug_contact, 4.0 / 11.0) and UnitBattleSprite.attack_contact_seconds(&"footman") < 0.0 and UnitBattleSprite.attack_contact_seconds(&"scumbucket") < 0.0
+	)
+
+	var late := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := late.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var victim := late.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(330.0, 300.0))
+	victim.attack = 0
+	victim.move_speed = 0.0
+	var health_before := victim.health
+	late.tick()
+	var committed := victim.health == health_before and attacker.attack_motion_remaining > clip - 0.02 and attacker.cooldown_remaining > 0.0 and attacker.position.distance_to(Vector2(300.0, 300.0)) < 0.5
+	while victim.health == health_before and attacker.attack_motion_remaining > 0.0 and late.tick_count < 90:
+		late.tick()
+	var once := victim.health == health_before - 13 and attacker.attack_motion_remaining > 0.15
+	var landed := victim.health
+	while attacker.attack_motion_remaining > 0.0 and late.tick_count < 160:
+		late.tick()
+	_check(
+		"damage waits for the contact frame and lands once",
+		committed and once and victim.health == landed and attacker.attack_motion_remaining == 0.0 and is_equal_approx(attacker.attack_cooldown, 1.5 / 1.1),
+		"hp %d hold %.3f ticks %d" % [victim.health, attacker.attack_motion_remaining, late.tick_count]
+	)
+
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	var swinger := missed.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var runner := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	runner.attack = 0
+	runner.move_speed = 0.0
+	missed.tick()
+	runner.position = Vector2(700.0, 400.0)
+	var runner_health := runner.health
+	_tick_for(missed, knight_contact + 0.05)
+	_check(
+		"a target that leaves reach before contact takes no damage",
+		runner.health == runner_health and swinger.attack_motion_remaining > 0.0 and swinger.position.distance_to(Vector2(400.0, 400.0)) < 0.5
+	)
+
+	var doomed := BattleSimulation.new(BattleSetup.ARENA)
+	var killer := doomed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var corpse := doomed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(230.0, 200.0))
+	var bystander := doomed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(280.0, 200.0))
+	corpse.attack = 0
+	corpse.move_speed = 0.0
+	bystander.attack = 0
+	bystander.move_speed = 0.0
+	doomed.tick()
+	var bystander_health := bystander.health
+	doomed.inflict_damage(corpse, corpse.health)
+	_tick_for(doomed, bug_contact + 0.05)
+	_check(
+		"a target that dies before contact is not hit, and a bystander is not hit either",
+		not corpse.alive and bystander.health == bystander_health and killer.attack_motion_remaining > 0.0
+	)
+
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var foot := plain.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(500.0, 300.0))
+	var dummy := plain.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(528.0, 300.0))
+	dummy.attack = 0
+	dummy.move_speed = 0.0
+	var dummy_health := dummy.health
+	plain.tick()
+	var placeholder_wait := plain.tick_count == 1 and dummy.health == dummy_health and is_equal_approx(foot.attack_motion_remaining, UnitView.LUNGE_DURATION)
+	_tick_for(plain, UnitView.LUNGE_DURATION * BattleSimulation.PLACEHOLDER_CONTACT_RATIO)
+	_check(
+		"a unit without an attack clip connects partway through the placeholder plant",
+		placeholder_wait and dummy.health < dummy_health and foot.attack_motion_remaining > 0.0 and is_equal_approx(BattleSimulation.PLACEHOLDER_CONTACT_RATIO, 0.5)
+	)
+
+	var bows := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(240.0, 360.0))
+	var mark := bows.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(420.0, 360.0))
+	mark.attack = 0
+	mark.move_speed = 0.0
+	var mark_health := mark.health
+	bows.tick()
+	var arrow_waiting := mark.health == mark_health and bows.projectiles.size() == 1
+	while mark.health == mark_health and bows.tick_count < 80:
+		bows.tick()
+	var throws := BattleSimulation.new(BattleSetup.ARENA)
+	var bucket := throws.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var puddle := throws.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	puddle.attack = 0
+	puddle.move_speed = 0.0
+	throws.tick()
+	_check(
+		"arrows and sludge still wait for their own impact, not a melee contact frame",
+		arrow_waiting and mark.health < mark_health and throws.projectiles.is_empty() and puddle.health == puddle.max_health and bucket.attack_motion_remaining > 0.0 and is_equal_approx(bow.projectile_speed, 420.0)
+	)
+
+
+func _test_diagonal_engagement() -> void:
+	print("--- diagonal engagement ---")
+	var vertical := BattleSimulation.new(BattleSetup.ARENA)
+	var climber := vertical.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var above := vertical.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 500.0))
+	above.attack = 0
+	above.move_speed = 0.0
+	_tick_for(vertical, 0.6)
+	var stepped_aside := absf(climber.position.x - 400.0) > 8.0 and climber.position.y > 420.0 and above.health == above.max_health
+	var side := signf(climber.position.x - 400.0)
+	while above.health == above.max_health and vertical.tick_count < 400:
+		vertical.tick()
+	var engaged := above.health < above.max_health and absf(climber.position.x - 400.0) > 6.0 and signf(climber.position.x - 400.0) == side
+	var planted: Vector2 = climber.position
+	_tick_for(vertical, 0.8)
+	_check(
+		"a vertical melee approach takes one diagonal side and then attacks",
+		stepped_aside and engaged and climber.position.distance_to(planted) < 8.0 and is_equal_approx(climber.attack_range, 18.0) and is_equal_approx(BattleSimulation.MELEE_DIAGONAL_OFFSET, 24.0) and is_equal_approx(BattleSimulation.MELEE_DIAGONAL_STRENGTH, 1.0),
+		"x %.1f y %.1f hp %d" % [climber.position.x, climber.position.y, above.health]
+	)
+
+	var level := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := level.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0))
+	var ahead := level.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	ahead.attack = 0
+	ahead.move_speed = 0.0
+	_tick_for(level, 0.8)
+	_check(
+		"a horizontal melee approach stays on its line",
+		walker.position.x > 270.0 and absf(walker.position.y - 400.0) < 2.0 and ahead.health == ahead.max_health
+	)
+
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var edge := BattleSetup.ARENA.end.x - 20.0
+	var pinned := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(edge, 280.0))
+	var quarry := blocked.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(edge, 500.0))
+	quarry.attack = 0
+	quarry.move_speed = 0.0
+	while quarry.health == quarry.max_health and blocked.tick_count < 500:
+		blocked.tick()
+	_check(
+		"a blocked diagonal still closes and attacks inside the arena",
+		quarry.health < quarry.max_health and pinned.position.x <= BattleSetup.ARENA.end.x - pinned.radius + 0.5 and pinned.alive,
+		"x %.1f hp %d" % [pinned.position.x, quarry.health]
+	)
+
+	var formed := _one_soldier(&"hobgoblin", _strike(), Vector2(360.0, 400.0))
+	var formed_sim: BattleSimulation = formed["sim"]
+	var soldier: BattleUnit = formed["unit"]
+	var front := _add_statue(formed_sim, soldier.position + Vector2(180.0, 0.0))
+	front.attack = 0
+	_tick_for(formed_sim, 0.6)
+	_check(
+		"a formation closing straight ahead does not peel off vertically",
+		soldier.position.x > 380.0 and absf(soldier.position.y - 400.0) < 6.0 and soldier.target_id == front.id
+	)
 
 
 func _test_formation_identity() -> void:
@@ -2150,7 +2375,7 @@ func _test_enemy_waves() -> void:
 	var fighter := _waved_battle(1, [_enemy_wave(0.0, &"line", 1, Vector2.ZERO)])
 	var entry := BattleSetup.enemy_entry_positions(_formation(&"line"), 1, Vector2.ZERO)[0]
 	var bruiser_data: UnitData = _unit(&"footman").duplicate()
-	bruiser_data.attack = 40
+	bruiser_data.attack = 0
 	bruiser_data.max_health = 400
 	var bruiser := fighter.add_unit(bruiser_data, _strike(), BattleUnit.Team.FRIENDLY, entry + Vector2(-40.0, 0.0))
 	var views: Array[UnitView] = []
@@ -2164,6 +2389,10 @@ func _test_enemy_waves() -> void:
 			views.append(view)
 	)
 	fighter.tick()
+	var landed := 0
+	while bruiser.health == bruiser.max_health and fighter.result == BattleSimulation.Result.ONGOING and landed < 40:
+		fighter.tick()
+		landed += 1
 	var newcomer: BattleUnit = fighter.units[fighter.units.size() - 1]
 	var view_ok: bool = views.size() == 1 and views[0].position.distance_to(views[0].projection.project(newcomer.position)) <= 0.01
 	_check("a wave joins the fight on its arrival tick and gets a unit view", newcomer.group_id != BattleUnit.NO_GROUP and newcomer.target_id == bruiser.id and bruiser.health < bruiser.max_health and view_ok)
@@ -2177,6 +2406,10 @@ func _test_enemy_waves() -> void:
 	killer_data.max_health = 500
 	holding.add_unit(killer_data, _strike(), BattleUnit.Team.FRIENDLY, opener.position + Vector2(-40.0, 0.0))
 	holding.tick()
+	var opener_hits := 0
+	while opener.alive and holding.result == BattleSimulation.Result.ONGOING and opener_hits < 20:
+		holding.tick()
+		opener_hits += 1
 	_check("the battle does not end while a wave is still scheduled", holding.result == BattleSimulation.Result.ONGOING and not opener.alive and holding.units.size() == 2)
 	_tick_for(holding, 1.0)
 	_check("the scheduled wave still arrives", holding.units.size() == 3 and holding.alive_count(BattleUnit.Team.ENEMY) == 1 and holding.result == BattleSimulation.Result.ONGOING)
@@ -2332,6 +2565,10 @@ func _test_enemy_counters() -> void:
 	sacrifice.health = 1
 	var doomed_size: int = doomed.units.size()
 	doomed.tick()
+	var sacrifice_hits := 0
+	while sacrifice.alive and doomed.result == BattleSimulation.Result.ONGOING and sacrifice_hits < 40:
+		doomed.tick()
+		sacrifice_hits += 1
 	doomed.elapsed = 10.0
 	_check("a finished battle does not spend reserves", doomed.result == BattleSimulation.Result.DEFEAT and doomed.release_counter_reinforcement() == 0 and doomed.units.size() == doomed_size)
 
@@ -2437,7 +2674,10 @@ func _enemy_hit(formation_id: StringName) -> int:
 		sim.add_group(_formation(formation_id), Vector2.LEFT, [target.id])
 	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, target.position + Vector2(-40.0, 0.0))
 	var before := target.health
-	sim.tick()
+	var swings := 0
+	while target.health == before and sim.result == BattleSimulation.Result.ONGOING and swings < 40:
+		sim.tick()
+		swings += 1
 	return before - target.health
 
 
@@ -2476,7 +2716,10 @@ func _hit_damage(formation_id: StringName, target_id: StringName, defense_overri
 	if formation_id != &"":
 		sim.add_group(_formation(formation_id), Vector2.RIGHT, [target.id])
 	var before := target.health
-	sim.tick()
+	var swings := 0
+	while target.health == before and sim.result == BattleSimulation.Result.ONGOING and swings < 40:
+		sim.tick()
+		swings += 1
 	return before - target.health
 
 
@@ -2485,7 +2728,10 @@ func _outgoing_damage() -> int:
 	sim.add_group(_formation(&"phalanx"), Vector2.RIGHT, [sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0)).id])
 	var target := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(240.0, 400.0))
 	var before := target.health
-	sim.tick()
+	var swings := 0
+	while target.health == before and sim.result == BattleSimulation.Result.ONGOING and swings < 40:
+		sim.tick()
+		swings += 1
 	return before - target.health
 
 
@@ -2547,6 +2793,13 @@ func _add_enemy_rank(sim: BattleSimulation, count: int, centre: Vector2, spacing
 	var origin_y := centre.y - float(count - 1) * spacing * 0.5
 	for index in count:
 		_add_enemy(sim, Vector2(centre.x, origin_y + float(index) * spacing))
+
+
+func _through_contact(sim: BattleSimulation, steps: int = 40) -> void:
+	var count := 0
+	while sim.result == BattleSimulation.Result.ONGOING and count < steps:
+		sim.tick()
+		count += 1
 
 
 func _tick_for(sim: BattleSimulation, seconds: float) -> void:
@@ -2763,7 +3016,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle lasts 912 ticks", sim.tick_count == 912, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 822 ticks", sim.tick_count == 822, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
@@ -2787,7 +3040,7 @@ func _test_defeat_and_double_death() -> void:
 	var duel := BattleSimulation.new(BattleSetup.ARENA)
 	duel.add_unit(fragile, _strike(), BattleUnit.Team.FRIENDLY, Vector2(600.0, 300.0))
 	duel.add_unit(fragile, _strike(), BattleUnit.Team.ENEMY, Vector2(630.0, 300.0))
-	duel.tick()
+	_through_contact(duel, 20)
 	_check("both sides dying on the same tick counts as DEFEAT", duel.alive_count(0) == 0 and duel.alive_count(1) == 0 and duel.result == BattleSimulation.Result.DEFEAT)
 
 
@@ -6311,7 +6564,7 @@ func _test_scumbucket_combat() -> void:
 	knight_sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
 	knight.health = 48
 	knight_sim.tick()
-	_check("a wounded Slimebug still flees once and a wounded Knight does not", bug.flee_used and bug.flee_remaining > 4.5 and not knight.flee_used and knight.flee_remaining == 0.0)
+	_check("a wounded Slimebug still flees once and a wounded Knight does not", bug.flee_used and bug.flee_remaining > BattleSimulation.SLIME_FLEE_SECONDS - 0.5 and not knight.flee_used and knight.flee_remaining == 0.0)
 
 	var trial: TrialData = _content.get_trial(&"goblin_field")
 	var field := BattleSetup.create_defined_trial(_content, trial)
@@ -6416,17 +6669,25 @@ func _test_slimebug_flee() -> void:
 	bug.health = 20
 	held.tick()
 	_check(
-		"half health starts one five-second flee",
-		bug.flee_used and is_equal_approx(bug.flee_remaining, BattleSimulation.SLIME_FLEE_SECONDS - BattleSimulation.TICK_SECONDS) and bug.flee_panic_remaining > 0.0
+		"half health starts one four-second flee",
+		bug.flee_used and is_equal_approx(bug.flee_remaining, BattleSimulation.SLIME_FLEE_SECONDS - BattleSimulation.TICK_SECONDS) and is_equal_approx(BattleSimulation.SLIME_FLEE_SECONDS, 4.0) and bug.flee_panic_remaining > 0.0
 	)
 	var health_before := threat.health
-	_tick_for(held, BattleSimulation.SLIME_FLEE_SECONDS - BattleSimulation.TICK_SECONDS)
+	_tick_for(held, BattleSimulation.SLIME_FLEE_SECONDS - 2.0 * BattleSimulation.TICK_SECONDS)
 	_check(
-		"fleeing lasts five simulation seconds without attacking or dropping slime while still",
-		is_equal_approx(bug.flee_remaining, 0.0) and threat.health == health_before and _slime_count(held) == 0
+		"fleeing lasts the configured duration without attacking or dropping slime while still",
+		bug.flee_remaining > 0.0 and threat.health == health_before and _slime_count(held) == 0
 	)
 	held.tick()
-	_check("the Slimebug attacks again after the panic and does not flee twice", threat.health < health_before and bug.flee_remaining == 0.0)
+	var resumed := is_equal_approx(bug.flee_remaining, 0.0) and is_equal_approx(bug.flee_panic_remaining, 0.0) and bug.target_id == threat.id and threat.health == health_before
+	var resume_hits := 0
+	while threat.health == health_before and held.result == BattleSimulation.Result.ONGOING and resume_hits < 40:
+		held.tick()
+		resume_hits += 1
+	_check(
+		"the flee timer hands the Slimebug straight back to combat",
+		resumed and threat.health < health_before
+	)
 	bug.health = 10
 	held.tick()
 	_check("dropping under half health again does not restart the flee", bug.flee_remaining == 0.0 and bug.flee_used)
@@ -6527,7 +6788,51 @@ func _test_slimebug_flee() -> void:
 	_tick_for(dying, 0.4)
 	_check(
 		"dying during the flee stops it without removing slime already dropped",
-		not doomed.alive and doomed.flee_remaining == 0.0 and dropped > 0 and _slime_count(dying) == dropped
+		not doomed.alive and doomed.flee_remaining == 0.0 and doomed.flee_panic_remaining == 0.0 and dropped > 0 and _slime_count(dying) == dropped
+	)
+
+	var chase := BattleSimulation.new(arena)
+	var chaser := chase.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(640.0, 400.0))
+	var quarry := chase.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	chaser.health = 10
+	_tick_for(chase, 0.45)
+	var fled_x: float = chaser.position.x
+	var trail_while_fleeing := _slime_count(chase) > 0 and fled_x < 640.0 and chaser.flee_remaining > 0.0 and chaser.facing.x < 0.0
+	_tick_for(chase, BattleSimulation.SLIME_FLEE_SECONDS)
+	var turned_x: float = chaser.position.x
+	_tick_for(chase, 0.35)
+	var step := chaser.position - Vector2(turned_x, chaser.position.y)
+	_check(
+		"after fleeing the Slimebug drops the old direction and chases again",
+		trail_while_fleeing and is_equal_approx(chaser.flee_remaining, 0.0) and is_equal_approx(chaser.flee_panic_remaining, 0.0) and chaser.target_id == quarry.id and chaser.position.x > turned_x + 8.0 and chaser.facing.x > 0.0 and step.dot(chaser.facing) > 0.0 and quarry.health == quarry.max_health,
+		"fled %.1f then %.1f facing %s" % [fled_x, chaser.position.x, str(chaser.facing)]
+	)
+	var closing_x: float = chaser.position.x
+	_tick_for(chase, 6.0)
+	_check(
+		"the chase reaches the enemy and does not flee a second time",
+		quarry.health < quarry.max_health and chaser.position.x > closing_x and chaser.flee_remaining == 0.0 and chaser.flee_used
+	)
+	chaser.health = 1
+	chase.tick()
+	_check("another wound in the same combat does not restart the flee", chaser.flee_remaining == 0.0 and chaser.flee_used and chaser.target_id == quarry.id)
+
+	var empty := BattleSimulation.new(arena)
+	var loner := empty.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(640.0, 400.0))
+	var gone := empty.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(760.0, 400.0))
+	var far := empty.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(640.0, 80.0))
+	loner.health = 10
+	_tick_for(empty, 0.3)
+	var left_the_near_one := loner.position.x < 640.0 and loner.facing.x < 0.0
+	empty.inflict_damage(gone, gone.health)
+	_tick_for(empty, BattleSimulation.SLIME_FLEE_SECONDS)
+	var recovered_at: Vector2 = loner.position
+	var gap_before := recovered_at.distance_to(far.position)
+	_tick_for(empty, 0.45)
+	_check(
+		"a dead threat is dropped and the Slimebug chases a living enemy",
+		left_the_near_one and not gone.alive and is_equal_approx(loner.flee_remaining, 0.0) and is_equal_approx(loner.flee_panic_remaining, 0.0) and loner.target_id == far.id and loner.position.distance_to(far.position) < gap_before - 8.0 and loner.facing.y < 0.0 and loner.flee_used,
+		"target %d facing %s" % [loner.target_id, str(loner.facing)]
 	)
 
 	var foot := _unit(&"footman")
@@ -7737,7 +8042,9 @@ func _test_ranged_combat() -> void:
 	var melee_goblin := melee.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
 	var melee_health := melee_goblin.health
 	melee.tick()
-	_check("melee still damages on the attack tick and creates no projectile", melee.projectiles.is_empty() and melee_goblin.health == melee_health - (footman.attack + footman.ability_power) and melee_goblin.alive)
+	var melee_committed := melee_goblin.health == melee_health and melee.projectiles.is_empty()
+	_through_contact(melee, 20)
+	_check("melee damage waits for contact and creates no projectile", melee_committed and melee.projectiles.is_empty() and melee_goblin.health == melee_health - (footman.attack + footman.ability_power) and melee_goblin.alive)
 
 	var parked := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
 	var parked_archer: BattleUnit = parked.units[0]
@@ -8230,9 +8537,10 @@ func _melee_commitment(unit_id: StringName, clip: float, hit: int) -> Dictionary
 	crowd.attack = 0
 	var at := fighter.position
 	sim.tick()
-	var committed := fighter.position == at and is_equal_approx(fighter.attack_motion_remaining, clip) and foe.health == foe.max_health - hit and is_equal_approx(fighter.cooldown_remaining, fighter.attack_cooldown)
-	_tick_for(sim, 0.12)
-	var still := fighter.position == at and foe.health == foe.max_health - hit
+	var committed := fighter.position == at and is_equal_approx(fighter.attack_motion_remaining, clip) and foe.health == foe.max_health and is_equal_approx(fighter.cooldown_remaining, fighter.attack_cooldown)
+	while foe.health == foe.max_health and fighter.attack_motion_remaining > 0.0 and sim.tick_count < 120:
+		sim.tick()
+	var still := fighter.position == at and foe.health == foe.max_health - hit and fighter.attack_motion_remaining > 0.0
 	foe.position = Vector2(700.0, 400.0)
 	var held := true
 	var parked := fighter.position
@@ -8802,7 +9110,7 @@ func _test_battle_objectives() -> void:
 	fight.objective_destroyed.connect(func(_id): destroyed_log.append(1))
 	fight.battle_ended.connect(func(_r): ended_log.append(1))
 	var hit: int = soldier.attack + soldier.ability_power
-	fight.tick()
+	_through_contact(fight, 20)
 	_check("a soldier targets and damages the objective while enemies live", soldier.target_id == BattleUnit.OBJECTIVE_TARGET and fight.objective.health == 80 - hit and fight.alive_count(BattleUnit.Team.ENEMY) == 1 and fight.result == BattleSimulation.Result.ONGOING)
 	_check("objective damage is signalled and destruction is not", damage_log.size() == 1 and damage_log[0] == hit and destroyed_log.is_empty() and ended_log.is_empty())
 
@@ -8811,7 +9119,7 @@ func _test_battle_objectives() -> void:
 	var member := grouped.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, at + Vector2(-50, 0))
 	grouped.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [member.id])
 	grouped.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(200, 160))
-	grouped.tick()
+	_through_contact(grouped, 20)
 	_check("a formed soldier can attack the objective", member.target_id == BattleUnit.OBJECTIVE_TARGET and grouped.objective.health < grouped.objective.max_health)
 
 	var watcher := BattleSimulation.new(BattleSetup.ARENA)
@@ -8828,7 +9136,7 @@ func _test_battle_objectives() -> void:
 	closing.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(200, 160))
 	var broke: Array[int] = []
 	closing.objective_destroyed.connect(func(_id): broke.append(1))
-	closing.tick()
+	_through_contact(closing, 20)
 	_check("destroying the objective wins while enemies remain", closing.objective.destroyed and closing.objective.health == 0 and closing.alive_count(BattleUnit.Team.ENEMY) == 1 and closing.result == BattleSimulation.Result.VICTORY and broke.size() == 1 and breaker.alive)
 
 	var held := BattleSimulation.new(BattleSetup.ARENA)
@@ -8837,7 +9145,7 @@ func _test_battle_objectives() -> void:
 	var frail: UnitData = _unit(&"slimebug").duplicate()
 	frail.max_health = 1
 	held.add_unit(frail, _strike(), BattleUnit.Team.ENEMY, Vector2(430, 385))
-	held.tick()
+	_through_contact(held, 20)
 	_check("killing every enemy does not win while the objective lives", held.alive_count(BattleUnit.Team.ENEMY) == 0 and not held.objective.destroyed and held.result == BattleSimulation.Result.ONGOING)
 
 	var sealed := MapNodeData.new()
@@ -8855,7 +9163,7 @@ func _test_battle_objectives() -> void:
 	opener.position = at + Vector2(-50, 0)
 	opener.target_id = BattleUnit.NO_TARGET
 	sealed_fight.objective.health = opener.attack + opener.ability_power
-	sealed_fight.tick()
+	_through_contact(sealed_fight, 20)
 	var frozen: int = sealed_fight.units.size()
 	_check("objective victory is immediate", sealed_fight.result == BattleSimulation.Result.VICTORY and sealed_fight.alive_count(BattleUnit.Team.ENEMY) > 0)
 	_tick_for(sealed_fight, 8.0)
@@ -8874,7 +9182,7 @@ func _test_battle_objectives() -> void:
 		if result == BattleSimulation.Result.DEFEAT:
 			defeats.append(1)
 	)
-	lost.tick()
+	_through_contact(lost, 40)
 	_check("defeat is unchanged while an objective still stands", lost.result == BattleSimulation.Result.DEFEAT and not lost.objective.destroyed and defeats.size() == 1)
 
 	var region: RegionData = _content.get_region(&"region_1")
@@ -8919,7 +9227,7 @@ func _test_battle_objectives() -> void:
 	striker.group_id = BattleUnit.NO_GROUP
 	striker.position = lich_sim.objective.position + Vector2(-50, 0)
 	striker.target_id = BattleUnit.NO_TARGET
-	lich_sim.tick()
+	_through_contact(lich_sim, 20)
 	_check("destroying the Phylactery stops any further reserves", lich_sim.result == BattleSimulation.Result.VICTORY and lich_sim.units.size() == spent)
 	_check("the original first battle is unchanged", region.find_node(&"start").enemy_count == 2 and region.find_node(&"start").objective == null and region.find_node(&"start").next_ids.size() == 3)
 
@@ -8958,7 +9266,7 @@ func _test_protect_objective() -> void:
 	var soldier := guard.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(630.0, 385.0))
 	var hits: Array[int] = []
 	guard.objective_damaged.connect(func(_id, amount, _health): hits.append(amount))
-	guard.tick()
+	_through_contact(guard, 40)
 	var strike: int = raider.attack + raider.ability_power
 	_check("a protect objective keeps its health, place and duration", guard.objective.id == &"wagon" and guard.objective.display_name == "Wagon" and guard.objective.kind == BattleObjectiveData.Kind.PROTECT and guard.objective.max_health == 80 and guard.objective.survival_duration == 2.0 and guard.objective.position == at)
 	_check("an enemy in reach attacks the objective and a nearer soldier is fought instead", raider.target_id == BattleUnit.OBJECTIVE_TARGET and guard.objective.health == 80 - strike and hits.size() == 1 and hits[0] == strike and escort.target_id == soldier.id and soldier.alive)
@@ -8981,11 +9289,12 @@ func _test_protect_objective() -> void:
 	_check("the survival timer wins on the tick it expires", timed.result == BattleSimulation.Result.VICTORY and timed.tick_count == 2 and is_equal_approx(timed.elapsed, step * 2.0) and not timed.objective.destroyed)
 
 	var broken := BattleSimulation.new(BattleSetup.ARENA)
-	BattleSetup.attach_objective(broken, _protect_data(strike, at, step))
+	var contact_ticks := 22
+	BattleSetup.attach_objective(broken, _protect_data(strike, at, step * contact_ticks))
 	broken.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, at + Vector2(40.0, 0.0))
 	broken.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(980.0, 160.0))
-	broken.tick()
-	_check("destruction on the timer's tick is a defeat", broken.objective.destroyed and broken.result == BattleSimulation.Result.DEFEAT and is_equal_approx(broken.elapsed, step))
+	_through_contact(broken, contact_ticks)
+	_check("destruction on the timer's tick is a defeat", broken.objective.destroyed and broken.result == BattleSimulation.Result.DEFEAT and broken.tick_count == contact_ticks)
 
 	var fallen := BattleSimulation.new(BattleSetup.ARENA)
 	BattleSetup.attach_objective(fallen, _protect_data(200, Vector2(200.0, 200.0), 30.0))
@@ -8995,7 +9304,7 @@ func _test_protect_objective() -> void:
 	brute.attack = 40
 	fallen.add_unit(fragile, _strike(), BattleUnit.Team.FRIENDLY, Vector2(700.0, 400.0))
 	fallen.add_unit(brute, _strike(), BattleUnit.Team.ENEMY, Vector2(730.0, 400.0))
-	fallen.tick()
+	_through_contact(fallen, 40)
 	_check("the player army dying is still a defeat while the objective stands", fallen.result == BattleSimulation.Result.DEFEAT and not fallen.objective.destroyed)
 
 	var sealed := MapNodeData.new()
@@ -9081,7 +9390,7 @@ func _test_protect_objective() -> void:
 	var wrecker: BattleUnit = lost.units.filter(func(u): return u.team == BattleUnit.Team.ENEMY)[0]
 	wrecker.position = lost.objective.position + Vector2(40.0, 0.0)
 	wrecker.target_id = BattleUnit.NO_TARGET
-	lost.tick()
+	_through_contact(lost, 40)
 	_check("losing the caravan is a defeat and does not resolve the node", lost.result == BattleSimulation.Result.DEFEAT and lost.objective.destroyed and not defeat.campaign.resolved)
 	_check("defeat commits that battle's casualties and pays nothing", defeat.commit_battle_population(lost.population_token, lost.friendly_survivors(), lost.friendly_entered()) and defeat.army.get_owned(&"footman") == 2 and defeat.provisions == GameSession.STARTING_PROVISIONS and not defeat.campaign.resolved)
 
@@ -9140,7 +9449,7 @@ func _test_objective_targeting() -> void:
 	var striker := reach.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, strike_at + Vector2(-50.0, 0.0))
 	reach.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [striker.id])
 	var before: int = reach.objective.health
-	reach.tick()
+	_through_contact(reach, 20)
 	_check("a soldier attacks the objective once it is in range", striker.target_id == BattleUnit.OBJECTIVE_TARGET and reach.objective.health < before)
 
 	var plain := BattleSimulation.new(BattleSetup.ARENA)
@@ -9385,7 +9694,7 @@ func _test_environment_hazards() -> void:
 	var outside := dry.add_unit(still_enemy, null, BattleUnit.Team.ENEMY, cloud_at + Vector2(200.0, 0.0))
 	var hurt: Array[int] = []
 	var died: Array[int] = []
-	dry.unit_damaged.connect(func(unit_id, _amount): hurt.append(unit_id))
+	dry.unit_damaged.connect(func(unit_id, _amount, _attacker_id): hurt.append(unit_id))
 	dry.unit_died.connect(func(unit_id): died.append(unit_id))
 	_check("a poison cloud spawns with its area and pulse", poison.type == EnvironmentalEffect.Type.POISON_CLOUD and poison.active and poison.radius == 80.0 and is_equal_approx(poison.duration, 1.0) and is_equal_approx(poison.damage_interval, step * 2.0))
 	dry.tick()
@@ -9502,7 +9811,7 @@ func _test_evasion_recovery() -> void:
 			var approached := false
 			var foe_held := true
 			var steps := 0
-			while steps < 360 and foe.health == foe.max_health and sim.result == BattleSimulation.Result.ONGOING:
+			while steps < 500 and foe.health == foe.max_health and sim.result == BattleSimulation.Result.ONGOING:
 				sim.tick()
 				steps += 1
 				var edge := evader.position.distance_to(foe.position) - evader.radius - foe.radius

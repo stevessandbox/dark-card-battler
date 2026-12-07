@@ -10,7 +10,7 @@ signal attack_released
 ## All effects are cosmetic and each one means one thing:
 ##   attack -> a presented unit plays its attack clip; the body stays planted
 ##   damage -> the sprite jolts a few pixels and a shared floater shows the
-##             damage that was actually applied
+##             damage that was actually applied, both at the damage signal
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
 
 ## How long a unit with no attack clip stays planted after it commits.

@@ -22,6 +22,8 @@ var _attacking := false
 var _hitting := false
 var _dying := false
 var _jolt := Vector2.ZERO
+## Uniform body scale. Shadows and feet use this so a jolt cannot resize them.
+var _body_scale := 1.0
 var _last_speed := 0.0
 var _last_travel := Vector2.ZERO
 var _release_sent := false
@@ -61,6 +63,19 @@ static func attack_clip_seconds(unit_id: StringName) -> float:
 	if attack == null or attack.fps <= 0.0:
 		return 0.0
 	return float(attack.last_frame - attack.first_frame + 1) / attack.fps
+
+
+## Seconds from the start of the attack clip to its melee contact frame.
+## Negative when this unit has no attack clip, or the clip does not name a contact frame.
+static func attack_contact_seconds(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return -1.0
+	var attack := source.clip(&"attack")
+	if attack == null or attack.fps <= 0.0 or attack.contact_frame <= attack.first_frame:
+		return -1.0
+	var index := mini(attack.contact_frame, attack.last_frame) - attack.first_frame
+	return float(index) / attack.fps
 
 
 func reference_speed() -> float:
@@ -138,10 +153,16 @@ func play_hit() -> void:
 ## Visual offset only. The planted feet stay on the same line, and the shadow is a sibling.
 func set_visual_jolt(offset: Vector2) -> void:
 	_jolt = offset
-	var shown := scale.x
-	if shown <= 0.001:
-		shown = presentation.visual_scale
-	position = Vector2(0.0, -presentation.ground_offset * shown) + _jolt
+	_plant_feet()
+
+
+func _plant_feet() -> void:
+	if presentation == null:
+		return
+	var body := scale.y
+	if body <= 0.001:
+		body = presentation.visual_scale
+	position = _jolt + Vector2(0.0, -presentation.ground_offset * body)
 
 
 func play_death() -> void:
@@ -161,10 +182,11 @@ func apply_body(alpha: float, _flashed: bool, death_progress: float) -> void:
 	var plays_death := death_progress >= 0.0 and _dying and sprite_frames != null and sprite_frames.has_animation(&"death")
 	if death_progress >= 0.0 and not plays_death:
 		shrink = lerpf(1.0, 0.6, death_progress)
-	var shown := presentation.visual_scale * shrink
-	scale = Vector2(shown, shown)
+	_body_scale = presentation.visual_scale * shrink
+	scale = Vector2(_body_scale, _body_scale)
+	rotation = 0.0
 	# The view sits on the projected logical point. The soles stay on that point.
-	position = Vector2(0.0, -presentation.ground_offset * shown) + _jolt
+	_plant_feet()
 	modulate = Color(1.0, 1.0, 1.0, alpha)
 	_shown_alpha = alpha
 	if _shadow != null:
@@ -247,7 +269,7 @@ func _make_shadow() -> Node2D:
 func _place_shadow(body_alpha: float) -> void:
 	if _shadow == null or presentation == null:
 		return
-	var shown := scale.x if scale.x > 0.001 else presentation.visual_scale
+	var shown := _body_scale if _body_scale > 0.001 else presentation.visual_scale
 	var offset := presentation.shadow_offset
 	if flip_h:
 		offset.x = -offset.x

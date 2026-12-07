@@ -32,6 +32,7 @@ first_frame = 1
 last_frame = 9
 fps = 11.0
 loop = false
+contact_frame = 5
 
 [resource]
 script = ExtResource("1_presentation")

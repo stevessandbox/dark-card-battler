@@ -16,3 +16,5 @@ extends Resource
 @export var loop: bool = false
 ## 1-based frame that may release a projectile. Zero means this clip never does.
 @export var release_frame: int = 0
+## 1-based frame where a melee swing connects. Zero means this clip has no melee contact.
+@export var contact_frame: int = 0

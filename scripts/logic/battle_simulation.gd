@@ -11,7 +11,7 @@ extends RefCounted
 ## a spatial hash rather than comparing every pair.
 
 signal unit_attacked(attacker_id: int, target_id: int)
-signal unit_damaged(unit_id: int, amount: int)
+signal unit_damaged(unit_id: int, amount: int, attacker_id: int)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
@@ -56,7 +56,7 @@ const SIDESTEP_SPEED_RATIO := 0.6
 ## Provisional Slimebug panic. These are tuning values, not final balance.
 const SLIMEBUG_ID := &"slimebug"
 const SLIME_FLEE_HEALTH_RATIO := 0.5
-const SLIME_FLEE_SECONDS := 5.0
+const SLIME_FLEE_SECONDS := 4.0
 ## World pixels travelled between slime patches. Time alone never drops one.
 const SLIME_PATCH_INTERVAL := 28.0
 const SLIME_PATCH_RADIUS := 16.0
@@ -66,6 +66,16 @@ const SLIME_SLOW_SCALE := 0.6
 ## How long the slow lingers after a soldier leaves a patch. Staying inside refreshes it.
 const SLIME_SLOW_LINGER := 0.5
 const SLIME_PANIC_SECONDS := 0.45
+
+## Melee units walking straight up or down aim this far to one side, in world pixels.
+## Zero turns the preference off. Horizontal approaches never use it.
+const MELEE_DIAGONAL_OFFSET := 24.0
+## 0 leaves the straight path. 1 walks toward the offset point until the gap is wide enough.
+const MELEE_DIAGONAL_STRENGTH := 1.0
+## The approach counts as vertical when |y| exceeds |x| by this factor.
+const MELEE_DIAGONAL_RATIO := 1.0
+## Placeholder swings, and clips with no contact frame, connect this far through the plant.
+const PLACEHOLDER_CONTACT_RATIO := 0.5
 
 ## Walkable area. Units are kept inside it.
 var arena: Rect2
@@ -89,6 +99,7 @@ var _alive_counts: Array[int] = [0, 0]
 var _max_radius := BattleUnit.DEFAULT_RADIUS
 ## (attacker_id, target_id) pairs collected during a tick, applied together.
 var _pending_attacks: Array[Vector2i] = []
+var _melee_strikes: Array[MeleeStrike] = []
 var _separation := PackedVector2Array()
 var _grid: Dictionary = {}
 ## Formed bodies. Empty for a battle that never assigned a formation.
@@ -269,11 +280,12 @@ static func _evasion_roll(tick: int, attacker_id: int, target_id: int) -> int:
 
 
 ## Health, the damage signal, and death. Callers decide the amount.
-func inflict_damage(unit: BattleUnit, amount: int) -> void:
+## attacker_id is only so presentation can aim the jolt. It does not change the hit.
+func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET) -> void:
 	if unit == null or not unit.alive or amount <= 0:
 		return
 	unit.health = maxi(0, unit.health - amount)
-	unit_damaged.emit(unit.id, amount)
+	unit_damaged.emit(unit.id, amount, attacker_id)
 	if unit.health == 0:
 		unit.alive = false
 		unit.flee_remaining = 0.0
@@ -396,9 +408,118 @@ func _commit_melee(unit: BattleUnit, target_id: int, target_position: Vector2, e
 	if _throw_fire_bomb(unit, target_position):
 		_begin_attack_hold(unit)
 		return true
-	_pending_attacks.append(Vector2i(unit.id, target_id))
+	for strike in _melee_strikes:
+		if strike.attacker_id == unit.id and not strike.resolved:
+			return false
+	unit.cooldown_remaining = unit.attack_cooldown
+	unit_attacked.emit(unit.id, target_id)
+	var strike := MeleeStrike.new()
+	strike.attacker_id = unit.id
+	strike.target_id = target_id
+	strike.remaining = _melee_contact_seconds(unit)
+	_melee_strikes.append(strike)
 	_begin_attack_hold(unit)
 	return true
+
+
+## Time from the start of the swing until damage. Never the commitment tick itself.
+func _melee_contact_seconds(unit: BattleUnit) -> float:
+	var seconds := -1.0
+	if unit.data != null:
+		seconds = UnitBattleSprite.attack_contact_seconds(unit.data.id)
+	if seconds < 0.0:
+		var span := 0.0
+		if unit.data != null:
+			span = UnitBattleSprite.attack_clip_seconds(unit.data.id)
+		if span <= 0.0:
+			span = UnitView.LUNGE_DURATION
+		seconds = span * PLACEHOLDER_CONTACT_RATIO
+	return maxf(seconds, TICK_SECONDS * 2.0)
+
+
+func _cancel_melee_strikes(attacker_id: int) -> void:
+	var open: Array[MeleeStrike] = []
+	for strike in _melee_strikes:
+		if strike.attacker_id == attacker_id and not strike.resolved:
+			continue
+		open.append(strike)
+	_melee_strikes = open
+
+
+func _advance_melee_strikes() -> void:
+	if result != Result.ONGOING:
+		return
+	# Strikes that connect on this tick all use the living set from before any
+	# of them land, so two soldiers can still kill each other together.
+	var living := {}
+	for unit in units:
+		living[unit.id] = unit.alive
+	var open: Array[MeleeStrike] = []
+	var due: Array[MeleeStrike] = []
+	for strike in _melee_strikes:
+		if strike.resolved:
+			continue
+		strike.remaining -= TICK_SECONDS
+		if strike.remaining > 0.0:
+			open.append(strike)
+			continue
+		strike.resolved = true
+		due.append(strike)
+	for strike in due:
+		_resolve_melee_strike(strike, living)
+	_melee_strikes = open
+
+
+func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
+	if strike.attacker_id < 0 or strike.attacker_id >= units.size():
+		return
+	var attacker := units[strike.attacker_id]
+	if not bool(living.get(attacker.id, false)):
+		return
+	if strike.target_id == BattleUnit.OBJECTIVE_TARGET:
+		if _objective_alive():
+			_damage_objective(attacker)
+		return
+	if strike.target_id < 0 or strike.target_id >= units.size():
+		return
+	var target := units[strike.target_id]
+	if not bool(living.get(target.id, false)) or target.team == attacker.team:
+		return
+	var gap := attacker.position.distance_to(target.position) - attacker.radius - target.radius
+	# A few pixels of drift during the swing is still the committed reach.
+	if gap > _attack_reach(attacker) + 4.0:
+		return
+	if _direct_hit_evaded(attacker, target):
+		return
+	inflict_damage(target, calculate_damage(attacker, target, _incoming_damage_scale(target)), attacker.id)
+
+
+## Sideways aim while closing on a target that sits mostly above or below.
+## A horizontal approach is returned unchanged. The weapon check still uses the real target.
+func _melee_closing_direction(unit: BattleUnit, target_position: Vector2, direct: Vector2, edge_distance: float, hold: float) -> Vector2:
+	if MELEE_DIAGONAL_STRENGTH <= 0.0 or direct.length_squared() < 0.0001:
+		return direct
+	# The last stretch is straight, so a sideways aim cannot leave the soldier
+	# skating along the outside of weapon range.
+	if edge_distance <= hold + MELEE_DIAGONAL_OFFSET * 0.5:
+		return direct
+	var to_target := target_position - unit.position
+	if absf(to_target.y) <= absf(to_target.x) * MELEE_DIAGONAL_RATIO:
+		return direct
+	if absf(to_target.x) >= MELEE_DIAGONAL_OFFSET:
+		return direct
+	var side := 1.0 if unit.id % 2 == 0 else -1.0
+	if absf(unit.position.x - target_position.x) >= 1.0:
+		side = signf(unit.position.x - target_position.x)
+	var flank := Vector2(target_position.x + side * MELEE_DIAGONAL_OFFSET, target_position.y)
+	flank = _clamp_to_arena(flank, unit.radius)
+	if absf(flank.x - target_position.x) < MELEE_DIAGONAL_OFFSET * 0.35:
+		return direct
+	var blended := target_position.lerp(flank, clampf(MELEE_DIAGONAL_STRENGTH, 0.0, 1.0))
+	var travel := blended - unit.position
+	if travel.length_squared() < 0.0001:
+		return direct
+	return travel.normalized()
 
 
 ## Arms the configured throw at the target's current ground position.
@@ -517,7 +638,7 @@ func _resolve_projectile(shot: Projectile) -> void:
 				if not _direct_hit_evaded(attacker, target):
 					landed = true
 					shot.hit = true
-					inflict_damage(target, shot.damage)
+					inflict_damage(target, shot.damage, shot.source_id)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
 
@@ -534,7 +655,7 @@ func _resolve_ground_impact(shot: Projectile) -> void:
 			landed = true
 			shot.hit = true
 			if shot.damage > 0:
-				inflict_damage(unit, shot.damage)
+				inflict_damage(unit, shot.damage, shot.source_id)
 		if shot.impact_radius > 0.0:
 			_add_sludge_patch(shot.position, shot.impact_radius, shot.impact_lifetime, shot.team)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
@@ -766,6 +887,7 @@ func tick() -> void:
 	for unit in units:
 		if unit.alive:
 			_update_unit(unit, TICK_SECONDS)
+	_advance_melee_strikes()
 	_apply_attacks()
 	_apply_effects()
 	_separate_units()
@@ -790,6 +912,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var panicking := _tick_flee(unit, dt)
 	if panicking:
 		unit.attack_motion_remaining = 0.0
+		_cancel_melee_strikes(unit.id)
 	else:
 		# A dead target is dropped at once. The swing still finishes, and the
 		# next choice waits until that commitment ends.
@@ -821,9 +944,12 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var target_radius := _hostile_radius(unit.target_id)
 	var offset := target_position - unit.position
 	var distance := offset.length()
-	var direction := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
-	unit.facing = direction
+	var direct := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
 	var edge_distance := distance - unit.radius - target_radius
+	var direction := direct
+	if not _is_ranged(unit):
+		direction = _melee_closing_direction(unit, target_position, direct, edge_distance, _hold_edge(unit))
+	unit.facing = direction
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
 		return
@@ -874,7 +1000,7 @@ func _apply_attacks() -> void:
 		unit_attacked.emit(attacker.id, target.id)
 		if _direct_hit_evaded(attacker, target):
 			continue
-		inflict_damage(target, damage)
+		inflict_damage(target, damage, attacker.id)
 
 
 ## Drops a corpse, a missing id, or a friendly. A living target is left for the
@@ -1569,6 +1695,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var panicking := _tick_flee(unit, dt)
 	if panicking:
 		unit.attack_motion_remaining = 0.0
+		_cancel_melee_strikes(unit.id)
 	else:
 		_drop_invalid_target(unit)
 		if unit.attack_motion_remaining > 0.0:
@@ -1631,6 +1758,13 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		if flexible and _pursuit_active(group) and not _slot_is_ahead(unit, group):
 			unit.facing = group.facing
 			return
+		var home := slot - unit.position
+		# After a flee, the slot can sit opposite the group's facing. Face the
+		# step itself so the old flee direction does not play the walk backwards.
+		if unit.flee_used and home.length_squared() > 0.01 and home.normalized().dot(group.facing) < 0.0:
+			unit.facing = home.normalized()
+			_move_toward(unit, slot, dt, formation.move_speed_scale, formation.cohesion)
+			return
 		_move_toward(unit, slot, dt, formation.move_speed_scale, formation.cohesion)
 		unit.facing = group.facing
 		return
@@ -1644,9 +1778,12 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var target_radius := _hostile_radius(target_id)
 	var offset := target_position - unit.position
 	var distance := offset.length()
-	var direction := offset / distance if distance > 0.0001 else group.facing
-	unit.facing = direction
+	var direct := offset / distance if distance > 0.0001 else group.facing
 	var edge_distance := distance - unit.radius - target_radius
+	var direction := direct
+	if not _is_ranged(unit):
+		direction = _melee_closing_direction(unit, target_position, direct, edge_distance, _hold_edge(unit))
+	unit.facing = direction
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
 		return
@@ -1662,6 +1799,19 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
 		return
+	var desired := _leashed_step(unit, group, slot, formation, defending, flexible, direction, edge_distance, hold)
+	# A diagonal step the leash (or the arena) will not allow must not trap the
+	# soldier outside weapon range. Fall back to the straight approach.
+	if direction != direct:
+		var next_gap := desired.distance_to(target_position) - unit.radius - target_radius
+		if next_gap > edge_distance - 0.25:
+			direction = direct
+			unit.facing = direction
+			desired = _leashed_step(unit, group, slot, formation, defending, flexible, direction, edge_distance, hold)
+	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
+
+
+func _leashed_step(unit: BattleUnit, group: FormationGroup, slot: Vector2, formation: FormationData, defending: bool, flexible: bool, direction: Vector2, edge_distance: float, hold: float) -> Vector2:
 	var desired := unit.position + direction * maxf(0.0, edge_distance - hold)
 	# A committed Flexible soldier may cross the old per-slot radius to reach
 	# the formation's fight. A Disciplined soldier may take one spacing step
@@ -1674,7 +1824,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 			limit = leash + formation.front_spacing
 		if from_slot.length() > limit:
 			desired = slot + from_slot.limit_length(limit)
-	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
+	return desired
 
 
 func _travel_speed(unit: BattleUnit) -> float:
@@ -1698,6 +1848,7 @@ func _refresh_slime_slow(unit: BattleUnit, dt: float) -> void:
 
 
 ## Starts the once-per-combat panic and counts its timer. True while this tick is spent fleeing.
+## The tick that spends the last of the timer returns false, so combat AI runs immediately.
 func _tick_flee(unit: BattleUnit, dt: float) -> bool:
 	if unit.flee_panic_remaining > 0.0:
 		unit.flee_panic_remaining = maxf(0.0, unit.flee_panic_remaining - dt)
@@ -1711,17 +1862,31 @@ func _tick_flee(unit: BattleUnit, dt: float) -> bool:
 		return false
 	unit.flee_remaining = maxf(0.0, unit.flee_remaining - dt)
 	if unit.flee_remaining <= 0.0001:
-		unit.flee_remaining = 0.0
+		_end_flee(unit)
+		return false
 	unit.target_id = BattleUnit.NO_TARGET
 	return true
 
 
+## Drops the flee so the same tick can choose a target again. The one-shot flag stays set.
+func _end_flee(unit: BattleUnit) -> void:
+	unit.flee_remaining = 0.0
+	unit.flee_panic_remaining = 0.0
+	unit.target_id = BattleUnit.NO_TARGET
+	unit.flexible_commit = false
+
+
 func _step_flee(unit: BattleUnit, dt: float) -> void:
+	var before := unit.position
 	var destination := _flee_destination(unit)
+	_move_toward(unit, destination, dt, 1.0, 1.0)
+	var step := unit.position - before
+	if step.length_squared() > 0.0001:
+		unit.facing = step.normalized()
+		return
 	var delta := destination - unit.position
 	if delta.length_squared() > 0.01:
 		unit.facing = delta.normalized()
-	_move_toward(unit, destination, dt, 1.0, 1.0)
 
 
 ## Away from nearby enemies, weighted so the closest threat counts most.
@@ -2690,6 +2855,14 @@ static func _rotate_toward(current: Vector2, desired: Vector2, max_radians: floa
 		return current
 	var angle := current.angle_to(desired)
 	return current.rotated(clampf(angle, -max_radians, max_radians)).normalized()
+
+
+class MeleeStrike:
+	extends RefCounted
+	var attacker_id := -1
+	var target_id := -1
+	var remaining := 0.0
+	var resolved := false
 
 
 class ArmedThrow:
