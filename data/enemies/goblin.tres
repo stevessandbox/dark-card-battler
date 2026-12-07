@@ -4,7 +4,7 @@
 
 [resource]
 script = ExtResource("1_enemy")
-unit_id = &"goblin_grunt"
+unit_id = &"slimebug"
 stat_multiplier = 1.0
 id = &"goblin"
 display_name = "Goblin"

@@ -286,6 +286,13 @@ Families unlocked by the princess storyline are covered in Section 10.
 Tier 1 (recruit) -> Tier 2 (2 branches) -> Tier 3 (1 to 2 per branch) -> Tier 4 (rare, special)
 ```
 
+**Current prototype data.** The proposal above is still the long-term shape. The resources loaded today are narrower:
+
+- Footman → Archer (2 Footmen, 4 Provisions) or Footman → Knight (3 Footmen, 4 Provisions).
+- Knight → Warden (2 Knights, 6 Provisions). Knight → Justiciar is a roster direction only; there is no Justiciar resource or recipe yet.
+- Ravager remains a unit resource for a future darker-aligned Human faction. No active Solace recipe produces it.
+- The recruitable Goblin unit id is `slimebug` (display name Slimebug). Slimebug → Scumbucket, Slimebug → Hobgoblin, and 10 Hobgoblins → Goblin Chieftain are not in data yet.
+
 For launch **[PROPOSAL]**: each family has a tier 1 unit, two tier 2 branches, and one tier 3 unit per branch (about 6 units per family). Tier 4 is reserved for special cases such as divine summons or rare cross-family results.
 
 **Evolution requirements [PROPOSAL]:**

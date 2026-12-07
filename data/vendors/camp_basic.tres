@@ -11,7 +11,7 @@ cost = 20
 
 [sub_resource type="Resource" id="offer_goblins"]
 script = ExtResource("2_offer")
-unit_id = &"goblin_grunt"
+unit_id = &"slimebug"
 quantity = 5
 cost = 25
 

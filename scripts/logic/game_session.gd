@@ -8,7 +8,7 @@ extends RefCounted
 
 ## Placeholder starting army (matches the original first battle).
 const STARTING_FOOTMEN := 3
-const STARTING_GOBLINS := 5
+const STARTING_SLIMEBUGS := 5
 ## Placeholder starting Provisions.
 const STARTING_PROVISIONS := 60
 ## Provisions earned for winning an encounter, by node type. Camps pay nothing.
@@ -42,7 +42,7 @@ func _init(seed_value: int = 0) -> void:
 	run_seed = seed_value if seed_value != 0 else int(Time.get_unix_time_from_system())
 	rng.seed = run_seed
 	army.set_owned(&"footman", STARTING_FOOTMEN)
-	army.set_owned(&"goblin_grunt", STARTING_GOBLINS)
+	army.set_owned(&"slimebug", STARTING_SLIMEBUGS)
 
 
 ## Says whether a vendor trade can be made right now, changing nothing.

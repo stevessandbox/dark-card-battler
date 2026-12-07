@@ -62,7 +62,7 @@ func _draw_family(rect: Rect2) -> void:
 			center + Vector2(-10, -1),
 		]), color)
 		draw_line(center + Vector2(0, -8), center + Vector2(0, 7), Color(0.92, 0.95, 1), 2.0)
-	elif family == "goblin_grunt":
+	elif family == "slimebug":
 		var ear := color.darkened(0.15)
 		draw_colored_polygon(PackedVector2Array([
 			center + Vector2(-8, -2),
@@ -86,15 +86,6 @@ func _draw_family(rect: Rect2) -> void:
 		]), color)
 		draw_line(center + Vector2(0, -6), center + Vector2(0, 6), Color(0.95, 0.95, 0.9), 2.0)
 		draw_line(center + Vector2(-4, 0), center + Vector2(4, 0), Color(0.95, 0.95, 0.9), 2.0)
-	elif family == "veteran":
-		draw_colored_polygon(PackedVector2Array([
-			center + Vector2(-8, -10),
-			center + Vector2(8, -10),
-			center + Vector2(8, 8),
-			center + Vector2(-8, 8),
-		]), color)
-		draw_line(center + Vector2(-4, -6), center + Vector2(-4, 4), Color(0.9, 0.92, 0.95), 2.0)
-		draw_line(center + Vector2(4, -6), center + Vector2(4, 4), Color(0.9, 0.92, 0.95), 2.0)
 	elif family == "warden":
 		draw_line(center + Vector2(0, -12), center + Vector2(0, 12), color, 3.0)
 		draw_line(center + Vector2(-7, -4), center + Vector2(7, -4), color, 3.0)

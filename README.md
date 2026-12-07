@@ -85,7 +85,7 @@ Press **New Game** to open the Campaign Map (see below) and choose a battle node
 
 To add a new unit or enemy, add `.tres` files under `data/units/` and `data/enemies/`; to change the battle, edit `BattleSetup.create_first_battle()`.
 
-**Balance** lives in the data files: `data/units/footman.tres`, `data/units/goblin_grunt.tres` and `data/abilities/strike.tres` (health, attack, defense, `move_speed`, `attack_range`, `attack_speed`, ability cooldown and power). The damage formula itself is `BattleSimulation.calculate_damage()`.
+**Balance** lives in the data files: `data/units/footman.tres`, `data/units/slimebug.tres` and `data/abilities/strike.tres` (health, attack, defense, `move_speed`, `attack_range`, `attack_speed`, ability cooldown and power). The damage formula itself is `BattleSimulation.calculate_damage()`.
 
 ### Army Management
 - **Rules** live in `ArmyState` (`scripts/logic/army_state.gd`, pure logic). There is exactly one population number per unit type: the total owned, including any deployed soldiers. Owning 25 Footmen means 25 whether or not they are deployed. The cap is 40 owned per type, and there are 3 deployment slots.

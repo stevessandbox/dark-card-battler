@@ -61,8 +61,9 @@ that still need design decisions. Update it as milestones are completed.
     access may require a rare technology/quest unlock.
 
 Goblin roster work is tracked separately below. The former
-Grunt/Hobgoblin/Orc tree is superseded; finalize the revised Goblin
-hierarchy and recipes before implementation.
+Grunt/Hobgoblin/Orc tree is superseded. The implemented recruitable
+Goblin unit id is `slimebug` (display name Slimebug), using the former
+Goblin Grunt stats. Further Goblin recipes are not implemented.
 
 ### Agreed archetype / instinct scope
 
@@ -681,8 +682,10 @@ narrative consequences rather than graphic depiction.
 ```
 
 -   **Slimebug:** basic low-status melee Goblin and menial member of
-    Goblin society. At 50% health it flees for 5 seconds, leaving slime
-    behind that slows enemies pursuing it.
+    Goblin society. The current `slimebug` resource is the renamed Goblin
+    Grunt: same stats, no flee or slime trail yet. At 50% health it is
+    intended to flee for 5 seconds, leaving slime behind that slows
+    enemies pursuing it.
 -   **Scumbucket:** ranged Goblin that throws buckets of filth. Narratively
     a creditor/opportunist seeking quick profit. The Scumbucket lineage
     establishes the faction's distinctive big-nosed appearance.
@@ -845,8 +848,11 @@ discovered epic/legendary evolutions.
 - Later in the campaign, introduce epic or legendary units derived from
   the advanced branches: Crossbowman, Ballista, Warden and Justiciar.
 
-Ravager is reserved for a future darker-aligned Human faction, not the
-current Solace roster.
+Implemented recipes today: Footman → Archer, Footman → Knight (3 Footmen,
+the former Veteran ratio and combat stats, on `knight.tres`), and
+Knight → Warden (2 Knights). Justiciar is not implemented. Ravager remains
+as unit data and is reserved for a future darker-aligned Human faction,
+not the current Solace roster. No Solace recipe produces Ravager.
 
 ### Solace Justiciar and Ordo Verus
 

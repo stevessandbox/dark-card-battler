@@ -3,8 +3,8 @@ extends GameDefinition
 ## One population transformation. The logic never names a unit family.
 ##
 ## A source may have several recipes. That is a branch. `source_count` and
-## `yield_count` are one whole operation: three Footmen become one Veteran,
-## two Footmen become one Archer, and two Veterans become one Warden or Ravager.
+## `yield_count` are one whole operation: three Footmen become one Knight,
+## two Footmen become one Archer, and two Knights become one Warden.
 ## A quantity that is not a whole number of operations is refused.
 ##
 ## `condition_id` is empty for a recipe the player can use now. A non-empty id

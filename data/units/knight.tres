@@ -4,15 +4,17 @@
 
 [resource]
 script = ExtResource("1_unit")
-max_health = 120
-attack = 12
+max_health = 96
+attack = 7
 defense = 3
+move_speed = 68.0
 attack_range = 18.0
+attack_speed = 1.35
 ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.435, 0.659, 0.863, 1)
 id = &"knight"
 family_id = &"human_infantry"
 combat_role = &"infantry"
-roster_order = 50
+roster_order = 20
 display_name = "Knight"
-description = "A sturdy front-line fighter."
+description = "Hardened line infantry. Sturdier than Footmen, and ready to specialise."

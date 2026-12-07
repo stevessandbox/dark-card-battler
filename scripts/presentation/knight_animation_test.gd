@@ -9,7 +9,7 @@ const ATTACK_FPS := 11.0
 ## walk_01 and walk_09 are the same standing pose. The stride is 02 through 08.
 const WALK_LOOP_FIRST := 2
 const WALK_LOOP_LAST := 8
-const FRAME_ROOT := "res://assets/units/human/knight/animations"
+const FRAME_ROOT := "res://assets/units/solace_human/knight/animations"
 const KNIGHT_X := 640.0
 const GROUND_Y := 640.0
 ## Texture pixels from the sprite centre down to the soles. Measured from the frames.

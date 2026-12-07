@@ -17,7 +17,7 @@ facing = Vector2(1, 0)
 [sub_resource type="Resource" id="block_enemy"]
 script = ExtResource("2_block")
 team = 1
-unit_id = &"goblin_grunt"
+unit_id = &"slimebug"
 count = 3
 formation_id = &"line"
 doctrine = 0

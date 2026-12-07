@@ -14,7 +14,7 @@ const MAX_POPULATION := 40
 ## Unit types the player can recruit. Evolved types are not added here: vendors
 ## and the reliquary keep offering only this list. An evolved type is tracked
 ## once evolution adopts it.
-const AVAILABLE_UNIT_IDS := [&"footman", &"goblin_grunt"]
+const AVAILABLE_UNIT_IDS := [&"footman", &"slimebug"]
 
 ## unit id -> total owned.
 var _owned: Dictionary = {}

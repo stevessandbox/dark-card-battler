@@ -10,7 +10,7 @@ const UNIT_ID := &"knight"
 const DISPLAY_SCALE := 0.5
 ## Texture pixels from the sprite centre down to the soles.
 const FEET_OFFSET := 124.0
-const FRAME_ROOT := "res://assets/units/human/knight/animations"
+const FRAME_ROOT := "res://assets/units/solace_human/knight/animations"
 const WALK_FIRST := 2
 const WALK_LAST := 8
 const WALK_FRAME_COUNT := WALK_LAST - WALK_FIRST + 1

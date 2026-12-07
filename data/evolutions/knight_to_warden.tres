@@ -4,11 +4,11 @@
 
 [resource]
 script = ExtResource("1_recipe")
-source_id = &"veteran"
+source_id = &"knight"
 destination_id = &"warden"
 source_count = 2
 yield_count = 1
 provisions_each = 6
-id = &"veteran_to_warden"
+id = &"knight_to_warden"
 display_name = "Wardens"
-description = "Veterans become Wardens: durable spearmen with a long reach and a slow, heavy thrust. Their doctrine is unchanged."
+description = "Knights become Wardens: durable spearmen with a long reach and a slow, heavy thrust. Their doctrine is unchanged."
