@@ -279,6 +279,7 @@ func inflict_damage(unit: BattleUnit, amount: int) -> void:
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
 		_alive_counts[unit.team] -= 1
+		_forget_target(unit.id)
 		unit_died.emit(unit.id)
 
 
@@ -346,7 +347,10 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	if not target.alive or target.team == unit.team:
 		return false
 	if unit.projectile_profile != null:
-		return _arm_profiled_shot(unit, target)
+		if not _arm_profiled_shot(unit, target):
+			return false
+		_begin_attack_hold(unit)
+		return true
 	var aim := target.position
 	var travel := aim - unit.position
 	var distance := travel.length()
@@ -368,6 +372,32 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	unit.cooldown_remaining = unit.attack_cooldown
 	unit_attacked.emit(unit.id, target.id)
 	projectile_launched.emit(shot.id, unit.id, target.id)
+	_begin_attack_hold(unit)
+	return true
+
+
+## The attack clip, or the placeholder span when this unit has no clip.
+## Every committed attack waits out that span. A unit that should move
+## while attacking would need its own exception; none is configured.
+func _begin_attack_hold(unit: BattleUnit) -> void:
+	var seconds := 0.0
+	if unit.data != null:
+		seconds = UnitBattleSprite.attack_clip_seconds(unit.data.id)
+	if seconds <= 0.0:
+		seconds = UnitView.LUNGE_DURATION
+	unit.attack_motion_remaining = seconds
+
+
+## Queues one melee strike, or throws a fire bomb, and plants the attacker
+## for the attack clip. Returns false when this soldier cannot attack yet.
+func _commit_melee(unit: BattleUnit, target_id: int, target_position: Vector2, edge_distance: float) -> bool:
+	if edge_distance > _attack_reach(unit) or unit.cooldown_remaining > 0.0:
+		return false
+	if _throw_fire_bomb(unit, target_position):
+		_begin_attack_hold(unit)
+		return true
+	_pending_attacks.append(Vector2i(unit.id, target_id))
+	_begin_attack_hold(unit)
 	return true
 
 
@@ -752,9 +782,20 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
+	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.move_step_requested = 0.0
 	_refresh_slime_slow(unit, dt)
+	# Flee is the existing defensive reaction. It still starts on the same
+	# health tick and replaces a planted attack. Anything else waits the clip out.
 	var panicking := _tick_flee(unit, dt)
+	if panicking:
+		unit.attack_motion_remaining = 0.0
+	else:
+		# A dead target is dropped at once. The swing still finishes, and the
+		# next choice waits until that commitment ends.
+		_drop_invalid_target(unit)
+		if unit.attack_motion_remaining > 0.0:
+			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
 	if unit.evading:
@@ -787,18 +828,16 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
 		return
 
-	# At the hold gap: stand and attack. A shorter preferred distance keeps
-	# walking through weapon range until that gap, and can attack on the way.
-	var reach := _attack_reach(unit)
+	# At the hold gap: stand and attack. Committing stops the soldier for the
+	# whole attack clip, including a swing that starts before the hold gap.
 	var hold := _hold_edge(unit)
 	if edge_distance <= hold:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
-		if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
-			_pending_attacks.append(Vector2i(unit.id, unit.target_id))
+		_commit_melee(unit, unit.target_id, target_position, edge_distance)
 		return
-	if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
-		_pending_attacks.append(Vector2i(unit.id, unit.target_id))
+	if _commit_melee(unit, unit.target_id, target_position, edge_distance):
+		return
 
 	# Strafing out of a jam. Progress is not measured while doing this.
 	if unit.sidestep_remaining > 0.0:
@@ -836,6 +875,28 @@ func _apply_attacks() -> void:
 		if _direct_hit_evaded(attacker, target):
 			continue
 		inflict_damage(target, damage)
+
+
+## Drops a corpse, a missing id, or a friendly. A living target is left for the
+## normal priority rules. Called when a swing is still playing, so the soldier
+## does not keep the dead id, and again implicitly by not selecting until the
+## commitment ends.
+func _drop_invalid_target(unit: BattleUnit) -> void:
+	var target_id := unit.target_id
+	if target_id == BattleUnit.NO_TARGET:
+		return
+	if target_id == BattleUnit.OBJECTIVE_TARGET:
+		if not _objective_alive():
+			unit.target_id = BattleUnit.NO_TARGET
+		return
+	if target_id < 0 or target_id >= units.size() or not units[target_id].alive or units[target_id].team == unit.team:
+		unit.target_id = BattleUnit.NO_TARGET
+
+
+func _forget_target(dead_id: int) -> void:
+	for other in units:
+		if other.target_id == dead_id:
+			other.target_id = BattleUnit.NO_TARGET
 
 
 func _has_valid_target(unit: BattleUnit) -> bool:
@@ -891,7 +952,7 @@ func _separate_units() -> void:
 						_push_apart(unit, units[other_id])
 
 	for unit in units:
-		if unit.alive:
+		if unit.alive and unit.attack_motion_remaining <= 0.0:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
 			_relocate(unit, unit.position + correction)
 
@@ -1500,11 +1561,18 @@ func _update_groups(dt: float) -> void:
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
+	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.move_step_requested = 0.0
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
 	_refresh_slime_slow(unit, dt)
 	var panicking := _tick_flee(unit, dt)
+	if panicking:
+		unit.attack_motion_remaining = 0.0
+	else:
+		_drop_invalid_target(unit)
+		if unit.attack_motion_remaining > 0.0:
+			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
 	if unit.evading:
@@ -1582,7 +1650,6 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
 		return
-	var reach := _attack_reach(unit)
 	var hold := _hold_edge(unit)
 	# A leftover shorter than the movement snap never closes, so the soldier
 	# would stand just outside range until the enemy stepped in.
@@ -1591,11 +1658,10 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		_relocate(unit, unit.position + direction * gap)
 		edge_distance = hold
 	if edge_distance <= hold:
-		if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
-			_pending_attacks.append(Vector2i(unit.id, target_id))
+		_commit_melee(unit, target_id, target_position, edge_distance)
 		return
-	if edge_distance <= reach and unit.cooldown_remaining <= 0.0 and not _throw_fire_bomb(unit, target_position):
-		_pending_attacks.append(Vector2i(unit.id, target_id))
+	if _commit_melee(unit, target_id, target_position, edge_distance):
+		return
 	var desired := unit.position + direction * maxf(0.0, edge_distance - hold)
 	# A committed Flexible soldier may cross the old per-slot radius to reach
 	# the formation's fight. A Disciplined soldier may take one spacing step
@@ -1939,9 +2005,12 @@ func _nearest_hostile_point(group: FormationGroup) -> Vector2:
 ## Shoot while in weapon range, and step toward the preferred distance without
 ## leaving the home slot by more than the normal formation leash.
 func _update_ranged_soldier(unit: BattleUnit, group: FormationGroup, direction: Vector2, edge_distance: float, dt: float) -> void:
+	if unit.attack_motion_remaining > 0.0:
+		return
 	var reach := _attack_reach(unit)
 	if edge_distance <= reach and unit.cooldown_remaining <= 0.0:
-		_launch_ranged(unit, unit.target_id)
+		if _launch_ranged(unit, unit.target_id):
+			return
 	var hold := _hold_edge(unit)
 	var desired := unit.position + direction * (edge_distance - hold)
 	var speed_scale := 1.0
@@ -2343,6 +2412,11 @@ func _threat_allowed(unit: BattleUnit, group: FormationGroup, enemy: BattleUnit)
 	var formation := group.formation
 	if formation == null:
 		return false
+	# Someone already inside this weapon's reach is a threat even on a diagonal
+	# the lane or the forward arc would otherwise ignore. That is what left a
+	# soldier standing on a corpse while the next enemy was beside them.
+	if _gap_between(unit, enemy) <= _contact_range(unit):
+		return true
 	var chasing := _uses_flexible(group) or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
 	if not chasing or formation.engage == FormationData.EngageMode.LOCAL:
 		return true

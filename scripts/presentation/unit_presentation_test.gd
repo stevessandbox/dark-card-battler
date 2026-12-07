@@ -176,7 +176,7 @@ func _lab_problem() -> String:
 	if not slime.sprite_frames.has_animation(&"hit") or not slime.sprite_frames.has_animation(&"death"):
 		return "slimebug is missing hit or death"
 	if knight.sprite_frames.has_animation(&"hit"):
-		return "knight should fall back to the flash instead of a hit clip"
+		return "knight should fall back to the jolt instead of a hit clip"
 	if scum.sprite_frames.get_frame_count(&"idle") != 13 or scum.sprite_frames.get_frame_count(&"attack") != 13 or scum.sprite_frames.get_frame_count(&"hit") != 13 or scum.sprite_frames.get_frame_count(&"death") != 17:
 		return "scumbucket is missing frames"
 	if not scum.sprite_frames.get_frame_texture(&"attack", 0).resource_path.ends_with("scumbucket_attack_01.png"):

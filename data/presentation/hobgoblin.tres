@@ -1,0 +1,68 @@
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
+[ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
+
+[sub_resource type="Resource" id="clip_idle"]
+script = ExtResource("2_clip")
+animation = &"idle"
+folder = "idle"
+file_prefix = "hobgoblin_idle"
+first_frame = 1
+last_frame = 9
+fps = 8.0
+loop = true
+
+[sub_resource type="Resource" id="clip_walk"]
+script = ExtResource("2_clip")
+animation = &"walk"
+folder = "walk"
+file_prefix = "hobgoblin_walk"
+first_frame = 1
+last_frame = 13
+fps = 9.0
+loop = true
+
+[sub_resource type="Resource" id="clip_attack"]
+script = ExtResource("2_clip")
+animation = &"attack"
+folder = "attack"
+file_prefix = "hobgoblin_attack"
+first_frame = 1
+last_frame = 13
+fps = 13.0
+loop = false
+
+[sub_resource type="Resource" id="clip_hit"]
+script = ExtResource("2_clip")
+animation = &"hit"
+folder = "hit"
+file_prefix = "hobgoblin_hit"
+first_frame = 1
+last_frame = 13
+fps = 14.0
+loop = false
+
+[sub_resource type="Resource" id="clip_death"]
+script = ExtResource("2_clip")
+animation = &"death"
+folder = "death"
+file_prefix = "hobgoblin_death"
+first_frame = 1
+last_frame = 13
+fps = 18.0
+loop = false
+
+[resource]
+script = ExtResource("1_presentation")
+unit_id = &"hobgoblin"
+frame_root = "res://assets/units/goblin/hobgoblin/animations"
+visual_scale = 0.46
+ground_offset = 124.0
+shadow_width = 112.0
+shadow_height = 28.0
+shadow_offset = Vector2(4, 3)
+shadow_color = Color(0, 0, 0, 0.34)
+stride_length = 72.0
+stop_speed = 8.0
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

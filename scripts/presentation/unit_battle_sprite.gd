@@ -3,14 +3,16 @@ extends AnimatedSprite2D
 ## Shared battlefield sprite for any unit that has a UnitPresentation.
 ##
 ## Display only. The simulation still decides movement and strikes. Walk
-## playback follows the distance the soldier actually travelled.
+## playback follows the distance the soldier actually travelled. Backing up
+## plays that same cycle in reverse.
 
 const PRESENTATION_ROOT := "res://data/presentation"
 
 static var _frames_by_unit: Dictionary = {}
 
 var presentation: UnitPresentation
-var _shadow: Polygon2D
+var _shadow: Node2D
+var _shown_alpha := 1.0
 var _marks: Node2D
 var _last_logical := Vector2.ZERO
 var _has_sample := false
@@ -19,8 +21,16 @@ signal attack_released
 var _attacking := false
 var _hitting := false
 var _dying := false
+var _jolt := Vector2.ZERO
 var _last_speed := 0.0
+var _last_travel := Vector2.ZERO
 var _release_sent := false
+
+## A backward creep slower than this stays idle, so a standing soldier does not hop.
+const RETREAT_START_SPEED := 1.5
+## Slowest reverse playback while backing up. One walk frame per second is enough
+## for a short retreat to leave the planted pose. Faster travel still uses distance.
+const RETREAT_MIN_PLAYBACK := 1.0
 
 
 static func presentation_for(unit_id: StringName) -> UnitPresentation:
@@ -43,6 +53,16 @@ static func create_for(unit: BattleUnit) -> UnitBattleSprite:
 	return sprite
 
 
+static func attack_clip_seconds(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	var attack := source.clip(&"attack")
+	if attack == null or attack.fps <= 0.0:
+		return 0.0
+	return float(attack.last_frame - attack.first_frame + 1) / attack.fps
+
+
 func reference_speed() -> float:
 	var walk := presentation.clip(&"walk") if presentation != null else null
 	if walk == null:
@@ -55,14 +75,9 @@ func bind(view: UnitView) -> void:
 	name = "UnitSprite"
 	centered = true
 	sprite_frames = _shared_frames(presentation)
-	var shown := presentation.visual_scale
-	_shadow = Polygon2D.new()
-	_shadow.name = "Shadow"
-	_shadow.color = Color(0.0, 0.0, 0.0, 0.32)
-	_shadow.polygon = _ellipse(presentation.shadow_width * 0.5, presentation.shadow_height * 0.5)
-	_shadow.position = presentation.shadow_offset * shown
-	_shadow.scale = Vector2(shown, shown)
+	_shadow = _make_shadow()
 	view.add_child(_shadow)
+	_place_shadow(1.0)
 	view.add_child(self)
 	_marks = StatusMarks.new()
 	_marks.name = "Status"
@@ -76,17 +91,29 @@ func bind(view: UnitView) -> void:
 
 
 func sync(unit: BattleUnit, delta: float) -> void:
+	var travel := Vector2.ZERO
 	var speed := 0.0
 	if _has_sample and delta > 0.0:
-		speed = unit.position.distance_to(_last_logical) / delta
+		travel = unit.position - _last_logical
+		speed = travel.length() / delta
 	_last_logical = unit.position
 	_has_sample = true
 	_last_speed = speed
+	_last_travel = travel
 	_apply_facing(unit.facing)
 	_poll_release()
 	if _attacking or _hitting or _dying:
 		return
-	_sync_locomotion(speed)
+	_sync_locomotion(speed, travel)
+
+
+func is_striking() -> bool:
+	return _attacking
+
+
+func cancel_strike() -> void:
+	_attacking = false
+	_release_sent = true
 
 
 func play_strike() -> void:
@@ -101,11 +128,20 @@ func play_strike() -> void:
 
 
 func play_hit() -> void:
-	if _dying or _attacking or presentation == null or not sprite_frames.has_animation(&"hit"):
+	if _dying or _attacking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
 		return
 	_hitting = true
 	speed_scale = 1.0
 	play(&"hit")
+
+
+## Visual offset only. The planted feet stay on the same line, and the shadow is a sibling.
+func set_visual_jolt(offset: Vector2) -> void:
+	_jolt = offset
+	var shown := scale.x
+	if shown <= 0.001:
+		shown = presentation.visual_scale
+	position = Vector2(0.0, -presentation.ground_offset * shown) + _jolt
 
 
 func play_death() -> void:
@@ -118,7 +154,7 @@ func play_death() -> void:
 	play(&"death")
 
 
-func apply_body(alpha: float, flashed: bool, death_progress: float) -> void:
+func apply_body(alpha: float, _flashed: bool, death_progress: float) -> void:
 	var shrink := 1.0
 	# A death clip already shows the body falling. Extra shrinking would fight
 	# that drawing. Units without a death clip keep the original fade-and-shrink.
@@ -128,12 +164,11 @@ func apply_body(alpha: float, flashed: bool, death_progress: float) -> void:
 	var shown := presentation.visual_scale * shrink
 	scale = Vector2(shown, shown)
 	# The view sits on the projected logical point. The soles stay on that point.
-	position = Vector2(0.0, -presentation.ground_offset * shown)
-	modulate = Color(1.6, 1.6, 1.6, alpha) if flashed else Color(1.0, 1.0, 1.0, alpha)
+	position = Vector2(0.0, -presentation.ground_offset * shown) + _jolt
+	modulate = Color(1.0, 1.0, 1.0, alpha)
+	_shown_alpha = alpha
 	if _shadow != null:
-		_shadow.scale = Vector2(shown, shown)
-		_shadow.position = presentation.shadow_offset * shown
-		_shadow.modulate = Color(1.0, 1.0, 1.0, alpha)
+		_place_shadow(alpha)
 
 
 func visual_crown() -> float:
@@ -162,15 +197,27 @@ func _poll_release() -> void:
 	attack_released.emit()
 
 
-func _sync_locomotion(speed: float) -> void:
-	if speed > presentation.stop_speed and sprite_frames.has_animation(&"walk"):
+func _sync_locomotion(speed: float, travel: Vector2) -> void:
+	var backing := _is_backing_up(travel)
+	var walking := speed > presentation.stop_speed or (backing and speed > RETREAT_START_SPEED)
+	if walking and sprite_frames.has_animation(&"walk"):
 		if animation != &"walk" or not is_playing():
 			play(&"walk")
-		speed_scale = speed / reference_speed()
+		var rate := speed / reference_speed()
+		if backing:
+			rate = -maxf(rate, RETREAT_MIN_PLAYBACK)
+		speed_scale = rate
 	elif sprite_frames.has_animation(&"idle"):
 		if animation != &"idle":
 			play(&"idle")
 		speed_scale = 1.0
+
+
+func _is_backing_up(travel: Vector2) -> bool:
+	if travel.length_squared() <= 0.0000001:
+		return false
+	var facing := Vector2.LEFT if flip_h else Vector2.RIGHT
+	return travel.dot(facing) < 0.0
 
 
 func _apply_facing(facing: Vector2) -> void:
@@ -178,6 +225,41 @@ func _apply_facing(facing: Vector2) -> void:
 		flip_h = true
 	elif facing.x > 0.0:
 		flip_h = false
+	if _shadow != null and presentation != null:
+		_place_shadow(_shown_alpha)
+
+
+func _make_shadow() -> Node2D:
+	var mark: Node2D
+	if presentation.shadow_texture != null:
+		var image := Sprite2D.new()
+		image.texture = presentation.shadow_texture
+		image.centered = true
+		mark = image
+	else:
+		var ellipse := Polygon2D.new()
+		ellipse.polygon = _ellipse(presentation.shadow_width * 0.5, presentation.shadow_height * 0.5)
+		mark = ellipse
+	mark.name = "Shadow"
+	return mark
+
+
+func _place_shadow(body_alpha: float) -> void:
+	if _shadow == null or presentation == null:
+		return
+	var shown := scale.x if scale.x > 0.001 else presentation.visual_scale
+	var offset := presentation.shadow_offset
+	if flip_h:
+		offset.x = -offset.x
+	_shadow.position = offset * shown
+	_shadow.scale = Vector2(shown, shown)
+	var tint := presentation.shadow_color
+	tint.a *= body_alpha
+	if _shadow is Polygon2D:
+		(_shadow as Polygon2D).color = tint
+		_shadow.modulate = Color.WHITE
+	else:
+		_shadow.modulate = tint
 
 
 func _on_animation_finished() -> void:
@@ -189,7 +271,7 @@ func _on_animation_finished() -> void:
 		_hitting = false
 	else:
 		return
-	_sync_locomotion(_last_speed)
+	_sync_locomotion(_last_speed, _last_travel)
 
 
 static func _shared_frames(source: UnitPresentation) -> SpriteFrames:

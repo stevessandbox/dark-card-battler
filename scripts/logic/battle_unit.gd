@@ -49,6 +49,8 @@ var position: Vector2
 var facing: Vector2
 var target_id: int = NO_TARGET
 var cooldown_remaining := 0.0
+## Seconds left in a ranged attack animation. The soldier does not step until it ends.
+var attack_motion_remaining := 0.0
 
 # Bookkeeping used by the simulation's "never stay stuck" safeguard.
 var move_step_requested := 0.0

@@ -8,20 +8,17 @@ signal attack_released
 ## Units with a presentation resource use their frame sets. Every other unit
 ## keeps the placeholder shapes.
 ## All effects are cosmetic and each one means one thing:
-##   attack -> the attacker lunges; a presented unit also plays its attack clip
-##   damage -> the victim flashes white, recoils away from the attacker, and a
-##             damage number floats up
+##   attack -> a presented unit plays its attack clip; the body stays planted
+##   damage -> the sprite jolts a few pixels and a shared floater shows the
+##             damage that was actually applied
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
 
-const LUNGE_DISTANCE := 8.0
+## How long a unit with no attack clip stays planted after it commits.
 const LUNGE_DURATION := 0.18
-const RECOIL_DISTANCE := 5.0
-const FLASH_DURATION := 0.12
+const JOLT_DISTANCE := 4.0
+const JOLT_DURATION := 0.12
 const DEATH_DURATION := 0.7
 const DEATH_END_SCALE := 0.6
-const NUMBER_DURATION := 0.7
-const NUMBER_RISE := 20.0
-const NUMBER_FONT_SIZE := 14
 
 ## Narrower than a body (28 px) so neighbouring health bars never overlap.
 const BAR_SIZE := Vector2(24.0, 4.0)
@@ -39,8 +36,6 @@ const DEAD_COLOR := Color(0.35, 0.35, 0.35)
 const BAR_BACKGROUND := Color(0.08, 0.08, 0.08, 0.85)
 const BAR_FULL := Color(0.35, 0.85, 0.35)
 const BAR_EMPTY := Color(0.9, 0.25, 0.2)
-const FRIENDLY_NUMBER := Color(1.0, 0.55, 0.5)
-const ENEMY_NUMBER := Color(1.0, 0.95, 0.6)
 
 ## Alive units draw above dead ones, so corpses never cover the fight.
 const Z_ALIVE := 1
@@ -50,13 +45,11 @@ const Z_DEAD := 0
 var projection: BattlefieldProjection = BattlefieldProjection.new()
 
 var _unit: BattleUnit
-var _lunge_remaining := 0.0
-var _flash_remaining := 0.0
+var _jolt_remaining := 0.0
 var _recoil_direction := Vector2.ZERO
 ## -1 while alive, then 0..1 over DEATH_DURATION.
 var _death_progress := -1.0
-## Floating damage numbers: { "text": String, "age": float }
-var _numbers: Array[Dictionary] = []
+var _floater: DamageFloater
 var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
 var _sprite: UnitBattleSprite
@@ -72,6 +65,11 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	if _sprite != null:
 		_sprite.bind(self)
 		_sprite.attack_released.connect(func() -> void: attack_released.emit())
+	_floater = DamageFloater.new()
+	_floater.name = "DamageFloater"
+	_floater.z_index = 3
+	add_child(_floater)
+	_place_floater()
 	queue_redraw()
 
 
@@ -82,21 +80,34 @@ func unit_facing() -> Vector2:
 
 
 func play_attack() -> void:
-	_lunge_remaining = LUNGE_DURATION
+	if _sprite != null and _sprite.is_striking():
+		return
 	if _sprite != null:
 		_sprite.play_strike()
 
 
-## Call before play_hit() to say which way the victim should recoil.
+## Call before play_hit() to say which way the blow pushes the sprite.
 func set_recoil_direction(direction: Vector2) -> void:
 	_recoil_direction = direction
 
 
-func play_hit(amount: int) -> void:
-	_flash_remaining = FLASH_DURATION
-	_numbers.append({"text": str(amount), "age": 0.0})
-	if _sprite != null:
-		_sprite.play_hit()
+func play_hit(amount: int, is_critical: bool = false) -> void:
+	_jolt_remaining = JOLT_DURATION
+	if _floater != null:
+		_floater.spawn(amount, is_critical)
+	_place_floater()
+	_apply_visual_jolt()
+	queue_redraw()
+
+
+func jolt_offset() -> Vector2:
+	return _jolt_offset()
+
+
+func shown_damage() -> PackedStringArray:
+	if _floater == null:
+		return PackedStringArray()
+	return _floater.texts()
 
 
 func play_death() -> void:
@@ -110,38 +121,28 @@ func _process(delta: float) -> void:
 	if _unit == null:
 		return
 
-	var offset := Vector2.ZERO
 	var needs_redraw := false
 
-	if _lunge_remaining > 0.0:
-		_lunge_remaining = maxf(0.0, _lunge_remaining - delta)
-		var progress := 1.0 - _lunge_remaining / LUNGE_DURATION
-		offset += _unit.facing * sin(progress * PI) * LUNGE_DISTANCE
-		needs_redraw = true
-
-	if _flash_remaining > 0.0:
-		_flash_remaining = maxf(0.0, _flash_remaining - delta)
-		var progress := 1.0 - _flash_remaining / FLASH_DURATION
-		offset += _recoil_direction * sin(progress * PI) * RECOIL_DISTANCE
-		needs_redraw = true
-
-	for i in range(_numbers.size() - 1, -1, -1):
-		_numbers[i]["age"] += delta
-		if _numbers[i]["age"] >= NUMBER_DURATION:
-			_numbers.remove_at(i)
+	if _jolt_remaining > 0.0:
+		_jolt_remaining = maxf(0.0, _jolt_remaining - delta)
 		needs_redraw = true
 
 	if _death_progress >= 0.0 and _death_progress < 1.0:
 		_death_progress = minf(1.0, _death_progress + delta / DEATH_DURATION)
 		needs_redraw = true
 
-	position = projection.project(_unit.position + offset)
+	position = projection.project(_unit.position)
 
 	if _sprite != null:
+		if _sprite.is_striking() and _unit.flee_remaining > 0.0:
+			_sprite.cancel_strike()
 		_sprite.sync(_unit, delta)
-		_sprite.apply_body(_shown_alpha(), _flash_remaining > 0.0, _death_progress)
+		_sprite.apply_body(_shown_alpha(), false, _death_progress)
+		_apply_visual_jolt()
+	_place_floater()
 
-	if _death_progress >= 1.0 and _numbers.is_empty():
+	var numbers_done := _floater == null or _floater.texts().is_empty()
+	if _death_progress >= 1.0 and numbers_done:
 		visible = false
 		set_process(false)
 		return
@@ -174,32 +175,26 @@ func _draw() -> void:
 		ring_color = ring_color.lerp(DEAD_COLOR, grey)
 		radius *= lerpf(1.0, DEATH_END_SCALE, t)
 		alpha = 1.0 - t
-	elif _flash_remaining > 0.0:
-		body_color = body_color.lerp(Color.WHITE, 0.75)
 	body_color.a = alpha
 	ring_color.a = alpha
 
 	var halo_color := FRIENDLY_HALO if friendly else ENEMY_HALO
 	halo_color.a = alpha
 
+	var jolt := _jolt_offset()
 	draw_circle(_ground_offset(Vector2(0.0, 4.0)), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
-	draw_arc(Vector2.ZERO, radius + HALO_GAP, 0.0, TAU, 32, halo_color, HALO_WIDTH, true)
-	draw_circle(Vector2.ZERO, radius, body_color)
-	draw_arc(Vector2.ZERO, radius, 0.0, TAU, 28, ring_color, 2.0, true)
+	draw_arc(jolt, radius + HALO_GAP, 0.0, TAU, 32, halo_color, HALO_WIDTH, true)
+	draw_circle(jolt, radius, body_color)
+	draw_arc(jolt, radius, 0.0, TAU, 28, ring_color, 2.0, true)
 
 	if _death_progress < 0.0:
 		# Facing is a logical direction. Projecting it keeps the weapon on the
 		# ground plane; at identity settings the vector is unchanged.
 		var facing_visual := _ground_offset(_unit.facing)
-		draw_line(facing_visual * radius * 0.3, facing_visual * (radius + 7.0), ring_color, 3.0, true)
-		if _lunge_remaining > 0.0:
-			var slash_alpha := _lunge_remaining / LUNGE_DURATION
-			var angle := facing_visual.angle()
-			draw_arc(facing_visual * (radius + 4.0), radius * 0.8, angle - 0.9, angle + 0.9, 10, Color(1.0, 1.0, 1.0, slash_alpha), 2.0, true)
+		draw_line(jolt + facing_visual * radius * 0.3, jolt + facing_visual * (radius + 7.0), ring_color, 3.0, true)
 
 		_paint_bar(self, radius, alpha)
 
-	_paint_numbers(self, radius, alpha)
 	_paint_panic(self, radius)
 
 
@@ -210,7 +205,6 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	var alpha := _shown_alpha()
 	if _death_progress < 0.0:
 		_paint_bar(canvas, crown, alpha)
-	_paint_numbers(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
 
 
@@ -238,17 +232,30 @@ func _paint_bar(canvas: CanvasItem, crown: float, alpha: float) -> void:
 	canvas.draw_rect(Rect2(bar_origin, Vector2(BAR_SIZE.x * ratio, BAR_SIZE.y)), fill)
 
 
-func _paint_numbers(canvas: CanvasItem, crown: float, alpha: float) -> void:
-	var font := ThemeDB.fallback_font
-	var friendly := _unit.team == BattleUnit.Team.FRIENDLY
-	var number_color := FRIENDLY_NUMBER if friendly else ENEMY_NUMBER
-	for number in _numbers:
-		var age_ratio: float = number["age"] / NUMBER_DURATION
-		var text_position := Vector2(-20.0, -crown - BAR_GAP - BAR_SIZE.y - 4.0 - NUMBER_RISE * age_ratio)
-		var text_color := Color(number_color, (1.0 - age_ratio * age_ratio) * alpha)
-		var outline_color := Color(0.0, 0.0, 0.0, text_color.a)
-		canvas.draw_string_outline(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, 4, outline_color)
-		canvas.draw_string(font, text_position, number["text"], HORIZONTAL_ALIGNMENT_CENTER, 40.0, NUMBER_FONT_SIZE, text_color)
+func _jolt_offset() -> Vector2:
+	if _jolt_remaining <= 0.0 or _recoil_direction.length_squared() < 0.0001:
+		return Vector2.ZERO
+	var life := clampf(_jolt_remaining / JOLT_DURATION, 0.0, 1.0)
+	var visual := _ground_offset(_recoil_direction.normalized())
+	if visual.length_squared() < 0.0001:
+		visual = _recoil_direction.normalized()
+	else:
+		visual = visual.normalized()
+	return visual * JOLT_DISTANCE * life * life
+
+
+func _apply_visual_jolt() -> void:
+	if _sprite != null:
+		_sprite.set_visual_jolt(_jolt_offset())
+
+
+func _place_floater() -> void:
+	if _floater == null or _unit == null:
+		return
+	var crown := _unit.radius
+	if _sprite != null:
+		crown = _sprite.visual_crown()
+	_floater.position = Vector2(0.0, -crown - BAR_GAP - BAR_SIZE.y - 6.0)
 
 
 ## Logical offset mapped into this soldier's local view space.

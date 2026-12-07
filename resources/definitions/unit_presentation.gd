@@ -13,10 +13,14 @@ extends Resource
 @export var visual_scale: float = 0.5
 ## Texture pixels from the sprite centre to the soles.
 @export var ground_offset: float = 128.0
-## Shadow ellipse at visual_scale 1, in pixels. The sprite scale multiplies it.
+## Ground shadow at visual_scale 1, in pixels. The sprite scale multiplies it.
+## Width and height describe the ellipse under the feet. A texture, when set,
+## replaces that ellipse and is drawn with the same offset, scale and facing.
 @export var shadow_width: float = 96.0
 @export var shadow_height: float = 22.0
 @export var shadow_offset: Vector2 = Vector2(0.0, 4.0)
+@export var shadow_color: Color = Color(0.0, 0.0, 0.0, 0.32)
+@export var shadow_texture: Texture2D
 ## Logical pixels covered by one full walk cycle.
 @export var stride_length: float = 48.0
 ## Below this speed, in logical pixels per second, the soldier stands idle.
