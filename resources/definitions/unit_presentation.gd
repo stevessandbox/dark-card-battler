@@ -21,6 +21,17 @@ extends Resource
 @export var shadow_offset: Vector2 = Vector2(0.0, 4.0)
 @export var shadow_color: Color = Color(0.0, 0.0, 0.0, 0.32)
 @export var shadow_texture: Texture2D
+## Visual melee step toward the target. Zero leaves the sprite planted.
+## Combat never reads these. Only a unit with a distance set plays MeleeLunge.
+@export_group("Melee Lunge")
+@export var melee_lunge_distance: float = 0.0
+## Seconds spent reaching full extension. The peak is the attack clip's contact frame.
+@export var melee_lunge_extend: float = 0.12
+## Seconds spent returning to the planted sprite position after contact.
+@export var melee_lunge_recover: float = 0.18
+## 0 is smoothstep. 1 is linear. See MeleeLunge.Ease.
+@export_enum("Smooth", "Linear") var melee_lunge_ease: int = 0
+@export_group("")
 ## Logical pixels covered by one full walk cycle.
 @export var stride_length: float = 48.0
 ## Below this speed, in logical pixels per second, the soldier stands idle.

@@ -47,7 +47,8 @@ func _run() -> void:
 	_test_hit_feedback()
 	_test_impact_sync()
 	_test_melee_contact()
-	_test_diagonal_engagement()
+	_test_melee_approach()
+	_test_melee_lunge()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -2124,25 +2125,21 @@ func _test_melee_contact() -> void:
 	)
 
 
-func _test_diagonal_engagement() -> void:
-	print("--- diagonal engagement ---")
+func _test_melee_approach() -> void:
+	print("--- melee approach ---")
 	var vertical := BattleSimulation.new(BattleSetup.ARENA)
 	var climber := vertical.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
 	var above := vertical.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 500.0))
 	above.attack = 0
 	above.move_speed = 0.0
-	_tick_for(vertical, 0.6)
-	var stepped_aside := absf(climber.position.x - 400.0) > 8.0 and climber.position.y > 420.0 and above.health == above.max_health
-	var side := signf(climber.position.x - 400.0)
+	var drift := 0.0
 	while above.health == above.max_health and vertical.tick_count < 400:
 		vertical.tick()
-	var engaged := above.health < above.max_health and absf(climber.position.x - 400.0) > 6.0 and signf(climber.position.x - 400.0) == side
-	var planted: Vector2 = climber.position
-	_tick_for(vertical, 0.8)
+		drift = maxf(drift, absf(climber.position.x - 400.0))
 	_check(
-		"a vertical melee approach takes one diagonal side and then attacks",
-		stepped_aside and engaged and climber.position.distance_to(planted) < 8.0 and is_equal_approx(climber.attack_range, 18.0) and is_equal_approx(BattleSimulation.MELEE_DIAGONAL_OFFSET, 24.0) and is_equal_approx(BattleSimulation.MELEE_DIAGONAL_STRENGTH, 1.0),
-		"x %.1f y %.1f hp %d" % [climber.position.x, climber.position.y, above.health]
+		"a vertical melee approach stays on its line and still attacks",
+		drift < 2.0 and climber.position.y > 430.0 and above.health < above.max_health and is_equal_approx(climber.attack_range, 18.0),
+		"drift %.2f y %.1f hp %d" % [drift, climber.position.y, above.health]
 	)
 
 	var level := BattleSimulation.new(BattleSetup.ARENA)
@@ -2156,20 +2153,6 @@ func _test_diagonal_engagement() -> void:
 		walker.position.x > 270.0 and absf(walker.position.y - 400.0) < 2.0 and ahead.health == ahead.max_health
 	)
 
-	var blocked := BattleSimulation.new(BattleSetup.ARENA)
-	var edge := BattleSetup.ARENA.end.x - 20.0
-	var pinned := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(edge, 280.0))
-	var quarry := blocked.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(edge, 500.0))
-	quarry.attack = 0
-	quarry.move_speed = 0.0
-	while quarry.health == quarry.max_health and blocked.tick_count < 500:
-		blocked.tick()
-	_check(
-		"a blocked diagonal still closes and attacks inside the arena",
-		quarry.health < quarry.max_health and pinned.position.x <= BattleSetup.ARENA.end.x - pinned.radius + 0.5 and pinned.alive,
-		"x %.1f hp %d" % [pinned.position.x, quarry.health]
-	)
-
 	var formed := _one_soldier(&"hobgoblin", _strike(), Vector2(360.0, 400.0))
 	var formed_sim: BattleSimulation = formed["sim"]
 	var soldier: BattleUnit = formed["unit"]
@@ -2180,6 +2163,68 @@ func _test_diagonal_engagement() -> void:
 		"a formation closing straight ahead does not peel off vertically",
 		soldier.position.x > 380.0 and absf(soldier.position.y - 400.0) < 6.0 and soldier.target_id == front.id
 	)
+
+
+func _test_melee_lunge() -> void:
+	print("--- melee lunge ---")
+	var sheet := UnitBattleSprite.presentation_for(&"hobgoblin")
+	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
+	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
+	var contact := UnitBattleSprite.attack_contact_seconds(&"hobgoblin")
+	var flat := BattlefieldProjection.new()
+	flat.y_scale = 1.0
+	flat.shear = 0.0
+	var reach := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(600.0, 400.0), 14.0, 14.0, 16.0, flat)
+	var down := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(400.0, 600.0), 14.0, 14.0, 16.0, flat)
+	var slant := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(560.0, 560.0), 14.0, 14.0, 16.0, flat)
+	var crowded := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(430.0, 400.0), 14.0, 14.0, 16.0, flat)
+	var peak := MeleeLunge.sample(contact, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
+	var home := MeleeLunge.sample(contact + 0.18, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
+	var windup := MeleeLunge.sample(contact - 0.12 + 0.03, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
+	_check(
+		"MeleeLunge peaks at the contact frame and returns, and only the Hobgoblin uses it",
+		sheet != null and is_equal_approx(sheet.melee_lunge_distance, 16.0) and is_equal_approx(sheet.melee_lunge_extend, 0.12) and is_equal_approx(sheet.melee_lunge_recover, 0.18) and sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and knight_sheet.melee_lunge_distance == 0.0 and bucket_sheet.melee_lunge_distance == 0.0 and is_equal_approx(contact, 7.0 / 13.0) and peak.distance_to(reach) < 0.01 and home.length() < 0.01 and windup.length() < reach.length() * 0.2 and windup.length() > 1.0 and down.y > 15.0 and absf(down.x) < 0.01 and absf(slant.x) > 8.0 and slant.y > 8.0 and crowded.length() > 0.5 and crowded.length() < 2.5
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var hob := sim.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 420.0))
+	var foe := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 420.0))
+	foe.attack = 0
+	foe.move_speed = 0.0
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(hob)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var shadow := view.get_node("Shadow") as Node2D
+	var shadow_at := shadow.position
+	var world: Vector2 = hob.position
+	var anchor: Vector2 = view.position
+	view.begin_melee_lunge(foe.position, foe.radius)
+	var at_contact: Vector2 = sprite.sample_melee_lunge(contact)
+	var feet := Vector2(0.0, -sprite.presentation.ground_offset * sprite.scale.y)
+	var extended := at_contact.length() > 15.0 and sprite.position.distance_to(feet + at_contact) < 0.05 and hob.position == world and view.position == anchor and shadow.position == shadow_at and absf(sprite.rotation) < 0.001 and is_equal_approx(sprite.scale.x, sprite.scale.y)
+	sprite.sample_melee_lunge(contact + sheet.melee_lunge_recover)
+	var returned := sprite.position.distance_to(feet) < 0.05 and shadow.position == shadow_at
+	view.begin_melee_lunge(foe.position, foe.radius)
+	var restarted: Vector2 = sprite.sample_melee_lunge(0.0)
+	var again: Vector2 = sprite.sample_melee_lunge(contact)
+	_check(
+		"the Hobgoblin lunge stays visual, peaks once, and does not accumulate",
+		extended and returned and restarted.length() < 0.05 and again.length() < 16.5 and again.length() > 15.0 and hob.position == world,
+		"peak %.2f again %.2f" % [at_contact.length(), again.length()]
+	)
+	view.queue_free()
+
+	var plain := UnitView.new()
+	root.add_child(plain)
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	plain.setup(knight)
+	var knight_sprite := plain.get_node("UnitSprite") as UnitBattleSprite
+	var knight_feet := knight_sprite.position
+	plain.begin_melee_lunge(foe.position, foe.radius)
+	knight_sprite.sample_melee_lunge(0.4)
+	_check("a unit without MeleeLunge stays on its planted sprite position", knight_sprite.position.distance_to(knight_feet) < 0.05 and knight_sprite.melee_lunge_offset().length() < 0.01)
+	plain.queue_free()
 
 
 func _test_formation_identity() -> void:
@@ -3016,7 +3061,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle lasts 822 ticks", sim.tick_count == 822, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 777 ticks", sim.tick_count == 777, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))

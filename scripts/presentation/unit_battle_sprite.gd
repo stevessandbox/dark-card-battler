@@ -22,6 +22,15 @@ var _attacking := false
 var _hitting := false
 var _dying := false
 var _jolt := Vector2.ZERO
+## MeleeLunge offset. Replaced every sample. The shadow never reads it.
+var _lunge := Vector2.ZERO
+var _lunge_active := false
+var _lunge_elapsed := 0.0
+var _lunge_contact := 0.0
+var _lunge_extend := 0.0
+var _lunge_recover := 0.0
+var _lunge_full := Vector2.ZERO
+var _lunge_ease := 0
 ## Uniform body scale. Shadows and feet use this so a jolt cannot resize them.
 var _body_scale := 1.0
 var _last_speed := 0.0
@@ -129,6 +138,54 @@ func is_striking() -> bool:
 func cancel_strike() -> void:
 	_attacking = false
 	_release_sent = true
+	_clear_melee_lunge()
+
+
+func begin_melee_lunge(full: Vector2, contact: float, extend: float, recover: float, ease: int) -> void:
+	_lunge_full = full
+	_lunge_contact = contact
+	_lunge_extend = extend
+	_lunge_recover = recover
+	_lunge_ease = ease
+	_lunge_elapsed = 0.0
+	_lunge_active = full.length_squared() > 0.0000001 and contact >= 0.0
+	_lunge = MeleeLunge.sample(0.0, contact, extend, recover, full, ease)
+	_plant_feet()
+
+
+func melee_lunge_offset() -> Vector2:
+	return _lunge
+
+
+## Sets the lunge as if this many seconds of the attack clip had played.
+func sample_melee_lunge(elapsed: float) -> Vector2:
+	_lunge_elapsed = elapsed
+	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease)
+	_plant_feet()
+	return _lunge
+
+
+func _process(_delta: float) -> void:
+	if not _lunge_active or presentation == null:
+		return
+	var clip := presentation.clip(&"attack")
+	if clip == null or clip.fps <= 0.0 or not _attacking:
+		_clear_melee_lunge()
+		return
+	# The attack clip has already stepped this frame, so the lunge matches the drawn frame.
+	var elapsed := (float(frame) + frame_progress) / clip.fps
+	_lunge_elapsed = elapsed
+	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease)
+	_plant_feet()
+	if elapsed >= _lunge_contact + _lunge_recover:
+		_clear_melee_lunge()
+
+
+func _clear_melee_lunge() -> void:
+	_lunge_active = false
+	_lunge_full = Vector2.ZERO
+	_lunge = Vector2.ZERO
+	_plant_feet()
 
 
 func play_strike() -> void:
@@ -162,7 +219,7 @@ func _plant_feet() -> void:
 	var body := scale.y
 	if body <= 0.001:
 		body = presentation.visual_scale
-	position = _jolt + Vector2(0.0, -presentation.ground_offset * body)
+	position = _jolt + _lunge + Vector2(0.0, -presentation.ground_offset * body)
 
 
 func play_death() -> void:
@@ -289,6 +346,7 @@ func _on_animation_finished() -> void:
 		return
 	if animation == &"attack":
 		_attacking = false
+		_clear_melee_lunge()
 	elif animation == &"hit":
 		_hitting = false
 	else:

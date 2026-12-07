@@ -1233,7 +1233,10 @@ func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
 	_views[attacker_id].play_attack()
 	if target_id < 0:
 		return
-	var away := _simulation.units[target_id].position - _simulation.units[attacker_id].position
+	var target := _simulation.units[target_id]
+	var attacker := _simulation.units[attacker_id]
+	_views[attacker_id].begin_melee_lunge(target.position, target.radius)
+	var away := target.position - attacker.position
 	_views[target_id].set_recoil_direction(away.normalized())
 
 

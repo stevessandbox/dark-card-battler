@@ -67,15 +67,10 @@ const SLIME_SLOW_SCALE := 0.6
 const SLIME_SLOW_LINGER := 0.5
 const SLIME_PANIC_SECONDS := 0.45
 
-## Melee units walking straight up or down aim this far to one side, in world pixels.
-## Zero turns the preference off. Horizontal approaches never use it.
-const MELEE_DIAGONAL_OFFSET := 24.0
-## 0 leaves the straight path. 1 walks toward the offset point until the gap is wide enough.
-const MELEE_DIAGONAL_STRENGTH := 1.0
-## The approach counts as vertical when |y| exceeds |x| by this factor.
-const MELEE_DIAGONAL_RATIO := 1.0
 ## Placeholder swings, and clips with no contact frame, connect this far through the plant.
 const PLACEHOLDER_CONTACT_RATIO := 0.5
+## A step that stops on the reach circle can land a fraction of a pixel outside it.
+const REACH_EPSILON := 0.05
 
 ## Walkable area. Units are kept inside it.
 var arena: Rect2
@@ -486,40 +481,11 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 	if not bool(living.get(target.id, false)) or target.team == attacker.team:
 		return
 	var gap := attacker.position.distance_to(target.position) - attacker.radius - target.radius
-	# A few pixels of drift during the swing is still the committed reach.
-	if gap > _attack_reach(attacker) + 4.0:
+	if gap > _attack_reach(attacker) + REACH_EPSILON:
 		return
 	if _direct_hit_evaded(attacker, target):
 		return
 	inflict_damage(target, calculate_damage(attacker, target, _incoming_damage_scale(target)), attacker.id)
-
-
-## Sideways aim while closing on a target that sits mostly above or below.
-## A horizontal approach is returned unchanged. The weapon check still uses the real target.
-func _melee_closing_direction(unit: BattleUnit, target_position: Vector2, direct: Vector2, edge_distance: float, hold: float) -> Vector2:
-	if MELEE_DIAGONAL_STRENGTH <= 0.0 or direct.length_squared() < 0.0001:
-		return direct
-	# The last stretch is straight, so a sideways aim cannot leave the soldier
-	# skating along the outside of weapon range.
-	if edge_distance <= hold + MELEE_DIAGONAL_OFFSET * 0.5:
-		return direct
-	var to_target := target_position - unit.position
-	if absf(to_target.y) <= absf(to_target.x) * MELEE_DIAGONAL_RATIO:
-		return direct
-	if absf(to_target.x) >= MELEE_DIAGONAL_OFFSET:
-		return direct
-	var side := 1.0 if unit.id % 2 == 0 else -1.0
-	if absf(unit.position.x - target_position.x) >= 1.0:
-		side = signf(unit.position.x - target_position.x)
-	var flank := Vector2(target_position.x + side * MELEE_DIAGONAL_OFFSET, target_position.y)
-	flank = _clamp_to_arena(flank, unit.radius)
-	if absf(flank.x - target_position.x) < MELEE_DIAGONAL_OFFSET * 0.35:
-		return direct
-	var blended := target_position.lerp(flank, clampf(MELEE_DIAGONAL_STRENGTH, 0.0, 1.0))
-	var travel := blended - unit.position
-	if travel.length_squared() < 0.0001:
-		return direct
-	return travel.normalized()
 
 
 ## Arms the configured throw at the target's current ground position.
@@ -944,12 +910,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var target_radius := _hostile_radius(unit.target_id)
 	var offset := target_position - unit.position
 	var distance := offset.length()
-	var direct := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
-	var edge_distance := distance - unit.radius - target_radius
-	var direction := direct
-	if not _is_ranged(unit):
-		direction = _melee_closing_direction(unit, target_position, direct, edge_distance, _hold_edge(unit))
+	var direction := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
 	unit.facing = direction
+	var edge_distance := distance - unit.radius - target_radius
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
 		return
@@ -1778,12 +1741,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var target_radius := _hostile_radius(target_id)
 	var offset := target_position - unit.position
 	var distance := offset.length()
-	var direct := offset / distance if distance > 0.0001 else group.facing
-	var edge_distance := distance - unit.radius - target_radius
-	var direction := direct
-	if not _is_ranged(unit):
-		direction = _melee_closing_direction(unit, target_position, direct, edge_distance, _hold_edge(unit))
+	var direction := offset / distance if distance > 0.0001 else group.facing
 	unit.facing = direction
+	var edge_distance := distance - unit.radius - target_radius
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
 		return
@@ -1799,19 +1759,6 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
 		return
-	var desired := _leashed_step(unit, group, slot, formation, defending, flexible, direction, edge_distance, hold)
-	# A diagonal step the leash (or the arena) will not allow must not trap the
-	# soldier outside weapon range. Fall back to the straight approach.
-	if direction != direct:
-		var next_gap := desired.distance_to(target_position) - unit.radius - target_radius
-		if next_gap > edge_distance - 0.25:
-			direction = direct
-			unit.facing = direction
-			desired = _leashed_step(unit, group, slot, formation, defending, flexible, direction, edge_distance, hold)
-	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
-
-
-func _leashed_step(unit: BattleUnit, group: FormationGroup, slot: Vector2, formation: FormationData, defending: bool, flexible: bool, direction: Vector2, edge_distance: float, hold: float) -> Vector2:
 	var desired := unit.position + direction * maxf(0.0, edge_distance - hold)
 	# A committed Flexible soldier may cross the old per-slot radius to reach
 	# the formation's fight. A Disciplined soldier may take one spacing step
@@ -1824,7 +1771,7 @@ func _leashed_step(unit: BattleUnit, group: FormationGroup, slot: Vector2, forma
 			limit = leash + formation.front_spacing
 		if from_slot.length() > limit:
 			desired = slot + from_slot.limit_length(limit)
-	return desired
+	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
 
 
 func _travel_speed(unit: BattleUnit) -> float:

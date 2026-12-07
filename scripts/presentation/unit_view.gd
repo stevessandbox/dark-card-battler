@@ -86,6 +86,20 @@ func play_attack() -> void:
 		_sprite.play_strike()
 
 
+## Starts MeleeLunge toward a target. Units without a configured distance stay planted.
+## The unit's world position is not changed.
+func begin_melee_lunge(target_position: Vector2, target_radius: float) -> void:
+	if _sprite == null or _unit == null or _sprite.presentation == null:
+		return
+	var sheet := _sprite.presentation
+	if sheet.melee_lunge_distance <= 0.0 or _unit.data == null:
+		_sprite.begin_melee_lunge(Vector2.ZERO, -1.0, 0.0, 0.0, 0)
+		return
+	var contact := UnitBattleSprite.attack_contact_seconds(_unit.data.id)
+	var full := MeleeLunge.displacement(_unit.position, target_position, _unit.radius, target_radius, sheet.melee_lunge_distance, projection)
+	_sprite.begin_melee_lunge(full, contact, sheet.melee_lunge_extend, sheet.melee_lunge_recover, sheet.melee_lunge_ease)
+
+
 ## Call before play_hit() to say which way the blow pushes the sprite.
 func set_recoil_direction(direction: Vector2) -> void:
 	_recoil_direction = direction
