@@ -32,8 +32,10 @@ extends GameDefinition
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
 
 @export_group("References")
-## Ids of AbilityData entries this unit starts with.
+## Ids of AbilityData entries this unit starts with. The first is the basic attack.
 @export var ability_ids: Array[StringName] = []
+## Signature ability, such as Blood Rain. Empty for a soldier whose only action is the basic attack.
+@export var signature_ability: AbilityData
 ## UnitFamily id. Empty hides the type from the army screen. A family is a
 ## navigation group, not an evolution chain and not a combat role.
 @export var family_id: StringName = &""

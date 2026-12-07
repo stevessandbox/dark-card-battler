@@ -38,7 +38,8 @@ var projectile_profile: ProjectileProfile
 var preferred_distance: float = 0.0
 ## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
 var evasion: float = 0.0
-## Seconds between attacks: ability cooldown / attack_speed.
+## Seconds between attacks at the unit's base attack speed: ability cooldown / attack_speed.
+## Blood Rain does not write this. It changes effective_attack_cooldown().
 var attack_cooldown: float
 var radius: float = DEFAULT_RADIUS
 
@@ -85,6 +86,23 @@ var slime_travel := 0.0
 var slime_slow_remaining := 0.0
 ## Brief readable cue when the panic starts. Presentation only reads it.
 var flee_panic_remaining := 0.0
+## Extra attack speed from an area such as Blood Rain. 0.2 means 20% more attacks.
+## The base attack_speed on the definition is left alone.
+var attack_speed_bonus := 0.0
+var has_blood_rain := false
+var blood_rain_radius := 0.0
+var blood_rain_duration := 0.0
+var blood_rain_cooldown_time := 0.0
+## Seconds until this soldier may invoke again. Counts in simulation time from the moment the rain starts.
+var blood_rain_cooldown := 0.0
+var blood_rain_bonus := 0.0
+var blood_rain_family: StringName = &""
+## Invocation cast. The rain starts at invocation_release, not when the animation begins.
+var invoking := false
+var invocation_elapsed := 0.0
+var invocation_length := 0.0
+var invocation_release := 0.0
+var invocation_released := false
 
 
 func _init(
@@ -121,5 +139,48 @@ func _init(
 		projectile_speed = maxf(0.0, ability.projectile_speed)
 		projectile_profile = ability.projectile_profile
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
+	if unit_data.signature_ability != null and unit_data.signature_ability.kind == AbilityData.Kind.BLOOD_RAIN:
+		configure_blood_rain(unit_data.signature_ability)
 
 	health = max_health
+
+
+## Copies a Blood Rain definition onto this soldier. The resource itself is not modified.
+func configure_blood_rain(ability: AbilityData) -> void:
+	if ability == null or ability.kind != AbilityData.Kind.BLOOD_RAIN:
+		return
+	has_blood_rain = true
+	blood_rain_radius = maxf(0.0, ability.area_radius)
+	blood_rain_duration = maxf(0.0, ability.area_duration)
+	blood_rain_cooldown_time = maxf(0.0, ability.cooldown)
+	blood_rain_bonus = maxf(0.0, ability.attack_speed_bonus)
+	blood_rain_family = ability.affected_family_id
+
+
+## Seconds between attacks after attack_speed_bonus. A 0.2 bonus divides the wait by 1.2.
+func effective_attack_cooldown() -> float:
+	return attack_cooldown / maxf(1.0 + attack_speed_bonus, 0.01)
+
+
+## Sets the attack-speed bonus and rescales an in-progress wait so the rate changes immediately.
+## Setting the same value again does nothing, so a second rain cannot stack.
+func set_attack_speed_bonus(bonus: float) -> void:
+	var next := maxf(0.0, bonus)
+	if is_equal_approx(next, attack_speed_bonus):
+		return
+	var before := effective_attack_cooldown()
+	attack_speed_bonus = next
+	var after := effective_attack_cooldown()
+	if cooldown_remaining > 0.0 and before > 0.000001:
+		cooldown_remaining *= after / before
+
+
+func begin_attack_cooldown() -> void:
+	cooldown_remaining = effective_attack_cooldown()
+
+
+func cancel_invocation() -> void:
+	invoking = false
+	invocation_elapsed = 0.0
+	invocation_length = 0.0
+	invocation_released = false

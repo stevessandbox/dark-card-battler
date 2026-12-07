@@ -24,6 +24,10 @@ signal projectile_launched(projectile_id: int, source_id: int, target_id: int)
 ## Fired when a projectile arrives, expires, or is dropped because the battle ended.
 ## `hit` is true only when damage was applied to the aimed soldier.
 signal projectile_resolved(projectile_id: int, target_id: int, hit: bool)
+## Fired when a signature cast begins. The effect itself waits for the clip's release frame.
+signal unit_invoked(unit_id: int)
+## Fired when Blood Rain becomes active. The bonus is applied in the same tick.
+signal blood_rain_started(rain_id: int, caster_id: int)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
 
@@ -87,6 +91,10 @@ var bombs: Array[FireBomb] = []
 var projectiles: Array[Projectile] = []
 var _armed_throws: Array[ArmedThrow] = []
 var effects: Array[EnvironmentalEffect] = []
+## Active and expired Blood Rains. Expired entries stay so ids remain stable.
+var blood_rains: Array[BloodRain] = []
+## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
+var paused := false
 var _has_evade := false
 
 var _accumulator := 0.0
@@ -283,6 +291,8 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 	unit_damaged.emit(unit.id, amount, attacker_id)
 	if unit.health == 0:
 		unit.alive = false
+		unit.cancel_invocation()
+		unit.set_attack_speed_bonus(0.0)
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
 		_alive_counts[unit.team] -= 1
@@ -312,7 +322,7 @@ func _throw_fire_bomb(unit: BattleUnit, target_position: Vector2) -> bool:
 	if unit.ability_kind != AbilityData.Kind.FIRE_BOMB or unit.fire_bomb == null:
 		return false
 	launch_fire_bomb(unit.position, target_position, unit.fire_bomb)
-	unit.cooldown_remaining = unit.attack_cooldown
+	unit.begin_attack_cooldown()
 	unit_attacked.emit(unit.id, unit.target_id)
 	return true
 
@@ -376,7 +386,7 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	shot.remaining_lifetime = distance / maxf(unit.projectile_speed, 1.0) + TICK_SECONDS
 	shot.active = true
 	projectiles.append(shot)
-	unit.cooldown_remaining = unit.attack_cooldown
+	unit.begin_attack_cooldown()
 	unit_attacked.emit(unit.id, target.id)
 	projectile_launched.emit(shot.id, unit.id, target.id)
 	_begin_attack_hold(unit)
@@ -406,7 +416,7 @@ func _commit_melee(unit: BattleUnit, target_id: int, target_position: Vector2, e
 	for strike in _melee_strikes:
 		if strike.attacker_id == unit.id and not strike.resolved:
 			return false
-	unit.cooldown_remaining = unit.attack_cooldown
+	unit.begin_attack_cooldown()
 	unit_attacked.emit(unit.id, target_id)
 	var strike := MeleeStrike.new()
 	strike.attacker_id = unit.id
@@ -496,7 +506,7 @@ func _arm_profiled_shot(unit: BattleUnit, target: BattleUnit) -> bool:
 			return false
 	var dealt := calculate_damage(unit, target, _incoming_damage_scale(target))
 	arm_projectile(unit, target.position, unit.projectile_profile, target.id, dealt)
-	unit.cooldown_remaining = unit.attack_cooldown
+	unit.begin_attack_cooldown()
 	return true
 
 
@@ -823,7 +833,7 @@ func _incoming_damage_scale(unit: BattleUnit) -> float:
 
 ## Feed real elapsed time in; runs as many fixed ticks as that time covers.
 func advance(delta: float) -> void:
-	if result != Result.ONGOING:
+	if paused or result != Result.ONGOING:
 		return
 	_accumulator += delta
 	var ticks := 0
@@ -838,7 +848,7 @@ func advance(delta: float) -> void:
 
 ## Runs exactly one fixed step. Public so tests can run battles without real time.
 func tick() -> void:
-	if result != Result.ONGOING:
+	if paused or result != Result.ONGOING:
 		return
 	tick_count += 1
 	elapsed += TICK_SECONDS
@@ -855,6 +865,8 @@ func tick() -> void:
 			_update_unit(unit, TICK_SECONDS)
 	_advance_melee_strikes()
 	_apply_attacks()
+	_advance_invocations()
+	_refresh_blood_rains()
 	_apply_effects()
 	_separate_units()
 	_update_stuck_state(TICK_SECONDS)
@@ -864,6 +876,82 @@ func tick() -> void:
 		battle_ended.emit(result)
 
 
+func _begin_invocation(unit: BattleUnit) -> bool:
+	if unit == null or not unit.alive or not unit.has_blood_rain or unit.invoking:
+		return false
+	if unit.blood_rain_cooldown > 0.0 or unit.attack_motion_remaining > 0.0:
+		return false
+	if unit.data == null:
+		return false
+	var length := UnitBattleSprite.invocation_clip_seconds(unit.data.id)
+	var release := UnitBattleSprite.invocation_release_seconds(unit.data.id)
+	if length <= 0.0 or release < 0.0:
+		return false
+	unit.invoking = true
+	unit.invocation_elapsed = 0.0
+	unit.invocation_length = length
+	unit.invocation_release = minf(release, length)
+	unit.invocation_released = false
+	unit_invoked.emit(unit.id)
+	return true
+
+
+func _advance_invocations() -> void:
+	for unit in units:
+		if not unit.invoking:
+			continue
+		if not unit.alive:
+			unit.cancel_invocation()
+			continue
+		unit.invocation_elapsed += TICK_SECONDS
+		if not unit.invocation_released and unit.invocation_elapsed + 0.0000001 >= unit.invocation_release:
+			unit.invocation_released = true
+			_activate_blood_rain(unit)
+		if unit.invocation_elapsed + 0.0000001 >= unit.invocation_length:
+			unit.invoking = false
+
+
+func _activate_blood_rain(unit: BattleUnit) -> void:
+	if unit == null or not unit.alive or not unit.has_blood_rain:
+		return
+	var rain := BloodRain.new()
+	rain.id = blood_rains.size()
+	rain.caster_id = unit.id
+	rain.position = unit.position
+	rain.radius = unit.blood_rain_radius
+	rain.duration = unit.blood_rain_duration
+	rain.remaining = unit.blood_rain_duration
+	rain.family_id = unit.blood_rain_family
+	rain.attack_speed_bonus = unit.blood_rain_bonus
+	rain.active = true
+	rain.born_tick = tick_count
+	blood_rains.append(rain)
+	unit.blood_rain_cooldown = unit.blood_rain_cooldown_time
+	blood_rain_started.emit(rain.id, unit.id)
+
+
+func _refresh_blood_rains() -> void:
+	for rain in blood_rains:
+		if not rain.active:
+			continue
+		var caster := get_unit(rain.caster_id)
+		if caster != null and caster.alive:
+			rain.position = caster.position
+		if tick_count == rain.born_tick:
+			continue
+		rain.remaining -= TICK_SECONDS
+		if rain.remaining <= 0.0000001:
+			rain.active = false
+			rain.remaining = 0.0
+	for unit in units:
+		var bonus := 0.0
+		if unit.alive and unit.data != null:
+			for rain in blood_rains:
+				if rain.covers(unit):
+					bonus = maxf(bonus, rain.attack_speed_bonus)
+		unit.set_attack_speed_bonus(bonus)
+
+
 func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if unit.group_id != BattleUnit.NO_GROUP:
 		_update_grouped_unit(unit, dt)
@@ -871,6 +959,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
+	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.move_step_requested = 0.0
 	_refresh_slime_slow(unit, dt)
 	# Flee is the existing defensive reaction. It still starts on the same
@@ -879,11 +968,12 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if panicking:
 		unit.attack_motion_remaining = 0.0
 		_cancel_melee_strikes(unit.id)
+		unit.cancel_invocation()
 	else:
 		# A dead target is dropped at once. The swing still finishes, and the
 		# next choice waits until that commitment ends.
 		_drop_invalid_target(unit)
-		if unit.attack_motion_remaining > 0.0:
+		if unit.invoking or unit.attack_motion_remaining > 0.0:
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
@@ -895,6 +985,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if panicking:
 		_step_flee(unit, dt)
 		_lay_slime(unit, origin)
+		return
+	if _begin_invocation(unit):
 		return
 
 	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
@@ -951,14 +1043,14 @@ func _apply_attacks() -> void:
 	for pair in _pending_attacks:
 		var attacker := units[pair.x]
 		if pair.y == BattleUnit.OBJECTIVE_TARGET:
-			attacker.cooldown_remaining = attacker.attack_cooldown
+			attacker.begin_attack_cooldown()
 			unit_attacked.emit(attacker.id, BattleUnit.OBJECTIVE_TARGET)
 			_damage_objective(attacker)
 			continue
 		var target := units[pair.y]
 		if not target.alive:
 			continue
-		attacker.cooldown_remaining = attacker.attack_cooldown
+		attacker.begin_attack_cooldown()
 		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
 		unit_attacked.emit(attacker.id, target.id)
 		if _direct_hit_evaded(attacker, target):
@@ -1651,6 +1743,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
+	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.move_step_requested = 0.0
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
@@ -1659,9 +1752,10 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if panicking:
 		unit.attack_motion_remaining = 0.0
 		_cancel_melee_strikes(unit.id)
+		unit.cancel_invocation()
 	else:
 		_drop_invalid_target(unit)
-		if unit.attack_motion_remaining > 0.0:
+		if unit.invoking or unit.attack_motion_remaining > 0.0:
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
@@ -1673,6 +1767,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if panicking:
 		_step_flee(unit, dt)
 		_lay_slime(unit, origin)
+		return
+	if _begin_invocation(unit):
 		return
 	var group := groups[unit.group_id]
 	var formation := group.formation

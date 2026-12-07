@@ -52,6 +52,7 @@ var _death_progress := -1.0
 var _floater: DamageFloater
 var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
+var _drawn_bonus := -1.0
 var _sprite: UnitBattleSprite
 
 
@@ -103,6 +104,15 @@ func begin_melee_lunge(target_position: Vector2, target_radius: float) -> void:
 ## Call before play_hit() to say which way the blow pushes the sprite.
 func set_recoil_direction(direction: Vector2) -> void:
 	_recoil_direction = direction
+
+
+func play_invocation() -> void:
+	if _sprite != null:
+		_sprite.play_invocation()
+
+
+func shows_blood_drop() -> bool:
+	return _unit != null and _unit.alive and _unit.attack_speed_bonus > 0.0 and _death_progress < 0.0
 
 
 func play_hit(amount: int, is_critical: bool = false) -> void:
@@ -161,7 +171,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 
-	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0:
+	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus):
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
@@ -172,6 +182,7 @@ func _draw() -> void:
 		return
 	_drawn_health = _unit.health
 	_drawn_facing = _unit.facing
+	_drawn_bonus = _unit.attack_speed_bonus
 	if _sprite != null:
 		_sprite.queue_status()
 		return
@@ -210,6 +221,7 @@ func _draw() -> void:
 		_paint_bar(self, radius, alpha)
 
 	_paint_panic(self, radius)
+	_paint_blood_drop(self, radius)
 
 
 ## Health bar and damage numbers for a presented sprite. The sprite covers this node's own draw.
@@ -220,6 +232,28 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	if _death_progress < 0.0:
 		_paint_bar(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
+	_paint_blood_drop(canvas, crown)
+
+
+func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:
+	if not shows_blood_drop():
+		return
+	var anchor := Vector2(14.0, -crown - 14.0)
+	if _sprite != null:
+		var half := 18.0
+		if _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation(&"idle") and _sprite.sprite_frames.get_frame_count(&"idle") > 0:
+			var texture := _sprite.sprite_frames.get_frame_texture(&"idle", 0)
+			if texture != null:
+				half = texture.get_height() * 0.5 * _sprite.scale.y
+		anchor = _sprite.position + Vector2(16.0, -half - 6.0)
+	var drop := Color(0.72, 0.06, 0.08, 0.92)
+	canvas.draw_colored_polygon(PackedVector2Array([
+		anchor + Vector2(0.0, -5.0),
+		anchor + Vector2(4.2, 2.2),
+		anchor + Vector2(0.0, 5.2),
+		anchor + Vector2(-4.2, 2.2),
+	]), drop)
+	canvas.draw_circle(anchor + Vector2(0.0, 2.4), 3.1, drop)
 
 
 func _paint_panic(canvas: CanvasItem, crown: float) -> void:

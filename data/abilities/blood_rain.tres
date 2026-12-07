@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 30.0
+power = 0
+kind = 3
+area_radius = 200.0
+area_duration = 10.0
+attack_speed_bonus = 0.2
+affected_family_id = &"goblin_infantry"
+id = &"blood_rain"
+display_name = "Blood Rain"
+description = "A rain of blood around the caster. Goblins inside it attack 20% faster for 10 seconds. The rain follows the caster. The cooldown starts when the rain does."

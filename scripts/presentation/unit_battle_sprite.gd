@@ -19,6 +19,7 @@ var _has_sample := false
 signal attack_released
 
 var _attacking := false
+var _invoking := false
 var _hitting := false
 var _dying := false
 var _jolt := Vector2.ZERO
@@ -87,6 +88,30 @@ static func attack_contact_seconds(unit_id: StringName) -> float:
 	return float(index) / attack.fps
 
 
+## Seconds the invocation clip plays. Zero when this unit has no invocation.
+static func invocation_clip_seconds(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	var clip := source.clip(&"invocation")
+	if clip == null or clip.fps <= 0.0:
+		return 0.0
+	return float(clip.last_frame - clip.first_frame + 1) / clip.fps
+
+
+## Seconds from the start of the invocation until its release frame.
+## Negative when the clip does not name a release frame.
+static func invocation_release_seconds(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return -1.0
+	var clip := source.clip(&"invocation")
+	if clip == null or clip.fps <= 0.0 or clip.release_frame <= 0:
+		return -1.0
+	var index := mini(clip.release_frame, clip.last_frame) - clip.first_frame
+	return float(index) / clip.fps
+
+
 func reference_speed() -> float:
 	var walk := presentation.clip(&"walk") if presentation != null else null
 	if walk == null:
@@ -126,7 +151,7 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_last_travel = travel
 	_apply_facing(unit.facing)
 	_poll_release()
-	if _attacking or _hitting or _dying:
+	if _attacking or _invoking or _hitting or _dying:
 		return
 	_sync_locomotion(speed, travel)
 
@@ -199,8 +224,17 @@ func play_strike() -> void:
 	_poll_release()
 
 
+func play_invocation() -> void:
+	if _dying or presentation == null or not sprite_frames.has_animation(&"invocation"):
+		return
+	_hitting = false
+	_invoking = true
+	speed_scale = 1.0
+	play(&"invocation")
+
+
 func play_hit() -> void:
-	if _dying or _attacking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
+	if _dying or _attacking or _invoking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
 		return
 	_hitting = true
 	speed_scale = 1.0
@@ -225,6 +259,7 @@ func _plant_feet() -> void:
 func play_death() -> void:
 	_dying = true
 	_attacking = false
+	_invoking = false
 	_hitting = false
 	if presentation == null or not sprite_frames.has_animation(&"death"):
 		return
@@ -347,6 +382,8 @@ func _on_animation_finished() -> void:
 	if animation == &"attack":
 		_attacking = false
 		_clear_melee_lunge()
+	elif animation == &"invocation":
+		_invoking = false
 	elif animation == &"hit":
 		_hitting = false
 	else:

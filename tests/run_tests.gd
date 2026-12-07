@@ -94,6 +94,7 @@ func _run() -> void:
 	_test_projectiles()
 	_test_scumbucket_combat()
 	_test_hobgoblin()
+	_test_blood_rain()
 	_test_slimebug_flee()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
@@ -6700,6 +6701,350 @@ func _test_hobgoblin() -> void:
 	view.queue_free()
 
 
+func _test_blood_rain() -> void:
+	print("--- blood rain ---")
+	var ability: AbilityData = _content.get_ability(&"blood_rain")
+	var data := _unit(&"chieftain")
+	var fresh := ArmyState.new()
+	var invocation := UnitBattleSprite.presentation_for(&"chieftain")
+	var cast: UnitClip = invocation.clip(&"invocation") if invocation != null else null
+	_check(
+		"Blood Rain is a 200px goblin aura on a 30 second cooldown",
+		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 200.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
+	)
+	_check(
+		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
+		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain")
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var chief := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	chief.move_speed = 0.0
+	var keeper := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	keeper.move_speed = 0.0
+	keeper.attack = 0
+	keeper.health = 5000
+	keeper.max_health = 5000
+	var goblin := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(520.0, 400.0))
+	goblin.move_speed = 0.0
+	goblin.attack = 0
+	var future_data := (_unit(&"hobgoblin") as UnitData).duplicate() as UnitData
+	future_data.id = &"future_goblin"
+	var future := sim.add_unit(future_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 560.0))
+	future.move_speed = 0.0
+	var human := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 700.0))
+	human.move_speed = 0.0
+	human.attack = 0
+	var outside := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(820.0, 400.0))
+	outside.move_speed = 0.0
+	var steps := 0
+	var early_rain := false
+	while steps < 107:
+		sim.tick()
+		steps += 1
+		if not sim.blood_rains.is_empty():
+			early_rain = true
+			break
+	var before_frame := sim.blood_rains.is_empty() and chief.invoking and chief.invocation_elapsed < 1.8
+	sim.tick()
+	steps += 1
+	var rain: BloodRain = sim.blood_rains[0] if sim.blood_rains.size() == 1 else null
+	var planted: Vector2 = chief.position
+	_check(
+		"the Invocation release starts a 200px rain on the Chieftain without moving him",
+		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and chief.invoking and is_equal_approx(chief.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 200.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and chief.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and chief.attack_speed_bonus > 0.0 and is_equal_approx(chief.blood_rain_cooldown, 30.0)
+	)
+	var cut := BattleSimulation.new(BattleSetup.ARENA)
+	var interrupted := cut.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	interrupted.move_speed = 0.0
+	var witness := cut.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	witness.move_speed = 0.0
+	witness.attack = 0
+	witness.health = 5000
+	witness.max_health = 5000
+	for _beat in 40:
+		cut.tick()
+	var mid_ritual := interrupted.invoking and cut.blood_rains.is_empty()
+	interrupted.cancel_invocation()
+	for _after in 68:
+		cut.tick()
+	_check("Blood Rain does not start when Invocation is cancelled before frame 19", mid_ritual and cut.blood_rains.is_empty())
+	goblin.position = planted + Vector2(200.0, 0.0)
+	future.position = planted + Vector2(0.0, 200.0)
+	outside.position = planted + Vector2(200.5, 0.0)
+	human.position = planted + Vector2(60.0, 0.0)
+	sim.tick()
+	var on_axis := goblin.attack_speed_bonus > 0.0 and is_equal_approx(outside.attack_speed_bonus, 0.0)
+	var diagonal := Vector2(200.0, 200.0).normalized()
+	goblin.position = planted + diagonal * 199.0
+	sim.tick()
+	var on_circle: bool = on_axis and goblin.attack_speed_bonus > 0.0
+	goblin.position = planted + diagonal * 201.0
+	sim.tick()
+	var past_circle: bool = is_equal_approx(goblin.attack_speed_bonus, 0.0)
+	goblin.position = planted + Vector2(0.0, -200.0)
+	sim.tick()
+	var damage_before := BattleSimulation.calculate_damage(goblin, human)
+	var speed_before := goblin.move_speed
+	var attack_before := goblin.attack
+	var health_before := goblin.health
+	var base_wait := goblin.attack_cooldown
+	_check(
+		"the circle is exactly 200px and only Goblins, including a future Goblin and the Chieftain, are buffed",
+		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.0) and is_equal_approx(outside.attack_speed_bonus, 0.0) and is_equal_approx(chief.attack_speed_bonus, 0.2)
+	)
+	var boosted := goblin.effective_attack_cooldown()
+	goblin.position = planted + Vector2(80.0, 0.0)
+	sim.tick()
+	var stacked := is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(goblin.effective_attack_cooldown(), boosted)
+	goblin.cooldown_remaining = boosted
+	goblin.set_attack_speed_bonus(0.0)
+	var restored_wait := goblin.cooldown_remaining
+	goblin.position = planted + Vector2(260.0, 0.0)
+	sim.tick()
+	_check(
+		"entering twice does not stack, and leaving restores the original attack wait",
+		stacked and is_equal_approx(goblin.attack_speed_bonus, 0.0) and is_equal_approx(restored_wait, base_wait) and is_equal_approx(boosted, base_wait / 1.2) and not is_equal_approx(boosted, base_wait * 0.8) and goblin.attack == attack_before and is_equal_approx(goblin.move_speed, speed_before) and goblin.health == health_before and BattleSimulation.calculate_damage(goblin, human) == damage_before
+	)
+
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	view.setup(goblin)
+	view.set_process(false)
+	var hidden: bool = not view.shows_blood_drop()
+	goblin.position = planted + Vector2(40.0, 0.0)
+	sim.tick()
+	var shown: bool = view.shows_blood_drop()
+	goblin.position = planted + Vector2(260.0, 40.0)
+	sim.tick()
+	var dropped: bool = not view.shows_blood_drop()
+	view.queue_free()
+	_check("the blood drop is shown only while that Goblin is inside the rain", hidden and shown and dropped)
+
+	chief.position = planted + Vector2(-80.0, 0.0)
+	sim.tick()
+	var followed: bool = rain.position.distance_to(chief.position) < 0.01 and rain.active
+	var shower := BloodRainView.new()
+	var cast_rain := BloodRain.new()
+	cast_rain.active = true
+	cast_rain.id = rain.id
+	cast_rain.position = rain.position
+	cast_rain.radius = rain.radius
+	shower.present(sim.elapsed, [cast_rain])
+	var born_drops := shower.live_droplets()
+	var inside := born_drops.size() == BloodRainView.TARGET_DROPS
+	var drop_mean := 0.0
+	var drop_min_x := 99999.0
+	var drop_max_x := -99999.0
+	var drop_min_y := 99999.0
+	var drop_max_y := -99999.0
+	var inner_count := 0
+	var outer_count := 0
+	var rim_count := 0
+	var drop_shortest := 99.0
+	var drop_longest := 0.0
+	var born_at := {}
+	var heart_count := 0
+	var sideways := 0
+	for born_drop in born_drops:
+		var landing: Vector2 = born_drop["logical"]
+		var landing_distance := landing.distance_to(cast_rain.position)
+		if landing_distance > cast_rain.radius:
+			inside = false
+		if landing_distance > cast_rain.radius * 0.92:
+			rim_count += 1
+		if landing_distance < cast_rain.radius * 0.35:
+			heart_count += 1
+		if landing_distance < cast_rain.radius * 0.45:
+			inner_count += 1
+		elif landing_distance > cast_rain.radius * 0.7:
+			outer_count += 1
+		if absf(float(born_drop["vx"])) > 0.001 or float(born_drop["vy"]) < 100.0:
+			sideways += 1
+		var born_head: Vector2 = born_drop["pos"]
+		if born_head.y >= float(born_drop["floor_y"]):
+			inside = false
+		drop_mean += landing_distance
+		drop_min_x = minf(drop_min_x, landing.x)
+		drop_max_x = maxf(drop_max_x, landing.x)
+		drop_min_y = minf(drop_min_y, landing.y)
+		drop_max_y = maxf(drop_max_y, landing.y)
+		var streak: float = born_drop["length"]
+		drop_shortest = minf(drop_shortest, streak)
+		drop_longest = maxf(drop_longest, streak)
+		born_at[born_drop["id"]] = born_drop["pos"]
+	if born_drops.size() > 0:
+		drop_mean /= float(born_drops.size())
+	shower.present(sim.elapsed + 0.2, [cast_rain])
+	var fell_count := 0
+	for fallen_drop in shower.live_droplets():
+		if not born_at.has(fallen_drop["id"]):
+			continue
+		var born_pos: Vector2 = born_at[fallen_drop["id"]]
+		var fallen_pos: Vector2 = fallen_drop["pos"]
+		if absf(fallen_pos.x - born_pos.x) < 0.01 and fallen_pos.y > born_pos.y + 8.0:
+			fell_count += 1
+	var held_at := {}
+	for held_drop in shower.live_droplets():
+		held_at[held_drop["id"]] = held_drop
+	cast_rain.position = rain.position + Vector2(70.0, 0.0)
+	shower.present(sim.elapsed + 0.35, [cast_rain])
+	var stayed_count := 0
+	for stayed_drop in shower.live_droplets():
+		if not held_at.has(stayed_drop["id"]):
+			continue
+		var held_drop: Dictionary = held_at[stayed_drop["id"]]
+		var held_pos: Vector2 = held_drop["pos"]
+		var stayed_pos: Vector2 = stayed_drop["pos"]
+		var held_speed: float = held_drop["vy"]
+		if absf(stayed_pos.x - held_pos.x) < 0.01 and absf(stayed_pos.y - (held_pos.y + held_speed * 0.15)) < 0.05:
+			stayed_count += 1
+	shower.present(sim.elapsed + 1.7, [cast_rain])
+	var splashed: bool = shower.splash_count() > 0 and shower.live_droplets().size() == BloodRainView.TARGET_DROPS
+	cast_rain.active = false
+	shower.present(sim.elapsed + 1.85, [cast_rain])
+	var cleared: bool = shower.live_droplets().is_empty() and shower.splash_count() == 0
+	shower.free()
+	_check(
+		"the rain falls downward inside a soft area and keeps falling when the Chieftain moves",
+		followed and inside and rim_count == 0 and sideways == 0 and heart_count >= 8 and drop_mean > cast_rain.radius * 0.45 and drop_mean < cast_rain.radius * 0.72 and drop_max_x - drop_min_x > 100.0 and drop_max_y - drop_min_y > 100.0 and drop_longest - drop_shortest > 4.0 and fell_count > 40 and stayed_count > 20 and splashed and cleared and BloodRainView.edge_alpha(0.0, 200.0) > BloodRainView.edge_alpha(190.0, 200.0) and is_equal_approx(BloodRainView.edge_alpha(200.0, 200.0), 0.0),
+		"follow=%s inside=%s heart=%d mean=%.1f fell=%d stayed=%d side=%d splash=%s" % [followed, inside, heart_count, drop_mean, fell_count, stayed_count, sideways, splashed]
+	)
+
+	sim.paused = true
+	var frozen_remaining := rain.remaining
+	var frozen_cooldown := chief.blood_rain_cooldown
+	var frozen_elapsed := sim.elapsed
+	sim.advance(4.0)
+	sim.tick()
+	var frozen: bool = is_equal_approx(rain.remaining, frozen_remaining) and is_equal_approx(chief.blood_rain_cooldown, frozen_cooldown) and is_equal_approx(sim.elapsed, frozen_elapsed) and rain.active
+	sim.paused = false
+	var left := rain.remaining
+	var guard := 0
+	while rain.active and guard < 700:
+		sim.tick()
+		guard += 1
+	_check(
+		"tactical pause freezes the rain, and it ends after 10 simulation seconds",
+		frozen and not rain.active and is_equal_approx(goblin.attack_speed_bonus, 0.0) and is_equal_approx(chief.attack_speed_bonus, 0.0) and is_equal_approx(future.attack_speed_bonus, 0.0) and is_equal_approx(float(guard) * BattleSimulation.TICK_SECONDS, left)
+	)
+	var early := false
+	var wait := 0
+	while chief.blood_rain_cooldown > 0.0 and wait < 2000:
+		sim.tick()
+		wait += 1
+		if sim.blood_rains.size() > 1:
+			early = true
+			break
+	var before_second := sim.blood_rains.size()
+	var release_wait := 0
+	while sim.blood_rains.size() < 2 and release_wait < 130:
+		sim.tick()
+		release_wait += 1
+	_check(
+		"the cooldown blocks another Blood Rain until it has elapsed",
+		not early and before_second == 1 and sim.blood_rains.size() == 2 and sim.blood_rains[1].active and is_equal_approx(sim.blood_rains[1].radius, 200.0)
+	)
+
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var plain_hob := plain.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var plain_dummy := plain.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	plain_dummy.move_speed = 0.0
+	plain_dummy.attack = 0
+	plain_dummy.health = 500
+	plain_dummy.max_health = 500
+	var plain_swings: Array[float] = []
+	var record_plain := func(attacker_id: int, _target_id: int) -> void:
+		if attacker_id == plain_hob.id:
+			plain_swings.append(plain.elapsed)
+	plain.unit_attacked.connect(record_plain)
+	_tick_for(plain, 6.0)
+	plain.unit_attacked.disconnect(record_plain)
+	var plain_gaps := plain_swings.size() >= 4
+	var plain_error := 0.0
+	for index in range(1, plain_swings.size()):
+		var plain_delta := absf(plain_swings[index] - plain_swings[index - 1] - plain_hob.attack_cooldown)
+		plain_error = maxf(plain_error, plain_delta)
+		if plain_delta > BattleSimulation.TICK_SECONDS * 1.5:
+			plain_gaps = false
+	_check(
+		"an unbuffed Hobgoblin attacks on Strike's cooldown divided by attack speed 1.1",
+		plain_gaps and is_equal_approx(plain_hob.attack_speed_bonus, 0.0) and is_equal_approx(plain_hob.attack_cooldown, _strike().cooldown / 1.1) and is_equal_approx(plain_hob.effective_attack_cooldown(), plain_hob.attack_cooldown),
+		"swings=%d err=%.4f wait=%.4f" % [plain_swings.size(), plain_error, plain_hob.attack_cooldown]
+	)
+
+	var pace := BattleSimulation.new(BattleSetup.ARENA)
+	var swinger := pace.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var dummy := pace.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	dummy.move_speed = 0.0
+	dummy.attack = 0
+	dummy.health = 500
+	dummy.max_health = 500
+	var pace_rain := BloodRain.new()
+	pace_rain.active = true
+	pace_rain.caster_id = swinger.id
+	pace_rain.position = swinger.position
+	pace_rain.radius = 200.0
+	pace_rain.remaining = 30.0
+	pace_rain.duration = 30.0
+	pace_rain.family_id = &"goblin_infantry"
+	pace_rain.attack_speed_bonus = 0.2
+	pace_rain.born_tick = -1
+	pace.blood_rains.append(pace_rain)
+	var swings: Array[float] = []
+	var record_swing := func(attacker_id: int, _target_id: int) -> void:
+		if attacker_id == swinger.id:
+			swings.append(pace.elapsed)
+	pace.unit_attacked.connect(record_swing)
+	_tick_for(pace, 6.0)
+	pace.unit_attacked.disconnect(record_swing)
+	var gaps_match := swings.size() >= 4
+	var gap_error := 0.0
+	for index in range(1, swings.size()):
+		var gap_delta := absf(swings[index] - swings[index - 1] - swinger.effective_attack_cooldown())
+		gap_error = maxf(gap_error, gap_delta)
+		if gap_delta > BattleSimulation.TICK_SECONDS * 1.5:
+			gaps_match = false
+	var mean_gap := 0.0
+	if swings.size() >= 2:
+		mean_gap = (swings[swings.size() - 1] - swings[0]) / float(swings.size() - 1)
+	var quicker := swinger.attack_cooldown / 1.2
+	var thirty := swinger.attack_cooldown / 1.3
+	_check(
+		"Blood Rain makes a Hobgoblin attack 20 percent faster, which is the base wait divided by 1.2",
+		gaps_match and is_equal_approx(swinger.attack_speed_bonus, 0.2) and is_equal_approx(swinger.effective_attack_cooldown(), quicker) and is_equal_approx(swinger.attack_cooldown, plain_hob.attack_cooldown) and absf(mean_gap - quicker) < absf(mean_gap - thirty) and not is_equal_approx(swinger.effective_attack_cooldown(), swinger.attack_cooldown * 0.8) and not is_equal_approx(swinger.effective_attack_cooldown(), thirty),
+		"swings=%d err=%.4f mean=%.4f eff=%.4f base=%.4f bonus=%.2f" % [swings.size(), gap_error, mean_gap, swinger.effective_attack_cooldown(), swinger.attack_cooldown, swinger.attack_speed_bonus]
+	)
+
+	var bows := BattleSimulation.new(BattleSetup.ARENA)
+	var archer := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var mark := bows.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	mark.move_speed = 0.0
+	mark.attack = 0
+	var bucket := bows.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var bucket_rain := BloodRain.new()
+	bucket_rain.active = true
+	bucket_rain.caster_id = bucket.id
+	bucket_rain.position = bucket.position
+	bucket_rain.radius = 200.0
+	bucket_rain.remaining = 30.0
+	bucket_rain.duration = 30.0
+	bucket_rain.family_id = &"goblin_infantry"
+	bucket_rain.attack_speed_bonus = 0.2
+	bucket_rain.born_tick = -1
+	bows.blood_rains.append(bucket_rain)
+	var shot_steps := 0
+	while bows.projectiles.is_empty() and shot_steps < 40:
+		bows.tick()
+		shot_steps += 1
+	var shot: Projectile = bows.projectiles[0] if not bows.projectiles.is_empty() else null
+	_check(
+		"Blood Rain does not change ranged shots",
+		shot != null and is_equal_approx(shot.speed, 420.0) and is_equal_approx(archer.attack_speed_bonus, 0.0) and is_equal_approx(archer.attack_cooldown, 1.8) and is_equal_approx(bucket.projectile_speed, 0.0) and bucket.projectile_profile != null and bucket.projectile_profile.impact_damage == 6 and is_equal_approx(bucket.effective_attack_cooldown(), bucket.attack_cooldown / 1.2)
+	)
+
+
 func _test_slimebug_flee() -> void:
 	print("--- slimebug flee ---")
 	var arena := BattleSetup.ARENA
@@ -7914,6 +8259,37 @@ func _test_defined_trial_session() -> void:
 	_check(
 		"the hobgoblin field trial launches through the battle view and stays out of the campaign",
 		hob_game.name == "Game" and hob_view.running_trial() == &"hobgoblin_field" and hob_friends == 4 and hob_slimes == 3 and hob_knights == 3 and hob_foes == 4 and hob_sprites == 14 and not hob_game.get_node("%Roster").visible and _gm().development_trial == &"hobgoblin_field" and _gm().session.army.get_owned(&"hobgoblin") == 0 and _gm().session.campaign.get_current_node() == null
+	)
+
+	_gm().start_development_trial(&"chieftain_field")
+	for _frame in 3:
+		await process_frame
+	var chief_game := current_scene
+	var chief_view = chief_game.get_node("%BattleView")
+	var chief_sim: BattleSimulation = chief_view.get_simulation()
+	var chiefs := 0
+	var chief_hobs := 0
+	var chief_bugs := 0
+	var chief_knights := 0
+	var chief_foes := 0
+	var chief_ready := false
+	if chief_sim != null:
+		for unit in chief_sim.units:
+			if unit.data.id == &"chieftain":
+				chiefs += 1
+				chief_ready = unit.has_blood_rain and is_equal_approx(unit.blood_rain_radius, 200.0)
+			elif unit.data.id == &"hobgoblin" and unit.team == BattleUnit.Team.FRIENDLY:
+				chief_hobs += 1
+			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.FRIENDLY:
+				chief_bugs += 1
+			elif unit.data.id == &"knight":
+				chief_knights += 1
+			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.ENEMY:
+				chief_foes += 1
+	var rain_layer: Node2D = chief_view.get_node_or_null("Stage/BloodRain")
+	_check(
+		"the chieftain field trial launches through the battle view and stays out of the campaign",
+		chief_game.name == "Game" and chief_view.running_trial() == &"chieftain_field" and chiefs == 1 and chief_ready and chief_hobs == 4 and chief_bugs == 3 and chief_knights == 3 and chief_foes == 2 and not chief_game.get_node("%Roster").visible and _gm().development_trial == &"chieftain_field" and _gm().session.army.get_owned(&"chieftain") == 0 and _gm().session.campaign.get_current_node() == null and rain_layer != null and rain_layer.z_index == 0 and rain_layer.z_index < UnitView.Z_ALIVE
 	)
 
 	_gm().start_new_game()

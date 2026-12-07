@@ -67,6 +67,7 @@ const TRIAL_IMPACT := Vector2(760.0, 385.0)
 @onready var _camera: Camera2D = %BattlefieldCamera
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
+var _blood_rain: BloodRainView
 var _panning := false
 ## Logical ground to view space. Identity settings match the simulation's pixels.
 var projection := BattlefieldProjection.new()
@@ -131,6 +132,15 @@ func _ready() -> void:
 	# paints over bodies without climbing above the rest of the screen.
 	_hazards.z_index = 1
 	_stage.add_child(_hazards)
+	_blood_rain = BloodRainView.new()
+	_blood_rain.name = "BloodRain"
+	_blood_rain.view = self
+	# Same layer as the stage, and the first child, so the rain paints after the
+	# battlefield fill and before soldiers. A negative z_index draws behind that
+	# opaque ground and the rain disappears. Living soldiers use z_index 1.
+	_blood_rain.z_index = 0
+	_stage.add_child(_blood_rain)
+	_stage.move_child(_blood_rain, 0)
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	reset_view()
@@ -451,6 +461,9 @@ func advance_battle(delta: float) -> void:
 	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty() or not _simulation.projectiles.is_empty():
 		queue_redraw()
 		_refresh_hazards()
+	if _blood_rain != null:
+		_blood_rain.present(_simulation.elapsed, _simulation.blood_rains, projection)
+		_blood_rain.queue_redraw()
 
 
 func is_preparing() -> bool:
@@ -821,6 +834,7 @@ func running_trial() -> StringName:
 
 func _connect_simulation() -> void:
 	_simulation.unit_attacked.connect(_on_unit_attacked)
+	_simulation.unit_invoked.connect(_on_unit_invoked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
@@ -1227,6 +1241,12 @@ func _unit_color(unit_id: StringName) -> Color:
 func _on_attack_released(unit_id: int) -> void:
 	if _simulation != null:
 		_simulation.release_armed_throw(unit_id)
+
+
+func _on_unit_invoked(unit_id: int) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	_views[unit_id].play_invocation()
 
 
 func _on_unit_attacked(attacker_id: int, target_id: int) -> void:

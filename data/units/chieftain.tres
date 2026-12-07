@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+[ext_resource type="Resource" path="res://data/abilities/blood_rain.tres" id="2_rain"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 140
+attack = 9
+defense = 4
+move_speed = 56.0
+attack_range = 18.0
+attack_speed = 1.0
+ability_ids = Array[StringName]([&"strike", &"blood_rain"])
+signature_ability = ExtResource("2_rain")
+placeholder_color = Color(0.48, 0.16, 0.14, 1)
+id = &"chieftain"
+family_id = &"goblin_infantry"
+combat_role = &"infantry"
+roster_order = 40
+display_name = "Goblin Chieftain"
+description = "A Goblin war-leader who fights with an axe and invokes Blood Rain. Provisional: 140 health, attack 9, defense 4, move 56, melee range 18. He is not recruitable, and no evolution cost is set."
