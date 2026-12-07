@@ -5383,8 +5383,8 @@ func _test_knight_presentation() -> void:
 	foot_view.set_process(false)
 	knight_view.set_process(false)
 	enemy_view.set_process(false)
-	var sprite := knight_view.get_node_or_null("KnightSprite") as KnightBattleSprite
-	var enemy_sprite := enemy_view.get_node_or_null("KnightSprite") as KnightBattleSprite
+	var sprite := knight_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var enemy_sprite := enemy_view.get_node_or_null("UnitSprite") as UnitBattleSprite
 	var idle_path := ""
 	var walk_start := ""
 	var walk_end := ""
@@ -5392,10 +5392,10 @@ func _test_knight_presentation() -> void:
 		idle_path = sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
 		walk_start = sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
 		walk_end = sprite.sprite_frames.get_frame_texture(&"walk", 6).resource_path
-	var planted := sprite != null and is_equal_approx(sprite.position.y, -KnightBattleSprite.FEET_OFFSET * KnightBattleSprite.DISPLAY_SCALE)
+	var planted := sprite != null and is_equal_approx(sprite.position.y, -sprite.presentation.ground_offset * sprite.presentation.visual_scale)
 	_check(
-		"only a Knight replaces the placeholder, and both teams share the frames",
-		foot_view.get_node_or_null("KnightSprite") == null and foot_view.get_child_count() == 0 and sprite != null and enemy_sprite != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"walk") == 7 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and idle_path.ends_with("walk_01.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_08.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, KnightBattleSprite.DISPLAY_SCALE)
+		"only a configured unit replaces the placeholder, and both Knight teams share the frames",
+		foot_view.get_node_or_null("UnitSprite") == null and foot_view.get_child_count() == 0 and sprite != null and enemy_sprite != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"walk") == 7 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and not sprite.sprite_frames.has_animation(&"hit") and idle_path.ends_with("walk_01.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_08.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.presentation.ground_offset, 124.0)
 	)
 	_check(
 		"the Knight view stays on the projected logical position",
@@ -5420,7 +5420,7 @@ func _test_knight_presentation() -> void:
 	var phase := sprite.frame
 	knight.position += Vector2(12.0, 0.0)
 	sprite.sync(knight, 0.1)
-	var reference := KnightBattleSprite.reference_speed()
+	var reference := sprite.reference_speed()
 	_check(
 		"walk speed follows distance travelled and keeps the current frame",
 		sprite.animation == &"walk" and sprite.frame == phase and is_equal_approx(half_scale, 60.0 / reference) and is_equal_approx(sprite.speed_scale, 120.0 / reference)
@@ -5432,6 +5432,132 @@ func _test_knight_presentation() -> void:
 	knight.facing = Vector2.RIGHT
 	sprite.sync(knight, 0.1)
 	_check("a Knight stands idle when it stops and faces the way it is looking", facing_left and not sprite.flip_h and sprite.animation == &"idle")
+	_check("the Knight walk cycle still matches its stride and frame rate", is_equal_approx(reference, 48.0 * 9.0 / 7.0))
+	var knight_radius := knight.radius
+	var knight_position := knight.position
+	sprite.presentation.visual_scale = 1.25
+	sprite.apply_body(1.0, false, -1.0)
+	_check(
+		"changing the Knight visual scale keeps the feet planted and does not change the collision footprint",
+		is_equal_approx(sprite.position.y, -124.0 * 1.25) and is_equal_approx(sprite.scale.x, 1.25) and knight.position == knight_position and is_equal_approx(knight.radius, knight_radius) and is_equal_approx(enemy_sprite.presentation.visual_scale, 0.5)
+	)
+	sprite.presentation.visual_scale = 0.5
+	sprite.apply_body(1.0, false, -1.0)
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 300.0))
+	var bug_view := UnitView.new()
+	root.add_child(bug_view)
+	bug_view.setup(bug)
+	bug_view.set_process(false)
+	var bug_sprite := bug_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var bug_idle := ""
+	var bug_walk := ""
+	if bug_sprite != null:
+		bug_idle = bug_sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+		bug_walk = bug_sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+	var bug_planted := bug_sprite != null and is_equal_approx(bug_sprite.position.y, -107.0 * 0.36)
+	_check(
+		"Slimebug loads its own clips without borrowing the Knight frames",
+		bug_sprite != null and bug_sprite.sprite_frames != sprite.sprite_frames and bug_sprite.sprite_frames.get_frame_count(&"idle") == 9 and bug_sprite.sprite_frames.get_frame_count(&"walk") == 9 and bug_sprite.sprite_frames.get_frame_count(&"attack") == 13 and bug_sprite.sprite_frames.get_frame_count(&"hit") == 13 and bug_sprite.sprite_frames.get_frame_count(&"death") == 13 and bug_idle.ends_with("slimebug_idle_01.png") and bug_walk.ends_with("slimebug_walk_01.png") and bug_planted and is_equal_approx(bug_sprite.presentation.visual_scale, 0.36) and is_equal_approx(bug_sprite.presentation.ground_offset, 107.0) and is_equal_approx(bug_sprite.presentation.shadow_width, 110.0) and is_equal_approx(bug_sprite.presentation.shadow_height, 22.0) and is_equal_approx(bug_sprite.presentation.shadow_offset.y, 4.0) and is_equal_approx(bug_sprite.reference_speed(), 30.0)
+	)
+	var bug_radius := bug.radius
+	var bug_position := bug.position
+	bug_sprite.presentation.visual_scale = 0.8
+	bug_sprite.apply_body(1.0, false, -1.0)
+	_check(
+		"changing the Slimebug visual scale keeps its feet planted and leaves the gameplay radius alone",
+		is_equal_approx(bug_sprite.position.y, -107.0 * 0.8) and bug.position == bug_position and is_equal_approx(bug.radius, bug_radius) and is_equal_approx(bug_sprite.scale.x, 0.8)
+	)
+	bug_sprite.presentation.visual_scale = 0.36
+	bug_sprite.apply_body(1.0, false, -1.0)
+	bug_sprite.sync(bug, 0.1)
+	bug.position += Vector2(3.0, 0.0)
+	bug_sprite.sync(bug, 0.1)
+	var bug_scale := bug_sprite.speed_scale
+	var bug_frame := bug_sprite.frame
+	bug.position += Vector2(6.0, 0.0)
+	bug_sprite.sync(bug, 0.1)
+	_check(
+		"Slimebug walk speed follows distance travelled and keeps the current frame",
+		bug_sprite.animation == &"walk" and bug_sprite.frame == bug_frame and is_equal_approx(bug_scale, 30.0 / 30.0) and is_equal_approx(bug_sprite.speed_scale, 60.0 / 30.0)
+	)
+	bug_view.play_attack()
+	bug.position += Vector2(20.0, 0.0)
+	bug_sprite.sync(bug, 0.1)
+	_check("a Slimebug attack is not replaced by walking", bug_sprite.animation == &"attack")
+	bug_sprite.emit_signal("animation_finished")
+	_check("a finished Slimebug attack returns to locomotion", bug_sprite.animation == &"walk")
+	bug_view.play_hit(4)
+	_check("a Slimebug hit plays when it is not attacking", bug_sprite.animation == &"hit" and bug.health == bug.max_health)
+	bug_view.play_attack()
+	_check("an attack replaces the hit reaction", bug_sprite.animation == &"attack")
+	bug_view.play_hit(4)
+	_check("a hit does not interrupt the attack", bug_sprite.animation == &"attack")
+	bug_view.play_death()
+	bug_sprite.apply_body(0.4, false, 1.0)
+	_check("death plays the Slimebug death clip and drops the view behind the living", bug_sprite.animation == &"death" and bug_view.z_index == UnitView.Z_DEAD and bug.alive and is_equal_approx(bug_sprite.scale.x, 0.36))
+	knight_view.play_death()
+	sprite.apply_body(0.4, false, 1.0)
+	_check("a Knight without a death clip still shrinks as it fades", is_equal_approx(sprite.scale.x, 0.5 * 0.6))
+	bug_sprite.emit_signal("animation_finished")
+	_check("a finished death clip does not resume walking", bug_sprite.animation == &"death")
+	var field_army := ArmyState.new()
+	field_army.adopt(&"knight")
+	field_army.set_owned(&"knight", 1)
+	field_army.set_owned(&"slimebug", 4)
+	var field_plan := BattlePreparation.new()
+	field_plan.place(&"knight", Vector2(280.0, 360.0), &"line")
+	field_plan.place(&"slimebug", Vector2(280.0, 460.0), &"line")
+	var field := BattleSetup.create_battle(_content, field_army, field_plan, &"goblin", 5)
+	var field_scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var field_views: Array[UnitView] = []
+	var slime_views: Array[UnitView] = []
+	var field_knight: UnitView = null
+	var radii_before: Array[float] = []
+	for unit in field.units:
+		radii_before.append(unit.radius)
+		var field_view: UnitView = field_scene.instantiate()
+		root.add_child(field_view)
+		field_view.setup(unit, BattlefieldProjection.new())
+		field_view.set_process(false)
+		field_views.append(field_view)
+		if unit.data.id == &"slimebug":
+			slime_views.append(field_view)
+		elif unit.data.id == &"knight":
+			field_knight = field_view
+	var feet_ok := true
+	var scales_ok := true
+	for index in field.units.size():
+		var field_unit: BattleUnit = field.units[index]
+		if field_unit.data.id != &"slimebug":
+			continue
+		var field_view := field_views[index]
+		var field_sprite := field_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		if field_sprite == null or not is_equal_approx(field_sprite.presentation.visual_scale, 0.36) or not is_equal_approx(field_sprite.position.y, -107.0 * 0.36) or field_view.position.distance_to(field_view.projection.project(field_unit.position)) > 0.01:
+			feet_ok = false
+			scales_ok = false
+	if slime_views.size() >= 2:
+		slime_views[0].play_attack()
+		var walker := slime_views[1].get_node("UnitSprite") as UnitBattleSprite
+		var walker_unit := field.units[field_views.find(slime_views[1])]
+		walker.sync(walker_unit, 0.1)
+		walker_unit.position += Vector2(-4.0, 0.0)
+		walker.sync(walker_unit, 0.1)
+	for _step in 30:
+		field.tick()
+	var radii_same := true
+	for index in field.units.size():
+		if not is_equal_approx(field.units[index].radius, radii_before[index]):
+			radii_same = false
+	var attacker_still := slime_views.size() >= 2 and (slime_views[0].get_node("UnitSprite") as UnitBattleSprite).animation == &"attack"
+	var walker_moving := slime_views.size() >= 2 and (slime_views[1].get_node("UnitSprite") as UnitBattleSprite).animation == &"walk"
+	var knight_scale_ok := field_knight != null and is_equal_approx((field_knight.get_node("UnitSprite") as UnitBattleSprite).presentation.visual_scale, 0.5)
+	_check(
+		"a goblin battle shows several Slimebugs beside a Knight without changing collision",
+		field.units.size() == 10 and slime_views.size() == 9 and feet_ok and scales_ok and radii_same and attacker_still and walker_moving and knight_scale_ok
+	)
+	for field_view in field_views:
+		field_view.queue_free()
+	bug_view.queue_free()
 	foot_view.queue_free()
 	knight_view.queue_free()
 	enemy_view.queue_free()
@@ -6297,7 +6423,7 @@ func _test_defined_trial_session() -> void:
 					knight_facing = false
 		var knight_units: Node = knight_view.get_node("%Units")
 		for child in knight_units.get_children():
-			if child.get_node_or_null("KnightSprite") != null:
+			if child.get_node_or_null("UnitSprite") != null:
 				knight_sprites += 1
 	_check(
 		"the knight trial launches through the battle view and stays out of the campaign",

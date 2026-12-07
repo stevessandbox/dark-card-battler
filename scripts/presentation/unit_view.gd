@@ -3,9 +3,10 @@ extends Node2D
 ## Draws one soldier and animates it.
 ##
 ## Display only: it reads a BattleUnit's state every frame and never changes it.
-## Knights use their frame sets. Every other unit keeps the placeholder shapes.
+## Units with a presentation resource use their frame sets. Every other unit
+## keeps the placeholder shapes.
 ## All effects are cosmetic and each one means one thing:
-##   attack -> the attacker lunges; a Knight also plays its swing frames
+##   attack -> the attacker lunges; a presented unit also plays its attack clip
 ##   damage -> the victim flashes white, recoils away from the attacker, and a
 ##             damage number floats up
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
@@ -56,7 +57,7 @@ var _death_progress := -1.0
 var _numbers: Array[Dictionary] = []
 var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
-var _knight: KnightBattleSprite
+var _sprite: UnitBattleSprite
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -65,9 +66,9 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 		projection = shared
 	position = projection.project(unit.position)
 	z_index = Z_ALIVE
-	if KnightBattleSprite.matches(unit):
-		_knight = KnightBattleSprite.new()
-		_knight.bind(self)
+	_sprite = UnitBattleSprite.create_for(unit)
+	if _sprite != null:
+		_sprite.bind(self)
 	queue_redraw()
 
 
@@ -79,8 +80,8 @@ func unit_facing() -> Vector2:
 
 func play_attack() -> void:
 	_lunge_remaining = LUNGE_DURATION
-	if _knight != null:
-		_knight.play_strike()
+	if _sprite != null:
+		_sprite.play_strike()
 
 
 ## Call before play_hit() to say which way the victim should recoil.
@@ -91,11 +92,15 @@ func set_recoil_direction(direction: Vector2) -> void:
 func play_hit(amount: int) -> void:
 	_flash_remaining = FLASH_DURATION
 	_numbers.append({"text": str(amount), "age": 0.0})
+	if _sprite != null:
+		_sprite.play_hit()
 
 
 func play_death() -> void:
 	_death_progress = 0.0
 	z_index = Z_DEAD
+	if _sprite != null:
+		_sprite.play_death()
 
 
 func _process(delta: float) -> void:
@@ -129,9 +134,9 @@ func _process(delta: float) -> void:
 
 	position = projection.project(_unit.position + offset)
 
-	if _knight != null:
-		_knight.sync(_unit, delta)
-		_knight.apply_body(_shown_alpha(), _flash_remaining > 0.0, _death_progress)
+	if _sprite != null:
+		_sprite.sync(_unit, delta)
+		_sprite.apply_body(_shown_alpha(), _flash_remaining > 0.0, _death_progress)
 
 	if _death_progress >= 1.0 and _numbers.is_empty():
 		visible = false
@@ -149,8 +154,8 @@ func _draw() -> void:
 		return
 	_drawn_health = _unit.health
 	_drawn_facing = _unit.facing
-	if _knight != null:
-		_knight.queue_status()
+	if _sprite != null:
+		_sprite.queue_status()
 		return
 
 	var friendly := _unit.team == BattleUnit.Team.FRIENDLY
@@ -194,7 +199,7 @@ func _draw() -> void:
 	_paint_numbers(self, radius, alpha)
 
 
-## Health bar and damage numbers for a Knight. The sprite covers this node's own draw.
+## Health bar and damage numbers for a presented sprite. The sprite covers this node's own draw.
 func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	if _unit == null or _death_progress >= 1.0:
 		return

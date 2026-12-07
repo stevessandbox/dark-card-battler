@@ -1,0 +1,16 @@
+class_name UnitClip
+extends Resource
+## One animation on a unit presentation.
+##
+## Frames stay at their imported size. This only says which files to play.
+
+@export var animation: StringName = &""
+## Folder under the presentation frame root, such as "walk".
+@export var folder: String = ""
+## File name before the frame number. Knight walk frames are walk_02.png,
+## so the prefix is "walk". Slimebug frames are slimebug_walk_01.png.
+@export var file_prefix: String = ""
+@export var first_frame: int = 1
+@export var last_frame: int = 1
+@export var fps: float = 8.0
+@export var loop: bool = false

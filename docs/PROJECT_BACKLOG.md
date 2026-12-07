@@ -1021,7 +1021,10 @@ choice.
       sheets.
 - [ ] Integrate the Human Slave artwork and animations into Godot and
       connect the slave fighters to the Scumqueen entourage system.
-- [ ] Integrate the Slimebug artwork and animations into Godot.
+- [x] Integrate the Slimebug artwork and animations into Godot through
+      the shared unit presentation. Idle, walk, attack, hit and death
+      are configured. Beside the Knight at scale 0.5, Slimebug uses
+      scale 0.36, ground offset 107, and a 30 px walk stride at 9 fps.
 - [ ] Validate the Slimebug's 50%-health flee behaviour and five-second
       slime trail presentation against the actual gameplay implementation.
 
@@ -1044,11 +1047,16 @@ the same source canvas dimensions without implying that every character
 should appear at the same in-game size. Establish each unit's visual
 scale independently while preserving a consistent ground anchor.
 
-- [ ] Inspect the existing sprite import, animation and rendering
+- [x] Inspect the existing sprite import, animation and rendering
       pipeline before choosing where per-unit scale configuration belongs.
+      The shared path is `UnitPresentation` plus `UnitBattleSprite`.
+      Units without a presentation resource keep the placeholder circle.
 - [ ] Establish a baseline in-game visual size using the Solace Footman.
-- [ ] Add configurable per-unit visual scale and ground-anchor/offset
-      settings; keep source spritesheets unchanged.
+- [x] Add configurable per-unit visual scale and ground-anchor/offset
+      settings; keep source spritesheets unchanged. Knight and Slimebug
+      each have a `data/presentation` resource. Knight uses the previous
+      battlefield values. Slimebug is tuned smaller: scale 0.36, ground
+      offset 107, shadow 110 by 22, stride 30 at 9 fps.
 - [ ] Compare units side by side in the actual battlefield and tune
       their relative visual sizes for silhouette, readability and
       believable proportions.
@@ -1059,6 +1067,10 @@ scale independently while preserving a consistent ground anchor.
 - [ ] Test that scaling does not cause foot sliding, ground penetration,
       floating, animation jitter or inconsistent positioning between
       animation states.
+- [ ] Tune the remaining roster the same way: add a presentation
+      resource and frames, without new per-unit presentation code.
+      Projectile release, including the Scumbucket sludge throw, is a
+      later milestone and is not part of this foundation.
 
 ### Solace Ballista presentation assets
 

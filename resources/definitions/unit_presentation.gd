@@ -1,0 +1,35 @@
+class_name UnitPresentation
+extends Resource
+## How one unit type is drawn. Combat never reads this.
+##
+## Source art stays at its imported size. visual_scale changes the on-screen
+## size. ground_offset is the texture-pixel distance from the sprite centre
+## down to the soles, so scaling moves around the feet. body radius on the
+## unit definition is the gameplay footprint and is not used here.
+
+@export var unit_id: StringName = &""
+@export var frame_root: String = ""
+## On-screen size relative to the imported frame. 0.5 draws a 256 px frame at 128 px.
+@export var visual_scale: float = 0.5
+## Texture pixels from the sprite centre to the soles.
+@export var ground_offset: float = 128.0
+## Shadow ellipse at visual_scale 1, in pixels. The sprite scale multiplies it.
+@export var shadow_width: float = 96.0
+@export var shadow_height: float = 22.0
+@export var shadow_offset: Vector2 = Vector2(0.0, 4.0)
+## Logical pixels covered by one full walk cycle.
+@export var stride_length: float = 48.0
+## Below this speed, in logical pixels per second, the soldier stands idle.
+@export var stop_speed: float = 8.0
+@export var clips: Array[UnitClip] = []
+
+
+func clip(animation_name: StringName) -> UnitClip:
+	for entry in clips:
+		if entry != null and entry.animation == animation_name:
+			return entry
+	return null
+
+
+func has_clip(animation_name: StringName) -> bool:
+	return clip(animation_name) != null
