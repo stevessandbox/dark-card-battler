@@ -7,4 +7,4 @@ script = ExtResource("1_family")
 sort_order = 30
 id = &"goblin_infantry"
 display_name = "Goblin Infantry"
-description = "Goblins who fight up close."
+description = "The Goblin warband. Slimebugs fight up close. Scumbucket throws filth from a distance."

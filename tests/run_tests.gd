@@ -86,6 +86,7 @@ func _run() -> void:
 	await _test_knight_presentation()
 	_test_scumbucket_presentation()
 	_test_projectiles()
+	_test_scumbucket_combat()
 	_test_slimebug_flee()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
@@ -5798,6 +5799,265 @@ func _test_projectiles() -> void:
 	_tick_for(animated, 2.0)
 	_check("the release timer does not launch a second shot after the frame", animated.projectiles.size() == 1)
 	view.queue_free()
+
+
+func _test_scumbucket_combat() -> void:
+	print("--- scumbucket combat ---")
+	var data := _unit(&"scumbucket")
+	var sludge: AbilityData = _content.get_ability(&"sludge")
+	var sheet := load("res://data/presentation/scumbucket.tres") as UnitPresentation
+	var attack_clip: UnitClip = sheet.clip(&"attack") if sheet != null else null
+	_check(
+		"the Scumbucket unit resource loads with provisional ranged stats",
+		data != null and data.display_name == "Scumbucket" and data.max_health == 34 and data.attack == 6 and data.defense == 0 and is_equal_approx(data.move_speed, 70.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"sludge"] and data.combat_role == &"ranged" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS)
+	)
+	_check(
+		"Sludge uses the existing projectile profile and the attack releases on frame 11",
+		sludge != null and sludge.kind == AbilityData.Kind.RANGED and is_equal_approx(sludge.cooldown, 1.8) and sludge.projectile_speed == 0.0 and sludge.projectile_profile != null and sludge.projectile_profile.impact_damage == 6 and sludge.projectile_profile.release_frame == 11 and sheet != null and is_equal_approx(sheet.visual_scale, 0.44) and attack_clip != null and attack_clip.release_frame == 11
+	)
+	var fresh := ArmyState.new()
+	_check(
+		"Scumbucket belongs to the Goblin family and is not a recruit or an evolution",
+		data.family_id == &"goblin_infantry" and not fresh.is_available(&"scumbucket") and not fresh.is_tracked(&"scumbucket") and UnitEvolution.recipes_for(_content, &"slimebug").is_empty() and UnitEvolution.recipes_for(_content, &"scumbucket").is_empty() and _content.get_enemy(&"goblin").unit_id == &"slimebug" and _unit(&"slimebug").family_id == &"goblin_infantry"
+	)
+
+	var acquired := BattleSimulation.new(BattleSetup.ARENA)
+	var thrower := acquired.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var mark := acquired.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(530.0, 400.0))
+	mark.move_speed = 0.0
+	mark.attack = 0
+	mark.attack_range = 0.0
+	acquired.tick()
+	_check("a Scumbucket acquires an enemy inside its throw range", thrower.target_id == mark.id and thrower.cooldown_remaining > 1.0 and acquired.projectiles.is_empty())
+
+	var holding := BattleSimulation.new(BattleSetup.ARENA)
+	var holder := holding.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var held := holding.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(578.0, 400.0))
+	held.move_speed = 0.0
+	held.attack = 0
+	held.attack_range = 0.0
+	var held_at := holder.position
+	_tick_for(holding, 1.0)
+	_check("a Scumbucket keeps its preferred distance instead of walking into melee", holder.position.distance_to(held_at) < 4.0 and holder.position.distance_to(held.position) > 140.0)
+
+	var closing := BattleSimulation.new(BattleSetup.ARENA)
+	var closer := closing.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var distant := closing.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	distant.move_speed = 0.0
+	distant.attack = 0
+	distant.attack_range = 0.0
+	var far_x: float = closer.position.x
+	_tick_for(closing, 1.0)
+	_check("a Scumbucket closes while the enemy is beyond its hold and still short of melee", closer.position.x > far_x + 40.0 and closer.position.x < 400.0 and closing.projectiles.is_empty())
+
+	var backing := BattleSimulation.new(BattleSetup.ARENA)
+	var backer := backing.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(500.0, 400.0))
+	var presser := backing.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	presser.move_speed = 0.0
+	presser.attack = 0
+	presser.attack_range = 0.0
+	backing.add_group(_formation(&"line"), Vector2.RIGHT, [backer.id])
+	var back_x: float = backer.position.x
+	_tick_for(backing, 1.0)
+	_check("a threatened Scumbucket retreats toward the friendly side", backer.position.x < back_x - 40.0 and backer.position.x > backing.arena.position.x + backer.radius)
+
+	var cornered := BattleSimulation.new(BattleSetup.ARENA)
+	var pinned := cornered.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(-40.0, 400.0))
+	var beside := cornered.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(30.0, 530.0))
+	beside.move_speed = 0.0
+	beside.attack = 0
+	beside.attack_range = 0.0
+	cornered.add_group(_formation(&"line"), Vector2.RIGHT, [pinned.id])
+	var pinned_y: float = pinned.position.y
+	_tick_for(cornered, 1.0)
+	_check(
+		"a cornered Scumbucket stays inside the battlefield and slides off the blocked axis",
+		pinned.position.x >= cornered.arena.position.x + pinned.radius - 0.5 and pinned.position.y < pinned_y - 8.0 and pinned.position.y >= cornered.arena.position.y + pinned.radius - 0.5
+	)
+
+	var throwing := BattleSimulation.new(BattleSetup.ARENA)
+	var hurler := throwing.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(280.0, 400.0))
+	var victim := throwing.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	victim.move_speed = 0.0
+	victim.attack = 0
+	victim.attack_range = 0.0
+	var armed_on := 0
+	while throwing.projectiles.is_empty() and armed_on < 80:
+		throwing.tick()
+		armed_on += 1
+	var lob: Projectile = throwing.projectiles[0] if throwing.projectiles.size() == 1 else null
+	_check("the sludge attack arms immediately and releases one arc on the matching timer", armed_on == 56 and lob != null and lob.trajectory == Projectile.Trajectory.ARC and lob.active and lob.position.distance_to(lob.origin) < 0.01 and victim.position.distance_to(lob.aim) < 0.01)
+	var before := victim.health
+	var flight := 0
+	while lob != null and lob.active and flight < 80:
+		throwing.tick()
+		flight += 1
+	var patch: EnvironmentalEffect = null
+	for effect in throwing.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME:
+			patch = effect
+	_check("the sludge hits the aimed enemy once for the provisional 6 damage", lob != null and lob.arrived and not lob.active and flight == 42 and victim.health == before - 6 and throwing.projectiles.size() == 1)
+	_check("the impact leaves one slime patch owned by the thrower's team", patch != null and patch.owner_team == BattleUnit.Team.FRIENDLY and is_equal_approx(patch.radius, 22.0) and patch.position.distance_to(lob.aim) < 0.01)
+	throwing.tick()
+	_check("the slime patch slows the enemy soldier and not the Scumbucket", is_equal_approx(victim.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER) and hurler.slime_slow_remaining == 0.0)
+	var after_hit := victim.health
+	for _extra in 15:
+		throwing.tick()
+	_check("one attack does not launch a second projectile before the next throw is ready", victim.health == after_hit and throwing.projectiles.size() == 1)
+
+	var tracking := BattleSimulation.new(BattleSetup.ARENA)
+	var lobber := tracking.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(280.0, 440.0))
+	var walker := tracking.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 440.0))
+	walker.move_speed = 0.0
+	walker.attack = 0
+	walker.attack_range = 0.0
+	tracking.tick()
+	var shifted := Vector2(500.0, 500.0)
+	walker.position = shifted
+	var tracked := 0
+	while tracking.projectiles.is_empty() and tracked < 80:
+		tracking.tick()
+		tracked += 1
+	var tracked_shot: Projectile = tracking.projectiles[0] if tracking.projectiles.size() == 1 else null
+	var released_aim := tracked_shot.aim if tracked_shot != null else Vector2.ZERO
+	walker.position = Vector2(500.0, 200.0)
+	for _flight in 8:
+		tracking.tick()
+	_check(
+		"the throw aims at the enemy's ground position when it is released and does not follow them afterwards",
+		tracked_shot != null and released_aim.distance_to(shifted) < 0.01 and tracked_shot.aim.distance_to(shifted) < 0.01 and lobber.projectile_profile == sludge.projectile_profile
+	)
+
+	var framed := BattleSimulation.new(BattleSetup.ARENA)
+	var actor := framed.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(280.0, 360.0))
+	var spare := framed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 360.0))
+	spare.move_speed = 0.0
+	spare.attack = 0
+	spare.attack_range = 0.0
+	framed.tick()
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(actor)
+	view.set_process(false)
+	view.attack_released.connect(func() -> void: framed.release_armed_throw(actor.id))
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	_check("the battle sprite is the shared component at the tuned Scumbucket scale", sprite != null and sprite.presentation != null and is_equal_approx(sprite.presentation.visual_scale, 0.44))
+	sprite.play_strike()
+	sprite.frame = 10
+	sprite.sync(actor, 0.1)
+	sprite.sync(actor, 0.1)
+	_check("attack frame 11 releases exactly one sludge projectile", framed.projectiles.size() == 1 and framed.projectiles[0].trajectory == Projectile.Trajectory.ARC)
+	_tick_for(framed, 2.0)
+	_check("the release timer does not add a projectile after the animation already released one", framed.projectiles.size() == 1)
+	view.queue_free()
+
+	var safe := BattleSimulation.new(BattleSetup.ARENA)
+	safe.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0))
+	var mover := safe.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	mover.move_speed = 0.0
+	mover.attack = 0
+	mover.attack_range = 0.0
+	var waited := 0
+	while safe.projectiles.is_empty() and waited < 80:
+		safe.tick()
+		waited += 1
+	var aim := Vector2.ZERO
+	if safe.projectiles.size() == 1:
+		aim = safe.projectiles[0].aim
+	mover.position = Vector2(460.0, 160.0)
+	var friend := safe.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, aim)
+	friend.move_speed = 0.0
+	friend.attack = 0
+	friend.attack_range = 0.0
+	var friend_health := friend.health
+	var landed := 0
+	while safe.projectiles.size() == 1 and safe.projectiles[0].active and landed < 80:
+		safe.tick()
+		landed += 1
+	var friendly_patch: EnvironmentalEffect = null
+	for effect in safe.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME:
+			friendly_patch = effect
+	_check("sludge does not damage a friendly standing on the impact", friend.health == friend_health and mover.health == mover.max_health and friendly_patch != null and friendly_patch.owner_team == BattleUnit.Team.FRIENDLY)
+	safe.tick()
+	_check("a friendly is not slowed by sludge from their own team", friend.slime_slow_remaining == 0.0)
+	friend.position = Vector2(240.0, 200.0)
+	mover.position = aim
+	safe.tick()
+	_check("the same slime patch slows a hostile soldier", is_equal_approx(mover.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER) and friend.slime_slow_remaining == 0.0)
+
+	var pair := BattleSimulation.new(BattleSetup.ARENA)
+	var first := pair.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(220.0, 280.0))
+	var second := pair.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(220.0, 520.0))
+	var first_mark := pair.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(450.0, 280.0))
+	var second_mark := pair.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(450.0, 520.0))
+	for still in [first_mark, second_mark]:
+		still.move_speed = 0.0
+		still.attack = 0
+		still.attack_range = 0.0
+	var pair_ticks := 0
+	while pair.projectiles.size() < 2 and pair_ticks < 80:
+		pair.tick()
+		pair_ticks += 1
+	var independent := pair.projectiles.size() == 2 and pair_ticks == 56 and first.target_id == first_mark.id and second.target_id == second_mark.id
+	if independent:
+		var high: Projectile = pair.projectiles[0]
+		var low: Projectile = pair.projectiles[1]
+		independent = high.active and low.active and high.source_id != low.source_id and high.aim.distance_to(low.aim) > 100.0 and high.trajectory == Projectile.Trajectory.ARC and low.trajectory == Projectile.Trajectory.ARC
+	_check("two Scumbuckets arm and release their own sludge shots", independent)
+	var first_before := first_mark.health
+	var second_before := second_mark.health
+	for _step in 50:
+		pair.tick()
+	_check("those shots land on their own targets", first_mark.health == first_before - 6 and second_mark.health == second_before - 6 and pair.effects.size() == 2)
+
+	var bows := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var arrow_mark := bows.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
+	arrow_mark.move_speed = 0.0
+	arrow_mark.attack = 0
+	arrow_mark.attack_range = 0.0
+	bows.tick()
+	bows.tick()
+	var arrow: Projectile = bows.projectiles[0] if bows.projectiles.size() == 1 else null
+	_check(
+		"an Archer still fires one straight shot",
+		arrow != null and arrow.trajectory == Projectile.Trajectory.DIRECT and is_equal_approx(arrow.speed, 420.0) and bow.projectile_profile == null and absf(arrow.position.distance_to(Vector2(200.0, 400.0)) - 7.0) < 0.05
+	)
+
+	var panic := BattleSimulation.new(BattleSetup.ARENA)
+	var bug := panic.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var hunter := panic.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
+	hunter.move_speed = 0.0
+	bug.health = 20
+	panic.tick()
+	var knight_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := knight_sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	knight_sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
+	knight.health = 48
+	knight_sim.tick()
+	_check("a wounded Slimebug still flees once and a wounded Knight does not", bug.flee_used and bug.flee_remaining > 4.5 and not knight.flee_used and knight.flee_remaining == 0.0)
+
+	var trial: TrialData = _content.get_trial(&"goblin_field")
+	var field := BattleSetup.create_defined_trial(_content, trial)
+	var knights := 0
+	var friends := 0
+	var buckets := 0
+	var foes := 0
+	if field != null:
+		for soldier in field.units:
+			if soldier.data.id == &"knight" and soldier.team == BattleUnit.Team.FRIENDLY:
+				knights += 1
+			elif soldier.data.id == &"slimebug" and soldier.team == BattleUnit.Team.FRIENDLY:
+				friends += 1
+			elif soldier.data.id == &"scumbucket" and soldier.team == BattleUnit.Team.FRIENDLY and soldier.projectile_profile != null:
+				buckets += 1
+			elif soldier.data.id == &"slimebug" and soldier.team == BattleUnit.Team.ENEMY:
+				foes += 1
+	_check(
+		"the goblin field trial places a Knight, Slimebugs, and Scumbuckets against Slimebugs",
+		trial != null and trial.validate(_content).is_empty() and knights == 1 and friends == 4 and buckets == 3 and foes == 5 and field.groups.size() == 4
+	)
 
 
 func _test_slimebug_flee() -> void:

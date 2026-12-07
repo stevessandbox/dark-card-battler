@@ -30,8 +30,10 @@ var ability_kind: AbilityData.Kind = AbilityData.Kind.MELEE
 var fire_bomb: FireBombProfile
 var move_speed: float
 var attack_range: float
-## Logical pixels per second. 0 for a melee unit.
+## Logical pixels per second. 0 for a melee unit or a profiled throw.
 var projectile_speed: float = 0.0
+## Lob or other configured shot. Empty for a straight arrow and for melee.
+var projectile_profile: ProjectileProfile
 ## Edge distance this soldier tries to keep. 0 means close to attack range.
 var preferred_distance: float = 0.0
 ## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
@@ -115,6 +117,7 @@ func _init(
 		ability_kind = ability.kind
 		fire_bomb = ability.fire_bomb
 		projectile_speed = maxf(0.0, ability.projectile_speed)
+		projectile_profile = ability.projectile_profile
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
 
 	health = max_health

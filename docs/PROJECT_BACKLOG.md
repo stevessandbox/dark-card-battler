@@ -691,7 +691,12 @@ narrative consequences rather than graphic depiction.
     than stacked. Those numbers are provisional.
 -   **Scumbucket:** ranged Goblin that throws buckets of filth. Narratively
     a creditor/opportunist seeking quick profit. The Scumbucket lineage
-    establishes the faction's distinctive big-nosed appearance.
+    establishes the faction's distinctive big-nosed appearance. He is a
+    combat unit in the Goblin family. Provisional stats, not final
+    balance: 34 health, attack 6, defense 0, move 70, range 220, holds
+    about 150 away, and throws every 1.8 seconds. Against no defense the
+    throw deals 6. He is not recruitable. Slimebug → Scumbucket is the
+    intended branch, and the quantity and Provisions cost are not set.
 -   **Hobgoblin:** tougher melee Goblin armed with a scimitar; still nasty.
 -   **Scumqueen:** evolves from multiple Scumbuckets (exact quantity
     undecided). Sits in a floating bucket of filth and commands broken
@@ -1014,8 +1019,9 @@ choice.
 - [x] Create the Scumbucket death animation, including an appropriate final pose and bucket/sludge presentation. Seventeen frames are on disk, ending with him on his back beside the spilled bucket.
 - [ ] Create a separate painted sludge projectile asset. The prototype draws a placeholder blob, shadow and impact splatter. The attack sheet still contains its own splosh on frames 11–13.
 - [x] Verify and document the sludge release frame. Attack frame 11 is the first frame where sludge leaves his hand. Frames 12 and 13 stay in the attack sheet as the throwing splosh. The sprite emits one release there, and the simulation timer matches 10/11 seconds if no view is playing.
-- [x] Integrate the Scumbucket artwork and animations into Godot through the shared unit presentation. Scale 0.44, ground offset 119, shadow 100 by 22 offset (0, 4), stride 39 at 9 fps. Idle is 13 frames at 8 fps, walk 13 at 9, attack 13 at 11, hit 13 at 14, and death 17 at 24. There is no production unit resource yet; the comparison scene and presentation test place him beside Knight and Slimebug.
+- [x] Integrate the Scumbucket artwork and animations into Godot through the shared unit presentation. Scale 0.44, ground offset 119, shadow 100 by 22 offset (0, 4), stride 39 at 9 fps. Idle is 13 frames at 8 fps, walk 13 at 9, attack 13 at 11, hit 13 at 14, and death 17 at 24. The comparison scene places him beside Knight and Slimebug. The combat unit is `data/units/scumbucket.tres`; presentation tuning was not changed for that.
 - [x] Integrate a reusable projectile flight, demonstrated with Scumbucket sludge. Direct shots stay straight. Arcs separate ground position from visual height. Impact deals a provisional 6 damage once and leaves a 22 px slime patch for 4 seconds. Arc height 72, launch height 46, flight 0.7 seconds. Archer arrows are unchanged. Other projectile types are not configured.
+- [x] Field Scumbucket as a Goblin ranged soldier on the shared ranged movement. He holds about 150 away, backs off when crowded, and throws `data/projectiles/sludge.tres` from attack frame 11. The development trial `goblin_field` places a Knight, Slimebugs, and Scumbuckets against Slimebugs. No evolution recipe or cost was added. Hobgoblin, Scumqueen, and Business Gobber are not implemented.
 
 ### Goblin Slave and Slimebug presentation assets
 
@@ -1078,8 +1084,8 @@ scale independently while preserving a consistent ground anchor.
       animation states.
 - [ ] Tune the remaining roster the same way: add a presentation
       resource and frames, without new per-unit presentation code.
-      Projectile release, including the Scumbucket sludge throw, is a
-      later milestone and is not part of this foundation.
+      Scumbucket's sludge throw is wired through this foundation. Other
+      units still need their own presentation resources.
 
 ### Solace Ballista presentation assets
 
@@ -1314,12 +1320,11 @@ Once available:
 2. Establish a Footman visual-size baseline and integrate one completed
    Goblin unit as a scale/readability test. Keep visual scale separate
    from body radius and collision behaviour.
-3. Begin the shared ranged-projectile implementation, starting with the
-   Scumbucket sludge projectile: animation release event, independent
-   projectile travel/collision, and impact/splatter presentation.
-   Scumbucket's character presentation and the sludge flight prototype
-   are integrated. The throw leaves his hand on attack frame 11. Painted
-   projectile art, and the other ranged unit types, are still open.
+3. Scumbucket now fights as a Goblin ranged unit: provisional stats,
+   shared ranged movement, and the sludge projectile released on attack
+   frame 11. Painted projectile art, Hobgoblin, and the undecided
+   Scumbucket evolution costs are still open. Other ranged unit types
+   are not configured.
 4. Continue integrating the completed Goblin animation assets, including
    the Human Slave and Slimebug, without expanding the art scope.
 

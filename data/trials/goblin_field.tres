@@ -1,0 +1,53 @@
+[gd_resource type="Resource" script_class="TrialData" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/trial_data.gd" id="1_trial"]
+[ext_resource type="Script" path="res://resources/definitions/trial_block.gd" id="2_block"]
+
+[sub_resource type="Resource" id="block_knight"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"knight"
+count = 1
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(480, 280)
+facing = Vector2(1, 0)
+
+[sub_resource type="Resource" id="block_slime"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"slimebug"
+count = 4
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(480, 520)
+facing = Vector2(1, 0)
+
+[sub_resource type="Resource" id="block_scum"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"scumbucket"
+count = 3
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(260, 400)
+facing = Vector2(1, 0)
+
+[sub_resource type="Resource" id="block_enemy"]
+script = ExtResource("2_block")
+team = 1
+unit_id = &"slimebug"
+count = 5
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(1040, 400)
+facing = Vector2(-1, 0)
+
+[resource]
+script = ExtResource("1_trial")
+sort_order = 40
+category_id = &"unit"
+blocks = Array[TrialBlock]([SubResource("block_knight"), SubResource("block_slime"), SubResource("block_scum"), SubResource("block_enemy")])
+id = &"goblin_field"
+display_name = "Goblin Field"
+description = "A development battle with a Knight, Slimebugs, and Scumbuckets against Slimebugs. Not a campaign encounter, and not an evolution recipe."

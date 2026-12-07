@@ -310,7 +310,11 @@ func _throw_fire_bomb(unit: BattleUnit, target_position: Vector2) -> bool:
 
 
 func _is_ranged(unit: BattleUnit) -> bool:
-	return unit != null and unit.ability_kind == AbilityData.Kind.RANGED and unit.projectile_speed > 0.0
+	if unit == null:
+		return false
+	if unit.projectile_profile != null:
+		return true
+	return unit.ability_kind == AbilityData.Kind.RANGED and unit.projectile_speed > 0.0
 
 
 ## Edge gap this soldier walks to. Preferred distance holds them short of the
@@ -341,6 +345,8 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	var target := units[target_id]
 	if not target.alive or target.team == unit.team:
 		return false
+	if unit.projectile_profile != null:
+		return _arm_profiled_shot(unit, target)
 	var aim := target.position
 	var travel := aim - unit.position
 	var distance := travel.length()
@@ -365,9 +371,22 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	return true
 
 
+## Arms the configured throw at the target's current ground position.
+## One throw at a time. The profile's release frame, or its timer, lets it go.
+func _arm_profiled_shot(unit: BattleUnit, target: BattleUnit) -> bool:
+	for armed in _armed_throws:
+		if armed.unit_id == unit.id and not armed.released:
+			return false
+	var dealt := calculate_damage(unit, target, _incoming_damage_scale(target))
+	arm_projectile(unit, target.position, unit.projectile_profile, target.id, dealt)
+	unit.cooldown_remaining = unit.attack_cooldown
+	return true
+
+
 ## Starts an attack whose projectile waits for the profile's release frame.
 ## The animation signal or the simulation timer can release it, and only once.
-func arm_projectile(unit: BattleUnit, destination: Vector2, profile: ProjectileProfile, target_id: int = BattleUnit.NO_TARGET) -> void:
+## A negative damage uses the profile's own impact damage.
+func arm_projectile(unit: BattleUnit, destination: Vector2, profile: ProjectileProfile, target_id: int = BattleUnit.NO_TARGET, damage: int = -1) -> void:
 	if unit == null or profile == null or result != Result.ONGOING:
 		return
 	for armed in _armed_throws:
@@ -379,7 +398,7 @@ func arm_projectile(unit: BattleUnit, destination: Vector2, profile: ProjectileP
 	armed.destination = destination
 	armed.profile = profile
 	armed.target_id = target_id
-	armed.damage = profile.impact_damage
+	armed.damage = profile.impact_damage if damage < 0 else damage
 	if profile.release_frame <= 1:
 		armed.remaining = 0.0
 	else:
@@ -409,7 +428,8 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 	shot.team = team
 	shot.target_id = target_id
 	shot.aim = destination
-	shot.damage = damage if profile == null or profile.impact == ProjectileProfile.Impact.UNIT else profile.impact_damage
+	var uses_profile_damage := profile != null and profile.impact == ProjectileProfile.Impact.GROUND and damage <= 0
+	shot.damage = profile.impact_damage if uses_profile_damage else damage
 	shot.active = true
 	var travel := destination - from
 	var direction := travel.normalized() if travel.length_squared() > 0.0001 else Vector2.RIGHT
@@ -605,7 +625,12 @@ func _release_throw(armed: ArmedThrow) -> void:
 	var unit := get_unit(armed.unit_id)
 	if unit == null or not unit.alive:
 		return
-	launch_projectile(unit.position, armed.destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
+	var destination := armed.destination
+	if armed.target_id >= 0 and armed.target_id < units.size():
+		var target := units[armed.target_id]
+		if target.alive and target.team != armed.team:
+			destination = target.position
+	launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
 
 
 func _apply_effects() -> void:
