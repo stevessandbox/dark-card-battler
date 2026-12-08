@@ -38,6 +38,13 @@ const MAX_TICKS_PER_ADVANCE := 10
 
 ## Every hit does at least this much, so a fight can never stall on high defense.
 const MIN_DAMAGE := 1
+## Each Scumqueen brings this many Human Slaves.
+const SLAVE_COUNT := 3
+## Provisional. Slaves stop stepping once they are this close to the escort slot,
+## so a separation nudge does not turn into a correction every tick.
+const SLAVE_FOLLOW_DEAD_ZONE := 8.0
+const _SLAVE_DATA: UnitData = preload("res://data/units/slave.tres")
+const _SLAVE_STRIKE: AbilityData = preload("res://data/abilities/strike.tres")
 ## Incoming hits against a Phalanx member are reduced by 15 percent.
 const PHALANX_INCOMING_SCALE := 0.85
 
@@ -101,6 +108,8 @@ var _armed_throws: Array[ArmedThrow] = []
 var effects: Array[EnvironmentalEffect] = []
 ## Scumqueen ids that have already spilled a toxic pool. One death, one pool.
 var _toxic_spilled: Dictionary = {}
+## Scumqueen id -> the three Slave ids she spawned. Ids only, never unit objects.
+var _slave_ids: Dictionary = {}
 ## Active and expired Blood Rains. Expired entries stay so ids remain stable.
 var blood_rains: Array[BloodRain] = []
 ## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
@@ -193,7 +202,123 @@ func add_unit(
 	units.append(unit)
 	_alive_counts[team] += 1
 	_max_radius = maxf(_max_radius, unit.radius)
+	if unit_data != null and unit_data.id == &"scumqueen":
+		_spawn_slaves(unit)
 	return unit
+
+
+## Three real Slaves, ungrouped, recorded by id against the Scumqueen who brought them.
+## A Slave does not spawn further Slaves. Positions are the initial placement only.
+func _spawn_slaves(queen: BattleUnit) -> void:
+	var recorded: Array[int] = []
+	_slave_ids[queen.id] = recorded
+	for offset in slave_spawn_offsets(queen.facing):
+		var slave := add_unit(_SLAVE_DATA, _SLAVE_STRIKE, queen.team, queen.position + offset)
+		slave.leader_id = queen.id
+		recorded.append(slave.id)
+
+
+## Slave ids that belong to this Scumqueen, in spawn order. Empty when she has none.
+func slaves_of(queen_id: int) -> Array[int]:
+	var recorded: Array[int] = []
+	if not _slave_ids.has(queen_id):
+		return recorded
+	for slave_id in _slave_ids[queen_id]:
+		recorded.append(int(slave_id))
+	return recorded
+
+
+## World point of this Slave's stable escort slot. The index is its place in the
+## Scumqueen's recorded id list, so the triangle does not get reassigned.
+func escort_slot(queen_id: int, slave_id: int) -> Vector2:
+	var queen := get_unit(queen_id)
+	if queen == null:
+		return Vector2.ZERO
+	var offsets := slave_spawn_offsets(queen.facing)
+	if offsets.is_empty():
+		return queen.position
+	var index := mini(_escort_index(queen_id, slave_id), offsets.size() - 1)
+	return queen.position + offsets[index]
+
+
+func _escort_index(queen_id: int, slave_id: int) -> int:
+	var recorded: Array = _slave_ids.get(queen_id, [])
+	for index in recorded.size():
+		if int(recorded[index]) == slave_id:
+			return index
+	return 0
+
+
+## Walks a linked Slave onto its escort slot. No target and no attack.
+func _update_escort(unit: BattleUnit, dt: float) -> void:
+	unit.target_id = BattleUnit.NO_TARGET
+	var queen := get_unit(unit.leader_id)
+	if queen == null:
+		return
+	var slot := escort_slot(queen.id, unit.id)
+	var delta := slot - unit.position
+	var distance := delta.length()
+	if distance <= SLAVE_FOLLOW_DEAD_ZONE:
+		unit.facing = queen.facing
+		return
+	var destination := _escort_destination(unit, queen, slot)
+	var step := destination - unit.position
+	if step.length_squared() <= 0.0001:
+		unit.facing = queen.facing
+		return
+	unit.facing = step.normalized()
+	_move_toward(unit, destination, dt, 1.0, 1.0)
+
+
+## The slot itself when the walk is clear of her body. Otherwise a short step
+## around her, toward the slot, so a turn does not stall on her centre.
+func _escort_destination(unit: BattleUnit, queen: BattleUnit, slot: Vector2) -> Vector2:
+	var clear := unit.radius + queen.radius + PERSONAL_SPACE
+	if _segment_clear(unit.position, slot, queen.position, clear):
+		return slot
+	var away := unit.position - queen.position
+	var dist := away.length()
+	var side := (slot - queen.position).orthogonal()
+	if side.length_squared() < 0.0001:
+		side = Vector2.DOWN
+	side = side.normalized()
+	if _escort_index(queen.id, unit.id) % 2 == 1:
+		side = -side
+	if dist <= 0.01:
+		return queen.position + side * clear
+	var outward := away / dist
+	var tangent := outward.orthogonal()
+	if tangent.dot(slot - unit.position) < 0.0:
+		tangent = -tangent
+	elif is_zero_approx(tangent.dot(slot - unit.position)):
+		if tangent.dot(side) < 0.0:
+			tangent = -tangent
+	if dist < clear:
+		return unit.position + outward * (clear - dist) + tangent * clear
+	return unit.position + tangent * clear
+
+
+func _segment_clear(start: Vector2, finish: Vector2, centre: Vector2, radius: float) -> bool:
+	var delta := finish - start
+	var length_sq := delta.length_squared()
+	if length_sq <= 0.0001:
+		return start.distance_squared_to(centre) >= radius * radius
+	var along := clampf((centre - start).dot(delta) / length_sq, 0.0, 1.0)
+	return (start + delta * along).distance_squared_to(centre) >= radius * radius
+
+
+## About 60 pixels behind her centre, spread sideways, clear of her forward line.
+static func slave_spawn_offsets(facing: Vector2) -> Array[Vector2]:
+	var back := -facing
+	if back.length_squared() < 0.0001:
+		back = Vector2.LEFT
+	back = back.normalized()
+	var side := back.orthogonal().normalized()
+	return [
+		back * 48.0 - side * 36.0,
+		back * 60.0,
+		back * 48.0 + side * 36.0,
+	]
 
 
 ## Builds a formation around soldiers that are already on the field.
@@ -1111,6 +1236,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_lay_slime(unit, origin)
 		return
 	if _begin_invocation(unit):
+		return
+	if unit.leader_id != BattleUnit.NO_TARGET:
+		_update_escort(unit, dt)
 		return
 
 	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):

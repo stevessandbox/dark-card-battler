@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 30
+attack = 4
+defense = 0
+move_speed = 34.0
+body_radius = 14.0
+attack_range = 8.0
+attack_speed = 1.0
+ability_ids = Array[StringName]([&"strike"])
+placeholder_color = Color(0.55, 0.42, 0.28, 1)
+id = &"slave"
+combat_role = &"infantry"
+display_name = "Human Slave"
+description = "Provisional placeholder stats until the Scumqueen entourage is balanced: health 30, attack 4, defence 0, move speed 34, body radius 14. Attack range 8 and attack speed 1.0 are the unset melee defaults. Not recruitable, no family, and no evolution."

@@ -82,6 +82,9 @@ var sidestep_remaining := 0.0
 ## The simulation decides what a group does; this unit only remembers its slot.
 const NO_GROUP := -1
 var group_id := NO_GROUP
+## Scumqueen unit id for a spawned Human Slave. NO_TARGET for every other soldier.
+## An id only: the simulation looks the leader up, and never stores the unit itself.
+var leader_id := NO_TARGET
 var rank := 0
 ## Local slot: x along the group's facing, y across the rank. Not a formation rule.
 var home_offset := Vector2.ZERO

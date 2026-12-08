@@ -95,6 +95,8 @@ func _run() -> void:
 	_test_slave_presentation()
 	_test_scumqueen_presentation()
 	_test_scumqueen_combat()
+	_test_scumqueen_slaves()
+	_test_scumqueen_escort()
 	await _test_poison()
 	await _test_toxic_pool()
 	_test_projectiles()
@@ -6424,6 +6426,7 @@ func _test_scumqueen_combat() -> void:
 	var bystander := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 480.0))
 	knight.move_speed = 0.0
 	bystander.move_speed = 0.0
+	_quiet_slaves(sim)
 	var knight_before := knight.health
 	var bystander_before := bystander.health
 	var armed_at := -1.0
@@ -6457,6 +6460,7 @@ func _test_scumqueen_combat() -> void:
 	var slippery := evaded.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 400.0))
 	slippery.move_speed = 0.0
 	slippery.evasion = 1.0
+	_quiet_slaves(evaded)
 	var slippery_before := slippery.health
 	var evasive_shot: Projectile = null
 	while evaded.tick_count < 200 and evasive_shot == null:
@@ -6512,6 +6516,236 @@ func _test_scumqueen_combat() -> void:
 	_check(
 		"the Scumqueen field lets her fight ungrouped and walk toward the nearest enemy",
 		trial != null and trial.validate(_content).is_empty() and field != null and field.groups.size() == 1 and foes == 3 and spawned_at_centre and boss.position.x > start_x + 20.0 and boss.target_id != BattleUnit.NO_TARGET and field.units[boss.target_id].team == BattleUnit.Team.ENEMY
+	)
+
+
+func _test_scumqueen_slaves() -> void:
+	print("--- scumqueen slaves ---")
+	var data := _unit(&"slave")
+	var army := ArmyState.new()
+	_check(
+		"the Human Slave is a provisional melee soldier outside the roster",
+		data != null and data.id == &"slave" and data.display_name == "Human Slave" and data.max_health == 30 and data.attack == 4 and data.defense == 0 and is_equal_approx(data.move_speed, 34.0) and is_equal_approx(data.body_radius, 14.0) and is_equal_approx(data.attack_range, 8.0) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"strike"] and data.family_id == &"" and data.signature_ability == null and not data.poison_immune and not army.is_available(&"slave") and not army.is_tracked(&"slave") and UnitEvolution.recipes_for(_content, &"slave").is_empty() and not UnitCatalog.is_visible(army, data)
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var returned := sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 300.0))
+	var slave_ids := sim.slaves_of(returned.id)
+	var identity := slave_ids.size() == BattleSimulation.SLAVE_COUNT
+	var ungrouped := true
+	var spots := true
+	var offsets := BattleSimulation.slave_spawn_offsets(returned.facing)
+	for index in slave_ids.size():
+		var slave: BattleUnit = sim.units[slave_ids[index]]
+		if slave.data != data or slave.data.id != &"slave" or slave.team != returned.team or slave.health != 30 or slave.attack != 4 or slave.defense != 0 or not is_equal_approx(slave.move_speed, 34.0) or not is_equal_approx(slave.radius, 14.0):
+			identity = false
+		if slave.group_id != BattleUnit.NO_GROUP:
+			ungrouped = false
+		var expected: Vector2 = returned.position + offsets[index]
+		var behind := (slave.position - returned.position).dot(returned.facing) < 0.0
+		if slave.position.distance_to(expected) > 0.01 or not is_equal_approx(slave.position.distance_to(returned.position), 60.0) or not behind:
+			spots = false
+	var kept_id := returned.id == 0 and sim.units[returned.id] == returned and slave_ids.size() == 3 and slave_ids[0] == 1 and slave_ids[1] == 2 and slave_ids[2] == 3
+	_check(
+		"adding a Scumqueen keeps her id and spawns three ungrouped Slaves behind her",
+		kept_id and sim.units.size() == 4 and identity and ungrouped and spots
+	)
+
+	var before_foot := sim.units.size()
+	var footman := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(100.0, 100.0))
+	var bucket := sim.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.ENEMY, Vector2(900.0, 100.0))
+	_check(
+		"a Footman and a Scumbucket do not spawn Slaves",
+		footman.id == before_foot and bucket.id == before_foot + 1 and sim.units.size() == before_foot + 2 and sim.slaves_of(footman.id).is_empty() and sim.slaves_of(bucket.id).is_empty() and sim.slaves_of(returned.id).size() == 3
+	)
+
+	var second := sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(700.0, 300.0))
+	var second_ids := sim.slaves_of(second.id)
+	var first_ids := sim.slaves_of(returned.id)
+	var shared := false
+	var second_spots := second_ids.size() == 3
+	var second_offsets := BattleSimulation.slave_spawn_offsets(second.facing)
+	for index in second_ids.size():
+		var escort: BattleUnit = sim.units[second_ids[index]]
+		if first_ids.has(second_ids[index]) or escort.data.id != &"slave" or escort.group_id != BattleUnit.NO_GROUP:
+			shared = true
+		if escort.position.distance_to(second.position + second_offsets[index]) > 0.01:
+			second_spots = false
+	var lone_field := BattleSimulation.new(BattleSetup.ARENA)
+	var lone := lone_field.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	_check(
+		"a second Scumqueen gets her own three Slaves, and a Slave does not spawn more",
+		second.id == bucket.id + 1 and sim.units[second.id] == second and second_ids.size() == 3 and first_ids.size() == 3 and second_ids[0] == second.id + 1 and not shared and second_spots and sim.units.size() == second.id + 4 and lone.id == 0 and lone_field.units.size() == 1 and lone_field.slaves_of(lone.id).is_empty()
+	)
+
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var attached := true
+	var view_count := 0
+	for index in range(returned.id, first_ids[2] + 1):
+		var view: UnitView = scene.instantiate()
+		root.add_child(view)
+		view.setup(sim.units[index])
+		view.set_process(false)
+		view_count += 1
+		if sim.units[index].data.id == &"slave":
+			var sprite := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+			if sprite == null or sprite.presentation == null or sprite.presentation.unit_id != &"slave" or sprite.sprite_frames.get_frame_count(&"idle") != 9 or sprite.sprite_frames.get_frame_count(&"walk") != 17 or sprite.sprite_frames.get_frame_count(&"attack") != 17 or sprite.sprite_frames.get_frame_count(&"hit") != 17 or sprite.sprite_frames.get_frame_count(&"death") != 17:
+				attached = false
+			else:
+				var idle_path := sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+				var walk_path := sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+				var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 0).resource_path
+				var hit_path := sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
+				var death_path := sprite.sprite_frames.get_frame_texture(&"death", 16).resource_path
+				if not idle_path.ends_with("slave_idle_01.png") or not walk_path.ends_with("slave_walk_01.png") or not attack_path.ends_with("slave_attack_01.png") or not hit_path.ends_with("slave_hit_01.png") or not death_path.ends_with("slave_death_17.png"):
+					attached = false
+		view.queue_free()
+	_check(
+		"unit views attached from the Scumqueen's index include each Slave presentation",
+		attached and view_count == 4 and first_ids[0] == returned.id + 1 and first_ids[2] == returned.id + 3
+	)
+
+
+func _escort_ready(sim: BattleSimulation, queen_id: int) -> bool:
+	var queen := sim.get_unit(queen_id)
+	if queen == null:
+		return false
+	var ids := sim.slaves_of(queen_id)
+	if ids.size() != BattleSimulation.SLAVE_COUNT:
+		return false
+	for slave_id in ids:
+		var slave := sim.get_unit(slave_id)
+		if slave == null or not slave.alive or slave.group_id != BattleUnit.NO_GROUP or slave.leader_id != queen_id:
+			return false
+		if slave.position.distance_to(sim.escort_slot(queen_id, slave_id)) > BattleSimulation.SLAVE_FOLLOW_DEAD_ZONE:
+			return false
+		if slave.position.distance_to(queen.position) <= slave.radius + queen.radius:
+			return false
+		if (slave.position - queen.position).dot(queen.facing) >= 0.0:
+			return false
+	for left in ids.size():
+		for right in range(left + 1, ids.size()):
+			var a := sim.get_unit(ids[left])
+			var b := sim.get_unit(ids[right])
+			if a.position.distance_to(b.position) <= a.radius + b.radius:
+				return false
+	return true
+
+
+func _test_scumqueen_escort() -> void:
+	print("--- scumqueen escort ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var anchor := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(1100.0, 360.0), sim)
+	var queen := sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 360.0))
+	queen.move_speed = 0.0
+	queen.attack_range = 0.0
+	queen.cooldown_remaining = 100.0
+	var ids := sim.slaves_of(queen.id)
+	var listed := ids.duplicate()
+	queen.position += Vector2(280.0, 0.0)
+	var origins: Array[Vector2] = []
+	for slave_id in ids:
+		origins.append(sim.get_unit(slave_id).position)
+	var gaps: Array[float] = []
+	for index in ids.size():
+		gaps.append(origins[index].distance_to(sim.escort_slot(queen.id, ids[index])))
+	sim.tick()
+	var paced := true
+	var walked := true
+	for index in ids.size():
+		var slave := sim.get_unit(ids[index])
+		var moved := slave.position.distance_to(origins[index])
+		var remaining := slave.position.distance_to(sim.escort_slot(queen.id, ids[index]))
+		var step := slave.move_speed * BattleSimulation.TICK_SECONDS
+		if not is_equal_approx(slave.move_step_requested, step) or not is_equal_approx(slave.move_speed, 34.0):
+			paced = false
+		if moved <= 0.0 or moved > step + BattleSimulation.MAX_SEPARATION_PER_TICK + 0.01 or remaining > gaps[index] - 0.2 or remaining < 100.0:
+			walked = false
+	_check("slaves walk toward the escort slots at their normal speed and do not teleport", paced and walked and ids == listed)
+
+	_tick_for(sim, 12.0)
+	var settled := _escort_ready(sim, queen.id)
+	var planted: Array[Vector2] = []
+	for slave_id in ids:
+		planted.append(sim.get_unit(slave_id).position)
+	_tick_for(sim, 0.5)
+	var still := true
+	for index in ids.size():
+		if sim.get_unit(ids[index]).position.distance_to(planted[index]) > 1.0:
+			still = false
+	_check("slaves settle inside the follow dead zone and stay there", settled and still and _escort_ready(sim, queen.id) and sim.slaves_of(queen.id) == listed)
+
+	var followed := true
+	for _step in 90:
+		queen.position += Vector2(1.0, 0.0)
+		sim.tick()
+		if sim.result != BattleSimulation.Result.ONGOING:
+			followed = false
+			break
+	for index in ids.size():
+		var slave := sim.get_unit(ids[index])
+		if slave.position.x <= planted[index].x or slave.leader_id != queen.id or slave.target_id != BattleUnit.NO_TARGET:
+			followed = false
+	_tick_for(sim, 3.0)
+	_check(
+		"slaves follow a moving Scumqueen and settle again when she stops",
+		followed and _escort_ready(sim, queen.id) and anchor.health == anchor.max_health and sim.slaves_of(queen.id) == listed
+	)
+
+	anchor.position = queen.position + Vector2(-400.0, 0.0)
+	_tick_for(sim, 8.0)
+	var turned := queen.facing.x < 0.0 and _escort_ready(sim, queen.id)
+	_check(
+		"slaves move behind her when she turns and stay ungrouped",
+		turned and sim.groups.is_empty() and anchor.health == anchor.max_health
+	)
+
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var east := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(520.0, 200.0), field)
+	var west := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(760.0, 520.0), field)
+	var alpha := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(320.0, 200.0))
+	var beta := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(960.0, 520.0))
+	alpha.move_speed = 0.0
+	alpha.attack_range = 0.0
+	alpha.cooldown_remaining = 100.0
+	beta.move_speed = 0.0
+	beta.attack_range = 0.0
+	beta.cooldown_remaining = 100.0
+	var alpha_ids := field.slaves_of(alpha.id)
+	var beta_ids := field.slaves_of(beta.id)
+	var alpha_x: Array[float] = []
+	var beta_x: Array[float] = []
+	for slave_id in alpha_ids:
+		alpha_x.append(field.get_unit(slave_id).position.x)
+	for slave_id in beta_ids:
+		beta_x.append(field.get_unit(slave_id).position.x)
+	for _step in 70:
+		alpha.position += Vector2(1.0, 0.0)
+		beta.position += Vector2(-1.0, 0.0)
+		field.tick()
+	var parted := true
+	for index in alpha_ids.size():
+		var slave := field.get_unit(alpha_ids[index])
+		if slave.position.x <= alpha_x[index] or slave.leader_id != alpha.id:
+			parted = false
+	for index in beta_ids.size():
+		var slave := field.get_unit(beta_ids[index])
+		if slave.position.x >= beta_x[index] or slave.leader_id != beta.id:
+			parted = false
+	_tick_for(field, 3.0)
+	var own_slots := _escort_ready(field, alpha.id) and _escort_ready(field, beta.id)
+	var separate := true
+	for slave_id in alpha_ids:
+		var slave := field.get_unit(slave_id)
+		if slave.position.distance_to(alpha.position) >= slave.position.distance_to(beta.position):
+			separate = false
+	for slave_id in beta_ids:
+		var slave := field.get_unit(slave_id)
+		if slave.position.distance_to(beta.position) >= slave.position.distance_to(alpha.position):
+			separate = false
+	_check(
+		"two Scumqueens keep independent ungrouped entourages",
+		parted and own_slots and separate and field.groups.is_empty() and east.health == east.max_health and west.health == west.max_health and field.slaves_of(alpha.id) == alpha_ids and field.slaves_of(beta.id) == beta_ids
 	)
 
 
@@ -6641,6 +6875,7 @@ func _test_poison() -> void:
 	var bucket := blocked.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
 	var queen := blocked.add_unit(_unit(&"scumqueen"), throw_ability, BattleUnit.Team.FRIENDLY, Vector2(260.0, 200.0))
 	var goblin := blocked.add_unit(_unit(&"slimebug"), null, BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0))
+	_quiet_slaves(blocked)
 	bucket.move_speed = 0.0
 	queen.move_speed = 0.0
 	goblin.move_speed = 0.0
@@ -6748,6 +6983,7 @@ func _queen_poison_fight(pad: int, evade: bool = false) -> Dictionary:
 	var queen := sim.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
 	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 400.0))
 	knight.move_speed = 0.0
+	_quiet_slaves(sim)
 	if evade:
 		knight.evasion = 1.0
 	var before := knight.health
@@ -6885,6 +7121,14 @@ func _hold_battle(sim: BattleSimulation) -> void:
 	_still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(80.0, 640.0), sim)
 
 
+func _quiet_slaves(sim: BattleSimulation) -> void:
+	for unit in sim.units:
+		if unit.data != null and unit.data.id == &"slave":
+			unit.move_speed = 0.0
+			unit.attack_range = 0.0
+			unit.cooldown_remaining = 100.0
+
+
 func _still_soldier(unit_id: StringName, team: BattleUnit.Team, point: Vector2, sim: BattleSimulation) -> BattleUnit:
 	var data: UnitData = _unit(unit_id).duplicate()
 	data.move_speed = 0.0
@@ -6914,6 +7158,9 @@ func _test_toxic_pool() -> void:
 		snapshot["pools"] = _toxic_pool_count(ending)
 		snapshot["result"] = ending.result
 	)
+	for slave_id in ending.slaves_of(queen.id):
+		var escort: BattleUnit = ending.units[slave_id]
+		ending.inflict_damage(escort, escort.health)
 	ending.inflict_damage(queen, queen.health)
 	ending.inflict_damage(queen, 40)
 	var spilled := _first_toxic_pool(ending)
@@ -6946,6 +7193,7 @@ func _test_toxic_pool() -> void:
 		body.move_speed = 0.0
 		body.attack_range = 0.0
 		body.cooldown_remaining = 100.0
+	_quiet_slaves(field)
 	fragile.health = BattleSimulation.TOXIC_POOL_DAMAGE
 	field.inflict_damage(corpse, corpse.health)
 	var before_queen := _toxic_pool_count(field)
@@ -6994,6 +7242,7 @@ func _test_toxic_pool() -> void:
 	var victim := burned.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
 	victim.move_speed = 0.0
 	watched.cooldown_remaining = 100.0
+	_quiet_slaves(burned)
 	var burn := EnvironmentalEffect.new()
 	burn.id = burned.effects.size()
 	burn.type = EnvironmentalEffect.Type.BURNING_GROUND
@@ -7017,6 +7266,7 @@ func _test_toxic_pool() -> void:
 	var held_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(600.0, 500.0), held)
 	held_queen.move_speed = 0.0
 	held_target.cooldown_remaining = 100.0
+	_quiet_slaves(held)
 	held_target.attack_range = 0.0
 	held.inflict_damage(held_queen, held_queen.health)
 	var held_pool := _first_toxic_pool(held)
@@ -7057,6 +7307,7 @@ func _test_toxic_pool() -> void:
 	keeper.cooldown_remaining = 100.0
 	witness.cooldown_remaining = 100.0
 	lasting_queen.move_speed = 0.0
+	_quiet_slaves(lasting)
 	lasting.inflict_damage(lasting_queen, lasting_queen.health)
 	var lasting_pool := _first_toxic_pool(lasting)
 	_tick_for(lasting, BattleSimulation.TOXIC_POOL_DURATION)
