@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 8 December 2026 (updated with Goblin Chieftain Blood Pool completion and Knight animation verification priorities)*
+*Last consolidated: 8 December 2026 (updated with Scumqueen poison, Toxic Pool, entourage progress, melee congestion routing and immunity feedback direction)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,9 +10,8 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,109 checks, 0 failed
--   **Cursor usage:** \$9.77 of the \$10 additional-usage allowance
-    consumed; pause Cursor work until the allowance resets.
+-   **Latest reported test result:** 1,349 checks, 0 failed (after Scumqueen entourage opportunistic-combat/leash milestone).
+-   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
     tightly scoped and inspect architecture before larger changes.
@@ -110,25 +109,13 @@ Goblin Grunt stats. Further Goblin recipes are not implemented.
 -   [x] Added `plain_fixture.tres` for testing the no-environment
     fallback.
 
-### Next --- Stage 3: Player-facing Trials Selection Screen
+### Development-only trial infrastructure
 
--   [ ] Add one **Battle Trials** button to the main menu.
--   [ ] Add a `TRIALS` GameManager state.
--   [ ] Create `scenes/trials/trials_screen.tscn`.
--   [ ] Create `scripts/presentation/trials_screen.gd`.
--   [ ] Load trials through GameData and group them by category.
--   [ ] Sort entries by `sort_order`.
--   [ ] Display each trial's name, description and category.
--   [ ] Add a Back action to return to the main menu.
--   [ ] Launch selected trials through the existing
-    `start_development_trial()` pathway.
--   [ ] Add a data-driven player-facing visibility mechanism.
--   [ ] Exclude `loader_fixture` and `plain_fixture` from the
-    player-facing list.
--   [ ] Preserve all eight existing development-trial buttons/builders
-    until a later cleanup.
--   [ ] Test navigation, launch, restart, fixture exclusion and campaign
-    isolation.
+-   [x] Keep Battle Trials as developer testing infrastructure.
+-   [x] Retain `TrialData`, `TrialBlock` and data-driven battle setup where useful.
+-   [x] Keep trial scenes/tools under `scenes/dev/` and do not expose a player-facing Trials menu.
+-   [x] Do not add a `TRIALS` GameManager state or player-facing Trials selection screen.
+-   [ ] Continue adding focused development scenarios when they materially improve testing.
 
 ### Initial player-facing trials
 
@@ -349,6 +336,21 @@ Potential shared concepts to investigate:
 -   Formation cohesion.
 -   Displacement recovery.
 
+### Melee approach positioning and friendly-unit congestion
+
+**Approved design direction:** ordinary melee units should navigate around friendly soldiers that obstruct their route to a target, rather than repeatedly pushing through allies and becoming stuck in congested clusters.
+
+-   [ ] Detect when a friendly unit meaningfully obstructs a melee attacker's direct approach to its current target.
+-   [ ] When obstructed, evaluate alternative approach positions around the target (for example front-left/right, side and rear approaches) that remain within weapon reach.
+-   [ ] Score candidate positions using travel distance, route obstruction, occupancy by other friendly units and whether the position is reachable.
+-   [ ] Commit to a selected approach position until it is reached, becomes obstructed/invalid, the target moves substantially, or the target dies/changes. Avoid recalculating the destination every tick and causing oscillation.
+-   [ ] Let ordinary infantry and cavalry route around friendly blockers rather than deliberately pushing through them.
+-   [ ] Keep a configurable exception for sufficiently massive units: Giants and especially Colossi may eventually push through friendly congestion where that suits their mass and role. Exact rules remain open.
+-   [ ] Prototype with deliberately congested melee engagements (for example many Footmen attempting to engage a small number of enemies) and verify that units spread around available attack positions rather than clumping behind one another.
+-   [ ] Keep this local and lightweight initially; do not introduce a full navigation-mesh/global-pathfinding system unless later battlefield complexity requires it.
+
+**Design goal:** a unit should seek an available position from which it can attack, not treat the enemy's centre as the only valid destination. A short detour around allies is preferable to repeatedly attempting to occupy the same blocked space.
+
 ### Weight-driven combat and presentation
 
 **Approved design direction:** a unit's physical weight, mass, equipment and anatomy should matter both in combat interactions and in visual presentation. Weight should be communicated through movement, impacts, recovery and death, not merely through scale or damage numbers.
@@ -536,6 +538,20 @@ exists or when tactical priorities justify it. Keep this separate from
 projectile-telegraph evasion so both immediate reactions and ongoing
 hazard navigation can be tuned independently.
 
+### Environmental immunities, ground clearance and elemental vulnerability
+
+**Approved design direction:** some units should have environmental immunities that follow naturally from their anatomy, equipment or battlefield position, rather than relying only on generic status resistance.
+
+-   [x] Scumqueen and Scumbucket have individual-unit poison immunity in the current implementation.
+-   [ ] Extend Scumqueen's protection consistently to toxic environmental damage, including Toxic Pools and Poison Clouds.
+-   [ ] Explore a distinct ground-clearance property for units whose bodies or mounts do not physically contact the ground. Scumqueen's floating cauldron is the initial example: ground-bound sludge/toxin hazards should not affect her where the hazard requires ground contact.
+-   [ ] Keep ground clearance distinct from toxin immunity. A hovering unit may avoid ground-only hazards without being immune to airborne toxins or direct poison attacks.
+-   [ ] Preserve Scumqueen's vulnerability to fire. Ground-based fire zones may affect her if their flames can reach the elevated cauldron; define this per hazard rather than assuming all ground effects behave alike.
+-   [ ] Consider reusable environmental interaction traits for future flying, hovering, burrowing or elevated units.
+-   [ ] Document immunities and vulnerabilities at the individual unit level and ensure gameplay checks and player-facing feedback agree.
+
+**Scumqueen rationale:** she lives in her own toxic filth and rides in a floating cauldron that does not touch the ground. Toxin immunity and protection from ground-contact hazards reinforce her identity, while fire remains a plausible counter. The exact distinction between ground-only and airborne hazards still needs implementation design.
+
 ### Per-unit status effects and presentation
 
 **Approved design direction:** status effects are communicated at the
@@ -555,6 +571,24 @@ fighting; formations adapt to the active members that remain.
     actual status rather than imply unimplemented effects.
 -   [ ] Define each status's rules, duration, stacking, resistance,
     cleansing and counterplay during its own design pass.
+
+### Combat immunity and resistance feedback
+
+**Approved design direction:** clearly communicate when an attack or environmental effect fails because a unit is immune, and explain the relevant immunity where useful.
+
+-   [ ] Add a reusable combat-feedback presentation for immunity events, usable by direct attacks and environmental effects.
+-   [ ] Display a brief `IMMUNE` message above the affected unit's health bar when an effect is actually negated.
+-   [ ] Where useful, identify the reason with specific text such as `IMMUNE TO POISON` or `IMMUNE TO TOXINS`.
+-   [ ] Trigger feedback only when an applicable effect attempts to affect the unit; do not continuously display immunity text merely because the unit stands inside a hazard.
+-   [ ] Add a short simulation-time cooldown/throttle so repeated pulses from the same effect do not flood the screen with identical messages.
+-   [ ] Keep immunity feedback separate from existing status icons and health-bar presentation; avoid obscuring either.
+-   [ ] Distinguish **immune** (no effect), **resisted** (reduced effect/damage) and **blocked** (prevented by a separate defensive interaction) in both logic and presentation.
+-   [ ] Ensure fully negated attacks do not produce misleading damage numbers or hit reactions.
+-   [ ] Make the presentation reusable for poison, toxins, fire, physical damage and future immunity/resistance types.
+-   [ ] Ensure feedback freezes during tactical pause by using simulation time.
+-   [ ] Add tests for direct-attack immunity, environmental immunity, reason-specific messaging, repeated-event throttling and the distinction between immunity and partial resistance.
+
+**Example:** when a Scumqueen is standing over a Toxic Pool and a pool pulse attempts to damage her, show a brief `IMMUNE TO TOXINS` message. Do not display it continuously between pulses. A poison projectile that fails to apply poison may similarly show `IMMUNE TO POISON`.
 
 ### Weather and surface conditions
 
@@ -704,6 +738,20 @@ narrative consequences rather than graphic depiction.
     adds 10 power, so a hit is 16 before defense, above a Slimebug's 14
     and below a Knight's 17. He is not recruitable. Slimebug → Hobgoblin
     is the intended branch, and the quantity and Provisions cost are not set.
+**Scumqueen implementation status (8 December 2026):**
+
+-   [x] Added Scumqueen combat unit with ranged Cauldron Throw.
+-   [x] Added reusable per-soldier poison status. Cauldron Throw has a provisional 50% application chance after a successful, non-evaded hit; poison deals 2 damage every 1.0 second for 4.0 seconds. The first pulse waits one full second (four pulses total); defence does not reduce poison damage; reapplication refreshes duration while preserving the pulse clock. These values are balance placeholders.
+-   [x] Scumqueen and Scumbucket are poison immune; immunity is per UnitData, not family-wide. Other units, including other Goblins and Human Slaves, remain vulnerable unless individually configured otherwise.
+-   [x] Added a reusable placeholder poison mark near the health bar, with simulation-time expiry and redraw on application, refresh and clearing.
+-   [x] Added the Scumqueen's death-triggered Toxic Pool using the dedicated cauldron-spill sheet and existing environmental-effect list. Provisional values: 200px radius, 0.8s ease-out expansion from 18% size, 20s duration, 4 damage every 1.0s. First pulse occurs after one second. Damage is flat environmental damage and does not apply the poison status. Snow does not shorten this pool's duration.
+-   [x] Toxic Pool is created once at the Scumqueen's death position before battle resolution; only a unit with ID `scumqueen` triggers it.
+-   [x] Added three real Human Slave units automatically for every Scumqueen. Slaves are ungrouped, stored by leader/unit IDs, use `data/units/slave.tres` and the existing Human Slave presentation, and are excluded from recruitment, family and population tracking.
+-   [x] Implemented Slave escort movement with stable triangular slots, 34px/s movement and an 8px follow dead zone.
+-   [x] Implemented opportunistic Slave combat: 200px engagement radius around their own Scumqueen, 300px maximum pursuit leash, target priorities for threats to the queen and Slave self-defence, and return-to-slot behaviour. Target-claim slack of 80 is provisional. A Slave may defend herself in immediate melee reach without pursuing indefinitely.
+-   [ ] **Next Scumqueen entourage step — linked death:** when a Scumqueen dies, kill only her surviving three Slaves inside the existing death flow, after her Toxic Pool is created and before battle resolution. Play their normal death animations, but do not emit hit reactions or damage numbers and do not trigger additional Toxic Pools. Multiple Scumqueens must retain independent ownership.
+-   [ ] After linked death, visually test the complete Scumqueen encounter with real Slave combat units, poison, Toxic Pool and multiple Scumqueens.
+
 -   **Scumqueen:** evolves from multiple Scumbuckets (exact quantity
     undecided). Sits in a floating bucket of filth and commands broken
     human slaves who fight for her. On death, spreads poisonous filth
@@ -1063,8 +1111,12 @@ choice.
       Scumqueen's entourage.
 - [x] Create and approve the Slimebug character artwork and animation
       sheets.
-- [ ] Integrate the Human Slave artwork and animations into Godot and
-      connect the slave fighters to the Scumqueen entourage system.
+- [x] Integrate the Human Slave artwork and five animation clips into Godot.
+- [x] Add `data/units/slave.tres` and spawn three real, ungrouped Slave
+      battle units for each Scumqueen; record ownership by unit IDs.
+- [x] Implement escort movement, opportunistic melee combat and the
+      200px engagement / 300px leash behaviour.
+- [ ] Implement linked death when the associated Scumqueen dies.
 - [x] Integrate the Slimebug artwork and animations into Godot through
       the shared unit presentation. Idle, walk, attack, hit and death
       are configured. Beside the Knight at scale 0.5, Slimebug uses
@@ -1105,24 +1157,12 @@ choice.
 - [x] Create the Knight character artwork and core animation sheets.
 - [x] Integrate the Knight presentation resource while retaining its
       established visual scale and ground anchor.
-- [ ] Perform a dedicated in-game verification pass for all five clips:
-      Idle, Walk, Attack, Hit and Death. Only a couple of clips have
-      previously received focused visual checks; do not treat the full
-      set as verified yet.
-- [ ] Slow the Knight's Walk animation to give him greater weight,
-      presence and an imposing, deliberate stride. Tune playback visually
-      rather than choosing an arbitrary FPS in advance.
-- [ ] Preserve synchronization between walk-cycle cadence and actual
-      movement distance so slowing the animation does not introduce foot
-      sliding. Keep animation playback speed separate from gameplay
-      movement speed.
-- [ ] Verify clean transitions between Idle and Walk, Attack timing
-      against the damage event, Hit behaviour during other actions, and
-      Death completion/final pose without snapping or unintended shrink.
-- [ ] Compare the Knight beside Footman, Slimebug and Hobgoblin at actual
-      battlefield scale; preserve his heavier visual presence without
-      changing gameplay body radius or collision footprint unless
-      separately justified.
+- [x] Verify all five clips in-game: Idle, Walk, Attack, Hit and Death.
+- [x] Slow the Knight's Walk animation to give him greater weight and
+      presence while preserving movement/animation cadence synchronisation.
+- [x] Verify attack contact timing, hit behaviour, death completion and
+      final-pose handling; compare battlefield scale against Footman,
+      Slimebug and Hobgoblin.
 
 ### Per-unit visual scaling and sprite integration
 
@@ -1382,25 +1422,15 @@ end.
 
 ## Current next action
 
-**Next work session: Knight animation verification.**
+**Next implementation milestone: Scumqueen entourage linked death.**
 
-1. Confirm the current Cursor usage allowance before starting work.
-2. Inspect the existing Knight presentation resource, animation clips
-   and the shared unit-presentation pipeline before making changes.
-3. Open the existing presentation comparison/dev scene or create a
-   narrowly scoped Knight verification setup if needed.
-4. Verify Idle, Walk, Attack, Hit and Death individually in Godot.
-5. Slow the Knight's Walk animation to communicate greater weight,
-   presence and an imposing stride. Preserve movement/animation cadence
-   synchronization and do not change gameplay movement speed as part of
-   this presentation adjustment.
-6. Check attack contact timing, hit interruption/reaction behaviour,
-   death completion and transitions between locomotion states.
-7. Run the full headless suite:
+1. Preserve a Git checkpoint after the completed Slave spawning, escort and opportunistic-combat/leash milestones.
+2. Implement linked death inside the existing `BattleSimulation.inflict_damage` death flow.
+3. When a Scumqueen dies, create her Toxic Pool first, then quietly kill only her surviving three linked Slaves before battle victory/defeat is evaluated.
+4. Play Slave death animations but do not emit `unit_damaged`, hit reactions or damage numbers; linked Slave deaths must not create Toxic Pools.
+5. Test multiple Scumqueens, already-dead Slaves, Toxic Pool-caused deaths and battle-resolution ordering.
+6. Run the full headless suite:
    `godot --headless --path . -s res://tests/run_tests.gd`
-8. Record the verified clips, any remaining asset issues, modified files
-   and test result.
+7. Record modified files and the updated test result.
 
-**After Knight verification:** integrate and verify the Footman animation
-set. Keep the Chieftain's Blood Pool marked complete unless later testing
-reveals a regression.
+**After linked death:** visually verify the complete Scumqueen encounter. Then prioritise melee approach positioning/congestion resolution as a separate combat-AI milestone. Combat immunity/resistance feedback and the expanded Scumqueen environmental-immunity rules remain approved backlog work; do not fold them into the linked-death implementation.

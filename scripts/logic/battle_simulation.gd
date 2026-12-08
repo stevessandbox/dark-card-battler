@@ -680,6 +680,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		_spill_toxic_pool(unit)
 		_alive_counts[unit.team] -= 1
 		_forget_target(unit.id)
+		_quiet_kill_slaves(unit)
 		unit_died.emit(unit.id)
 
 
@@ -1085,6 +1086,33 @@ func add_poison_cloud(at: Vector2, cloud_radius: float, cloud_duration: float, d
 	effect.born_tick = tick_count
 	effects.append(effect)
 	return effect
+
+
+## A dead Scumqueen's Slaves die with her. The pool is already down. This does
+## not deal damage, so there is no hit, no number, and no further pool. A Slave
+## death never calls this.
+func _quiet_kill_slaves(queen: BattleUnit) -> void:
+	if queen == null or queen.data == null or queen.data.id != &"scumqueen":
+		return
+	for slave_id in slaves_of(queen.id):
+		_quiet_kill(get_unit(slave_id))
+
+
+func _quiet_kill(unit: BattleUnit) -> void:
+	if unit == null or not unit.alive:
+		return
+	unit.health = 0
+	unit.alive = false
+	unit.cancel_invocation()
+	unit.set_attack_speed_bonus(0.0)
+	unit.flee_remaining = 0.0
+	unit.flee_panic_remaining = 0.0
+	unit.clear_poison()
+	unit.target_id = BattleUnit.NO_TARGET
+	_slave_chase.erase(unit.id)
+	_alive_counts[unit.team] -= 1
+	_forget_target(unit.id)
+	unit_died.emit(unit.id)
 
 
 ## Stationary toxic pool at a Scumqueen's death position. Terrain does not

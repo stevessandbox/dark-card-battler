@@ -98,6 +98,7 @@ func _run() -> void:
 	_test_scumqueen_slaves()
 	_test_scumqueen_escort()
 	_test_scumqueen_leash()
+	_test_scumqueen_linked_death()
 	await _test_poison()
 	await _test_toxic_pool()
 	_test_projectiles()
@@ -6935,6 +6936,76 @@ func _test_scumqueen_leash() -> void:
 		if slave.target_id != beta_foe.id and slave.target_id != far_foe.id:
 			own = false
 	_check("two Scumqueens' Slaves answer only their own leader", own and field.groups.is_empty())
+
+
+func _test_scumqueen_linked_death() -> void:
+	print("--- scumqueen linked death ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var keeper := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), sim)
+	var queen := sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(640.0, 360.0))
+	queen.move_speed = 0.0
+	var ids := sim.slaves_of(queen.id)
+	var fallen: BattleUnit = sim.get_unit(ids[0])
+	var watcher := _still_soldier(&"knight", BattleUnit.Team.FRIENDLY, Vector2(200.0, 80.0), sim)
+	watcher.target_id = ids[1]
+	sim.apply_poison(sim.get_unit(ids[1]), 3, 4.0, 1.0)
+	var damaged: Array[int] = []
+	var died: Array[int] = []
+	var pool_before_slaves := true
+	sim.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker: int) -> void:
+		damaged.append(unit_id)
+	)
+	sim.unit_died.connect(func(unit_id: int) -> void:
+		died.append(unit_id)
+		if unit_id == ids[1] or unit_id == ids[2]:
+			if _toxic_pool_count(sim) != 1 or queen.alive:
+				pool_before_slaves = false
+	)
+	sim.inflict_damage(fallen, fallen.health)
+	var skipped := not fallen.alive and damaged == [fallen.id] and died == [fallen.id] and _toxic_pool_count(sim) == 0
+	var enemies_before := sim.alive_count(BattleUnit.Team.ENEMY)
+	sim.inflict_damage(queen, queen.health)
+	var linked := died.size() == 4 and died[1] == ids[1] and died[2] == ids[2] and died[3] == queen.id
+	var quiet := damaged == [fallen.id, queen.id]
+	var dead_escorts := true
+	for slave_id in ids:
+		var slave := sim.get_unit(slave_id)
+		if slave.alive or slave.health != 0 or slave.poison_remaining > 0.0:
+			dead_escorts = false
+	var counts := sim.alive_count(BattleUnit.Team.ENEMY) == 0 and sim.alive_count(BattleUnit.Team.FRIENDLY) == 2 and sim.result == BattleSimulation.Result.ONGOING
+	var cleared := watcher.target_id == BattleUnit.NO_TARGET
+	sim.tick()
+	_check(
+		"a Scumqueen's death spills one pool, then quietly kills her living Slaves",
+		skipped and enemies_before == 3 and pool_before_slaves and linked and quiet and dead_escorts and counts and cleared and _toxic_pool_count(sim) == 1 and sim.result == BattleSimulation.Result.VICTORY and keeper.alive
+	)
+
+	var alone := BattleSimulation.new(BattleSetup.ARENA)
+	var lone := alone.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var sacrifice: BattleUnit = alone.get_unit(alone.slaves_of(lone.id)[0])
+	alone.inflict_damage(sacrifice, sacrifice.health)
+	_check("a Slave's own death does not spill a toxic pool", not sacrifice.alive and lone.alive and _toxic_pool_count(alone) == 0 and alone.alive_count(BattleUnit.Team.ENEMY) == 3)
+
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var alpha := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(280.0, 300.0))
+	var beta := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(980.0, 300.0))
+	var alpha_ids := field.slaves_of(alpha.id)
+	var beta_ids := field.slaves_of(beta.id)
+	field.inflict_damage(alpha, alpha.health)
+	var separate := not alpha.alive and beta.alive and _toxic_pool_count(field) == 1
+	for slave_id in alpha_ids:
+		if field.get_unit(slave_id).alive:
+			separate = false
+	for slave_id in beta_ids:
+		var slave := field.get_unit(slave_id)
+		if not slave.alive or slave.leader_id != beta.id:
+			separate = false
+	var pending := field.result == BattleSimulation.Result.ONGOING and field.alive_count(BattleUnit.Team.FRIENDLY) == 0 and field.alive_count(BattleUnit.Team.ENEMY) == 4
+	field.tick()
+	_check(
+		"killing one Scumqueen releases only her own Slaves",
+		separate and pending and field.result == BattleSimulation.Result.DEFEAT and beta.alive and _toxic_pool_count(field) == 1
+	)
 
 
 func _test_poison() -> void:
