@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+[ext_resource type="Resource" path="res://data/projectiles/scumqueen_throw.tres" id="2_throw"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 1.8
+power = 0
+kind = 2
+projectile_speed = 0.0
+projectile_profile = ExtResource("2_throw")
+poison_chance = 0.5
+poison_damage = 2
+poison_duration = 4.0
+poison_interval = 1.0
+id = &"scumqueen_throw"
+display_name = "Cauldron Throw"
+description = "Hurls one glob at the aimed soldier. The shot leaves on attack frame 13, arcs, and hits that soldier only. Damage is her attack minus the target's defence. Provisional poison, not final balance: a hit that lands has a 50% chance to poison for 4 seconds, dealing 2 damage once per second. The first pulse waits one second. A later hit refreshes the 4 seconds and does not add a second poison."

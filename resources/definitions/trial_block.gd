@@ -13,3 +13,6 @@ extends Resource
 @export var doctrine: EngagementDoctrine.Kind = EngagementDoctrine.Kind.DISCIPLINED
 @export var centre: Vector2 = Vector2.ZERO
 @export var facing: Vector2 = Vector2.RIGHT
+## False places the soldiers with the formation and then lets each one fight alone.
+## Existing trials leave this on, so they stay formed.
+@export var grouped: bool = true

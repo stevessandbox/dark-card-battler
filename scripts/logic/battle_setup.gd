@@ -624,16 +624,16 @@ static func create_defined_trial(content: Object, trial: TrialData) -> BattleSim
 	for block in trial.blocks:
 		var unit_data: UnitData = content.get_unit(block.unit_id)
 		var formation: FormationData = content.get_formation(block.formation_id)
-		_add_formed_block(simulation, unit_data, _basic_ability(content, unit_data), block.team, formation, block.facing, block.centre, block.count, block.doctrine)
+		_add_formed_block(simulation, unit_data, _basic_ability(content, unit_data), block.team, formation, block.facing, block.centre, block.count, block.doctrine, block.grouped)
 	attach_objective(simulation, trial.objective)
 	return simulation
 
 
-static func _add_formed_block(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, team: BattleUnit.Team, formation: FormationData, facing: Vector2, centre: Vector2, count: int, doctrine: int) -> void:
+static func _add_formed_block(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, team: BattleUnit.Team, formation: FormationData, facing: Vector2, centre: Vector2, count: int, doctrine: int, grouped: bool = true) -> void:
 	var ids: Array[int] = []
 	for point in FormationLayout.positions(formation, count, facing, centre):
 		ids.append(simulation.add_unit(unit_data, ability, team, point).id)
-	if formation != null and not ids.is_empty():
+	if grouped and formation != null and not ids.is_empty():
 		simulation.add_group(formation, facing, ids, doctrine)
 
 

@@ -282,6 +282,85 @@ static func _evasion_roll(tick: int, attacker_id: int, target_id: int) -> int:
 	return posmod(mixed, 1000)
 
 
+## True when this direct hit's poison chance succeeds. A chance of 0 never
+## poisons and a chance of 1 always does. The roll is a pure function of the
+## tick and the two ids, mixed differently from evasion so the two rolls are
+## independent. Area damage does not call this.
+static func poison_proc(tick: int, attacker_id: int, target_id: int, chance: float) -> bool:
+	if chance <= 0.0:
+		return false
+	if chance >= 1.0:
+		return true
+	var span := 1000
+	var threshold := clampi(roundi(chance * float(span)), 0, span)
+	if threshold <= 0:
+		return false
+	if threshold >= span:
+		return true
+	return _poison_roll(tick, attacker_id, target_id) < threshold
+
+
+static func _poison_roll(tick: int, attacker_id: int, target_id: int) -> int:
+	var mixed := (tick + 1) * 374761393
+	mixed = (mixed ^ (attacker_id + 1) * 1442695041) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 2146121005) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
+## Starts poison, or replaces the time left on an existing poison.
+## The pulse clock is left where it is, so a refresh does not stack a second
+## timer and does not postpone the next pulse. Immune and dead soldiers are
+## unchanged. Returns true only when the status is now on the target.
+func apply_poison(unit: BattleUnit, damage: int, duration: float, interval: float) -> bool:
+	if unit == null or not unit.alive or unit.poison_immune:
+		return false
+	if damage <= 0 or duration <= 0.0:
+		return false
+	unit.poison_remaining = duration
+	unit.poison_tick_damage = damage
+	unit.poison_tick_interval = interval if interval > 0.0 else 1.0
+	unit.poison_token += 1
+	return true
+
+
+func _advance_poison(unit: BattleUnit, dt: float) -> void:
+	if unit.poison_remaining <= 0.0:
+		return
+	if unit.poison_immune:
+		unit.clear_poison()
+		return
+	unit.poison_since += dt
+	unit.poison_remaining = maxf(0.0, unit.poison_remaining - dt)
+	# A duration of whole seconds does not land on an exact tick boundary.
+	if unit.poison_remaining <= 0.0000001:
+		unit.poison_remaining = 0.0
+	var pulse := unit.poison_since + 0.0000001 >= unit.poison_tick_interval
+	if pulse:
+		unit.poison_since = 0.0
+	if pulse and unit.alive:
+		inflict_damage(unit, unit.poison_tick_damage, BattleUnit.NO_TARGET)
+	if not unit.alive or unit.poison_remaining <= 0.0:
+		unit.clear_poison()
+
+
+func _stamp_poison(shot: Projectile, source_id: int) -> void:
+	var source := get_unit(source_id)
+	if source == null or source.poison_chance <= 0.0 or source.poison_power <= 0 or source.poison_duration <= 0.0:
+		return
+	shot.poison_chance = source.poison_chance
+	shot.poison_damage = source.poison_power
+	shot.poison_duration = source.poison_duration
+	shot.poison_interval = source.poison_interval
+
+
+func _try_poison_hit(shot: Projectile, target: BattleUnit) -> void:
+	if target == null or not target.alive or shot.poison_chance <= 0.0:
+		return
+	if not poison_proc(tick_count, shot.source_id, target.id, shot.poison_chance):
+		return
+	apply_poison(target, shot.poison_damage, shot.poison_duration, shot.poison_interval)
+
+
 ## Health, the damage signal, and death. Callers decide the amount.
 ## attacker_id is only so presentation can aim the jolt. It does not change the hit.
 func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET) -> void:
@@ -297,6 +376,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.set_attack_speed_bonus(0.0)
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
+		unit.clear_poison()
 		_alive_counts[unit.team] -= 1
 		_forget_target(unit.id)
 		unit_died.emit(unit.id)
@@ -385,6 +465,7 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 	shot.direction = direction
 	shot.speed = unit.projectile_speed
 	shot.damage = calculate_damage(unit, target, _incoming_damage_scale(target))
+	_stamp_poison(shot, unit.id)
 	shot.remaining_lifetime = distance / maxf(unit.projectile_speed, 1.0) + TICK_SECONDS
 	shot.active = true
 	projectiles.append(shot)
@@ -588,6 +669,7 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.impact_radius = 0.0 if profile == null else maxf(profile.impact_radius, 0.0)
 		shot.impact_lifetime = 0.0 if profile == null else maxf(profile.impact_lifetime, 0.0)
 		shot.remaining_lifetime = travel.length() / maxf(pace, 1.0) + TICK_SECONDS
+	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)
 	return shot
@@ -619,6 +701,8 @@ func _resolve_projectile(shot: Projectile) -> void:
 					landed = true
 					shot.hit = true
 					inflict_damage(target, shot.damage, shot.source_id)
+					if target.alive:
+						_try_poison_hit(shot, target)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
 
@@ -960,6 +1044,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if unit.group_id != BattleUnit.NO_GROUP:
 		_update_grouped_unit(unit, dt)
 		return
+	_advance_poison(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
@@ -1744,6 +1829,7 @@ func _update_groups(dt: float) -> void:
 
 
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
+	_advance_poison(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)

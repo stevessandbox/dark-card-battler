@@ -18,6 +18,17 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
 ## Set for a throw that uses a projectile profile, such as lobbed sludge.
 ## A straight shot leaves this empty and uses projectile_speed instead.
 @export var projectile_profile: ProjectileProfile
+## Chance, from 0 to 1, that a successful non-evaded direct hit also poisons
+## the target. 0 means this ability does not poison. Values set on an ability
+## are balance placeholders until that attack is tuned.
+@export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0
+## Damage dealt on each poison pulse. Defence does not reduce it.
+@export var poison_damage: int = 0
+## How long the poison lasts, in seconds. A later hit refreshes this
+## instead of adding a second poison.
+@export var poison_duration: float = 0.0
+## Seconds between poison pulses. The first pulse waits one full interval.
+@export var poison_interval: float = 1.0
 ## Blood Rain area, in world pixels. Other abilities leave this at 0.
 @export var area_radius: float = 0.0
 ## How long a Blood Rain stays up, in seconds. The cooldown is the ability cooldown.

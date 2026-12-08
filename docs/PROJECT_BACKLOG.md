@@ -737,6 +737,33 @@ narrative consequences rather than graphic depiction.
 -   [ ] Keep the Scumbucket economic/exploitative identity distinct from
     the Hobgoblin/Chieftain brute-force military branch.
 
+### Future milestone: Projectile miss presentation
+
+Approved future direction. This is not a finalized specification, and it is
+not part of the poison status work. Exact visuals, lifetimes and mechanics
+remain open.
+
+Missed projectiles should produce a visible battlefield impact instead of
+vanishing without feedback. The presentation is independent of projectile
+damage and other gameplay.
+
+-   **Thrown projectiles.** If a throw misses because its intended target
+    moved out of the impact area, it lands at its actual impact position
+    and leaves a small ground splatter appropriate to the material. The
+    Scumqueen's sludge, for example, would leave a small muddy splatter.
+    The same direction applies to Scumbucket throws.
+-   **Arrows and bolts.** A missed arrow or bolt continues to its actual
+    impact position and embeds in the ground. Its final angle follows the
+    impact trajectory.
+-   **Reusable configuration.** Projectile impact presentation should be
+    configurable, with separate hit and miss effects, a configurable visual
+    lifetime, and ground alignment. Impact animations and lifetimes use
+    simulation time and freeze during tactical pause. Ground effects and
+    embedded projectiles must not accumulate permanently.
+-   **Intended coverage.** Archers, Crossbowmen, Scumbuckets, the Scumqueen
+    and future siege units. Do not implement this while building poison,
+    the Scumqueen's death pool, or her entourage.
+
 **Named Goblin story characters and social hierarchy:**
 -   Slimebug is the standard unit type; **Slimebug Smallwade-y** is a
     separate unique named special story character, a minor leader who

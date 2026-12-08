@@ -37,6 +37,12 @@ var flight_time := 0.0
 var impact_elapsed := -1.0
 ## Damage rolled at launch. Applied only if this shot arrives and hits.
 var damage := 0
+## Copied from the attacker's ability when the shot is launched.
+## A chance of 0 never poisons, whatever the other fields say.
+var poison_chance := 0.0
+var poison_damage := 0
+var poison_duration := 0.0
+var poison_interval := 1.0
 var remaining_lifetime := 0.0
 var active := true
 ## True when the shot reached its aim point. A lifetime expiry leaves this false.

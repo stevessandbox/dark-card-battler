@@ -38,6 +38,21 @@ var projectile_profile: ProjectileProfile
 var preferred_distance: float = 0.0
 ## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
 var evasion: float = 0.0
+## Copied from this unit's own data. The family does not grant it.
+var poison_immune := false
+## Copied from the basic ability. A chance of 0 means hits do not poison.
+var poison_chance := 0.0
+var poison_power := 0
+var poison_duration := 0.0
+var poison_interval := 1.0
+## One poison at a time. A new application replaces the remaining time.
+var poison_remaining := 0.0
+var poison_tick_damage := 0
+var poison_tick_interval := 1.0
+## Time since the last pulse. A refresh does not put this back to zero.
+var poison_since := 0.0
+## Changes when poison is applied, refreshed, or cleared so the view redraws.
+var poison_token := 0
 ## Seconds between attacks at the unit's base attack speed: ability cooldown / attack_speed.
 ## Blood Rain does not write this. It changes effective_attack_cooldown().
 var attack_cooldown: float
@@ -132,6 +147,7 @@ func _init(
 	if is_finite(unit_data.body_radius) and unit_data.body_radius > 0.0:
 		radius = unit_data.body_radius
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
+	poison_immune = unit_data.poison_immune
 
 	var base_cooldown := 1.0
 	ability_power = 0
@@ -142,6 +158,11 @@ func _init(
 		fire_bomb = ability.fire_bomb
 		projectile_speed = maxf(0.0, ability.projectile_speed)
 		projectile_profile = ability.projectile_profile
+		poison_chance = clampf(ability.poison_chance, 0.0, 1.0)
+		poison_power = maxi(0, ability.poison_damage)
+		poison_duration = maxf(0.0, ability.poison_duration)
+		if ability.poison_interval > 0.0:
+			poison_interval = ability.poison_interval
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
 	if unit_data.signature_ability != null and unit_data.signature_ability.kind == AbilityData.Kind.BLOOD_RAIN:
 		configure_blood_rain(unit_data.signature_ability)
@@ -151,6 +172,20 @@ func _init(
 
 func hop_active() -> bool:
 	return hop_elapsed >= 0.0
+
+
+func poisoned() -> bool:
+	return alive and poison_remaining > 0.0 and not poison_immune
+
+
+## Drops the status and tells the view to redraw. A second call does nothing.
+func clear_poison() -> void:
+	if poison_remaining <= 0.0 and poison_since <= 0.0 and poison_tick_damage == 0:
+		return
+	poison_remaining = 0.0
+	poison_since = 0.0
+	poison_tick_damage = 0
+	poison_token += 1
 
 
 func clear_hop() -> void:

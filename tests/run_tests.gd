@@ -94,6 +94,8 @@ func _run() -> void:
 	_test_scumbucket_presentation()
 	_test_slave_presentation()
 	_test_scumqueen_presentation()
+	_test_scumqueen_combat()
+	await _test_poison()
 	_test_projectiles()
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
@@ -6362,7 +6364,7 @@ func _test_scumqueen_presentation() -> void:
 	var death: UnitClip = sheet.clip(&"death") if sheet != null else null
 	_check(
 		"the Scumqueen presentation loads five clips and holds the death frame",
-		sheet != null and sheet.unit_id == &"scumqueen" and sheet.mirror_artwork and idle != null and idle.last_frame == 17 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 11.0) and not attack.loop and attack.contact_frame == 0 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 21 and is_equal_approx(death.fps, 18.0) and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 12 and is_equal_approx(sheet.visual_scale, 0.56) and is_equal_approx(sheet.ground_offset, 114.0) and is_equal_approx(sheet.melee_lunge_distance, 0.0)
+		sheet != null and sheet.unit_id == &"scumqueen" and sheet.mirror_artwork and idle != null and idle.last_frame == 17 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 11.0) and not attack.loop and attack.contact_frame == 0 and attack.release_frame == 13 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 21 and is_equal_approx(death.fps, 18.0) and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 12 and is_equal_approx(sheet.visual_scale, 0.56) and is_equal_approx(sheet.ground_offset, 114.0) and is_equal_approx(sheet.melee_lunge_distance, 0.0)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var data := UnitData.new()
@@ -6401,6 +6403,375 @@ func _test_scumqueen_presentation() -> void:
 		sprite.sprite_frames.get_frame_count(&"idle") == 17 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 21 and idle_path.ends_with("scumqueen_idle_01.png") and walk_path.ends_with("scumqueen_walk_17.png") and attack_path.ends_with("scumqueen_attack_01.png") and hit_path.ends_with("scumqueen_hit_01.png") and death_path.ends_with("scumqueen_death_21.png") and planted and swinging and light and heavy and turned and sprite.animation == &"death" and sprite.frame == 20 and is_equal_approx(sprite.scale.x, 0.56) and is_equal_approx(sprite.modulate.a, 1.0) and body.position == Vector2(480.0, 400.0)
 	)
 	view.queue_free()
+
+
+func _test_scumqueen_combat() -> void:
+	print("--- scumqueen combat ---")
+	var data := _unit(&"scumqueen")
+	var ability: AbilityData = _content.get_ability(&"scumqueen_throw")
+	var profile: ProjectileProfile = null if ability == null else ability.projectile_profile
+	var attack_clip := UnitBattleSprite.presentation_for(&"scumqueen").clip(&"attack")
+	var fresh := ArmyState.new()
+	_check(
+		"the Scumqueen is a provisional ranged thrower and is not recruitable",
+		data != null and data.display_name == "Scumqueen" and data.max_health == 125 and data.attack == 9 and data.defense == 4 and is_equal_approx(data.move_speed, 60.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and data.ability_ids == [&"scumqueen_throw"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"ranged" and not fresh.is_available(&"scumqueen") and not fresh.is_tracked(&"scumqueen") and UnitEvolution.recipes_for(_content, &"scumqueen").is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.projectile_speed == 0.0 and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and profile.impact == ProjectileProfile.Impact.UNIT and profile.release_frame == 13 and is_equal_approx(profile.release_fps, 11.0) and profile.impact_damage == 0 and profile.impact_radius == 0.0 and attack_clip != null and attack_clip.release_frame == 13
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var queen := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 400.0))
+	var bystander := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 480.0))
+	knight.move_speed = 0.0
+	bystander.move_speed = 0.0
+	var knight_before := knight.health
+	var bystander_before := bystander.health
+	var armed_at := -1.0
+	var released_at := -1.0
+	while sim.tick_count < 200 and released_at < 0.0:
+		sim.tick()
+		if armed_at < 0.0 and queen.attack_motion_remaining > 0.0:
+			armed_at = sim.elapsed
+		if not sim.projectiles.is_empty():
+			released_at = sim.elapsed
+	var shot: Projectile = null if sim.projectiles.is_empty() else sim.projectiles[0]
+	var expected_wait := float(profile.release_frame - 1) / profile.release_fps
+	var one_release := shot != null and sim.projectiles.size() == 1 and shot.impact == Projectile.Impact.UNIT and shot.target_id == knight.id and shot.damage == 6 and shot.impact_radius == 0.0 and armed_at >= 0.0 and absf(released_at - armed_at - expected_wait) < BattleSimulation.TICK_SECONDS
+	sim.release_armed_throw(queen.id)
+	sim.tick()
+	_check(
+		"frame 13 releases one throw and a second release does not fire again",
+		one_release and sim.projectiles.size() == 1 and is_equal_approx(queen.attack_cooldown, 1.8)
+	)
+	var guard := 0
+	while shot != null and shot.active and guard < 80:
+		sim.tick()
+		guard += 1
+	_check(
+		"the throw hits the aimed knight for attack minus defence and does not splash",
+		shot != null and shot.arrived and shot.hit and not shot.active and knight.health == knight_before - 6 and bystander.health == bystander_before and sim.effects.is_empty() and queen.target_id == knight.id
+	)
+
+	var evaded := BattleSimulation.new(BattleSetup.ARENA)
+	var thrower := evaded.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var slippery := evaded.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 400.0))
+	slippery.move_speed = 0.0
+	slippery.evasion = 1.0
+	var slippery_before := slippery.health
+	var evasive_shot: Projectile = null
+	while evaded.tick_count < 200 and evasive_shot == null:
+		evaded.tick()
+		if not evaded.projectiles.is_empty():
+			evasive_shot = evaded.projectiles[0]
+	guard = 0
+	while evasive_shot != null and evasive_shot.active and guard < 80:
+		evaded.tick()
+		guard += 1
+	_check(
+		"a certain evasion still avoids her direct throw",
+		thrower.alive and evasive_shot != null and evasive_shot.arrived and not evasive_shot.hit and slippery.health == slippery_before
+	)
+
+	var releases: Array[int] = [0]
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	var pictured := shown.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(480.0, 400.0))
+	var picture := UnitView.new()
+	root.add_child(picture)
+	picture.setup(pictured)
+	picture.set_process(false)
+	picture.attack_released.connect(func() -> void: releases[0] += 1)
+	picture.play_attack()
+	var sprite := picture.get_node("UnitSprite") as UnitBattleSprite
+	sprite.frame = 11
+	sprite.sync(pictured, 0.0)
+	var before_release := releases[0]
+	sprite.frame = 12
+	sprite.sync(pictured, 0.0)
+	var on_release := releases[0]
+	sprite.sync(pictured, 0.0)
+	_check(
+		"the attack picture signals the release on frame 13 and only once",
+		before_release == 0 and on_release == 1 and releases[0] == 1
+	)
+	picture.queue_free()
+
+	var trial: TrialData = _content.get_trial(&"scumqueen_field")
+	var field := BattleSetup.create_defined_trial(_content, trial)
+	var boss: BattleUnit = null
+	var foes := 0
+	if field != null:
+		for unit in field.units:
+			if unit.data.id == &"scumqueen":
+				boss = unit
+			elif unit.team == BattleUnit.Team.ENEMY and unit.data.id == &"slimebug":
+				foes += 1
+	var spawned_at_centre := boss != null and boss.group_id == BattleUnit.NO_GROUP and boss.position.distance_to(Vector2(360.0, 400.0)) < 0.01
+	var start_x := boss.position.x if boss != null else 0.0
+	if field != null:
+		_tick_for(field, 0.5)
+	_check(
+		"the Scumqueen field lets her fight ungrouped and walk toward the nearest enemy",
+		trial != null and trial.validate(_content).is_empty() and field != null and field.groups.size() == 1 and foes == 3 and spawned_at_centre and boss.position.x > start_x + 20.0 and boss.target_id != BattleUnit.NO_TARGET and field.units[boss.target_id].team == BattleUnit.Team.ENEMY
+	)
+
+
+func _test_poison() -> void:
+	print("--- poison ---")
+	var throw_ability: AbilityData = _content.get_ability(&"scumqueen_throw")
+	var sludge_ability: AbilityData = _content.get_ability(&"sludge")
+	var immune_ids: Array[StringName] = []
+	for definition in _content.get_all(&"units"):
+		var listed := definition as UnitData
+		if listed != null and listed.poison_immune:
+			immune_ids.append(listed.id)
+	var same_family := _unit(&"slimebug").family_id == _unit(&"scumbucket").family_id and _unit(&"scumqueen").family_id == &"goblin_infantry"
+	_check(
+		"poison immunity is per soldier, and the provisional throw is a 50 percent 2-damage pulse",
+		immune_ids.size() == 2 and immune_ids.has(&"scumbucket") and immune_ids.has(&"scumqueen") and not _unit(&"slimebug").poison_immune and not _unit(&"knight").poison_immune and not _unit(&"footman").poison_immune and same_family and _unit(&"scumqueen").poison_immune and _unit(&"scumbucket").poison_immune and throw_ability != null and is_equal_approx(throw_ability.poison_chance, 0.5) and throw_ability.poison_damage == 2 and is_equal_approx(throw_ability.poison_duration, 4.0) and is_equal_approx(throw_ability.poison_interval, 1.0) and sludge_ability != null and is_equal_approx(sludge_ability.poison_chance, 0.0) and sludge_ability.poison_damage == 0
+	)
+
+	var repeated := BattleSimulation.poison_proc(12, 3, 7, 0.5) == BattleSimulation.poison_proc(12, 3, 7, 0.5)
+	var roll_hits := 0
+	var roll_misses := 0
+	for sample in 200:
+		if BattleSimulation.poison_proc(sample, 1, 2, 0.5):
+			roll_hits += 1
+		else:
+			roll_misses += 1
+	_check(
+		"the poison roll repeats for the same tick and ids and can both succeed and fail",
+		repeated and not BattleSimulation.poison_proc(4, 1, 2, 0.0) and BattleSimulation.poison_proc(4, 1, 2, 1.0) and roll_hits > 0 and roll_misses > 0
+	)
+
+	var hit_pad := -1
+	var miss_pad := -1
+	var hit_drop := -1
+	var miss_drop := -1
+	var carried := false
+	for pad in 24:
+		var fight := _queen_poison_fight(pad)
+		if not bool(fight["resolved"]):
+			continue
+		if pad == 0:
+			carried = bool(fight["carried"])
+		if bool(fight["poisoned"]):
+			if hit_pad < 0:
+				hit_pad = pad
+				hit_drop = int(fight["health_drop"])
+		elif miss_pad < 0:
+			miss_pad = pad
+			miss_drop = int(fight["health_drop"])
+	var hit_again: Dictionary = _queen_poison_fight(hit_pad) if hit_pad >= 0 else {}
+	var miss_again: Dictionary = _queen_poison_fight(miss_pad) if miss_pad >= 0 else {}
+	_check(
+		"a landed Scumqueen hit poisons on the 50 percent roll, and the same setup repeats",
+		hit_pad >= 0 and bool(hit_again.get("poisoned", false)) and hit_drop == 6 and int(hit_again.get("health_drop", -1)) == 6
+	)
+	_check(
+		"a landed Scumqueen hit can fail the 50 percent roll without losing the impact",
+		miss_pad >= 0 and not bool(miss_again.get("poisoned", true)) and miss_drop == 6 and int(miss_again.get("health_drop", -1)) == 6 and carried
+	)
+
+	var evaded := _queen_poison_fight(0, true)
+	_check(
+		"an evaded throw does not poison",
+		bool(evaded["resolved"]) and not bool(evaded["poisoned"]) and int(evaded["health_drop"]) == 0
+	)
+
+	var payload := BattleSimulation.new(BattleSetup.ARENA)
+	var thrower := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0), payload)
+	var marked := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(360.0, 400.0), payload)
+	thrower.poison_chance = 1.0
+	thrower.poison_power = 3
+	thrower.poison_duration = 2.0
+	thrower.poison_interval = 0.5
+	var launched := payload.launch_projectile(thrower.position, marked.position, thrower.team, thrower.id, marked.id, null, 1)
+	while launched.active and payload.tick_count < 60:
+		payload.tick()
+	var configured := marked.poisoned() and marked.poison_tick_damage == 3 and is_equal_approx(marked.poison_tick_interval, 0.5) and marked.health == marked.max_health - 1
+	var clean := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(360.0, 480.0), payload)
+	var ground := ProjectileProfile.new()
+	ground.trajectory = ProjectileProfile.Trajectory.ARC
+	ground.impact = ProjectileProfile.Impact.GROUND
+	ground.travel_duration = 0.1
+	ground.impact_radius = 30.0
+	ground.impact_lifetime = 1.0
+	var splashed := payload.launch_projectile(thrower.position, clean.position, thrower.team, thrower.id, clean.id, ground, 0)
+	while splashed.active and payload.tick_count < 180:
+		payload.tick()
+	_check(
+		"poison damage and interval come from the attack, and a ground impact does not poison",
+		configured and splashed.hit and not clean.poisoned() and clean.health == clean.max_health and marked.poison_tick_damage == 3
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var patient := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0), sim)
+	var watcher := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 280.0), sim)
+	var rival := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0), sim)
+	patient.attack_motion_remaining = 5.0
+	sim.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [patient.id])
+	var started := patient.health
+	sim.apply_poison(patient, 2, 4.0, 1.0)
+	_tick_for(sim, 1.0)
+	var one_pulse := patient.health == started - 2 and patient.poisoned()
+	_tick_for(sim, 3.0)
+	var four_pulses := patient.health == started - 8 and not patient.poisoned() and patient.poison_remaining <= 0.0 and patient.alive
+	_check(
+		"poison deals its damage on the simulation clock and then ends",
+		one_pulse and four_pulses and watcher.alive and rival.alive
+	)
+
+	var refresh := BattleSimulation.new(BattleSetup.ARENA)
+	var renewed := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0), refresh)
+	_still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0), refresh)
+	var before_refresh := renewed.health
+	refresh.apply_poison(renewed, 2, 4.0, 1.0)
+	_tick_for(refresh, 0.5)
+	var since_clock := renewed.poison_since
+	var token_before := renewed.poison_token
+	var refreshed := refresh.apply_poison(renewed, 2, 4.0, 1.0)
+	var kept_clock := refreshed and is_equal_approx(renewed.poison_remaining, 4.0) and is_equal_approx(renewed.poison_since, since_clock) and renewed.poison_token == token_before + 1 and renewed.health == before_refresh
+	_tick_for(refresh, 0.5)
+	_check(
+		"reapplying poison refreshes the duration without a second poison",
+		kept_clock and renewed.health == before_refresh - 2 and renewed.poison_tick_damage == 2 and renewed.poisoned()
+	)
+
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var bucket := blocked.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var queen := blocked.add_unit(_unit(&"scumqueen"), throw_ability, BattleUnit.Team.FRIENDLY, Vector2(260.0, 200.0))
+	var goblin := blocked.add_unit(_unit(&"slimebug"), null, BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0))
+	bucket.move_speed = 0.0
+	queen.move_speed = 0.0
+	goblin.move_speed = 0.0
+	var bucket_health := bucket.health
+	var queen_refused := not blocked.apply_poison(queen, 2, 4.0, 1.0) and not queen.poisoned()
+	var bucket_refused := not blocked.apply_poison(bucket, 2, 4.0, 1.0) and not bucket.poisoned() and is_equal_approx(bucket.poison_chance, 0.0)
+	bucket.poison_remaining = 2.0
+	bucket.poison_tick_damage = 5
+	bucket.poison_tick_interval = 0.1
+	blocked.tick()
+	var flagged := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 320.0), blocked)
+	flagged.poison_immune = true
+	var flag_refused := not blocked.apply_poison(flagged, 2, 4.0, 1.0)
+	var goblin_accepted := blocked.apply_poison(goblin, 2, 4.0, 1.0) and goblin.poisoned() and goblin.data.family_id == bucket.data.family_id
+	_check(
+		"Scumqueen and Scumbucket are immune, and another Goblin is not",
+		queen_refused and bucket_refused and bucket.health == bucket_health and bucket.poison_remaining <= 0.0 and flag_refused and goblin_accepted
+	)
+
+	var dying := BattleSimulation.new(BattleSetup.ARENA)
+	var victim := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0), dying)
+	_still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(240.0, 200.0), dying)
+	_still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0), dying)
+	victim.health = 2
+	dying.apply_poison(victim, 2, 4.0, 1.0)
+	_tick_for(dying, 1.0)
+	var after_death := victim.health
+	_tick_for(dying, 2.0)
+	var killed_clean := not victim.alive and victim.health == 0 and after_death == 0 and victim.poison_remaining <= 0.0 and not dying.apply_poison(victim, 2, 4.0, 1.0)
+	var other := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(280.0, 200.0), dying)
+	dying.apply_poison(other, 2, 4.0, 1.0)
+	dying.inflict_damage(other, other.health)
+	_check(
+		"a poisoned soldier takes no further poison after death",
+		killed_clean and victim.health == 0 and not other.alive and other.poison_remaining <= 0.0
+	)
+
+	var held := BattleSimulation.new(BattleSetup.ARENA)
+	var frozen := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0), held)
+	_still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0), held)
+	var frozen_health := frozen.health
+	held.apply_poison(frozen, 2, 4.0, 1.0)
+	_tick_for(held, 10.0 / 60.0)
+	var held_remaining := frozen.poison_remaining
+	var held_since := frozen.poison_since
+	held.paused = true
+	held.advance(4.0)
+	held.tick()
+	var stayed := frozen.health == frozen_health and is_equal_approx(frozen.poison_remaining, held_remaining) and is_equal_approx(frozen.poison_since, held_since)
+	held.paused = false
+	_tick_for(held, 50.0 / 60.0)
+	_check(
+		"tactical pause freezes poison, and the pulse arrives after the pause",
+		stayed and frozen.health == frozen_health - 2 and frozen.poisoned()
+	)
+
+	var picture_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var pictured := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(400.0, 360.0), picture_sim)
+	_still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(1000.0, 360.0), picture_sim)
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	view.setup(pictured)
+	view.set_process(false)
+	await _paint_unit(view)
+	var bare := not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
+	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
+	await _paint_unit(view)
+	var shown := view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token and not view.shows_blood_drop()
+	var mark_token := pictured.poison_token
+	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
+	await _paint_unit(view)
+	var redrawn := pictured.poison_token == mark_token + 1 and view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
+	pictured.attack_speed_bonus = 0.2
+	await _paint_unit(view)
+	var both_marks := view.shows_poison_mark() and view.shows_blood_drop()
+	_tick_for(picture_sim, 4.0)
+	await _paint_unit(view)
+	var expired := not pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
+	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
+	picture_sim.inflict_damage(pictured, pictured.health)
+	await _paint_unit(view)
+	var dead_mark := not pictured.alive and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
+	var immune_view: UnitView = scene.instantiate()
+	root.add_child(immune_view)
+	immune_view.setup(bucket)
+	immune_view.set_process(false)
+	blocked.apply_poison(bucket, 2, 4.0, 1.0)
+	await _paint_unit(immune_view)
+	var immune_hidden := not immune_view.shows_poison_mark() and not bucket.poisoned()
+	view.queue_free()
+	immune_view.queue_free()
+	_check(
+		"the poison mark shows while the poison lasts and redraws when it changes",
+		bare and shown and redrawn and both_marks and expired and dead_mark and immune_hidden
+	)
+
+
+func _queen_poison_fight(pad: int, evade: bool = false) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	for extra in pad:
+		var filler := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(40.0, 40.0), sim)
+		filler.attack_range = 0.0
+	var ability: AbilityData = _content.get_ability(&"scumqueen_throw")
+	var queen := sim.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(508.0, 400.0))
+	knight.move_speed = 0.0
+	if evade:
+		knight.evasion = 1.0
+	var before := knight.health
+	var shot: Projectile = null
+	while sim.tick_count < 400 and shot == null:
+		sim.tick()
+		for item in sim.projectiles:
+			if item.source_id == queen.id:
+				shot = item
+	if shot == null:
+		return {"resolved": false, "poisoned": false, "health_drop": 0, "carried": false}
+	var carried := is_equal_approx(shot.poison_chance, 0.5) and shot.poison_damage == 2 and is_equal_approx(shot.poison_duration, 4.0) and is_equal_approx(shot.poison_interval, 1.0)
+	while shot.active and sim.tick_count < 800:
+		sim.tick()
+	return {
+		"resolved": not shot.active,
+		"poisoned": knight.poisoned(),
+		"health_drop": before - knight.health,
+		"carried": carried,
+	}
+
+
+func _paint_unit(view: UnitView) -> void:
+	view._process(0.0)
+	await process_frame
 
 
 func _test_scumbucket_presentation() -> void:

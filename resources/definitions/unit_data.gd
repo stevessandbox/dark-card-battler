@@ -30,6 +30,8 @@ extends GameDefinition
 ## Chance, from 0 to 1, that this soldier avoids a direct hit. Area effects
 ## ignore it. 0 never rolls, so a unit without evasion fights as before.
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
+## This soldier cannot be poisoned. It is not inherited by the family.
+@export var poison_immune: bool = false
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with. The first is the basic attack.
