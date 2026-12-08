@@ -61,6 +61,14 @@ const PHALANX_INCOMING_SCALE := 0.85
 const PERSONAL_SPACE := 10.0
 const SEPARATION_STRENGTH := 0.5
 const MAX_SEPARATION_PER_TICK := 3.0
+## Extra pixels past both bodies before a step counts as blocked by a friendly.
+const STEER_SKIN := 2.0
+## Bearing around a blocker that does not improve for this long reverses once.
+const STEER_STALL_LIMIT := 0.5
+## How far ahead a moving friend's body is estimated, in seconds.
+const STEER_PREDICT := 0.4
+## A moving friend whose travel turns past this alignment gets a new side.
+const STEER_TURN_DOT := 0.64
 
 # Stuck safeguard. A unit that is trying to walk but is not getting closer to its
 # target (blocked by a crowd) for STUCK_TIME_LIMIT seconds picks a different
@@ -268,15 +276,19 @@ func _update_escort(unit: BattleUnit, dt: float) -> void:
 	var delta := slot - unit.position
 	var distance := delta.length()
 	if distance <= SLAVE_FOLLOW_DEAD_ZONE:
+		var carry := queen.travel.limit_length(8.0)
+		if carry.length_squared() > 0.0001:
+			_relocate(unit, unit.position + carry.limit_length(_travel_speed(unit) * dt))
 		unit.facing = queen.facing
+		_clear_steer(unit)
 		return
-	var destination := _escort_destination(unit, queen, slot)
-	var step := destination - unit.position
-	if step.length_squared() <= 0.0001:
-		unit.facing = queen.facing
-		return
-	unit.facing = step.normalized()
-	_move_toward(unit, destination, dt, 1.0, 1.0)
+	var origin := unit.position
+	_move_toward(unit, slot, dt, 1.0, 1.0)
+	var moved := unit.position - origin
+	if moved.length_squared() > 0.0001:
+		unit.facing = moved.normalized()
+	else:
+		unit.facing = delta.normalized()
 
 
 ## Picks a melee target for a linked Slave, or clears it so she walks back to her slot.
@@ -435,41 +447,6 @@ func _step_inside_leash(origin: Vector2, direction: Vector2, centre: Vector2) ->
 	return maxf(-along + sqrt(discriminant), 0.0)
 
 
-## The slot itself when the walk is clear of her body. Otherwise a short step
-## around her, toward the slot, so a turn does not stall on her centre.
-func _escort_destination(unit: BattleUnit, queen: BattleUnit, slot: Vector2) -> Vector2:
-	var clear := unit.radius + queen.radius + PERSONAL_SPACE
-	if _segment_clear(unit.position, slot, queen.position, clear):
-		return slot
-	var away := unit.position - queen.position
-	var dist := away.length()
-	var side := (slot - queen.position).orthogonal()
-	if side.length_squared() < 0.0001:
-		side = Vector2.DOWN
-	side = side.normalized()
-	if _escort_index(queen.id, unit.id) % 2 == 1:
-		side = -side
-	if dist <= 0.01:
-		return queen.position + side * clear
-	var outward := away / dist
-	var tangent := outward.orthogonal()
-	if tangent.dot(slot - unit.position) < 0.0:
-		tangent = -tangent
-	elif is_zero_approx(tangent.dot(slot - unit.position)):
-		if tangent.dot(side) < 0.0:
-			tangent = -tangent
-	if dist < clear:
-		return unit.position + outward * (clear - dist) + tangent * clear
-	return unit.position + tangent * clear
-
-
-func _segment_clear(start: Vector2, finish: Vector2, centre: Vector2, radius: float) -> bool:
-	var delta := finish - start
-	var length_sq := delta.length_squared()
-	if length_sq <= 0.0001:
-		return start.distance_squared_to(centre) >= radius * radius
-	var along := clampf((centre - start).dot(delta) / length_sq, 0.0, 1.0)
-	return (start + delta * along).distance_squared_to(centre) >= radius * radius
 
 
 ## About 60 pixels behind her centre, spread sideways, clear of her forward line.
@@ -1293,6 +1270,9 @@ func tick() -> void:
 		return
 	tick_count += 1
 	elapsed += TICK_SECONDS
+	for unit in units:
+		unit.travel = unit.position - unit.travel_origin
+		unit.travel_origin = unit.position
 
 	_pending_attacks.clear()
 	release_due_waves()
@@ -1484,6 +1464,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 
 	# Walk toward the hold gap, never toward the target's centre.
+	# The hold is weapon reach past both bodies, so a larger footprint stops
+	# the attacker farther from the target's centre without a longer weapon.
 	var step := minf(_travel_speed(unit) * dt, edge_distance - hold)
 	if unit.leader_id != BattleUnit.NO_TARGET:
 		var queen := get_unit(unit.leader_id)
@@ -1494,7 +1476,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 				_update_escort(unit, dt)
 				return
 			step = minf(step, room)
-	_relocate(unit, unit.position + direction * step)
+	var stand := target_position - direction * (unit.radius + target_radius + hold)
+	_relocate(unit, unit.position + _steer_past_friendly(unit, stand, direction * step))
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
 
@@ -1642,6 +1625,9 @@ func _update_stuck_state(dt: float) -> void:
 		if unit.group_id != BattleUnit.NO_GROUP:
 			continue
 		if not _has_valid_target(unit):
+			unit.stuck_time = 0.0
+			continue
+		if unit.steer_blocker_id != BattleUnit.NO_TARGET:
 			unit.stuck_time = 0.0
 			continue
 		var target_position := _hostile_position(unit.target_id)
@@ -2482,8 +2468,327 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 	if distance <= 0.01:
 		return
 	var step := minf(_travel_speed(unit) * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
-	_relocate(unit, unit.position + delta / distance * step)
+	var straight := delta / distance * step
+	_relocate(unit, unit.position + _steer_past_friendly(unit, destination, straight))
 	unit.move_step_requested = step
+
+
+## Walks toward the destination. A friendly body on that whole route keeps one
+## side and a waypoint on the outside of the blockage until the straight route
+## is open again. Formation mates are left to their own spacing.
+func _steer_past_friendly(unit: BattleUnit, destination: Vector2, step_vec: Vector2) -> Vector2:
+	var length := step_vec.length()
+	if length <= 0.001:
+		return step_vec
+	var blocker := _committed_blocker(unit, destination)
+	if blocker == null:
+		if unit.steer_side != 0:
+			unit.steer_calm = 0.35
+		_clear_steer(unit)
+		return _smooth_step(unit, _slide_past_bodies(unit, step_vec, null))
+	if unit.steer_side == 0 and unit.steer_calm > 0.0 and not _hard_block(unit, destination, blocker):
+		unit.steer_calm = maxf(0.0, unit.steer_calm - TICK_SECONDS)
+		return _smooth_step(unit, _slide_past_bodies(unit, step_vec, null))
+	unit.steer_calm = 0.0
+	if unit.steer_side == 0 and unit.steer_blocker_id == blocker.id and unit.steer_bias != 0:
+		unit.steer_side = unit.steer_bias
+	elif unit.steer_blocker_id != blocker.id or unit.steer_side == 0:
+		_commit_steer_side(unit, blocker, destination)
+	elif _blocker_turned(unit, blocker):
+		unit.steer_turn_time += TICK_SECONDS
+		if unit.steer_turn_time >= 0.25:
+			unit.steer_bias = 0
+			unit.steer_turn_time = 0.0
+			_commit_steer_side(unit, blocker, destination)
+	else:
+		unit.steer_turn_time = 0.0
+	var bearing := _steer_bearing(unit, blocker, destination)
+	if unit.steer_gap < 0.0 or bearing < unit.steer_gap - 0.002:
+		unit.steer_stall = 0.0
+		unit.steer_gap = bearing
+	else:
+		unit.steer_stall += TICK_SECONDS
+	if unit.steer_stall >= STEER_STALL_LIMIT and not unit.steer_flipped:
+		unit.steer_side = -unit.steer_side
+		unit.steer_bias = unit.steer_side
+		unit.steer_flipped = true
+		unit.steer_stall = 0.0
+		unit.steer_gap = -1.0
+		unit.steer_anchor = Vector2.ZERO
+	var fresh := _detour_waypoint(unit, blocker, unit.steer_side, blocker.position)
+	if blocker.travel.length_squared() > 0.25:
+		fresh = _held_waypoint(unit, blocker, unit.steer_side, destination)
+	var toward := fresh - unit.position
+	if toward.length_squared() < 0.0001:
+		var radial := unit.position - blocker.position
+		if radial.length_squared() < 0.0001:
+			radial = Vector2.RIGHT
+		toward = radial.normalized().orthogonal() * float(unit.steer_side)
+	return _smooth_step(unit, _slide_past_bodies(unit, toward.limit_length(length), blocker))
+
+
+func _commit_steer_side(unit: BattleUnit, blocker: BattleUnit, destination: Vector2) -> void:
+	var same_blocker := unit.steer_blocker_id == blocker.id
+	unit.steer_blocker_id = blocker.id
+	unit.steer_side = _steer_side_choice(unit, blocker, destination)
+	unit.steer_bias = unit.steer_side
+	if not same_blocker or unit.steer_flipped == false and unit.steer_stall <= 0.0:
+		unit.steer_flipped = false
+		unit.steer_stall = 0.0
+		unit.steer_gap = -1.0
+	unit.steer_anchor = Vector2.ZERO
+	unit.steer_seen = blocker.travel
+
+
+func _hard_block(unit: BattleUnit, destination: Vector2, other: BattleUnit) -> bool:
+	var body := unit.radius + other.radius + STEER_SKIN
+	return _segment_hits(unit.position, destination, other.position, body)
+
+
+func _blocker_turned(unit: BattleUnit, blocker: BattleUnit) -> bool:
+	if unit.steer_seen.length_squared() < 0.04 or blocker.travel.length_squared() < 0.04:
+		return false
+	return unit.steer_seen.normalized().dot(blocker.travel.normalized()) < STEER_TURN_DOT
+
+
+## Where a moving friend will be when the follower can draw alongside.
+## A teleport-sized jump is ignored. A standing friend stays where they are.
+func _predict_offset(unit: BattleUnit, other: BattleUnit, destination: Vector2) -> Vector2:
+	var step := other.travel.limit_length(8.0)
+	if step.length_squared() < 0.04:
+		return Vector2.ZERO
+	var velocity := step / TICK_SECONDS
+	var speed := maxf(_travel_speed(unit), 1.0)
+	var gap := maxf(unit.position.distance_to(other.position) - unit.radius - other.radius, 0.0)
+	var desired := destination - unit.position
+	var desired_dir := desired.normalized() if desired.length_squared() > 0.01 else velocity.normalized()
+	var closing := speed - velocity.dot(desired_dir)
+	var horizon := STEER_PREDICT
+	if closing > 8.0:
+		horizon = minf(STEER_PREDICT, gap / closing)
+	return velocity * maxf(horizon, 0.0)
+
+
+func _smooth_step(unit: BattleUnit, desired: Vector2) -> Vector2:
+	var length := desired.length()
+	if length <= 0.001:
+		return desired
+	if unit.steer_heading.length_squared() < 0.0001:
+		unit.steer_heading = desired
+		return desired
+	var blended := unit.steer_heading.normalized().lerp(desired / length, 0.62)
+	if blended.length_squared() < 0.0001:
+		blended = desired
+	blended = blended.normalized() * length
+	unit.steer_heading = blended
+	return blended
+
+
+func _clear_steer(unit: BattleUnit) -> void:
+	unit.steer_side = 0
+	unit.steer_stall = 0.0
+	unit.steer_gap = -1.0
+	unit.steer_anchor = Vector2.ZERO
+
+
+## The blocker already being walked around, while it still cuts the route.
+## Otherwise the nearest friendly body on the segment to the destination.
+func _committed_blocker(unit: BattleUnit, destination: Vector2) -> BattleUnit:
+	if unit.steer_blocker_id >= 0 and unit.steer_blocker_id < units.size():
+		var current: BattleUnit = units[unit.steer_blocker_id]
+		if _steer_candidate(unit, current) and _detour_unfinished(unit, unit.position, destination, current):
+			return current
+	return _route_blocker(unit, unit.position, destination)
+
+
+func _route_blocker(unit: BattleUnit, start: Vector2, finish: Vector2) -> BattleUnit:
+	var best: BattleUnit = null
+	var best_along := INF
+	var delta := finish - start
+	var span := delta.length()
+	for other in units:
+		if not _steer_candidate(unit, other):
+			continue
+		if not _route_blocked(unit, start, finish, other):
+			continue
+		var along := 0.0
+		if span > 0.001:
+			along = clampf((other.position - start).dot(delta) / (span * span), 0.0, 1.0) * span
+		if along < best_along:
+			best_along = along
+			best = other
+	return best
+
+
+func _steer_candidate(unit: BattleUnit, other: BattleUnit) -> bool:
+	if other == null or not other.alive or other.id == unit.id or other.team != unit.team:
+		return false
+	if unit.group_id != BattleUnit.NO_GROUP and other.group_id == unit.group_id:
+		return false
+	return true
+
+
+## True while the committed blocker still owns the route. A body starts the arc;
+## the arc continues until the walk also clears that unit's personal space.
+## Arriving beside the destination is allowed through the last few pixels.
+func _detour_unfinished(unit: BattleUnit, start: Vector2, finish: Vector2, other: BattleUnit) -> bool:
+	var padding := PERSONAL_SPACE if other.radius > unit.radius else STEER_SKIN
+	var personal := unit.radius + other.radius + padding
+	var body := unit.radius + other.radius + STEER_SKIN
+	var delta := finish - start
+	var length_sq := delta.length_squared()
+	var closest := start
+	var ahead := other.position + _predict_offset(unit, other, finish)
+	if ahead.distance_squared_to(other.position) > 0.25 and _segment_hits(start, finish, ahead, body):
+		var ahead_along := clampf((ahead - start).dot(delta) / maxf(length_sq, 0.0001), 0.0, 1.0)
+		if ahead_along > 0.02:
+			return true
+	if length_sq > 0.0001:
+		var along := clampf((other.position - start).dot(delta) / length_sq, 0.0, 1.0)
+		closest = start + delta * along
+		if along <= 0.02 and start.distance_to(other.position) >= body:
+			return false
+	var gap := closest.distance_to(other.position)
+	if other.travel.length_squared() > 0.25 and gap >= body:
+		return false
+	if gap >= personal:
+		return false
+	if gap >= body and closest.distance_to(finish) <= SLAVE_FOLLOW_DEAD_ZONE + 4.0:
+		return false
+	return true
+
+
+## A friendly body on the segment blocks it. Spacing around that body is handled
+## by the detour waypoint, so a mere personal-space graze does not start an arc.
+func _route_blocked(unit: BattleUnit, start: Vector2, finish: Vector2, other: BattleUnit) -> bool:
+	var body := unit.radius + other.radius + STEER_SKIN
+	var delta := finish - start
+	var length_sq := delta.length_squared()
+	var closest := start
+	if length_sq > 0.0001:
+		var along := clampf((other.position - start).dot(delta) / length_sq, 0.0, 1.0)
+		closest = start + delta * along
+	return closest.distance_to(other.position) < body
+
+
+## Smaller absolute bearing is closer to lining up with the destination.
+func _steer_bearing(unit: BattleUnit, blocker: BattleUnit, destination: Vector2) -> float:
+	var from_blocker := unit.position - blocker.position
+	var to_dest := destination - blocker.position
+	if from_blocker.length_squared() < 0.0001 or to_dest.length_squared() < 0.0001:
+		return 0.0
+	return absf(from_blocker.angle_to(to_dest))
+
+
+func _steer_side_choice(unit: BattleUnit, blocker: BattleUnit, destination: Vector2) -> int:
+	var centre := blocker.position + _predict_offset(unit, blocker, destination)
+	var left := _detour_waypoint(unit, blocker, 1, centre)
+	var right := _detour_waypoint(unit, blocker, -1, centre)
+	var left_score := left.distance_squared_to(destination)
+	var right_score := right.distance_squared_to(destination)
+	if _route_blocker(unit, unit.position, left) != null:
+		left_score += 1000000.0
+	if _route_blocker(unit, unit.position, right) != null:
+		right_score += 1000000.0
+	var chosen := -1 if right_score < left_score else 1
+	if unit.steer_bias != 0 and absf(left_score - right_score) <= maxf(left_score, right_score) * 0.25:
+		return unit.steer_bias
+	return chosen
+
+
+## A point beside the blocker, toward the destination, on the committed side.
+## A short lead follows a moving friend without rebuilding the tangent every tick.
+func _held_waypoint(unit: BattleUnit, blocker: BattleUnit, side: int, destination: Vector2) -> Vector2:
+	var padding := PERSONAL_SPACE if blocker.radius > unit.radius else STEER_SKIN
+	var clear := unit.radius + blocker.radius + padding
+	var lead := _predict_offset(unit, blocker, destination).limit_length(12.0)
+	var basis := blocker.position + lead
+	var to_slot := destination - blocker.position
+	if to_slot.length_squared() < 0.01:
+		to_slot = -blocker.travel if blocker.travel.length_squared() > 0.01 else Vector2.LEFT
+	to_slot = to_slot.normalized()
+	var flank := to_slot.orthogonal() * float(side)
+	var aim := (to_slot * 1.15 + flank).normalized()
+	var point := basis + aim * (clear + 1.0)
+	if point.distance_to(blocker.position) < clear:
+		var away := point - blocker.position
+		if away.length_squared() < 0.0001:
+			away = flank
+		point = blocker.position + away.normalized() * (clear + 1.0)
+	return point
+
+
+func _segment_hits(start: Vector2, finish: Vector2, centre: Vector2, radius: float) -> bool:
+	var delta := finish - start
+	var length_sq := delta.length_squared()
+	var closest := start
+	if length_sq > 0.0001:
+		var along := clampf((centre - start).dot(delta) / length_sq, 0.0, 1.0)
+		closest = start + delta * along
+	return closest.distance_to(centre) < radius
+
+
+## Tangent point on this side of the predicted centre, pushed outside any friend standing there.
+func _detour_waypoint(unit: BattleUnit, blocker: BattleUnit, side: int, centre: Vector2) -> Vector2:
+	var offset := unit.position - centre
+	var dist := offset.length()
+	var padding := PERSONAL_SPACE if blocker.radius > unit.radius else STEER_SKIN
+	var clear := unit.radius + blocker.radius + padding
+	var radial := offset / dist if dist > 0.01 else Vector2.RIGHT
+	var tangent := radial.orthogonal() * float(side)
+	var point := centre
+	if dist <= clear + 0.5:
+		point = centre + (radial + tangent).normalized() * (clear + 1.0)
+	else:
+		var scale := clampf(clear / dist, 0.0, 1.0)
+		var lateral := sqrt(maxf(0.0, 1.0 - scale * scale))
+		point = centre + radial * (clear * scale) + tangent * (clear * lateral)
+	for _pass in 3:
+		if point.distance_to(centre) < clear:
+			var away := point - centre
+			if away.length_squared() < 0.0001:
+				away = tangent
+			point = centre + away.normalized() * (clear + 1.0)
+		for other in units:
+			if not _steer_candidate(unit, other) or other.id == blocker.id:
+				continue
+			var other_clear := unit.radius + other.radius + PERSONAL_SPACE
+			if point.distance_to(other.position) >= other_clear:
+				continue
+			var outward := other.position - blocker.position
+			if outward.length_squared() < 0.0001:
+				outward = tangent
+			point = other.position + outward.normalized() * (other_clear + 1.0)
+	return point
+
+
+## Drops the part of a step that would enter a friendly body, and keeps the slide.
+func _slide_past_bodies(unit: BattleUnit, step: Vector2, primary: BattleUnit) -> Vector2:
+	var length := step.length()
+	if length <= 0.001:
+		return step
+	var result := step
+	for _pass in 2:
+		for other in units:
+			if not _steer_candidate(unit, other):
+				continue
+			var clear := unit.radius + other.radius + STEER_SKIN
+			var next := unit.position + result
+			if next.distance_to(other.position) >= clear:
+				continue
+			var radial := unit.position - other.position
+			if radial.length_squared() < 0.0001:
+				radial = Vector2.RIGHT if primary == null else unit.position - primary.position
+			if radial.length_squared() < 0.0001:
+				radial = Vector2.RIGHT
+			radial = radial.normalized()
+			var tangent := radial.orthogonal()
+			if unit.steer_side != 0:
+				tangent *= float(unit.steer_side)
+			elif result.dot(tangent) < 0.0:
+				tangent = -tangent
+			result = tangent * length
+	return result
 
 
 ## Scumbucket walks in hops. Grounded frames stay put. The airborne window

@@ -22,3 +22,9 @@ extends Resource
 @export var release_frame: int = 0
 ## 1-based frame where a melee swing connects. Zero means this clip has no melee contact.
 @export var contact_frame: int = 0
+## When set, frames are cells of one sheet named file_prefix.png in the clip folder.
+## Cells are read left to right, top to bottom, from first_frame through last_frame.
+## Zero keeps the numbered file_prefix_01.png files.
+@export var sheet_columns: int = 0
+## Pixel width and height of one sheet cell. Used only when sheet_columns is set.
+@export var sheet_frame_size: int = 256

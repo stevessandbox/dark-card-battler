@@ -77,6 +77,32 @@ var move_step_requested := 0.0
 var edge_distance_before_move := 0.0
 var stuck_time := 0.0
 var sidestep_remaining := 0.0
+## Friendly body currently being walked around. Cleared when the straight route is open.
+var steer_blocker_id := NO_TARGET
+## +1 or -1, kept for the same blocker so the arc does not flip each tick.
+var steer_side := 0
+## Last side chosen. Survives a brief clear so a moving friend does not swap sides.
+var steer_bias := 0
+## Seconds the bearing around the blocker has failed to improve.
+var steer_stall := 0.0
+## The committed side may reverse once. It does not alternate after that.
+var steer_flipped := false
+## Last bearing from the blocker toward the destination. Negative until a side is chosen.
+var steer_gap := -1.0
+## Offset from the blocker's predicted centre. Held so the waypoint is not rebuilt every tick.
+var steer_anchor := Vector2.ZERO
+## Blocker travel direction when the side was chosen.
+var steer_seen := Vector2.ZERO
+## Previous step, so a new route blends in instead of snapping.
+var steer_heading := Vector2.ZERO
+## Seconds to keep walking straight after a route opens, so a moving friend does not re-engage every tick.
+var steer_calm := 0.0
+## How long a blocker's new direction has been held.
+var steer_turn_time := 0.0
+## Displacement during the previous tick, sampled before anyone moves.
+var travel := Vector2.ZERO
+## Position at the previous travel sample.
+var travel_origin := Vector2.ZERO
 
 ## Generic formation membership. NO_GROUP keeps the original chase behaviour.
 ## The simulation decides what a group does; this unit only remembers its slot.
@@ -139,6 +165,7 @@ func _init(
 	data = unit_data
 	team = unit_team
 	position = start_position
+	travel_origin = start_position
 	facing = Vector2.RIGHT if unit_team == Team.FRIENDLY else Vector2.LEFT
 
 	max_health = maxi(1, roundi(unit_data.max_health * stat_multiplier))

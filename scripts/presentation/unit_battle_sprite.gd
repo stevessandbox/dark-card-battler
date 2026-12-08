@@ -495,6 +495,8 @@ static func _add(frames: SpriteFrames, animation_name: StringName, textures: Arr
 
 
 static func _load_frame(source: UnitPresentation, entry: UnitClip, index: int) -> Texture2D:
+	if entry.sheet_columns > 0:
+		return _load_sheet_frame(source, entry, index)
 	var path := "%s/%s/%s_%02d.png" % [source.frame_root, entry.folder, entry.file_prefix, index]
 	if not ResourceLoader.exists(path):
 		push_error("unit sprite: cannot load %s" % path)
@@ -503,6 +505,27 @@ static func _load_frame(source: UnitPresentation, entry: UnitClip, index: int) -
 	if texture == null:
 		push_error("unit sprite: cannot load %s" % path)
 	return texture
+
+
+static func _load_sheet_frame(source: UnitPresentation, entry: UnitClip, index: int) -> Texture2D:
+	var path := "%s/%s/%s.png" % [source.frame_root, entry.folder, entry.file_prefix]
+	if not ResourceLoader.exists(path):
+		push_error("unit sprite: cannot load %s" % path)
+		return null
+	var sheet := load(path) as Texture2D
+	if sheet == null:
+		push_error("unit sprite: cannot load %s" % path)
+		return null
+	var cell := index - entry.first_frame
+	if cell < 0:
+		return null
+	var size := entry.sheet_frame_size if entry.sheet_frame_size > 0 else 256
+	var column := cell % entry.sheet_columns
+	var row := int(cell / float(entry.sheet_columns))
+	var region := AtlasTexture.new()
+	region.atlas = sheet
+	region.region = Rect2(column * size, row * size, size, size)
+	return region
 
 
 static func _ellipse(radius_x: float, radius_y: float) -> PackedVector2Array:
