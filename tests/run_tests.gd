@@ -2183,8 +2183,8 @@ func _test_melee_lunge() -> void:
 	var home := MeleeLunge.sample(contact + 0.18, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
 	var windup := MeleeLunge.sample(contact - 0.12 + 0.03, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
 	_check(
-		"MeleeLunge peaks at the contact frame and returns, and only the Hobgoblin uses it",
-		sheet != null and is_equal_approx(sheet.melee_lunge_distance, 16.0) and is_equal_approx(sheet.melee_lunge_extend, 0.12) and is_equal_approx(sheet.melee_lunge_recover, 0.18) and sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and knight_sheet.melee_lunge_distance == 0.0 and bucket_sheet.melee_lunge_distance == 0.0 and is_equal_approx(contact, 7.0 / 13.0) and peak.distance_to(reach) < 0.01 and home.length() < 0.01 and windup.length() < reach.length() * 0.2 and windup.length() > 1.0 and down.y > 15.0 and absf(down.x) < 0.01 and absf(slant.x) > 8.0 and slant.y > 8.0 and crowded.length() > 0.5 and crowded.length() < 2.5
+		"MeleeLunge peaks at the contact frame and returns, and the Hobgoblin lunge is unchanged",
+		sheet != null and is_equal_approx(sheet.melee_lunge_distance, 16.0) and is_equal_approx(sheet.melee_lunge_extend, 0.12) and is_equal_approx(sheet.melee_lunge_recover, 0.18) and sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and knight_sheet != null and is_equal_approx(knight_sheet.melee_lunge_distance, 12.0) and is_equal_approx(knight_sheet.melee_lunge_extend, 0.18) and is_equal_approx(knight_sheet.melee_lunge_recover, 0.24) and knight_sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and bucket_sheet.melee_lunge_distance == 0.0 and is_equal_approx(contact, 7.0 / 13.0) and peak.distance_to(reach) < 0.01 and home.length() < 0.01 and windup.length() < reach.length() * 0.2 and windup.length() > 1.0 and down.y > 15.0 and absf(down.x) < 0.01 and absf(slant.x) > 8.0 and slant.y > 8.0 and crowded.length() > 0.5 and crowded.length() < 2.5
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -2218,14 +2218,33 @@ func _test_melee_lunge() -> void:
 
 	var plain := UnitView.new()
 	root.add_child(plain)
-	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
-	plain.setup(knight)
-	var knight_sprite := plain.get_node("UnitSprite") as UnitBattleSprite
-	var knight_feet := knight_sprite.position
+	var bucket := sim.add_unit(_unit(&"scumbucket"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	plain.setup(bucket)
+	var bucket_sprite := plain.get_node("UnitSprite") as UnitBattleSprite
+	var bucket_feet := bucket_sprite.position
 	plain.begin_melee_lunge(foe.position, foe.radius)
-	knight_sprite.sample_melee_lunge(0.4)
-	_check("a unit without MeleeLunge stays on its planted sprite position", knight_sprite.position.distance_to(knight_feet) < 0.05 and knight_sprite.melee_lunge_offset().length() < 0.01)
+	bucket_sprite.sample_melee_lunge(0.4)
+	_check("a unit without MeleeLunge stays on its planted sprite position", bucket_sprite.position.distance_to(bucket_feet) < 0.05 and bucket_sprite.melee_lunge_offset().length() < 0.01)
 	plain.queue_free()
+	var knight_view := UnitView.new()
+	root.add_child(knight_view)
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	knight_view.setup(knight)
+	var knight_sprite := knight_view.get_node("UnitSprite") as UnitBattleSprite
+	var knight_shadow := knight_view.get_node("Shadow") as Node2D
+	var knight_shadow_at := knight_shadow.position
+	var knight_world: Vector2 = knight.position
+	var knight_anchor: Vector2 = knight_view.position
+	var knight_contact := UnitBattleSprite.attack_contact_seconds(&"knight")
+	knight_view.begin_melee_lunge(foe.position, foe.radius)
+	var knight_peak: Vector2 = knight_sprite.sample_melee_lunge(knight_contact)
+	var knight_feet := Vector2(0.0, -knight_sprite.presentation.ground_offset * knight_sprite.scale.y)
+	knight_view.play_hit(4)
+	_check(
+		"the Knight lunge is visual, peaks at contact frame 5, and a hit clears it without a jolt",
+		is_equal_approx(knight_contact, 4.0 / 11.0) and knight_peak.length() > 10.0 and knight_peak.length() <= 12.0 and knight.position == knight_world and knight_view.position == knight_anchor and knight_shadow.position == knight_shadow_at and knight_view.jolt_offset() == Vector2.ZERO and knight_sprite.animation == &"hit" and knight_sprite.melee_lunge_offset().length() < 0.01 and knight_sprite.position.distance_to(knight_feet) < 0.05
+	)
+	knight_view.queue_free()
 
 
 func _test_formation_identity() -> void:
@@ -5930,16 +5949,18 @@ func _test_knight_presentation() -> void:
 	var sprite := knight_view.get_node_or_null("UnitSprite") as UnitBattleSprite
 	var enemy_sprite := enemy_view.get_node_or_null("UnitSprite") as UnitBattleSprite
 	var idle_path := ""
+	var held_path := ""
 	var walk_start := ""
 	var walk_end := ""
 	if sprite != null:
-		idle_path = sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+		idle_path = sprite.sprite_frames.get_frame_texture(&"idle_intro", 0).resource_path
+		held_path = sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
 		walk_start = sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
-		walk_end = sprite.sprite_frames.get_frame_texture(&"walk", 6).resource_path
+		walk_end = sprite.sprite_frames.get_frame_texture(&"walk", 7).resource_path
 	var planted := sprite != null and is_equal_approx(sprite.position.y, -sprite.presentation.ground_offset * sprite.presentation.visual_scale)
 	_check(
 		"only a configured unit replaces the placeholder, and both Knight teams share the frames",
-		foot_view.get_node_or_null("UnitSprite") == null and foot_view.get_node_or_null("DamageFloater") != null and foot_view.get_child_count() == 1 and sprite != null and enemy_sprite != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"walk") == 7 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and not sprite.sprite_frames.has_animation(&"hit") and idle_path.ends_with("walk_01.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_08.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.presentation.ground_offset, 124.0)
+		foot_view.get_node_or_null("UnitSprite") == null and foot_view.get_node_or_null("DamageFloater") != null and foot_view.get_child_count() == 1 and sprite != null and enemy_sprite != null and sprite.animation == &"idle_intro" and sprite.sprite_frames.get_frame_count(&"idle_intro") == 3 and not sprite.sprite_frames.get_animation_loop(&"idle_intro") and sprite.sprite_frames.get_frame_count(&"idle") == 6 and sprite.sprite_frames.get_animation_loop(&"idle") and sprite.presentation.clip(&"idle").loop_from_frame == 4 and sprite.presentation.clip(&"walk").loop_from_frame == 0 and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.has_animation(&"walk_intro") and idle_path.ends_with("solace_knight_idle_01.png") and held_path.ends_with("solace_knight_idle_04.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_09.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.presentation.ground_offset, 124.0) and sprite.presentation.hit_uses_animation and sprite.presentation.death_holds_frame
 	)
 	_check(
 		"the Knight view stays on the projected logical position",
@@ -5972,17 +5993,29 @@ func _test_knight_presentation() -> void:
 	sprite.sync(knight, 0.1)
 	knight.facing = Vector2.LEFT
 	sprite.sync(knight, 0.1)
-	var facing_left: bool = sprite.flip_h and sprite.animation == &"idle"
+	var facing_left: bool = sprite.flip_h and sprite.animation == &"idle_intro"
 	knight.facing = Vector2.RIGHT
 	sprite.sync(knight, 0.1)
-	_check("a Knight stands idle when it stops and faces the way it is looking", facing_left and not sprite.flip_h and sprite.animation == &"idle")
+	_check("a Knight stands idle when it stops and faces the way it is looking", facing_left and not sprite.flip_h and sprite.animation == &"idle_intro")
 	knight.facing = Vector2.LEFT
 	knight.position += Vector2(-4.8, 0.0)
 	sprite.sync(knight, 0.1)
-	_check("a Knight walking the way he faces keeps the forward cycle", sprite.animation == &"walk" and sprite.flip_h and is_equal_approx(sprite.speed_scale, 7.0 / 9.0))
+	_check("a Knight walking the way he faces keeps the forward cycle", sprite.animation == &"walk" and sprite.flip_h and is_equal_approx(sprite.speed_scale, 48.0 / (56.0 * 9.0 / 8.0)))
 	knight.facing = Vector2.RIGHT
 	sprite.sync(knight, 0.1)
-	_check("the Knight walk cycle still matches its stride and frame rate", is_equal_approx(reference, 48.0 * 9.0 / 7.0) and sprite.animation == &"idle")
+	_check("the Knight walk cycle still matches its stride and frame rate", is_equal_approx(reference, 56.0 * 9.0 / 8.0) and is_equal_approx(sprite.presentation.stride_length, 56.0) and sprite.animation == &"idle_intro")
+	var intro_frame := sprite.frame
+	sprite.sync(knight, 0.1)
+	_check("staying in the Knight idle intro does not restart the shield raise", sprite.animation == &"idle_intro" and sprite.frame == intro_frame)
+	sprite.emit_signal("animation_finished")
+	_check("the Knight idle intro continues into the held shield loop", sprite.animation == &"idle" and sprite.frame == 0)
+	sprite.frame = 2
+	sprite.sync(knight, 0.1)
+	_check("staying in the Knight idle loop does not replay the shield raise", sprite.animation == &"idle" and sprite.frame == 2)
+	knight.position += Vector2(20.0, 0.0)
+	sprite.sync(knight, 0.1)
+	sprite.sync(knight, 0.1)
+	_check("returning to idle plays the Knight shield raise again", sprite.animation == &"idle_intro")
 	var knight_radius := knight.radius
 	var knight_position := knight.position
 	sprite.presentation.visual_scale = 1.25
@@ -5993,6 +6026,21 @@ func _test_knight_presentation() -> void:
 	)
 	sprite.presentation.visual_scale = 0.5
 	sprite.apply_body(1.0, false, -1.0)
+	var attack_clip: UnitClip = sprite.presentation.clip(&"attack")
+	knight_view.set_process(true)
+	knight_view.play_attack()
+	knight_view.begin_melee_lunge(enemy.position, enemy.radius)
+	knight_view.play_hit(4)
+	var hit_instead := sprite.animation == &"hit" and knight_view.jolt_offset() == Vector2.ZERO and sprite.melee_lunge_offset().length() < 0.01
+	knight_view.play_death()
+	sprite.emit_signal("animation_finished")
+	await process_frame
+	var held_death := sprite.animation == &"death" and knight_view.visible and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and sprite.melee_lunge_offset().length() < 0.01
+	knight_view.set_process(false)
+	_check(
+		"a Knight hit plays the hit clip instead of a jolt, and death holds full size",
+		hit_instead and held_death and attack_clip != null and attack_clip.contact_frame == 5 and is_equal_approx(attack_clip.fps, 11.0) and not attack_clip.loop
+	)
 	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 300.0))
 	var bug_view := UnitView.new()
 	root.add_child(bug_view)
@@ -6007,7 +6055,7 @@ func _test_knight_presentation() -> void:
 	var bug_planted := bug_sprite != null and is_equal_approx(bug_sprite.position.y, -107.0 * 0.36)
 	_check(
 		"Slimebug loads its own clips without borrowing the Knight frames",
-		bug_sprite != null and bug_sprite.sprite_frames != sprite.sprite_frames and bug_sprite.sprite_frames.get_frame_count(&"idle") == 9 and bug_sprite.sprite_frames.get_frame_count(&"walk") == 9 and bug_sprite.sprite_frames.get_frame_count(&"attack") == 13 and bug_sprite.sprite_frames.get_frame_count(&"hit") == 13 and bug_sprite.sprite_frames.get_frame_count(&"death") == 13 and bug_idle.ends_with("slimebug_idle_01.png") and bug_walk.ends_with("slimebug_walk_01.png") and bug_planted and is_equal_approx(bug_sprite.presentation.visual_scale, 0.36) and is_equal_approx(bug_sprite.presentation.ground_offset, 107.0) and is_equal_approx(bug_sprite.presentation.shadow_width, 120.0) and is_equal_approx(bug_sprite.presentation.shadow_height, 36.0) and is_equal_approx(bug_sprite.presentation.shadow_offset.x, -6.0) and is_equal_approx(bug_sprite.presentation.shadow_offset.y, 3.0) and bug_sprite.presentation.shadow_texture == null and is_equal_approx(bug_sprite.reference_speed(), 30.0)
+		bug_sprite != null and bug_sprite.sprite_frames != sprite.sprite_frames and not bug_sprite.sprite_frames.has_animation(&"idle_intro") and bug_sprite.sprite_frames.get_frame_count(&"idle") == 9 and bug_sprite.sprite_frames.get_frame_count(&"walk") == 9 and bug_sprite.sprite_frames.get_frame_count(&"attack") == 13 and bug_sprite.sprite_frames.get_frame_count(&"hit") == 13 and bug_sprite.sprite_frames.get_frame_count(&"death") == 13 and bug_idle.ends_with("slimebug_idle_01.png") and bug_walk.ends_with("slimebug_walk_01.png") and bug_planted and is_equal_approx(bug_sprite.presentation.visual_scale, 0.36) and is_equal_approx(bug_sprite.presentation.ground_offset, 107.0) and is_equal_approx(bug_sprite.presentation.shadow_width, 120.0) and is_equal_approx(bug_sprite.presentation.shadow_height, 36.0) and is_equal_approx(bug_sprite.presentation.shadow_offset.x, -6.0) and is_equal_approx(bug_sprite.presentation.shadow_offset.y, 3.0) and bug_sprite.presentation.shadow_texture == null and is_equal_approx(bug_sprite.reference_speed(), 30.0)
 	)
 	var bug_radius := bug.radius
 	var bug_position := bug.position
@@ -6050,7 +6098,17 @@ func _test_knight_presentation() -> void:
 	_check("death plays the Slimebug death clip and drops the view behind the living", bug_sprite.animation == &"death" and bug_view.z_index == UnitView.Z_DEAD and bug.alive and is_equal_approx(bug_sprite.scale.x, 0.36))
 	knight_view.play_death()
 	sprite.apply_body(0.4, false, 1.0)
-	_check("a Knight without a death clip still shrinks as it fades", is_equal_approx(sprite.scale.x, 0.5 * 0.6))
+	_check("a Knight death clip does not shrink the body", is_equal_approx(sprite.scale.x, 0.5) and sprite.animation == &"death")
+	var bare := UnitBattleSprite.new()
+	root.add_child(bare)
+	bare.presentation = sprite.presentation
+	var bare_frames := sprite.sprite_frames.duplicate() as SpriteFrames
+	bare_frames.remove_animation(&"death")
+	bare.sprite_frames = bare_frames
+	bare.play_death()
+	bare.apply_body(0.4, false, 1.0)
+	_check("a sprite without a death clip still shrinks as it fades", is_equal_approx(bare.scale.x, 0.5 * 0.6))
+	bare.queue_free()
 	bug_sprite.emit_signal("animation_finished")
 	_check("a finished death clip does not resume walking", bug_sprite.animation == &"death")
 	var field_army := ArmyState.new()

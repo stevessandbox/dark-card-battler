@@ -116,11 +116,17 @@ func shows_blood_drop() -> bool:
 
 
 func play_hit(amount: int, is_critical: bool = false) -> void:
-	_jolt_remaining = JOLT_DURATION
+	if _hit_uses_animation():
+		_jolt_remaining = 0.0
+		if _sprite != null:
+			_sprite.set_visual_jolt(Vector2.ZERO)
+			_sprite.play_hit()
+	else:
+		_jolt_remaining = JOLT_DURATION
+		_apply_visual_jolt()
 	if _floater != null:
 		_floater.spawn(amount, is_critical)
 	_place_floater()
-	_apply_visual_jolt()
 	queue_redraw()
 
 
@@ -151,7 +157,7 @@ func _process(delta: float) -> void:
 		_jolt_remaining = maxf(0.0, _jolt_remaining - delta)
 		needs_redraw = true
 
-	if _death_progress >= 0.0 and _death_progress < 1.0:
+	if _death_progress >= 0.0 and _death_progress < 1.0 and not _holds_death_frame():
 		_death_progress = minf(1.0, _death_progress + delta / DEATH_DURATION)
 		needs_redraw = true
 
@@ -262,6 +268,14 @@ func _paint_panic(canvas: CanvasItem, crown: float) -> void:
 	var font := ThemeDB.fallback_font
 	var mark := Color(0.62, 0.78, 0.22)
 	canvas.draw_string(font, Vector2(-5.0, -crown - 16.0), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, mark)
+
+
+func _hit_uses_animation() -> bool:
+	return _sprite != null and _sprite.presentation != null and _sprite.presentation.hit_uses_animation
+
+
+func _holds_death_frame() -> bool:
+	return _sprite != null and _sprite.presentation != null and _sprite.presentation.death_holds_frame and _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation(&"death")
 
 
 func _shown_alpha() -> float:

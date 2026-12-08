@@ -14,6 +14,10 @@ extends Resource
 @export var last_frame: int = 1
 @export var fps: float = 8.0
 @export var loop: bool = false
+## 1-based file index where a repeating section starts. Zero keeps the whole clip
+## on the loop flag above. Frames before this index play once, then the frames
+## from here through last_frame loop.
+@export var loop_from_frame: int = 0
 ## 1-based frame that may release a projectile. Zero means this clip never does.
 @export var release_frame: int = 0
 ## 1-based frame where a melee swing connects. Zero means this clip has no melee contact.

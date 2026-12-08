@@ -171,12 +171,14 @@ func _lab_problem() -> String:
 		return "missing sprite"
 	if knight.sprite_frames == slime.sprite_frames or knight.sprite_frames == scum.sprite_frames or slime.sprite_frames == scum.sprite_frames:
 		return "units share one frame set"
-	if knight.sprite_frames.get_frame_count(&"walk") != 7 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 13:
+	if knight.sprite_frames.get_frame_count(&"walk") != 8 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 13:
 		return "unexpected walk length"
 	if not slime.sprite_frames.has_animation(&"hit") or not slime.sprite_frames.has_animation(&"death"):
 		return "slimebug is missing hit or death"
-	if knight.sprite_frames.has_animation(&"hit"):
-		return "knight should fall back to the jolt instead of a hit clip"
+	if knight.sprite_frames.get_frame_count(&"idle_intro") != 3 or knight.sprite_frames.get_animation_loop(&"idle_intro") or knight.sprite_frames.get_frame_count(&"idle") != 6 or not knight.sprite_frames.get_animation_loop(&"idle") or knight.sprite_frames.get_frame_count(&"hit") != 9 or knight.sprite_frames.get_frame_count(&"death") != 9:
+		return "knight is missing idle, hit, or death"
+	if not knight.sprite_frames.get_frame_texture(&"idle_intro", 0).resource_path.ends_with("solace_knight_idle_01.png") or not knight.sprite_frames.get_frame_texture(&"idle", 0).resource_path.ends_with("solace_knight_idle_04.png"):
+		return "knight idle intro does not lead into the held shield"
 	if scum.sprite_frames.get_frame_count(&"idle") != 13 or scum.sprite_frames.get_frame_count(&"attack") != 13 or scum.sprite_frames.get_frame_count(&"hit") != 13 or scum.sprite_frames.get_frame_count(&"death") != 17:
 		return "scumbucket is missing frames"
 	if not scum.sprite_frames.get_frame_texture(&"attack", 0).resource_path.ends_with("scumbucket_attack_01.png"):

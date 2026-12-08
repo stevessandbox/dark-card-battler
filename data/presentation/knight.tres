@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="UnitPresentation" load_steps=5 format=3]
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
 [ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
@@ -6,12 +6,13 @@
 [sub_resource type="Resource" id="clip_idle"]
 script = ExtResource("2_clip")
 animation = &"idle"
-folder = "walk"
-file_prefix = "walk"
+folder = "idle"
+file_prefix = "solace_knight_idle"
 first_frame = 1
-last_frame = 1
-fps = 1.0
-loop = false
+last_frame = 9
+fps = 8.0
+loop = true
+loop_from_frame = 4
 
 [sub_resource type="Resource" id="clip_walk"]
 script = ExtResource("2_clip")
@@ -19,7 +20,7 @@ animation = &"walk"
 folder = "walk"
 file_prefix = "walk"
 first_frame = 2
-last_frame = 8
+last_frame = 9
 fps = 9.0
 loop = true
 
@@ -34,6 +35,26 @@ fps = 11.0
 loop = false
 contact_frame = 5
 
+[sub_resource type="Resource" id="clip_hit"]
+script = ExtResource("2_clip")
+animation = &"hit"
+folder = "hit"
+file_prefix = "solace_knight_hit"
+first_frame = 1
+last_frame = 9
+fps = 14.0
+loop = false
+
+[sub_resource type="Resource" id="clip_death"]
+script = ExtResource("2_clip")
+animation = &"death"
+folder = "death"
+file_prefix = "solace_knight_death"
+first_frame = 1
+last_frame = 9
+fps = 12.0
+loop = false
+
 [resource]
 script = ExtResource("1_presentation")
 unit_id = &"knight"
@@ -44,6 +65,12 @@ shadow_width = 128.0
 shadow_height = 28.0
 shadow_offset = Vector2(4, 3)
 shadow_color = Color(0, 0, 0, 0.32)
-stride_length = 48.0
+hit_uses_animation = true
+death_holds_frame = true
+melee_lunge_distance = 12.0
+melee_lunge_extend = 0.18
+melee_lunge_recover = 0.24
+melee_lunge_ease = 0
+stride_length = 56.0
 stop_speed = 8.0
-clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack")])
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

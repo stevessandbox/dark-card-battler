@@ -136,7 +136,7 @@ func bind(view: UnitView) -> void:
 	apply_body(1.0, false, -1.0)
 	_apply_facing(view.unit_facing())
 	if sprite_frames.has_animation(&"idle"):
-		play(&"idle")
+		_play_clip(&"idle")
 
 
 func sync(unit: BattleUnit, delta: float) -> void:
@@ -220,7 +220,7 @@ func play_strike() -> void:
 	_attacking = true
 	_release_sent = false
 	speed_scale = 1.0
-	play(&"attack")
+	_play_clip(&"attack")
 	_poll_release()
 
 
@@ -230,15 +230,16 @@ func play_invocation() -> void:
 	_hitting = false
 	_invoking = true
 	speed_scale = 1.0
-	play(&"invocation")
+	_play_clip(&"invocation")
 
 
 func play_hit() -> void:
-	if _dying or _attacking or _invoking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
+	if _dying or _invoking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
 		return
+	cancel_strike()
 	_hitting = true
 	speed_scale = 1.0
-	play(&"hit")
+	_play_clip(&"hit")
 
 
 ## Visual offset only. The planted feet stay on the same line, and the shadow is a sibling.
@@ -261,10 +262,11 @@ func play_death() -> void:
 	_attacking = false
 	_invoking = false
 	_hitting = false
+	_clear_melee_lunge()
 	if presentation == null or not sprite_frames.has_animation(&"death"):
 		return
 	speed_scale = 1.0
-	play(&"death")
+	_play_clip(&"death")
 
 
 func apply_body(alpha: float, _flashed: bool, death_progress: float) -> void:
@@ -315,15 +317,15 @@ func _sync_locomotion(speed: float, travel: Vector2) -> void:
 	var backing := _is_backing_up(travel)
 	var walking := speed > presentation.stop_speed or (backing and speed > RETREAT_START_SPEED)
 	if walking and sprite_frames.has_animation(&"walk"):
-		if animation != &"walk" or not is_playing():
-			play(&"walk")
+		if not _is_playing_clip(&"walk") or not is_playing():
+			_play_clip(&"walk")
 		var rate := speed / reference_speed()
 		if backing:
 			rate = -maxf(rate, RETREAT_MIN_PLAYBACK)
 		speed_scale = rate
 	elif sprite_frames.has_animation(&"idle"):
-		if animation != &"idle":
-			play(&"idle")
+		if not _is_playing_clip(&"idle"):
+			_play_clip(&"idle")
 		speed_scale = 1.0
 
 
@@ -379,6 +381,12 @@ func _place_shadow(body_alpha: float) -> void:
 func _on_animation_finished() -> void:
 	if _dying:
 		return
+	var intro_base := _intro_base(animation)
+	if intro_base != &"" and sprite_frames.has_animation(intro_base):
+		# The intro has already reached its last frame. Continue into the loop
+		# without asking locomotion to choose a clip again.
+		play(intro_base)
+		return
 	if animation == &"attack":
 		_attacking = false
 		_clear_melee_lunge()
@@ -399,16 +407,56 @@ static func _shared_frames(source: UnitPresentation) -> SpriteFrames:
 	for entry in source.clips:
 		if entry == null or entry.animation == &"":
 			continue
-		var textures: Array[Texture2D] = []
-		for index in range(entry.first_frame, entry.last_frame + 1):
-			var texture := _load_frame(source, entry, index)
-			if texture != null:
-				textures.append(texture)
-		if textures.is_empty():
+		var split := entry.loop_from_frame > entry.first_frame and entry.loop_from_frame <= entry.last_frame
+		if not split:
+			var textures: Array[Texture2D] = []
+			for index in range(entry.first_frame, entry.last_frame + 1):
+				var texture := _load_frame(source, entry, index)
+				if texture != null:
+					textures.append(texture)
+			if textures.is_empty():
+				continue
+			_add(built, entry.animation, textures, entry.fps, entry.loop)
 			continue
-		_add(built, entry.animation, textures, entry.fps, entry.loop)
+		var intro: Array[Texture2D] = []
+		for intro_index in range(entry.first_frame, entry.loop_from_frame):
+			var intro_texture := _load_frame(source, entry, intro_index)
+			if intro_texture != null:
+				intro.append(intro_texture)
+		var held: Array[Texture2D] = []
+		for held_index in range(entry.loop_from_frame, entry.last_frame + 1):
+			var held_texture := _load_frame(source, entry, held_index)
+			if held_texture != null:
+				held.append(held_texture)
+		if not intro.is_empty():
+			_add(built, _intro_animation(entry.animation), intro, entry.fps, false)
+		if not held.is_empty():
+			_add(built, entry.animation, held, entry.fps, true)
 	_frames_by_unit[key] = built
 	return built
+
+
+func _play_clip(base: StringName) -> void:
+	var intro := _intro_animation(base)
+	if sprite_frames.has_animation(intro):
+		play(intro)
+	else:
+		play(base)
+
+
+func _is_playing_clip(base: StringName) -> bool:
+	return animation == base or animation == _intro_animation(base)
+
+
+static func _intro_animation(base: StringName) -> StringName:
+	return StringName(String(base) + "_intro")
+
+
+static func _intro_base(animation_name: StringName) -> StringName:
+	var text := String(animation_name)
+	if not text.ends_with("_intro"):
+		return &""
+	return StringName(text.trim_suffix("_intro"))
 
 
 static func _add(frames: SpriteFrames, animation_name: StringName, textures: Array[Texture2D], fps: float, looping: bool) -> void:

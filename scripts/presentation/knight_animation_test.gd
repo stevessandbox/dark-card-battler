@@ -4,11 +4,12 @@ extends Control
 ## Not used by battle, UnitView, or the campaign. Open this scene directly.
 ## Scale only changes the sprite node. The PNG frames are left as imported.
 
+const IDLE_FPS := 8.0
 const WALK_FPS := 9.0
 const ATTACK_FPS := 11.0
-## walk_01 and walk_09 are the same standing pose. The stride is 02 through 08.
+## The standing pose is the idle clip. The stride is walk_02 through walk_09.
 const WALK_LOOP_FIRST := 2
-const WALK_LOOP_LAST := 8
+const WALK_LOOP_LAST := 9
 const FRAME_ROOT := "res://assets/units/solace_human/knight/animations"
 const KNIGHT_X := 640.0
 const GROUND_Y := 640.0
@@ -47,21 +48,21 @@ var _scale_index := 2
 
 func _ready() -> void:
 	var frames := SpriteFrames.new()
-	var idle_frame := _load_frame("walk", 1)
-	_add_animation(frames, &"idle", [idle_frame], 1.0, false)
+	_add_animation(frames, &"idle_intro", _load_range("idle", 1, 3, "solace_knight_idle"), IDLE_FPS, false)
+	_add_animation(frames, &"idle", _load_range("idle", 4, 9, "solace_knight_idle"), IDLE_FPS, true)
 	_add_animation(frames, &"walk", _load_range("walk", WALK_LOOP_FIRST, WALK_LOOP_LAST), WALK_FPS, true)
 	_add_animation(frames, &"attack", _load_sequence("attack", 9), ATTACK_FPS, false)
 	_sprite.sprite_frames = frames
 	_sprite.centered = true
 	_sprite.animation_finished.connect(_on_animation_finished)
 	_apply_scale(_scale_index)
-	_play(&"idle")
+	_play(&"idle_intro")
 	if DisplayServer.get_name() == "headless":
 		var problem := _lab_problem(frames)
 		if problem.is_empty():
 			problem = await _playback_problem()
 		if problem.is_empty():
-			print("knight lab: 18 frames, 5 scales, %d soldiers" % SOLDIERS.size())
+			print("knight lab: idle intro %d, idle %d, walk %d, attack %d, 5 scales, %d soldiers" % [frames.get_frame_count(&"idle_intro"), frames.get_frame_count(&"idle"), frames.get_frame_count(&"walk"), frames.get_frame_count(&"attack"), SOLDIERS.size()])
 			get_tree().quit(0)
 		else:
 			push_error("knight lab: %s" % problem)
@@ -80,7 +81,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_W:
 			_play(&"walk")
 		KEY_I:
-			_play(&"idle")
+			_play(&"idle_intro")
 		KEY_LEFT:
 			_sprite.flip_h = true
 			_refresh_status()
@@ -105,8 +106,10 @@ func _play(animation_name: StringName) -> void:
 
 
 func _on_animation_finished() -> void:
-	if _sprite.animation == &"attack":
+	if _sprite.animation == &"idle_intro":
 		_play(&"idle")
+	elif _sprite.animation == &"attack":
+		_play(&"idle_intro")
 
 
 func _apply_scale(index: int) -> void:
@@ -186,15 +189,16 @@ func _load_sequence(folder: String, count: int) -> Array[Texture2D]:
 	return _load_range(folder, 1, count)
 
 
-func _load_range(folder: String, first: int, last: int) -> Array[Texture2D]:
+func _load_range(folder: String, first: int, last: int, prefix: String = "") -> Array[Texture2D]:
 	var textures: Array[Texture2D] = []
 	for index in range(first, last + 1):
-		textures.append(_load_frame(folder, index))
+		textures.append(_load_frame(folder, index, prefix))
 	return textures
 
 
-func _load_frame(folder: String, index: int) -> Texture2D:
-	var path := "%s/%s/%s_%02d.png" % [FRAME_ROOT, folder, folder, index]
+func _load_frame(folder: String, index: int, prefix: String = "") -> Texture2D:
+	var name := folder if prefix.is_empty() else prefix
+	var path := "%s/%s/%s_%02d.png" % [FRAME_ROOT, folder, name, index]
 	var texture := load(path) as Texture2D
 	if texture == null:
 		push_error("knight lab: cannot load %s" % path)
@@ -238,8 +242,15 @@ func _lab_problem(frames: SpriteFrames) -> String:
 			return "soldier off the top or bottom"
 	if not frames.get_animation_loop(&"walk"):
 		return "walk should loop"
-	if frames.get_animation_loop(&"attack") or frames.get_animation_loop(&"idle"):
-		return "idle and attack should play once"
+	if frames.get_animation_loop(&"idle_intro") or not frames.get_animation_loop(&"idle") or frames.get_animation_loop(&"attack"):
+		return "idle intro should play once, then the held shield should loop"
+	_sprite.play(&"idle_intro")
+	_sprite.frame = 1
+	if _sprite.animation != &"idle_intro" or _sprite.frame != 1:
+		return "idle intro did not hold its frame"
+	_sprite.emit_signal("animation_finished")
+	if _sprite.animation != &"idle" or _sprite.frame != 0:
+		return "idle intro did not continue into the held shield"
 	return ""
 
 
@@ -247,7 +258,7 @@ func _playback_problem() -> String:
 	_sprite.flip_h = false
 	_play(&"attack")
 	await get_tree().create_timer(1.5).timeout
-	if _sprite.animation != &"idle":
+	if _sprite.animation != &"idle" and _sprite.animation != &"idle_intro":
 		return "attack did not return to idle"
 	_play(&"walk")
 	_apply_scale(0)
@@ -263,7 +274,7 @@ func _playback_problem() -> String:
 
 func _missing_frames(frames: SpriteFrames) -> PackedStringArray:
 	var missing: PackedStringArray = []
-	if frames.get_frame_count(&"idle") != 1:
+	if frames.get_frame_count(&"idle_intro") != 3 or frames.get_frame_count(&"idle") != 6:
 		missing.append("idle")
 	if frames.get_frame_count(&"walk") != WALK_LOOP_LAST - WALK_LOOP_FIRST + 1:
 		missing.append("walk")
