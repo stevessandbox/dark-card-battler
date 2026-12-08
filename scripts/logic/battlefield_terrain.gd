@@ -13,7 +13,7 @@ func terrain_at(_position: Vector2) -> TerrainData.Kind:
 
 
 ## How long an effect should last on this ground, relative to its base duration.
-## Only Poison Cloud reads the terrain. Burning ground is unchanged.
+## Only Poison Cloud reads the terrain. Burning ground and the toxic pool are unchanged.
 func duration_scale(effect_type: EnvironmentalEffect.Type) -> float:
 	if data == null or effect_type != EnvironmentalEffect.Type.POISON_CLOUD:
 		return 1.0

@@ -71,6 +71,14 @@ const SLIME_SLOW_SCALE := 0.6
 const SLIME_SLOW_LINGER := 0.5
 const SLIME_PANIC_SECONDS := 0.45
 
+## Provisional Scumqueen death pool. Not final balance.
+## The picture grows with ToxicPool.expansion_ratio. Damage is flat environmental
+## damage: it does not apply the poison status, and poison-immune soldiers ignore it.
+const TOXIC_POOL_RADIUS := 200.0
+const TOXIC_POOL_DURATION := 20.0
+const TOXIC_POOL_DAMAGE := 4
+const TOXIC_POOL_INTERVAL := 1.0
+
 ## Placeholder swings, and clips with no contact frame, connect this far through the plant.
 const PLACEHOLDER_CONTACT_RATIO := 0.5
 ## A step that stops on the reach circle can land a fraction of a pixel outside it.
@@ -91,6 +99,8 @@ var bombs: Array[FireBomb] = []
 var projectiles: Array[Projectile] = []
 var _armed_throws: Array[ArmedThrow] = []
 var effects: Array[EnvironmentalEffect] = []
+## Scumqueen ids that have already spilled a toxic pool. One death, one pool.
+var _toxic_spilled: Dictionary = {}
 ## Active and expired Blood Rains. Expired entries stay so ids remain stable.
 var blood_rains: Array[BloodRain] = []
 ## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
@@ -377,6 +387,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
 		unit.clear_poison()
+		_spill_toxic_pool(unit)
 		_alive_counts[unit.team] -= 1
 		_forget_target(unit.id)
 		unit_died.emit(unit.id)
@@ -784,6 +795,30 @@ func add_poison_cloud(at: Vector2, cloud_radius: float, cloud_duration: float, d
 	effect.born_tick = tick_count
 	effects.append(effect)
 	return effect
+
+
+## Stationary toxic pool at a Scumqueen's death position. Terrain does not
+## shorten it. The radius starts small and eases out to the full radius.
+func _spill_toxic_pool(unit: BattleUnit) -> void:
+	if unit == null or unit.data == null or unit.data.id != &"scumqueen":
+		return
+	if _toxic_spilled.has(unit.id):
+		return
+	_toxic_spilled[unit.id] = true
+	var effect := EnvironmentalEffect.new()
+	effect.id = effects.size()
+	effect.type = EnvironmentalEffect.Type.TOXIC_POOL
+	effect.position = unit.position
+	effect.full_radius = TOXIC_POOL_RADIUS
+	effect.age = 0.0
+	effect.radius = TOXIC_POOL_RADIUS * ToxicPool.expansion_ratio(0.0)
+	effect.remaining = TOXIC_POOL_DURATION
+	effect.duration = TOXIC_POOL_DURATION
+	effect.damage_per_tick = TOXIC_POOL_DAMAGE
+	effect.damage_interval = TOXIC_POOL_INTERVAL
+	effect.active = true
+	effect.born_tick = tick_count
+	effects.append(effect)
 
 
 ## A slime patch left by a fleeing Slimebug. It slows the other team only.

@@ -14,6 +14,22 @@ const PLAYBACK_FPS := 8.0
 ## Texture pixels from the frame centre to the furthest clearly opaque pixel.
 ## This fits the picture. It is not a damage radius.
 const POOL_REACH := 125.62
+## Seconds to grow from the start scale to full size. Ease-out, then held.
+const EXPAND_SECONDS := 0.8
+## 18% of the final scale. Inside the approved 15–20% start.
+const START_RATIO := 0.18
+
+
+## Share of the final scale at a clock time. Ease-out, then held at full size.
+## `elapsed` is simulation time, so a tactical pause holds the growth.
+static func expansion_ratio(elapsed: float) -> float:
+	if elapsed <= 0.0:
+		return START_RATIO
+	if elapsed + 0.0000001 >= EXPAND_SECONDS:
+		return 1.0
+	var t := elapsed / EXPAND_SECONDS
+	var eased := 1.0 - pow(1.0 - t, 3.0)
+	return lerpf(START_RATIO, 1.0, eased)
 
 
 ## Frame index for a clock. The sheet loops in row-major order.

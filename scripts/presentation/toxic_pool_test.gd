@@ -27,15 +27,9 @@ var _paused := false
 var _elapsed := 0.0
 
 
-## Share of the final scale at a clock time. Ease-out, then held at full size.
+## Share of the final scale at a clock time. The battle uses this same curve.
 static func expansion_ratio(elapsed: float) -> float:
-	if elapsed <= 0.0:
-		return START_RATIO
-	if elapsed >= EXPAND_SECONDS:
-		return 1.0
-	var t := elapsed / EXPAND_SECONDS
-	var eased := 1.0 - pow(1.0 - t, 3.0)
-	return lerpf(START_RATIO, 1.0, eased)
+	return ToxicPool.expansion_ratio(elapsed)
 
 
 func _ready() -> void:
@@ -128,6 +122,8 @@ func _lab_problem() -> String:
 	var last := frames.get_frame_texture(&"pool", ToxicPool.FRAME_COUNT - 1) as AtlasTexture
 	if last == null or last.region.position != Vector2(0, (ToxicPool.FRAME_COUNT - 1) / ToxicPool.COLUMNS * ToxicPool.FRAME_SIZE):
 		return "the last frame is not the bottom-left cell"
+	if not is_equal_approx(START_RATIO, ToxicPool.START_RATIO) or not is_equal_approx(EXPAND_SECONDS, ToxicPool.EXPAND_SECONDS):
+		return "the lab expansion no longer matches the shared toxic pool curve"
 	if not is_equal_approx(expansion_ratio(0.0), START_RATIO) or not is_equal_approx(expansion_ratio(EXPAND_SECONDS), 1.0) or not is_equal_approx(expansion_ratio(2.0), 1.0):
 		return "the expansion does not start small and finish at full size"
 	var midway := expansion_ratio(EXPAND_SECONDS * 0.5)

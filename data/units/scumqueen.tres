@@ -19,4 +19,4 @@ poison_immune = true
 combat_role = &"ranged"
 roster_order = 50
 display_name = "Scumqueen"
-description = "A Goblin boss who hangs back and hurls filth from her cauldron. Provisional: 125 health, attack 9, defense 4, move 60, range 220, holds about 150 away, and throws every 1.8 seconds. The throw hits one soldier. She cannot be poisoned. She is not recruitable, and no evolution cost is set."
+description = "A Goblin boss who hangs back and hurls filth from her cauldron. Provisional: 125 health, attack 9, defense 4, move 60, range 220, holds about 150 away, and throws every 1.8 seconds. The throw hits one soldier. She cannot be poisoned. On death she leaves one toxic pool at that spot. Provisional pool, not final balance: 200px radius, grows from 18% to full size in 0.8 seconds, lasts 20 seconds, and deals 4 damage once per second. Poison-immune soldiers ignore it. It does not apply the poison status. She is not recruitable, and no evolution cost is set."

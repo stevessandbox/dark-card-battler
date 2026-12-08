@@ -68,6 +68,7 @@ const TRIAL_IMPACT := Vector2(760.0, 385.0)
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
 var _blood_rain: BloodRainView
+var _toxic_pools: ToxicPoolView
 var _panning := false
 ## Logical ground to view space. Identity settings match the simulation's pixels.
 var projection := BattlefieldProjection.new()
@@ -141,6 +142,11 @@ func _ready() -> void:
 	_blood_rain.z_index = 0
 	_stage.add_child(_blood_rain)
 	_stage.move_child(_blood_rain, 0)
+	_toxic_pools = ToxicPoolView.new()
+	_toxic_pools.name = "ToxicPools"
+	_toxic_pools.z_index = 0
+	_stage.add_child(_toxic_pools)
+	_stage.move_child(_toxic_pools, 0)
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	reset_view()
@@ -464,6 +470,8 @@ func advance_battle(delta: float) -> void:
 	if _blood_rain != null:
 		_blood_rain.present(_simulation.elapsed, _simulation.blood_rains, projection)
 		_blood_rain.queue_redraw()
+	if _toxic_pools != null:
+		_toxic_pools.present(_simulation.effects, projection)
 
 
 func is_preparing() -> bool:
@@ -1473,6 +1481,8 @@ class HazardCanvas extends Node2D:
 				tint.a = 0.18 + 0.28 * life
 				ground.draw_circle(self, effect.position, effect.radius, tint)
 				ground.draw_arc(self, effect.position, effect.radius, 0.0, TAU * life, 32, Color(0.55, 0.9, 0.4), 2.0)
+			elif effect.type == EnvironmentalEffect.Type.TOXIC_POOL:
+				pass
 			elif effect.type == EnvironmentalEffect.Type.SLIME:
 				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
 				var blob := BattleView.SLIME_COLOR

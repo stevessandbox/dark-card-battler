@@ -96,6 +96,7 @@ func _run() -> void:
 	_test_scumqueen_presentation()
 	_test_scumqueen_combat()
 	await _test_poison()
+	await _test_toxic_pool()
 	_test_projectiles()
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
@@ -6890,6 +6891,194 @@ func _still_soldier(unit_id: StringName, team: BattleUnit.Team, point: Vector2, 
 	data.attack = 0
 	data.attack_range = 0.0
 	return sim.add_unit(data, null, team, point)
+
+
+func _test_toxic_pool() -> void:
+	print("--- toxic pool ---")
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0), plain)
+	var bucket := plain.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.ENEMY, Vector2(900.0, 200.0))
+	bucket.move_speed = 0.0
+	bucket.attack_range = 0.0
+	plain.inflict_damage(soldier, soldier.health)
+	plain.inflict_damage(bucket, bucket.health)
+	_check("only a Scumqueen death creates a toxic pool", _toxic_pool_count(plain) == 0 and not soldier.alive and not bucket.alive)
+
+	var ending := BattleSimulation.new(BattleSetup.ARENA)
+	_still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), ending)
+	var queen := ending.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(640.0, 360.0))
+	queen.move_speed = 0.0
+	var death_at := queen.position
+	var snapshot := {"pools": -1, "result": -2}
+	ending.unit_died.connect(func(_id: int) -> void:
+		snapshot["pools"] = _toxic_pool_count(ending)
+		snapshot["result"] = ending.result
+	)
+	ending.inflict_damage(queen, queen.health)
+	ending.inflict_damage(queen, 40)
+	var spilled := _first_toxic_pool(ending)
+	queen.position = Vector2(12.0, 12.0)
+	var created := int(snapshot["pools"]) == 1 and int(snapshot["result"]) == BattleSimulation.Result.ONGOING and spilled != null and spilled.position.distance_to(death_at) < 0.01 and is_equal_approx(spilled.full_radius, BattleSimulation.TOXIC_POOL_RADIUS) and is_equal_approx(spilled.radius, BattleSimulation.TOXIC_POOL_RADIUS * ToxicPool.START_RATIO) and is_equal_approx(spilled.duration, BattleSimulation.TOXIC_POOL_DURATION) and spilled.damage_per_tick == BattleSimulation.TOXIC_POOL_DAMAGE and is_equal_approx(spilled.damage_interval, BattleSimulation.TOXIC_POOL_INTERVAL)
+	ending.tick()
+	_check(
+		"a Scumqueen leaves one pool at her death position before the battle is resolved",
+		created and ending.result == BattleSimulation.Result.VICTORY and _toxic_pool_count(ending) == 1 and spilled.position.distance_to(death_at) < 0.01 and queen.position.distance_to(death_at) > 100.0
+	)
+
+	var snow_data: TerrainData = load("res://data/terrain/snow.tres")
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	field.terrain.data = snow_data
+	var anchor := Vector2(400.0, 400.0)
+	var boss := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, anchor)
+	var inside := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, anchor + Vector2(0.0, 100.0), field)
+	var goblin := _still_soldier(&"slimebug", BattleUnit.Team.FRIENDLY, anchor + Vector2(100.0, 0.0), field)
+	var slave_data := UnitData.new()
+	slave_data.id = &"slave"
+	slave_data.display_name = "Human Slave"
+	slave_data.max_health = 40
+	var slave := field.add_unit(slave_data, null, BattleUnit.Team.FRIENDLY, anchor + Vector2(0.0, -100.0))
+	var immune_bucket := field.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, anchor + Vector2(-100.0, 0.0))
+	var immune_queen := field.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, anchor + Vector2(70.0, 70.0))
+	var fragile := _still_soldier(&"footman", BattleUnit.Team.ENEMY, anchor + Vector2(-70.0, -70.0), field)
+	var corpse := _still_soldier(&"footman", BattleUnit.Team.ENEMY, anchor + Vector2(50.0, 120.0), field)
+	var outside := _still_soldier(&"knight", BattleUnit.Team.ENEMY, anchor + Vector2(0.0, 210.0), field)
+	for body in [boss, slave, immune_bucket, immune_queen, fragile, corpse, outside, inside, goblin]:
+		body.move_speed = 0.0
+		body.attack_range = 0.0
+		body.cooldown_remaining = 100.0
+	fragile.health = BattleSimulation.TOXIC_POOL_DAMAGE
+	field.inflict_damage(corpse, corpse.health)
+	var before_queen := _toxic_pool_count(field)
+	var hits: Array[int] = []
+	var deaths: Array[int] = []
+	field.unit_damaged.connect(func(unit_id: int, amount: int, _attacker: int) -> void:
+		if unit_id == inside.id:
+			hits.append(amount)
+	)
+	field.unit_died.connect(func(unit_id: int) -> void:
+		if unit_id == fragile.id:
+			deaths.append(unit_id)
+	)
+	var inside_before := inside.health
+	var goblin_before := goblin.health
+	var slave_before := slave.health
+	var bucket_before := immune_bucket.health
+	var queen_before := immune_queen.health
+	var outside_before := outside.health
+	field.inflict_damage(boss, boss.health)
+	var pool := _first_toxic_pool(field)
+	var born := pool != null and before_queen == 0 and _toxic_pool_count(field) == 1 and pool.position.distance_to(anchor) < 0.01 and is_equal_approx(pool.duration, 20.0) and field.terrain.duration_scale(EnvironmentalEffect.Type.TOXIC_POOL) == 1.0 and is_equal_approx(field.terrain.duration_scale(EnvironmentalEffect.Type.POISON_CLOUD), 0.5)
+	_tick_for(field, 0.4)
+	var midway := pool.radius
+	var linear_mid := BattleSimulation.TOXIC_POOL_RADIUS * lerpf(ToxicPool.START_RATIO, 1.0, 0.5)
+	_tick_for(field, 0.4)
+	var expanded := is_equal_approx(pool.radius, BattleSimulation.TOXIC_POOL_RADIUS) and pool.position.distance_to(anchor) < 0.01
+	_tick_for(field, 0.2)
+	boss.position = Vector2(20.0, 20.0)
+	var poisoned_status := inside.poison_remaining <= 0.0 and goblin.poison_remaining <= 0.0 and slave.poison_remaining <= 0.0
+	_check(
+		"the pool grows to 200px and damages the living soldiers inside it",
+		born and midway > linear_mid and midway < BattleSimulation.TOXIC_POOL_RADIUS and expanded and inside.health == inside_before - BattleSimulation.TOXIC_POOL_DAMAGE and goblin.health == goblin_before - BattleSimulation.TOXIC_POOL_DAMAGE and slave.health == slave_before - BattleSimulation.TOXIC_POOL_DAMAGE and hits == [BattleSimulation.TOXIC_POOL_DAMAGE] and poisoned_status and pool.position.distance_to(anchor) < 0.01
+	)
+	_check(
+		"poison-immune soldiers and anyone outside the pool are untouched",
+		immune_bucket.health == bucket_before and immune_queen.health == queen_before and outside.health == outside_before and outside.position.distance_to(anchor) > pool.full_radius and _toxic_pool_count(field) == 1
+	)
+	_check(
+		"pool damage uses the death path and does not create another pool",
+		fragile.health == 0 and not fragile.alive and corpse.health == 0 and deaths.size() == 1 and _toxic_pool_count(field) == 1 and immune_queen.alive
+	)
+
+	var burned := BattleSimulation.new(BattleSetup.ARENA)
+	var watched := _still_soldier(&"knight", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), burned)
+	var victim := burned.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	victim.move_speed = 0.0
+	watched.cooldown_remaining = 100.0
+	var burn := EnvironmentalEffect.new()
+	burn.id = burned.effects.size()
+	burn.type = EnvironmentalEffect.Type.BURNING_GROUND
+	burn.position = victim.position
+	burn.radius = 20.0
+	burn.remaining = 3.0
+	burn.duration = 3.0
+	burn.damage_per_tick = victim.health
+	burn.active = true
+	burn.born_tick = burned.tick_count
+	burned.effects.append(burn)
+	burned.tick()
+	_check(
+		"a pool still appears exactly once when something other than her throw kills her",
+		not victim.alive and _toxic_pool_count(burned) == 1 and _first_toxic_pool(burned).position.distance_to(Vector2(700.0, 400.0)) < 0.01
+	)
+
+	var held := BattleSimulation.new(BattleSetup.ARENA)
+	_still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), held)
+	var held_queen := held.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(600.0, 400.0))
+	var held_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(600.0, 500.0), held)
+	held_queen.move_speed = 0.0
+	held_target.cooldown_remaining = 100.0
+	held_target.attack_range = 0.0
+	held.inflict_damage(held_queen, held_queen.health)
+	var held_pool := _first_toxic_pool(held)
+	_tick_for(held, 10.0 / 60.0)
+	var held_radius := held_pool.radius
+	var held_age := held_pool.age
+	var held_remaining := held_pool.remaining
+	var held_health := held_target.health
+	var picture := ToxicPoolView.new()
+	var ground := BattlefieldProjection.new()
+	root.add_child(picture)
+	picture.present(held.effects, ground)
+	var sprite := picture.effect_for(held_pool.id)
+	var sheet := sprite.sprite_frames.get_frame_texture(&"pool", 0) as AtlasTexture
+	var frame_before := sprite.frame
+	var span_before := ground.project_radius(held_pool.radius)
+	held.paused = true
+	held.advance(4.0)
+	held.tick()
+	picture.present(held.effects, ground)
+	var frozen := is_equal_approx(held_pool.radius, held_radius) and is_equal_approx(held_pool.age, held_age) and is_equal_approx(held_pool.remaining, held_remaining) and held_target.health == held_health and sprite.frame == frame_before and sprite.position.distance_to(ground.project(held_pool.position)) < 0.01 and is_equal_approx(sprite.scale.x, span_before.x / ToxicPool.POOL_REACH)
+	held.paused = false
+	_tick_for(held, 50.0 / 60.0)
+	picture.present(held.effects, ground)
+	var span_after := ground.project_radius(held_pool.radius)
+	var resumed := held_target.health == held_health - BattleSimulation.TOXIC_POOL_DAMAGE and held_pool.age > held_age and sprite.frame == ToxicPool.frame_index(held_pool.age) and sprite.frame != frame_before and is_equal_approx(sprite.scale.x, span_after.x / ToxicPool.POOL_REACH)
+	var painted := sheet != null and sheet.atlas.resource_path == ToxicPool.SHEET_PATH and sheet.atlas.resource_path != BloodRainView.POOL_PATH and sprite.modulate == Color.WHITE
+	picture.queue_free()
+	_check(
+		"tactical pause freezes the pool, and the toxic sheet follows simulation time",
+		frozen and resumed and painted and held_pool.position.distance_to(Vector2(600.0, 400.0)) < 0.01
+	)
+
+	var lasting := BattleSimulation.new(BattleSetup.ARENA)
+	var keeper := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0), lasting)
+	var lasting_queen := lasting.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.ENEMY, Vector2(800.0, 400.0))
+	var witness := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(800.0, 120.0), lasting)
+	keeper.cooldown_remaining = 100.0
+	witness.cooldown_remaining = 100.0
+	lasting_queen.move_speed = 0.0
+	lasting.inflict_damage(lasting_queen, lasting_queen.health)
+	var lasting_pool := _first_toxic_pool(lasting)
+	_tick_for(lasting, BattleSimulation.TOXIC_POOL_DURATION)
+	_check(
+		"the toxic pool expires at the end of its duration",
+		lasting.result == BattleSimulation.Result.ONGOING and keeper.alive and witness.alive and lasting_pool != null and not lasting_pool.active and lasting_pool.remaining <= 0.0 and _toxic_pool_count(lasting) == 1
+	)
+
+
+func _toxic_pool_count(sim: BattleSimulation) -> int:
+	var count := 0
+	for effect in sim.effects:
+		if effect.type == EnvironmentalEffect.Type.TOXIC_POOL:
+			count += 1
+	return count
+
+
+func _first_toxic_pool(sim: BattleSimulation) -> EnvironmentalEffect:
+	for effect in sim.effects:
+		if effect.type == EnvironmentalEffect.Type.TOXIC_POOL:
+			return effect
+	return null
 
 
 func _test_projectiles() -> void:
