@@ -135,7 +135,7 @@ func _ready() -> void:
 	_blood_rain = BloodRainView.new()
 	_blood_rain.name = "BloodRain"
 	_blood_rain.view = self
-	# Same layer as the stage, and the first child, so the rain paints after the
+	# Same layer as the stage, and the first child, so the pool paints after the
 	# battlefield fill and before soldiers. A negative z_index draws behind that
 	# opaque ground and the rain disappears. Living soldiers use z_index 1.
 	_blood_rain.z_index = 0

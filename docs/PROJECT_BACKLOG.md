@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 6 December 2026 (updated with Goblin/Slave art progress, per-unit visual scaling, and the next integration session)*
+*Last consolidated: 8 December 2026 (updated with Goblin Chieftain Blood Pool completion and Knight animation verification priorities)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -1050,15 +1050,52 @@ choice.
 
 ### Goblin Chieftain presentation assets
 
-- [ ] Complete the Goblin Chieftain character artwork and animation
+- [x] Create the Goblin Chieftain character artwork and core animation
       set. The working design is a tall, lean, feral-but-regal Goblin
-      with a large axe for melee combat and three strung-together skulls
-      used to cast an occasional nearby-enemy debuff.
-- [ ] Create the Chieftain's skull-raising magical cast animation,
-      named **Invocation**.
-- [ ] Integrate the Chieftain artwork and animations into Godot.
-- [ ] Connect the Invocation animation to the eventual nearby-enemy
-      debuff behaviour and verify its timing and readability.
+      with a large axe for melee combat and three strung-together skulls.
+- [x] Create and integrate the skull-raising magical cast animation,
+      named **Invocation**. The Blood Pool activates at the dripping-skull
+      moment (frame 19 of 21 at 10 fps).
+- [x] Integrate the Chieftain artwork and animations into Godot.
+- [x] Replace the original falling-rain presentation with an animated
+      blood pool using `assets/animation/blood_rain/blood_pool.png`.
+      The sheet is 1280×1280: 5×5 cells of 256×256, with 21 populated
+      frames played in row-major order at 8 fps.
+- [x] Centre the pool beneath the Chieftain, follow his movement, render
+      it on the ground behind units and health bars, use 50% opacity, and
+      advance it using simulation time so tactical pause freezes it.
+- [x] Tune the Goblin attack-speed aura to a 160 px radius based on the
+      painted pool boundary. Eligibility uses each unit's ground
+      position; approximately 95% of the pool pixels fall within the
+      effective radius.
+- [x] Preserve the +20% Goblin attack-speed bonus, 10-second duration,
+      30-second cooldown, entry/exit/re-entry behaviour and blood-drop
+      indicators. Latest reported suite: 1,275 checks, 0 failed.
+- [ ] Polish the Chieftain's Death animation to preserve the blood-from-
+      the-eyes detail established by Invocation.
+### Knight animation integration and verification
+
+- [x] Create the Knight character artwork and core animation sheets.
+- [x] Integrate the Knight presentation resource while retaining its
+      established visual scale and ground anchor.
+- [ ] Perform a dedicated in-game verification pass for all five clips:
+      Idle, Walk, Attack, Hit and Death. Only a couple of clips have
+      previously received focused visual checks; do not treat the full
+      set as verified yet.
+- [ ] Slow the Knight's Walk animation to give him greater weight,
+      presence and an imposing, deliberate stride. Tune playback visually
+      rather than choosing an arbitrary FPS in advance.
+- [ ] Preserve synchronization between walk-cycle cadence and actual
+      movement distance so slowing the animation does not introduce foot
+      sliding. Keep animation playback speed separate from gameplay
+      movement speed.
+- [ ] Verify clean transitions between Idle and Walk, Attack timing
+      against the damage event, Hit behaviour during other actions, and
+      Death completion/final pose without snapping or unintended shrink.
+- [ ] Compare the Knight beside Footman, Slimebug and Hobgoblin at actual
+      battlefield scale; preserve his heavier visual presence without
+      changing gameplay body radius or collision footprint unless
+      separately justified.
 
 ### Per-unit visual scaling and sprite integration
 
@@ -1318,26 +1355,25 @@ end.
 
 ## Current next action
 
-**Next work session: transition from PixelLab production to Godot
-integration (7 December 2026).** First confirm that the Cursor additional-
-usage allowance has reset; the last checkpoint recorded $9.77 of the
-$10 allowance consumed and instructed us to pause Cursor work until it
-resets.
+**Next work session: Knight animation verification.**
 
-Once available:
+1. Confirm the current Cursor usage allowance before starting work.
+2. Inspect the existing Knight presentation resource, animation clips
+   and the shared unit-presentation pipeline before making changes.
+3. Open the existing presentation comparison/dev scene or create a
+   narrowly scoped Knight verification setup if needed.
+4. Verify Idle, Walk, Attack, Hit and Death individually in Godot.
+5. Slow the Knight's Walk animation to communicate greater weight,
+   presence and an imposing stride. Preserve movement/animation cadence
+   synchronization and do not change gameplay movement speed as part of
+   this presentation adjustment.
+6. Check attack contact timing, hit interruption/reaction behaviour,
+   death completion and transitions between locomotion states.
+7. Run the full headless suite:
+   `godot --headless --path . -s res://tests/run_tests.gd`
+8. Record the verified clips, any remaining asset issues, modified files
+   and test result.
 
-1. Inspect the existing sprite/animation rendering pipeline and identify
-   the safest place for per-unit visual scale and ground-anchor settings.
-2. Establish a Footman visual-size baseline and integrate one completed
-   Goblin unit as a scale/readability test. Keep visual scale separate
-   from body radius and collision behaviour.
-3. Scumbucket fights as a Goblin ranged unit, and Hobgoblin fights as a
-   Goblin melee unit. Painted projectile art and the undecided Goblin
-   evolution costs are still open. Other ranged unit types are not configured.
-4. Continue integrating the completed Goblin animation assets, including
-   the Human Slave and Slimebug, without expanding the art scope.
-
-Keep Battle Trials Stage 3 as the next major standalone gameplay/UI
-milestone after this focused asset-integration and projectile pass.
-Then prioritise the campaign-gated evolution framework and reusable unit
-behaviour foundations before implementing the full Solace roster.
+**After Knight verification:** integrate and verify the Footman animation
+set. Keep the Chieftain's Blood Pool marked complete unless later testing
+reveals a regression.

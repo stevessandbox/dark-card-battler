@@ -6710,8 +6710,8 @@ func _test_blood_rain() -> void:
 	var cast: UnitClip = invocation.clip(&"invocation") if invocation != null else null
 	var gait: UnitClip = invocation.clip(&"walk") if invocation != null else null
 	_check(
-		"Blood Rain is a 200px goblin aura on a 30 second cooldown",
-		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 200.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
+		"Blood Rain is a 160px goblin aura on a 30 second cooldown",
+		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 160.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
 	)
 	_check(
 		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
@@ -6752,8 +6752,8 @@ func _test_blood_rain() -> void:
 	var rain: BloodRain = sim.blood_rains[0] if sim.blood_rains.size() == 1 else null
 	var planted: Vector2 = chief.position
 	_check(
-		"the Invocation release starts a 200px rain on the Chieftain without moving him",
-		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and chief.invoking and is_equal_approx(chief.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 200.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and chief.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and chief.attack_speed_bonus > 0.0 and is_equal_approx(chief.blood_rain_cooldown, 30.0)
+		"the Invocation release starts a 160px rain on the Chieftain without moving him",
+		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and chief.invoking and is_equal_approx(chief.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and chief.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and chief.attack_speed_bonus > 0.0 and is_equal_approx(chief.blood_rain_cooldown, 30.0)
 	)
 	var cut := BattleSimulation.new(BattleSetup.ARENA)
 	var interrupted := cut.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -6770,20 +6770,20 @@ func _test_blood_rain() -> void:
 	for _after in 68:
 		cut.tick()
 	_check("Blood Rain does not start when Invocation is cancelled before frame 19", mid_ritual and cut.blood_rains.is_empty())
-	goblin.position = planted + Vector2(200.0, 0.0)
-	future.position = planted + Vector2(0.0, 200.0)
-	outside.position = planted + Vector2(200.5, 0.0)
+	goblin.position = planted + Vector2(160.0, 0.0)
+	future.position = planted + Vector2(0.0, 160.0)
+	outside.position = planted + Vector2(160.5, 0.0)
 	human.position = planted + Vector2(60.0, 0.0)
 	sim.tick()
 	var on_axis := goblin.attack_speed_bonus > 0.0 and is_equal_approx(outside.attack_speed_bonus, 0.0)
-	var diagonal := Vector2(200.0, 200.0).normalized()
-	goblin.position = planted + diagonal * 199.0
+	var diagonal := Vector2(160.0, 160.0).normalized()
+	goblin.position = planted + diagonal * 159.0
 	sim.tick()
 	var on_circle: bool = on_axis and goblin.attack_speed_bonus > 0.0
-	goblin.position = planted + diagonal * 201.0
+	goblin.position = planted + diagonal * 161.0
 	sim.tick()
 	var past_circle: bool = is_equal_approx(goblin.attack_speed_bonus, 0.0)
-	goblin.position = planted + Vector2(0.0, -200.0)
+	goblin.position = planted + Vector2(0.0, -160.0)
 	sim.tick()
 	var damage_before := BattleSimulation.calculate_damage(goblin, human)
 	var speed_before := goblin.move_speed
@@ -6791,11 +6791,11 @@ func _test_blood_rain() -> void:
 	var health_before := goblin.health
 	var base_wait := goblin.attack_cooldown
 	_check(
-		"the circle is exactly 200px and only Goblins, including a future Goblin and the Chieftain, are buffed",
+		"the circle is exactly 160px and only Goblins, including a future Goblin and the Chieftain, are buffed",
 		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.0) and is_equal_approx(outside.attack_speed_bonus, 0.0) and is_equal_approx(chief.attack_speed_bonus, 0.2)
 	)
 	var boosted := goblin.effective_attack_cooldown()
-	goblin.position = planted + Vector2(80.0, 0.0)
+	goblin.position = planted + Vector2(40.0, 0.0)
 	sim.tick()
 	var stacked := is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(goblin.effective_attack_cooldown(), boosted)
 	goblin.cooldown_remaining = boosted
@@ -6832,41 +6832,50 @@ func _test_blood_rain() -> void:
 	cast_rain.id = rain.id
 	cast_rain.position = rain.position
 	cast_rain.radius = rain.radius
-	var sheet_ground := BattlefieldProjection.new()
-	shower.present(sim.elapsed, [cast_rain], sheet_ground)
-	var sheet_sprite := shower.effect_for(cast_rain.id)
-	var sheet_span := sheet_ground.project_radius(cast_rain.radius)
-	var sheet_scale := Vector2(sheet_span.x * 2.0 / float(BloodRainView.FRAME_SIZE), sheet_span.y * 2.0 / float(BloodRainView.FRAME_SIZE)) * BloodRainView.FIT_SCALE
-	var first_cell := sheet_sprite.sprite_frames.get_frame_texture(&"rain", 0) as AtlasTexture if sheet_sprite != null else null
-	var next_row := sheet_sprite.sprite_frames.get_frame_texture(&"rain", BloodRainView.COLUMNS) as AtlasTexture if sheet_sprite != null else null
-	var last_cell := sheet_sprite.sprite_frames.get_frame_texture(&"rain", BloodRainView.FRAME_COUNT - 1) as AtlasTexture if sheet_sprite != null else null
-	var shown_frame := sheet_sprite.frame if sheet_sprite != null else -1
-	var sheet_loop := false
-	var sheet_count := 0
-	var sheet_speed := 0.0
-	var sheet_centered := false
-	var sheet_fitted := false
-	var sheet_tint := false
-	if sheet_sprite != null:
-		sheet_count = sheet_sprite.sprite_frames.get_frame_count(&"rain")
-		sheet_loop = sheet_sprite.sprite_frames.get_animation_loop(&"rain")
-		sheet_speed = sheet_sprite.sprite_frames.get_animation_speed(&"rain")
-		sheet_centered = sheet_sprite.centered
-		sheet_fitted = sheet_sprite.scale.is_equal_approx(sheet_scale)
-		sheet_tint = is_equal_approx(sheet_sprite.modulate.a, BloodRainView.OPACITY) and sheet_sprite.modulate.r == 1.0 and sheet_sprite.modulate.g == 1.0 and sheet_sprite.modulate.b == 1.0
-	shower.present(sim.elapsed + 0.2, [cast_rain], sheet_ground)
-	var later_frame := sheet_sprite.frame if sheet_sprite != null else -1
+	var pool_ground := BattlefieldProjection.new()
+	shower.present(sim.elapsed, [cast_rain], pool_ground)
+	var pool_sprite := shower.effect_for(cast_rain.id)
+	var pool_span := pool_ground.project_radius(BloodRainView.VISUAL_RADIUS)
+	var pool_scale := Vector2(pool_span.x, pool_span.y) / BloodRainView.POOL_REACH * BloodRainView.FIT_SCALE
+	var pool_texture: Texture2D = load(BloodRainView.POOL_PATH)
+	var pool_centered := false
+	var pool_fitted := false
+	var pool_tint := false
+	var pool_only := false
+	var pool_frames := 0
+	var pool_loop := false
+	var pool_speed := 0.0
+	var first_cell: AtlasTexture
+	var next_row: AtlasTexture
+	var last_cell: AtlasTexture
+	var shown_frame := -1
+	if pool_sprite != null:
+		pool_centered = pool_sprite.centered
+		pool_fitted = pool_sprite.scale.is_equal_approx(pool_scale)
+		pool_tint = is_equal_approx(pool_sprite.modulate.a, BloodRainView.OPACITY) and pool_sprite.modulate.r == 1.0 and pool_sprite.modulate.g == 1.0 and pool_sprite.modulate.b == 1.0
+		pool_frames = pool_sprite.sprite_frames.get_frame_count(&"pool")
+		pool_loop = pool_sprite.sprite_frames.get_animation_loop(&"pool")
+		pool_speed = pool_sprite.sprite_frames.get_animation_speed(&"pool")
+		first_cell = pool_sprite.sprite_frames.get_frame_texture(&"pool", 0) as AtlasTexture
+		next_row = pool_sprite.sprite_frames.get_frame_texture(&"pool", BloodRainView.COLUMNS) as AtlasTexture
+		last_cell = pool_sprite.sprite_frames.get_frame_texture(&"pool", BloodRainView.FRAME_COUNT - 1) as AtlasTexture
+		shown_frame = pool_sprite.frame
+		pool_only = shower.get_child_count() == 1
+	var pool_id := pool_sprite.get_instance_id() if pool_sprite != null else 0
+	shower.present(sim.elapsed + 0.2, [cast_rain], pool_ground)
+	var later_frame := pool_sprite.frame if pool_sprite != null else -1
+	var pool_held := pool_sprite != null and pool_sprite.get_instance_id() == pool_id and pool_sprite.position.is_equal_approx(pool_ground.project(cast_rain.position)) and shower.get_child_count() == 1
 	cast_rain.position = rain.position + Vector2(70.0, 0.0)
-	shower.present(sim.elapsed + 0.35, [cast_rain], sheet_ground)
-	var followed_sheet := sheet_sprite != null and sheet_sprite.position.is_equal_approx(sheet_ground.project(cast_rain.position))
+	shower.present(sim.elapsed + 0.35, [cast_rain], pool_ground)
+	var followed_pool := pool_sprite != null and pool_sprite.position.is_equal_approx(pool_ground.project(cast_rain.position))
 	cast_rain.active = false
-	shower.present(sim.elapsed + 0.5, [cast_rain], sheet_ground)
-	var cleared := shower.effect_for(cast_rain.id) == null
+	shower.present(sim.elapsed + 0.5, [cast_rain], pool_ground)
+	var cleared := shower.effect_for(cast_rain.id) == null and shower.get_child_count() == 0
 	shower.free()
 	_check(
-		"the rain sheet loops over the gameplay circle, follows the Chieftain, and leaves with the rain",
-		followed and sheet_count == BloodRainView.FRAME_COUNT and sheet_loop and is_equal_approx(sheet_speed, BloodRainView.PLAYBACK_FPS) and first_cell != null and first_cell.atlas != null and first_cell.region == Rect2(0, 0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and next_row != null and next_row.region == Rect2(0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and last_cell != null and last_cell.region == Rect2(BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and sheet_centered and sheet_fitted and sheet_tint and shown_frame == BloodRainView.frame_index(sim.elapsed) and later_frame == BloodRainView.frame_index(sim.elapsed + 0.2) and followed_sheet and cleared,
-		"frame %d -> %d scale %s atlas %s" % [shown_frame, later_frame, sheet_scale, first_cell != null and first_cell.atlas != null]
+		"the blood pool loops on the gameplay circle, follows the Chieftain, and leaves with the rain",
+		followed and pool_only and pool_frames == BloodRainView.FRAME_COUNT and pool_loop and is_equal_approx(pool_speed, BloodRainView.PLAYBACK_FPS) and first_cell != null and first_cell.atlas == pool_texture and first_cell.atlas.get_width() == BloodRainView.FRAME_SIZE * BloodRainView.COLUMNS and first_cell.region == Rect2(0, 0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and next_row != null and next_row.region == Rect2(0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and last_cell != null and last_cell.region == Rect2(0, BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and pool_centered and pool_fitted and pool_tint and shown_frame == BloodRainView.frame_index(sim.elapsed) and later_frame == BloodRainView.frame_index(sim.elapsed + 0.2) and pool_held and followed_pool and cleared,
+		"frame %d -> %d scale %s" % [shown_frame, later_frame, pool_scale]
 	)
 
 	sim.paused = true
@@ -6901,7 +6910,7 @@ func _test_blood_rain() -> void:
 		release_wait += 1
 	_check(
 		"the cooldown blocks another Blood Rain until it has elapsed",
-		not early and before_second == 1 and sim.blood_rains.size() == 2 and sim.blood_rains[1].active and is_equal_approx(sim.blood_rains[1].radius, 200.0)
+		not early and before_second == 1 and sim.blood_rains.size() == 2 and sim.blood_rains[1].active and is_equal_approx(sim.blood_rains[1].radius, 160.0)
 	)
 
 	var plain := BattleSimulation.new(BattleSetup.ARENA)
@@ -8234,7 +8243,7 @@ func _test_defined_trial_session() -> void:
 		for unit in chief_sim.units:
 			if unit.data.id == &"chieftain":
 				chiefs += 1
-				chief_ready = unit.has_blood_rain and is_equal_approx(unit.blood_rain_radius, 200.0)
+				chief_ready = unit.has_blood_rain and is_equal_approx(unit.blood_rain_radius, 160.0)
 			elif unit.data.id == &"hobgoblin" and unit.team == BattleUnit.Team.FRIENDLY:
 				chief_hobs += 1
 			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.FRIENDLY:

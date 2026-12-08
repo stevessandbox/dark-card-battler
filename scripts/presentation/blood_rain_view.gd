@@ -1,22 +1,28 @@
 class_name BloodRainView
 extends Node2D
-## The Blood Rain sprite sheet, centred on each caster.
+## The blood pool, centred on each caster.
 ##
-## One looping AnimatedSprite2D per active rain. Frames advance with simulation
-## time, so a tactical pause holds the picture. The sheet is fitted to the
-## gameplay diameter and drawn behind living soldiers.
+## One looping sprite per active rain. Frames advance with simulation time, so
+## a tactical pause holds the picture, and the sprite is removed when the rain
+## ends. It sits behind living soldiers.
 
 
-const SHEET_PATH := "res://assets/animation/blood_rain/blood_rain_spritesheet.png"
+const POOL_PATH := "res://assets/animation/blood_rain/blood_pool.png"
 const FRAME_SIZE := 256
 const COLUMNS := 5
-const FRAME_COUNT := 25
-## Same rate as the Chieftain's Invocation. A 25-frame weather loop at this
-## speed stays readable; the hit clips in this project are quicker than that.
-const PLAYBACK_FPS := 10.0
-## The sheet's edges sit on the gameplay circle. It does not spill past it.
+## The sheet is 5×5. The last four cells are empty, so the loop uses the 21 painted frames.
+const FRAME_COUNT := 21
+## Idle rate. Each step of this swirl is a small change, so a faster clip would flicker.
+const PLAYBACK_FPS := 8.0
+## Distance, in texture pixels, from the centre of a frame to the furthest
+## clearly opaque pixel. The empty margin is ignored, so the ragged edge of
+## the pool meets the original 200px picture.
+const POOL_REACH := 118.95
+## Picture size. The buff radius is the painted edge and is smaller than this.
+## The sprite stays fitted to 200px so the pool's appearance does not change.
+const VISUAL_RADIUS := 200.0
 const FIT_SCALE := 1.0
-const OPACITY := 0.7
+const OPACITY := 0.5
 
 ## The battle view. Untyped so this script does not pull the battle scene into headless test compilation.
 var view
@@ -41,19 +47,19 @@ static func frame_index(elapsed: float, fps: float = PLAYBACK_FPS) -> int:
 	return index
 
 
-static func sheet_frames() -> SpriteFrames:
+static func pool_frames() -> SpriteFrames:
 	var built := SpriteFrames.new()
-	built.add_animation(&"rain")
-	built.set_animation_loop(&"rain", true)
-	built.set_animation_speed(&"rain", PLAYBACK_FPS)
-	var sheet := load(SHEET_PATH) as Texture2D
+	built.add_animation(&"pool")
+	built.set_animation_loop(&"pool", true)
+	built.set_animation_speed(&"pool", PLAYBACK_FPS)
+	var sheet := load(POOL_PATH) as Texture2D
 	for index in FRAME_COUNT:
 		var column := index % COLUMNS
-		var row := int(index / COLUMNS)
+		var row := int(index / float(COLUMNS))
 		var region := AtlasTexture.new()
 		region.atlas = sheet
 		region.region = Rect2(column * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE)
-		built.add_frame(&"rain", region)
+		built.add_frame(&"pool", region)
 	return built
 
 
@@ -63,8 +69,8 @@ func effect_for(rain_id: int) -> AnimatedSprite2D:
 	return _sprites[rain_id]
 
 
-## Shows one sprite per active rain and removes the rest.
-## A backwards clock, such as a rebuilt battle, clears the sprites.
+## Shows one pool per active rain and removes the rest.
+## A backwards clock, such as a rebuilt battle, clears the pools.
 func present(elapsed: float, rains: Array, ground: BattlefieldProjection = null) -> void:
 	if ground != null:
 		_projection = ground
@@ -91,10 +97,9 @@ func present(elapsed: float, rains: Array, ground: BattlefieldProjection = null)
 
 func _place(rain, elapsed: float) -> void:
 	var sprite := _ensure(int(rain.id))
-	var radius := float(rain.radius)
-	var span := _projection.project_radius(radius)
+	var span := _projection.project_radius(VISUAL_RADIUS)
 	sprite.position = _projection.project(rain.position)
-	sprite.scale = Vector2(span.x * 2.0 / float(FRAME_SIZE), span.y * 2.0 / float(FRAME_SIZE)) * fit_scale
+	sprite.scale = Vector2(span.x, span.y) / POOL_REACH * fit_scale
 	sprite.modulate = Color(1.0, 1.0, 1.0, opacity)
 	sprite.frame = frame_index(elapsed, playback_fps)
 
@@ -103,13 +108,13 @@ func _ensure(rain_id: int) -> AnimatedSprite2D:
 	if _sprites.has(rain_id):
 		return _sprites[rain_id]
 	if _frames == null:
-		_frames = sheet_frames()
+		_frames = pool_frames()
 	var sprite := AnimatedSprite2D.new()
-	sprite.name = "Rain%d" % rain_id
+	sprite.name = "Pool%d" % rain_id
 	sprite.centered = true
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sprite.sprite_frames = _frames
-	sprite.animation = &"rain"
+	sprite.animation = &"pool"
 	sprite.stop()
 	add_child(sprite)
 	_sprites[rain_id] = sprite
