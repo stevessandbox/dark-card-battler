@@ -43,6 +43,12 @@ const SLAVE_COUNT := 3
 ## Provisional. Slaves stop stepping once they are this close to the escort slot,
 ## so a separation nudge does not turn into a correction every tick.
 const SLAVE_FOLLOW_DEAD_ZONE := 8.0
+## Provisional. Centre-to-centre from the Scumqueen. New targets are chosen inside this.
+const SLAVE_ENGAGE_RADIUS := 200.0
+## Provisional. Centre-to-centre from the Scumqueen. A chase stops at this distance.
+const SLAVE_LEASH := 300.0
+## Provisional. An unclaimed enemy wins when it is this close to the claimed one's score.
+const SLAVE_CLAIM_SLACK := 80.0
 const _SLAVE_DATA: UnitData = preload("res://data/units/slave.tres")
 const _SLAVE_STRIKE: AbilityData = preload("res://data/abilities/strike.tres")
 ## Incoming hits against a Phalanx member are reduced by 15 percent.
@@ -110,6 +116,8 @@ var effects: Array[EnvironmentalEffect] = []
 var _toxic_spilled: Dictionary = {}
 ## Scumqueen id -> the three Slave ids she spawned. Ids only, never unit objects.
 var _slave_ids: Dictionary = {}
+## Slave id -> enemy id this Slave may chase out to the leash. Absent for a melee-only threat.
+var _slave_chase: Dictionary = {}
 ## Active and expired Blood Rains. Expired entries stay so ids remain stable.
 var blood_rains: Array[BloodRain] = []
 ## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
@@ -249,9 +257,10 @@ func _escort_index(queen_id: int, slave_id: int) -> int:
 	return 0
 
 
-## Walks a linked Slave onto its escort slot. No target and no attack.
+## Walks a linked Slave onto its escort slot. Escort and return share this path.
 func _update_escort(unit: BattleUnit, dt: float) -> void:
 	unit.target_id = BattleUnit.NO_TARGET
+	_slave_chase.erase(unit.id)
 	var queen := get_unit(unit.leader_id)
 	if queen == null:
 		return
@@ -268,6 +277,162 @@ func _update_escort(unit: BattleUnit, dt: float) -> void:
 		return
 	unit.facing = step.normalized()
 	_move_toward(unit, destination, dt, 1.0, 1.0)
+
+
+## Picks a melee target for a linked Slave, or clears it so she walks back to her slot.
+## A kept target stays until it leaves the leash or a higher threat appears.
+func _refresh_slave_target(unit: BattleUnit) -> void:
+	var queen := get_unit(unit.leader_id)
+	if queen == null:
+		unit.target_id = BattleUnit.NO_TARGET
+		return
+	if unit.position.distance_to(queen.position) > SLAVE_LEASH:
+		_slave_chase.erase(unit.id)
+		if not _slave_melee_threat(unit, unit.target_id):
+			unit.target_id = BattleUnit.NO_TARGET
+		return
+	if _slave_keeps_target(unit, queen):
+		var better := _best_slave_target(unit, queen)
+		if better != BattleUnit.NO_TARGET and _slave_band(unit, queen, better) < _slave_band(unit, queen, unit.target_id):
+			_set_slave_target(unit, queen, better)
+		return
+	_set_slave_target(unit, queen, _best_slave_target(unit, queen))
+
+
+func _set_slave_target(unit: BattleUnit, queen: BattleUnit, enemy_id: int) -> void:
+	unit.target_id = enemy_id
+	if enemy_id == BattleUnit.NO_TARGET:
+		_slave_chase.erase(unit.id)
+		return
+	if units[enemy_id].position.distance_to(queen.position) <= SLAVE_ENGAGE_RADIUS:
+		_slave_chase[unit.id] = enemy_id
+	else:
+		_slave_chase.erase(unit.id)
+
+
+func _slave_keeps_target(unit: BattleUnit, queen: BattleUnit) -> bool:
+	if not _living_foe(unit, unit.target_id):
+		return false
+	var enemy := units[unit.target_id]
+	var from_queen := enemy.position.distance_to(queen.position)
+	if int(_slave_chase.get(unit.id, BattleUnit.NO_TARGET)) == unit.target_id:
+		if from_queen > SLAVE_LEASH:
+			return _slave_melee_threat(unit, enemy.id)
+		return _slave_contact_inside_leash(unit, queen, enemy)
+	return _slave_melee_threat(unit, enemy.id)
+
+
+func _best_slave_target(unit: BattleUnit, queen: BattleUnit) -> int:
+	var chosen := BattleUnit.NO_TARGET
+	var chosen_band := 99
+	for other in units:
+		if not _slave_candidate(unit, queen, other):
+			continue
+		var band := _slave_band(unit, queen, other.id)
+		if band < chosen_band:
+			chosen_band = band
+			chosen = BattleUnit.NO_TARGET
+		if band == chosen_band:
+			chosen = _prefer_slave_target(unit, queen, chosen, other.id, band)
+	return chosen
+
+
+func _prefer_slave_target(unit: BattleUnit, queen: BattleUnit, current_id: int, other_id: int, band: int) -> int:
+	if current_id == BattleUnit.NO_TARGET:
+		return other_id
+	var current_free := _slave_target_key(unit, queen, current_id, band)
+	var other_free := _slave_target_key(unit, queen, other_id, band)
+	if _slave_claimed(unit, current_id):
+		current_free += SLAVE_CLAIM_SLACK
+	if _slave_claimed(unit, other_id):
+		other_free += SLAVE_CLAIM_SLACK
+	if other_free < current_free:
+		return other_id
+	return current_id
+
+
+## Band 0 protects the queen. Band 1 is the Slave's own reach. Band 2 is everyone else nearby.
+func _slave_band(unit: BattleUnit, queen: BattleUnit, enemy_id: int) -> int:
+	if enemy_id < 0 or enemy_id >= units.size():
+		return 9
+	var enemy := units[enemy_id]
+	if enemy.target_id == queen.id:
+		return 0
+	if enemy.target_id == unit.id or _slave_melee_threat(unit, enemy_id):
+		return 1
+	return 2
+
+
+func _slave_target_key(unit: BattleUnit, queen: BattleUnit, enemy_id: int, band: int) -> float:
+	var enemy := units[enemy_id]
+	var from_slave := unit.position.distance_to(enemy.position)
+	if band < 2:
+		return from_slave
+	return enemy.position.distance_to(queen.position) + from_slave * 0.05
+
+
+func _slave_candidate(unit: BattleUnit, queen: BattleUnit, enemy: BattleUnit) -> bool:
+	if enemy == null or not enemy.alive or enemy.team == unit.team:
+		return false
+	var from_queen := enemy.position.distance_to(queen.position)
+	if _slave_melee_threat(unit, enemy.id) and from_queen > SLAVE_ENGAGE_RADIUS:
+		return true
+	if from_queen > SLAVE_ENGAGE_RADIUS:
+		return false
+	return _slave_contact_inside_leash(unit, queen, enemy)
+
+
+func _slave_contact_inside_leash(unit: BattleUnit, queen: BattleUnit, enemy: BattleUnit) -> bool:
+	var offset := enemy.position - unit.position
+	var distance := offset.length()
+	var stop := unit.radius + enemy.radius + _hold_edge(unit)
+	if distance <= stop:
+		return unit.position.distance_to(queen.position) <= SLAVE_LEASH
+	var contact := unit.position + offset / distance * (distance - stop)
+	return contact.distance_to(queen.position) <= SLAVE_LEASH
+
+
+func _slave_melee_threat(unit: BattleUnit, enemy_id: int) -> bool:
+	if not _living_foe(unit, enemy_id):
+		return false
+	var enemy := units[enemy_id]
+	var edge := unit.position.distance_to(enemy.position) - unit.radius - enemy.radius
+	return edge <= _attack_reach(unit) + REACH_EPSILON
+
+
+func _slave_claimed(unit: BattleUnit, enemy_id: int) -> bool:
+	for other in units:
+		if other.id == unit.id or not other.alive or other.leader_id != unit.leader_id:
+			continue
+		if other.target_id == enemy_id:
+			return true
+	return false
+
+
+func _living_foe(unit: BattleUnit, enemy_id: int) -> bool:
+	if enemy_id < 0 or enemy_id >= units.size():
+		return false
+	var enemy := units[enemy_id]
+	return enemy.alive and enemy.team != unit.team
+
+
+## True when this strike must be fought in place. Walking after it would leave the leash.
+func _slave_holds_ground(unit: BattleUnit) -> bool:
+	var queen := get_unit(unit.leader_id)
+	if queen == null or not _living_foe(unit, unit.target_id):
+		return false
+	if unit.position.distance_to(queen.position) > SLAVE_LEASH:
+		return true
+	return int(_slave_chase.get(unit.id, BattleUnit.NO_TARGET)) != unit.target_id
+
+
+func _step_inside_leash(origin: Vector2, direction: Vector2, centre: Vector2) -> float:
+	var offset := origin - centre
+	var along := offset.dot(direction)
+	var discriminant := along * along - (offset.length_squared() - SLAVE_LEASH * SLAVE_LEASH)
+	if discriminant < 0.0:
+		return 0.0
+	return maxf(-along + sqrt(discriminant), 0.0)
 
 
 ## The slot itself when the walk is clear of her body. Otherwise a short step
@@ -1238,10 +1403,11 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if _begin_invocation(unit):
 		return
 	if unit.leader_id != BattleUnit.NO_TARGET:
-		_update_escort(unit, dt)
-		return
-
-	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
+		_refresh_slave_target(unit)
+		if unit.target_id == BattleUnit.NO_TARGET:
+			_update_escort(unit, dt)
+			return
+	elif unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 	elif not _has_valid_target(unit):
 		unit.target_id = _find_nearest_enemy(unit)
@@ -1264,6 +1430,15 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	# At the hold gap: stand and attack. Committing stops the soldier for the
 	# whole attack clip, including a swing that starts before the hold gap.
 	var hold := _hold_edge(unit)
+	if unit.leader_id != BattleUnit.NO_TARGET and _slave_holds_ground(unit):
+		if edge_distance <= hold:
+			unit.stuck_time = 0.0
+			unit.sidestep_remaining = 0.0
+			_commit_melee(unit, unit.target_id, target_position, edge_distance)
+		else:
+			unit.target_id = BattleUnit.NO_TARGET
+			_update_escort(unit, dt)
+		return
 	if edge_distance <= hold:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
@@ -1282,6 +1457,15 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 
 	# Walk toward the hold gap, never toward the target's centre.
 	var step := minf(_travel_speed(unit) * dt, edge_distance - hold)
+	if unit.leader_id != BattleUnit.NO_TARGET:
+		var queen := get_unit(unit.leader_id)
+		if queen != null:
+			var room := _step_inside_leash(unit.position, direction, queen.position)
+			if unit.position.distance_to(queen.position) >= SLAVE_LEASH or room <= 0.01:
+				unit.target_id = BattleUnit.NO_TARGET
+				_update_escort(unit, dt)
+				return
+			step = minf(step, room)
 	_relocate(unit, unit.position + direction * step)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
@@ -1390,6 +1574,17 @@ func _separate_units() -> void:
 			_relocate(unit, unit.position + correction)
 
 
+## A Slave standing on her target must be allowed inside personal space.
+## Her attack range is shorter than that gap, and the push would hold her out of reach.
+func _slave_weapon_gap(a: BattleUnit, b: BattleUnit) -> float:
+	var gap := INF
+	if a.leader_id != BattleUnit.NO_TARGET and a.target_id == b.id:
+		gap = a.radius + b.radius + _attack_reach(a) - 0.5
+	if b.leader_id != BattleUnit.NO_TARGET and b.target_id == a.id:
+		gap = minf(gap, b.radius + a.radius + _attack_reach(b) - 0.5)
+	return gap
+
+
 func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
 	var offset := b.position - a.position
 	var min_distance := a.radius + b.radius + PERSONAL_SPACE
@@ -1398,6 +1593,9 @@ func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
 		if formation != null:
 			var relaxed := maxf(a.radius + b.radius, formation.front_spacing * 0.9)
 			min_distance = minf(min_distance, relaxed)
+	var reach_gap := _slave_weapon_gap(a, b)
+	if reach_gap < min_distance:
+		min_distance = reach_gap
 	var distance_sq := offset.length_squared()
 	if distance_sq >= min_distance * min_distance:
 		return
@@ -1429,9 +1627,10 @@ func _update_stuck_state(dt: float) -> void:
 		if unit.stuck_time >= STUCK_TIME_LIMIT:
 			unit.stuck_time = 0.0
 			unit.sidestep_remaining = SIDESTEP_DURATION
-			var alternative := _find_nearest_enemy(unit, unit.target_id)
-			if alternative != BattleUnit.NO_TARGET:
-				unit.target_id = alternative
+			if unit.leader_id == BattleUnit.NO_TARGET:
+				var alternative := _find_nearest_enemy(unit, unit.target_id)
+				if alternative != BattleUnit.NO_TARGET:
+					unit.target_id = alternative
 
 
 func _objective_alive() -> bool:
