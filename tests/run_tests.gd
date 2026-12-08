@@ -92,6 +92,8 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	await _test_knight_presentation()
 	_test_scumbucket_presentation()
+	_test_slave_presentation()
+	_test_scumqueen_presentation()
 	_test_projectiles()
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
@@ -6302,6 +6304,103 @@ func _scumbucket_harness() -> UnitData:
 	data.display_name = "Scumbucket"
 	data.description = "Presentation harness only. Not a combat unit."
 	return data
+
+
+func _test_slave_presentation() -> void:
+	print("--- slave presentation ---")
+	var sheet := UnitBattleSprite.presentation_for(&"slave")
+	var idle: UnitClip = sheet.clip(&"idle") if sheet != null else null
+	var walk: UnitClip = sheet.clip(&"walk") if sheet != null else null
+	var attack: UnitClip = sheet.clip(&"attack") if sheet != null else null
+	var hit: UnitClip = sheet.clip(&"hit") if sheet != null else null
+	var death: UnitClip = sheet.clip(&"death") if sheet != null else null
+	_check(
+		"the Human Slave presentation loads five clips and holds the death frame",
+		sheet != null and sheet.unit_id == &"slave" and idle != null and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 12.0) and not attack.loop and attack.contact_frame == 0 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 17 and is_equal_approx(death.fps, 18.0) and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 8 and is_equal_approx(sheet.visual_scale, 0.5) and is_equal_approx(sheet.ground_offset, 119.0)
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var data := UnitData.new()
+	data.id = &"slave"
+	data.display_name = "Human Slave"
+	var body := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(body)
+	view.set_process(false)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var idle_path := sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+	var walk_path := sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 0).resource_path
+	var hit_path := sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
+	var death_path := sprite.sprite_frames.get_frame_texture(&"death", 16).resource_path
+	view.play_attack()
+	var swinging := sprite.animation == &"attack" and sprite.frame == 0
+	sprite.emit_signal("animation_finished")
+	view.set_recoil_direction(Vector2.RIGHT)
+	view.play_hit(7)
+	var light := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	view.play_hit(8)
+	var heavy := sprite.animation == &"hit" and view.jolt_offset() == Vector2.ZERO
+	view.play_death()
+	sprite.frame = 16
+	sprite.emit_signal("animation_finished")
+	view._process(1.0)
+	_check(
+		"the Human Slave idle, walk, attack, hit and death clips play from his frames",
+		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and idle_path.ends_with("slave_idle_01.png") and walk_path.ends_with("slave_walk_01.png") and attack_path.ends_with("slave_attack_01.png") and hit_path.ends_with("slave_hit_01.png") and death_path.ends_with("slave_death_17.png") and swinging and light and heavy and sprite.animation == &"death" and sprite.frame == 16 and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -119.0 * 0.5) and body.position == Vector2(400.0, 400.0)
+	)
+	view.queue_free()
+
+
+func _test_scumqueen_presentation() -> void:
+	print("--- scumqueen presentation ---")
+	var sheet := UnitBattleSprite.presentation_for(&"scumqueen")
+	var idle: UnitClip = sheet.clip(&"idle") if sheet != null else null
+	var walk: UnitClip = sheet.clip(&"walk") if sheet != null else null
+	var attack: UnitClip = sheet.clip(&"attack") if sheet != null else null
+	var hit: UnitClip = sheet.clip(&"hit") if sheet != null else null
+	var death: UnitClip = sheet.clip(&"death") if sheet != null else null
+	_check(
+		"the Scumqueen presentation loads five clips and holds the death frame",
+		sheet != null and sheet.unit_id == &"scumqueen" and sheet.mirror_artwork and idle != null and idle.last_frame == 17 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 11.0) and not attack.loop and attack.contact_frame == 0 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 21 and is_equal_approx(death.fps, 18.0) and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 12 and is_equal_approx(sheet.visual_scale, 0.56) and is_equal_approx(sheet.ground_offset, 114.0) and is_equal_approx(sheet.melee_lunge_distance, 0.0)
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var data := UnitData.new()
+	data.id = &"scumqueen"
+	data.display_name = "Scumqueen"
+	var body := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(480.0, 400.0))
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(body)
+	view.set_process(false)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var idle_path := sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+	var walk_path := sprite.sprite_frames.get_frame_texture(&"walk", 16).resource_path
+	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 0).resource_path
+	var hit_path := sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
+	var death_path := sprite.sprite_frames.get_frame_texture(&"death", 20).resource_path
+	var shadow := view.get_node("Shadow") as Node2D
+	var planted := is_equal_approx(sprite.position.y, -114.0 * 0.56) and sprite.flip_h and is_equal_approx(shadow.position.x, 4.0 * 0.56)
+	view.play_attack()
+	var swinging := sprite.animation == &"attack" and sprite.frame == 0 and sprite.flip_h
+	sprite.emit_signal("animation_finished")
+	view.set_recoil_direction(Vector2.RIGHT)
+	view.play_hit(11)
+	var light := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	view.play_hit(12)
+	var heavy := sprite.animation == &"hit" and view.jolt_offset() == Vector2.ZERO and sprite.flip_h
+	view.play_death()
+	sprite.frame = 20
+	sprite.emit_signal("animation_finished")
+	view._process(1.0)
+	body.facing = Vector2.LEFT
+	sprite.sync(body, 0.0)
+	var turned := not sprite.flip_h and is_equal_approx(sprite.position.y, -114.0 * 0.56) and is_equal_approx(shadow.position.x, -4.0 * 0.56)
+	_check(
+		"the Scumqueen idle, walk, attack, hit and death clips play from her frames",
+		sprite.sprite_frames.get_frame_count(&"idle") == 17 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 21 and idle_path.ends_with("scumqueen_idle_01.png") and walk_path.ends_with("scumqueen_walk_17.png") and attack_path.ends_with("scumqueen_attack_01.png") and hit_path.ends_with("scumqueen_hit_01.png") and death_path.ends_with("scumqueen_death_21.png") and planted and swinging and light and heavy and turned and sprite.animation == &"death" and sprite.frame == 20 and is_equal_approx(sprite.scale.x, 0.56) and is_equal_approx(sprite.modulate.a, 1.0) and body.position == Vector2(480.0, 400.0)
+	)
+	view.queue_free()
 
 
 func _test_scumbucket_presentation() -> void:

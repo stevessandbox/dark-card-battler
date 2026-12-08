@@ -351,15 +351,21 @@ func _sync_locomotion(speed: float, travel: Vector2) -> void:
 func _is_backing_up(travel: Vector2) -> bool:
 	if travel.length_squared() <= 0.0000001:
 		return false
-	var facing := Vector2.LEFT if flip_h else Vector2.RIGHT
+	var facing := Vector2.LEFT if _faces_left() else Vector2.RIGHT
 	return travel.dot(facing) < 0.0
 
 
+func _faces_left() -> bool:
+	var mirrored := presentation != null and presentation.mirror_artwork
+	return flip_h != mirrored
+
+
 func _apply_facing(facing: Vector2) -> void:
+	var mirrored := presentation != null and presentation.mirror_artwork
 	if facing.x < 0.0:
-		flip_h = true
+		flip_h = not mirrored
 	elif facing.x > 0.0:
-		flip_h = false
+		flip_h = mirrored
 	if _shadow != null and presentation != null:
 		_place_shadow(_shown_alpha)
 

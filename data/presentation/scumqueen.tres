@@ -1,0 +1,71 @@
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
+[ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
+
+[sub_resource type="Resource" id="clip_idle"]
+script = ExtResource("2_clip")
+animation = &"idle"
+folder = "idle"
+file_prefix = "scumqueen_idle"
+first_frame = 1
+last_frame = 17
+fps = 8.0
+loop = true
+
+[sub_resource type="Resource" id="clip_walk"]
+script = ExtResource("2_clip")
+animation = &"walk"
+folder = "walk"
+file_prefix = "scumqueen_walk"
+first_frame = 1
+last_frame = 17
+fps = 9.0
+loop = true
+
+[sub_resource type="Resource" id="clip_attack"]
+script = ExtResource("2_clip")
+animation = &"attack"
+folder = "attack"
+file_prefix = "scumqueen_attack"
+first_frame = 1
+last_frame = 17
+fps = 11.0
+loop = false
+
+[sub_resource type="Resource" id="clip_hit"]
+script = ExtResource("2_clip")
+animation = &"hit"
+folder = "hit"
+file_prefix = "scumqueen_hit"
+first_frame = 1
+last_frame = 17
+fps = 14.0
+loop = false
+
+[sub_resource type="Resource" id="clip_death"]
+script = ExtResource("2_clip")
+animation = &"death"
+folder = "death"
+file_prefix = "scumqueen_death"
+first_frame = 1
+last_frame = 21
+fps = 18.0
+loop = false
+
+[resource]
+script = ExtResource("1_presentation")
+unit_id = &"scumqueen"
+frame_root = "res://assets/units/goblin/scumqueen/animations"
+visual_scale = 0.56
+ground_offset = 114.0
+shadow_width = 148.0
+shadow_height = 26.0
+shadow_offset = Vector2(-4, 3)
+shadow_color = Color(0, 0, 0, 0.36)
+stride_length = 113.3
+stop_speed = 8.0
+hit_animation_threshold = 12
+death_holds_frame = true
+mirror_artwork = true
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

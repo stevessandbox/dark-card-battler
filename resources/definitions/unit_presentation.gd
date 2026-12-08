@@ -45,6 +45,9 @@ extends Resource
 ## When true, death stays full size and opaque and holds the last death frame.
 ## Left false, the unit keeps the shared fade-and-shrink.
 @export var death_holds_frame: bool = false
+## The drawn frames face the opposite way from the other units. Facing still
+## turns her with everyone else; only the artwork is mirrored.
+@export var mirror_artwork: bool = false
 @export var clips: Array[UnitClip] = []
 
 
