@@ -265,6 +265,19 @@ func _escort_index(queen_id: int, slave_id: int) -> int:
 	return 0
 
 
+## A catch-up that runs mostly across the march can include a short step back
+## toward a slot that swung with her aim. That step is not a turnaround.
+func _escort_step_facing(queen: BattleUnit, step: Vector2) -> Vector2:
+	var march := queen.facing
+	if march.length_squared() < 0.0001:
+		march = Vector2.RIGHT
+	var along := step.dot(march)
+	var across := absf(step.dot(march.orthogonal()))
+	if along < 0.0 and absf(along) < across:
+		return march.normalized()
+	return step.normalized()
+
+
 ## Walks a linked Slave onto its escort slot. Escort and return share this path.
 func _update_escort(unit: BattleUnit, dt: float) -> void:
 	unit.target_id = BattleUnit.NO_TARGET
@@ -286,9 +299,9 @@ func _update_escort(unit: BattleUnit, dt: float) -> void:
 	_move_toward(unit, slot, dt, 1.0, 1.0)
 	var moved := unit.position - origin
 	if moved.length_squared() > 0.0001:
-		unit.facing = moved.normalized()
-	else:
-		unit.facing = delta.normalized()
+		unit.facing = _escort_step_facing(queen, moved)
+	elif delta.length_squared() > 0.0001:
+		unit.facing = _escort_step_facing(queen, delta)
 
 
 ## Picks a melee target for a linked Slave, or clears it so she walks back to her slot.
@@ -449,17 +462,21 @@ func _step_inside_leash(origin: Vector2, direction: Vector2, centre: Vector2) ->
 
 
 
-## About 60 pixels behind her centre, spread sideways, clear of her forward line.
+## Behind her centre, on the personal-space ring (body 52 + slave 14 + spacing 10).
+## The same three places, only the ring is larger.
 static func slave_spawn_offsets(facing: Vector2) -> Array[Vector2]:
 	var back := -facing
 	if back.length_squared() < 0.0001:
 		back = Vector2.LEFT
 	back = back.normalized()
 	var side := back.orthogonal().normalized()
+	var ring := 76.0
+	var along := ring * 4.0 / 5.0
+	var across := ring * 3.0 / 5.0
 	return [
-		back * 48.0 - side * 36.0,
-		back * 60.0,
-		back * 48.0 + side * 36.0,
+		back * along - side * across,
+		back * ring,
+		back * along + side * across,
 	]
 
 
@@ -2503,11 +2520,15 @@ func _steer_past_friendly(unit: BattleUnit, destination: Vector2, step_vec: Vect
 	else:
 		unit.steer_turn_time = 0.0
 	var bearing := _steer_bearing(unit, blocker, destination)
-	if unit.steer_gap < 0.0 or bearing < unit.steer_gap - 0.002:
+	var remaining := unit.position.distance_to(destination)
+	var closing := unit.leader_id != BattleUnit.NO_TARGET and unit.steer_anchor.x > 0.0 and remaining < unit.steer_anchor.x - 0.05
+	if unit.steer_gap < 0.0 or bearing < unit.steer_gap - 0.002 or closing:
 		unit.steer_stall = 0.0
 		unit.steer_gap = bearing
 	else:
 		unit.steer_stall += TICK_SECONDS
+	if unit.leader_id != BattleUnit.NO_TARGET:
+		unit.steer_anchor = Vector2(remaining, 0.0)
 	if unit.steer_stall >= STEER_STALL_LIMIT and not unit.steer_flipped:
 		unit.steer_side = -unit.steer_side
 		unit.steer_bias = unit.steer_side
@@ -2515,8 +2536,11 @@ func _steer_past_friendly(unit: BattleUnit, destination: Vector2, step_vec: Vect
 		unit.steer_stall = 0.0
 		unit.steer_gap = -1.0
 		unit.steer_anchor = Vector2.ZERO
-	var fresh := _detour_waypoint(unit, blocker, unit.steer_side, blocker.position)
+	var centre := blocker.position
 	if blocker.travel.length_squared() > 0.25:
+		centre += _predict_offset(unit, blocker, destination).limit_length(12.0)
+	var fresh := _detour_waypoint(unit, blocker, unit.steer_side, centre)
+	if blocker.travel.length_squared() > 0.25 or (unit.leader_id != BattleUnit.NO_TARGET and blocker.radius <= unit.radius):
 		fresh = _held_waypoint(unit, blocker, unit.steer_side, destination)
 	var toward := fresh - unit.position
 	if toward.length_squared() < 0.0001:
@@ -2649,7 +2673,7 @@ func _detour_unfinished(unit: BattleUnit, start: Vector2, finish: Vector2, other
 		if along <= 0.02 and start.distance_to(other.position) >= body:
 			return false
 	var gap := closest.distance_to(other.position)
-	if other.travel.length_squared() > 0.25 and gap >= body:
+	if unit.leader_id == BattleUnit.NO_TARGET and other.travel.length_squared() > 0.25 and gap >= body:
 		return false
 	if gap >= personal:
 		return false
@@ -2684,6 +2708,9 @@ func _steer_side_choice(unit: BattleUnit, blocker: BattleUnit, destination: Vect
 	var centre := blocker.position + _predict_offset(unit, blocker, destination)
 	var left := _detour_waypoint(unit, blocker, 1, centre)
 	var right := _detour_waypoint(unit, blocker, -1, centre)
+	if unit.leader_id != BattleUnit.NO_TARGET:
+		left = _route_point(unit, blocker, 1, centre, destination)
+		right = _route_point(unit, blocker, -1, centre, destination)
 	var left_score := left.distance_squared_to(destination)
 	var right_score := right.distance_squared_to(destination)
 	if _route_blocker(unit, unit.position, left) != null:
@@ -2691,12 +2718,23 @@ func _steer_side_choice(unit: BattleUnit, blocker: BattleUnit, destination: Vect
 	if _route_blocker(unit, unit.position, right) != null:
 		right_score += 1000000.0
 	var chosen := -1 if right_score < left_score else 1
+	var bias_open := unit.steer_bias == 1 and left_score < 1000000.0 or unit.steer_bias == -1 and right_score < 1000000.0
+	if unit.leader_id != BattleUnit.NO_TARGET and unit.steer_bias != 0 and bias_open:
+		return unit.steer_bias
 	if unit.steer_bias != 0 and absf(left_score - right_score) <= maxf(left_score, right_score) * 0.25:
 		return unit.steer_bias
 	return chosen
 
 
-## A point beside the blocker, toward the destination, on the committed side.
+## A moving friend, or a neighbour no bigger than the follower, is steered by a
+## point on the near side of the slot. A larger body at rest keeps the tangent,
+## which is what carries a Slave around the Scumqueen.
+func _route_point(unit: BattleUnit, blocker: BattleUnit, side: int, centre: Vector2, destination: Vector2) -> Vector2:
+	if blocker.travel.length_squared() > 0.25 or (unit.leader_id != BattleUnit.NO_TARGET and blocker.radius <= unit.radius):
+		return _held_waypoint(unit, blocker, side, destination)
+	return _detour_waypoint(unit, blocker, side, centre)
+
+
 ## A short lead follows a moving friend without rebuilding the tangent every tick.
 func _held_waypoint(unit: BattleUnit, blocker: BattleUnit, side: int, destination: Vector2) -> Vector2:
 	var padding := PERSONAL_SPACE if blocker.radius > unit.radius else STEER_SKIN

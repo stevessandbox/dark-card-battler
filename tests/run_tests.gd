@@ -3882,7 +3882,7 @@ func _test_body_and_standoff() -> void:
 		if data == null or not data.body_errors().is_empty():
 			shipped_radius = false
 		elif data.id == &"scumqueen":
-			if not is_equal_approx(data.body_radius, 36.0):
+			if not is_equal_approx(data.body_radius, 52.0):
 				shipped_radius = false
 		elif data.id == &"slave":
 			if not is_equal_approx(data.body_radius, 14.0):
@@ -6428,7 +6428,7 @@ func _test_scumqueen_combat() -> void:
 	var fresh := ArmyState.new()
 	_check(
 		"the Scumqueen is a provisional ranged thrower and is not recruitable",
-		data != null and data.display_name == "Scumqueen" and data.max_health == 125 and data.attack == 9 and data.defense == 4 and is_equal_approx(data.move_speed, 60.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and is_equal_approx(data.body_radius, 36.0) and data.ability_ids == [&"scumqueen_throw"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"ranged" and not fresh.is_available(&"scumqueen") and not fresh.is_tracked(&"scumqueen") and UnitEvolution.recipes_for(_content, &"scumqueen").is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.projectile_speed == 0.0 and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and profile.impact == ProjectileProfile.Impact.UNIT and profile.release_frame == 13 and is_equal_approx(profile.release_fps, 11.0) and profile.impact_damage == 0 and profile.impact_radius == 0.0 and attack_clip != null and attack_clip.release_frame == 13
+		data != null and data.display_name == "Scumqueen" and data.max_health == 125 and data.attack == 9 and data.defense == 4 and is_equal_approx(data.move_speed, 60.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and is_equal_approx(data.body_radius, 52.0) and data.ability_ids == [&"scumqueen_throw"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"ranged" and not fresh.is_available(&"scumqueen") and not fresh.is_tracked(&"scumqueen") and UnitEvolution.recipes_for(_content, &"scumqueen").is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.projectile_speed == 0.0 and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and profile.impact == ProjectileProfile.Impact.UNIT and profile.release_frame == 13 and is_equal_approx(profile.release_fps, 11.0) and profile.impact_damage == 0 and profile.impact_radius == 0.0 and attack_clip != null and attack_clip.release_frame == 13
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -6554,7 +6554,8 @@ func _test_scumqueen_slaves() -> void:
 			ungrouped = false
 		var expected: Vector2 = returned.position + offsets[index]
 		var behind := (slave.position - returned.position).dot(returned.facing) < 0.0
-		if slave.position.distance_to(expected) > 0.01 or not is_equal_approx(slave.position.distance_to(returned.position), 60.0) or not behind:
+		var ring := returned.radius + slave.radius + BattleSimulation.PERSONAL_SPACE
+		if slave.position.distance_to(expected) > 0.01 or not is_equal_approx(slave.position.distance_to(returned.position), ring) or not is_equal_approx(ring, 76.0) or not behind:
 			spots = false
 	var kept_id := returned.id == 0 and sim.units[returned.id] == returned and slave_ids.size() == 3 and slave_ids[0] == 1 and slave_ids[1] == 2 and slave_ids[2] == 3
 	_check(
@@ -6703,6 +6704,34 @@ func _test_scumqueen_escort() -> void:
 		followed and _escort_ready(sim, queen.id) and anchor.health == anchor.max_health and sim.slaves_of(queen.id) == listed
 	)
 
+	var yaw_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var yaw_foe := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0), yaw_sim)
+	var yaw_queen := yaw_sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(360.0, 400.0))
+	var yaw_ids := yaw_sim.slaves_of(yaw_queen.id)
+	var bottom_y := yaw_sim.get_unit(yaw_ids[2]).position.y
+	var bottom_is_last := yaw_sim.get_unit(yaw_ids[0]).position.y < bottom_y and yaw_sim.get_unit(yaw_ids[1]).position.y < bottom_y
+	for _step in 90:
+		yaw_sim.tick()
+	yaw_foe.position = Vector2(yaw_queen.position.x + 420.0, yaw_queen.position.y + 90.0)
+	var kept := true
+	var caught := false
+	for _step in 8:
+		var lower := yaw_sim.get_unit(yaw_ids[2])
+		var correction_from := lower.position
+		yaw_sim.tick()
+		var correction := lower.position - correction_from
+		var march := yaw_queen.facing
+		var along := correction.dot(march)
+		var across := absf(correction.dot(march.orthogonal()))
+		if along < 0.0 and absf(along) < across:
+			caught = true
+			if lower.target_id != BattleUnit.NO_TARGET or lower.facing.dot(march) <= 0.0:
+				kept = false
+	_check(
+		"the lower escort keeps the march facing through a sideways slot correction",
+		bottom_is_last and caught and kept
+	)
+
 	anchor.position = queen.position + Vector2(-400.0, 0.0)
 	_tick_for(sim, 8.0)
 	var turned := queen.facing.x < 0.0 and _escort_ready(sim, queen.id)
@@ -6772,7 +6801,7 @@ func _test_friendly_routing() -> void:
 	var foot_data := _unit(&"footman")
 	_check(
 		"the Scumqueen body is larger than infantry and the other footprints stay put",
-		is_equal_approx(queen_data.body_radius, 36.0) and is_equal_approx(foot_data.body_radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(_unit(&"slave").body_radius, 14.0) and is_equal_approx(_unit(&"knight").body_radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(queen_data.attack_range, 220.0) and is_equal_approx(BattleSimulation.SLAVE_LEASH, 300.0) and is_equal_approx(BattleSimulation.SLAVE_ENGAGE_RADIUS, 200.0)
+		is_equal_approx(queen_data.body_radius, 52.0) and is_equal_approx(foot_data.body_radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(_unit(&"slave").body_radius, 14.0) and is_equal_approx(_unit(&"knight").body_radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(queen_data.attack_range, 220.0) and is_equal_approx(BattleSimulation.SLAVE_LEASH, 300.0) and is_equal_approx(BattleSimulation.SLAVE_ENGAGE_RADIUS, 200.0)
 	)
 
 	var meet := BattleSimulation.new(BattleSetup.ARENA)
@@ -6801,7 +6830,7 @@ func _test_friendly_routing() -> void:
 	var edge_now := foot.position.distance_to(queen.position) - foot.radius - queen.radius
 	_check(
 		"a melee soldier stops at weapon reach beyond both bodies",
-		in_reach and not overlapped and edge_now <= weapon + 1.0 and edge_now >= weapon - 2.0 and is_equal_approx(foot.attack_range, weapon) and is_equal_approx(queen.radius, 36.0) and is_equal_approx(foot.radius, BattleUnit.DEFAULT_RADIUS) and closest >= foot.radius + queen.radius - 0.75
+		in_reach and not overlapped and edge_now <= weapon + 1.0 and edge_now >= weapon - 2.0 and is_equal_approx(foot.attack_range, weapon) and is_equal_approx(queen.radius, 52.0) and is_equal_approx(foot.radius, BattleUnit.DEFAULT_RADIUS) and closest >= foot.radius + queen.radius - 0.75
 	)
 
 	var route := BattleSimulation.new(BattleSetup.ARENA)
@@ -6942,7 +6971,7 @@ func _test_friendly_routing() -> void:
 			break
 	_check(
 		"the rear Slave goes around the Scumqueen to its slot without oscillating",
-		rear_home and went_around and not rear_overlap and rear_pushes <= 4 and side_flips <= 1 and others_home and best_slot < rear_start * 0.5 and rear.leader_id == parked.id and rear.group_id == BattleUnit.NO_GROUP and lookout.health == lookout.max_health and is_equal_approx(parked.radius, 36.0) and is_equal_approx(rear.move_speed, 66.0)
+		rear_home and went_around and not rear_overlap and rear_pushes <= 4 and side_flips <= 1 and others_home and best_slot < rear_start * 0.5 and rear.leader_id == parked.id and rear.group_id == BattleUnit.NO_GROUP and lookout.health == lookout.max_health and is_equal_approx(parked.radius, 52.0) and is_equal_approx(rear.move_speed, 66.0)
 	)
 
 	var march := BattleSimulation.new(BattleSetup.ARENA)
@@ -6961,7 +6990,7 @@ func _test_friendly_routing() -> void:
 		walking.facing = Vector2.RIGHT
 		march.tick()
 	var reformed := false
-	for _step in 600:
+	for _step in 720:
 		walking.facing = Vector2.RIGHT
 		march.tick()
 		reformed = true
@@ -7039,7 +7068,7 @@ func _test_friendly_routing() -> void:
 			break
 	_check(
 		"a faster Slave holds one side around a moving Scumqueen and returns to the slot",
-		pace_home and pace_held and passed_her and pace_flips <= 2 and pace_yanks <= 8 and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(pace_unit.move_speed, 66.0) and is_equal_approx(leader.radius, 36.0) and is_equal_approx(pace_unit.radius, 14.0)
+		pace_home and pace_held and passed_her and pace_flips <= 2 and pace_yanks <= 8 and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(pace_unit.move_speed, 66.0) and is_equal_approx(leader.radius, 52.0) and is_equal_approx(pace_unit.radius, 14.0)
 	)
 	_check(
 		"Slaves reconsider the route when the Scumqueen reverses and settle behind her",

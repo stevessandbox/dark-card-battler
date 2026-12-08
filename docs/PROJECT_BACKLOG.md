@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 8 December 2026 (updated with Scumqueen poison, Toxic Pool, entourage progress, melee congestion routing and immunity feedback direction)*
+*Last consolidated: 9 December 2026 (updated with linked Slave death, moving-unit avoidance, Scumqueen footprint investigation, world-space scaling and fog-of-war direction)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,349 checks, 0 failed (after Scumqueen entourage opportunistic-combat/leash milestone).
+-   **Latest reported test result:** 1,360 checks, 0 failed (after linked Slave death and moving-unit avoidance improvements; subsequent Scumqueen footprint adjustment is pending).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -44,6 +44,45 @@ that still need design decisions. Update it as milestones are completed.
 -   [x] Updated relevant threat calculations to use runtime body radii.
 -   [x] Preserved existing targeting preferences, formation cohesion and
     slot leashes.
+
+### Configurable collision footprints
+
+**Approved design direction to explore:** not every unit necessarily has
+a circular ground footprint. Support configurable collision shapes where
+a unit's actual ground-contact area is meaningfully wider, longer or more
+directional than a circle.
+
+-   [ ] Keep gameplay collision footprints separate from sprite dimensions,
+    visual scale, animation bounds and camera zoom.
+-   [ ] Define footprints from the unit's ground-contact area, not the full
+    visible silhouette. Raised arms, weapons and other parts that do not
+    occupy ground space should not automatically block movement.
+-   [ ] Explore a small set of reusable footprint shapes, such as circles,
+    ellipses, capsules and rectangles, rather than bespoke collision code
+    for every unit.
+-   [ ] Allow dimensions and, where useful, orientation to be configured
+    per unit. Decide whether directional footprints rotate with the unit
+    or use a simpler fixed/aligned representation.
+-   [ ] Use the Scumqueen as an initial candidate for a wider, shallower
+    oval footprint to better represent the cauldron's ground-space
+    clearance. The current proposed radius increase remains the immediate
+    fix; do not block that task on a new shape system.
+-   [ ] Consider suitable footprints for mounted units, siege engines,
+    Giants and other large creatures as those units are implemented.
+-   [ ] Ensure collision, movement avoidance, engagement spacing and
+    attack-position selection all interpret the chosen footprint
+    consistently.
+-   [ ] Keep footprints expressed in world-space units, independently of
+    sprite scale, screen resolution and camera zoom.
+-   [ ] Validate performance and crowded-battle behaviour before making
+    more complex shapes the default. Prefer circles where they are
+    sufficiently accurate and materially simpler.
+
+**Design guardrail:** a more accurate footprint should improve spacing
+without making units unnaturally difficult to surround, approach or
+navigate around. Begin with the simplest useful shape; rotated ellipse
+and polygon collision can remain optional complexity until a real unit
+requires it.
 
 ### Remaining stages
 
@@ -117,26 +156,9 @@ Goblin Grunt stats. Further Goblin recipes are not implemented.
 -   [x] Do not add a `TRIALS` GameManager state or player-facing Trials selection screen.
 -   [ ] Continue adding focused development scenarios when they materially improve testing.
 
-### Initial player-facing trials
+### Development scenario coverage
 
-  ----------------------------------------------------------------------
-  Trial      Category    Intended focus
-  ---------- ----------- -----------------------------------------------
-  Shield     Formation   Phalanx behaviour and formation resilience
-  Wall                   
-
-  Colossus   Unit        Large body interactions against organised
-                         formations
-
-  Hunter     Unit        Target selection and pursuit
-
-  Marksman   Unit        Ranged engagement distances and standoff
-                         behaviour
-  ----------------------------------------------------------------------
-
-Use only existing units and mechanics for the first versions. Do not
-imply that weather or obstacles affect simulation until those mechanics
-are implemented.
+Keep repeatable trials and field scenes developer-only. Add focused scenarios when they materially improve verification of movement, combat, environmental effects or large-scale performance. Do not create a player-facing Trials menu.
 
 ### Later Trials improvements
 
@@ -747,10 +769,16 @@ narrative consequences rather than graphic depiction.
 -   [x] Added the Scumqueen's death-triggered Toxic Pool using the dedicated cauldron-spill sheet and existing environmental-effect list. Provisional values: 200px radius, 0.8s ease-out expansion from 18% size, 20s duration, 4 damage every 1.0s. First pulse occurs after one second. Damage is flat environmental damage and does not apply the poison status. Snow does not shorten this pool's duration.
 -   [x] Toxic Pool is created once at the Scumqueen's death position before battle resolution; only a unit with ID `scumqueen` triggers it.
 -   [x] Added three real Human Slave units automatically for every Scumqueen. Slaves are ungrouped, stored by leader/unit IDs, use `data/units/slave.tres` and the existing Human Slave presentation, and are excluded from recruitment, family and population tracking.
--   [x] Implemented Slave escort movement with stable triangular slots, 34px/s movement and an 8px follow dead zone.
+-   [x] Implemented Slave escort movement with stable individual slots and an 8px follow dead zone. Current reported Slave speed is 66 world units/s versus Scumqueen 60 (10% faster); a proposed reduction to 63 (5% faster) and a forward-facing triangular formation are pending.
 -   [x] Implemented opportunistic Slave combat: 200px engagement radius around their own Scumqueen, 300px maximum pursuit leash, target priorities for threats to the queen and Slave self-defence, and return-to-slot behaviour. Target-claim slack of 80 is provisional. A Slave may defend herself in immediate melee reach without pursuing indefinitely.
--   [ ] **Next Scumqueen entourage step — linked death:** when a Scumqueen dies, kill only her surviving three Slaves inside the existing death flow, after her Toxic Pool is created and before battle resolution. Play their normal death animations, but do not emit hit reactions or damage numbers and do not trigger additional Toxic Pools. Multiple Scumqueens must retain independent ownership.
--   [ ] After linked death, visually test the complete Scumqueen encounter with real Slave combat units, poison, Toxic Pool and multiple Scumqueens.
+-   [x] Improved shared local movement avoidance with sampled travel, a 0.4s moving-blocker lookahead, committed detour side, smoothed waypoints and limited side reversal after a stall. This addresses moving-friendly route jitter; it is shared movement logic, not a Scumqueen-only workaround.
+-   [x] Investigated apparent Slave/cauldron overlap with debug collision circles. Collision separation was respected: closest centre gap 58.2 against combined radii 50, leaving 8.2px clearance. The visible cauldron extends roughly 52–55 world units from the Scumqueen's ground point, and her arms reach about 58; Slave artwork also extends beyond its 14px collision radius. Shared draw order contributes to the visual overlap.
+-   [ ] **Pending Cursor task:** increase Scumqueen `body_radius` from 36 to approximately 52 and move her escort ring from 60 to 76, preserving the existing personal-space allowance. Keep Slave/ordinary infantry radius 14. Verify melee units can still approach and surround her naturally; do not change movement speeds or avoidance in the same task.
+-   [ ] After the radius adjustment, visually reassess sprite overlap and consider foot-position-based sprite sorting as a separate presentation improvement. Do not use draw order as a substitute for correct physical spacing.
+-   [x] Implemented linked death: when a Scumqueen dies, her Toxic Pool is created first, then only her surviving linked Slaves are quietly killed before battle resolution. Their `unit_died` signal plays the death animation without `unit_damaged`, hit reactions or damage numbers. Already-dead Slaves are skipped; other Scumqueens' entourages remain independent.
+-   [x] Visually tested the Scumqueen Field encounter, including three Slaves, poison, Toxic Pool and linked death. The pool appears at her death position before the Slaves' death clips; battle resolution occurs after their alive counts are updated.
+-   [x] Restored the original 17-frame Slave death animation and recoloured its blood to a darker rusty brown. The exhaustion-collapse sheet remains unused.
+-   [ ] Revisit Slave death playback speed only if further visual testing shows it is needed.
 
 -   **Scumqueen:** evolves from multiple Scumbuckets (exact quantity
     undecided). Sits in a floating bucket of filth and commands broken
@@ -1365,9 +1393,8 @@ The Reliquary should feel tactile, ancient and mysterious.
 This is a suggested sequence, not a requirement to implement every item
 before revisiting priorities.
 
-1.  [ ] Battle Trials Stage 3 --- player-facing selection screen and
-    four initial trials.
-2.  [ ] Trial usability and additional repeatable scenarios.
+1.  [ ] Complete the current Scumqueen footprint/escort-spacing adjustment and verify melee access.
+2.  [ ] Refine Slave formation cohesion, including the proposed forward-facing triangle and 63 speed, after the collision footprint is validated.
 3.  [ ] Define the evolution discovery/unlock framework before adding
     more campaign-gated evolution content.
 4.  [ ] Alchemist as a separate family.
@@ -1382,8 +1409,7 @@ before revisiting priorities.
 10. [ ] Obstacle system.
 11. [ ] Hazard awareness and persistent hazard avoidance.
 12. [ ] Physical interactions and formation cohesion.
-13. [ ] Prototype battlefield exploration, territorial control and
-    forward deployment after core battle systems are stable.
+13. [ ] Prototype larger battlefields, fog of war, scouting, territorial control and forward deployment after core battle systems are stable.
 14. [ ] Larger roster and family/unit counter balancing.
 15. [ ] Weather simulation and environmental gameplay.
 16. [ ] Campaign expansion and progression.
@@ -1422,15 +1448,13 @@ end.
 
 ## Current next action
 
-**Next implementation milestone: Scumqueen entourage linked death.**
+**Current next implementation milestone: Scumqueen collision footprint adjustment.**
 
-1. Preserve a Git checkpoint after the completed Slave spawning, escort and opportunistic-combat/leash milestones.
-2. Implement linked death inside the existing `BattleSimulation.inflict_damage` death flow.
-3. When a Scumqueen dies, create her Toxic Pool first, then quietly kill only her surviving three linked Slaves before battle victory/defeat is evaluated.
-4. Play Slave death animations but do not emit `unit_damaged`, hit reactions or damage numbers; linked Slave deaths must not create Toxic Pools.
-5. Test multiple Scumqueens, already-dead Slaves, Toxic Pool-caused deaths and battle-resolution ordering.
-6. Run the full headless suite:
+1. Preserve a Git checkpoint after the completed linked-death and moving-unit avoidance milestones.
+2. Increase Scumqueen `body_radius` from 36 to approximately 52 and move her escort ring from 60 to 76, keeping Slave and ordinary infantry radii at 14.
+3. Verify that the cauldron is better protected from visual overlap while melee units can still approach and surround her.
+4. Run the full headless suite:
    `godot --headless --path . -s res://tests/run_tests.gd`
-7. Record modified files and the updated test result.
+5. Record modified files and the updated test result.
 
-**After linked death:** visually verify the complete Scumqueen encounter. Then prioritise melee approach positioning/congestion resolution as a separate combat-AI milestone. Combat immunity/resistance feedback and the expanded Scumqueen environmental-immunity rules remain approved backlog work; do not fold them into the linked-death implementation.
+**After the footprint adjustment:** revisit Slave speed (proposed 63 versus Scumqueen 60) and the forward-facing triangular formation as a separate, visually verified formation-cohesion step. Melee approach positioning/congestion, combat immunity/resistance feedback and expanded Scumqueen environmental-immunity rules remain future work. Fog of war and larger-map exploration are approved future design directions, not immediate implementation tasks.
