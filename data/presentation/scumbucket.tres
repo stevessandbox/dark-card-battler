@@ -16,11 +16,11 @@ loop = true
 [sub_resource type="Resource" id="clip_walk"]
 script = ExtResource("2_clip")
 animation = &"walk"
-folder = "walk"
+folder = "walk_cycle"
 file_prefix = "scumbucket_walk"
 first_frame = 1
-last_frame = 13
-fps = 9.0
+last_frame = 17
+fps = 11.0
 loop = true
 
 [sub_resource type="Resource" id="clip_attack"]
@@ -66,4 +66,5 @@ shadow_offset = Vector2(-24, 2)
 shadow_color = Color(0, 0, 0, 0.4)
 stride_length = 39.0
 stop_speed = 8.0
+hit_animation_threshold = 8
 clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

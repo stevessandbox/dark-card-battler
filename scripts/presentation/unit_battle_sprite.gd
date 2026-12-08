@@ -153,11 +153,17 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_poll_release()
 	if _attacking or _invoking or _hitting or _dying:
 		return
+	if _sync_scumbucket_hop(unit):
+		return
 	_sync_locomotion(speed, travel)
 
 
 func is_striking() -> bool:
 	return _attacking
+
+
+func is_hit_reacting() -> bool:
+	return _hitting
 
 
 func cancel_strike() -> void:
@@ -311,6 +317,19 @@ func _poll_release() -> void:
 		return
 	_release_sent = true
 	attack_released.emit()
+
+
+func _sync_scumbucket_hop(unit: BattleUnit) -> bool:
+	if presentation == null or not ScumbucketHop.applies(unit) or not unit.hop_active():
+		return false
+	if not sprite_frames.has_animation(&"walk"):
+		return false
+	if animation != &"walk":
+		_play_clip(&"walk")
+	frame = ScumbucketHop.frame_index(unit.hop_elapsed)
+	speed_scale = 0.0
+	pause()
+	return true
 
 
 func _sync_locomotion(speed: float, travel: Vector2) -> void:

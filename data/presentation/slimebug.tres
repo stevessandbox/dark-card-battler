@@ -66,4 +66,5 @@ shadow_offset = Vector2(-6, 3)
 shadow_color = Color(0, 0, 0, 0.36)
 stride_length = 30.0
 stop_speed = 8.0
+hit_animation_threshold = 8
 clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

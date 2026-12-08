@@ -45,6 +45,7 @@ func _run() -> void:
 	_test_target_reassessment()
 	_test_target_reacquisition()
 	_test_hit_feedback()
+	_test_hit_severity()
 	_test_impact_sync()
 	_test_melee_contact()
 	_test_melee_approach()
@@ -93,6 +94,7 @@ func _run() -> void:
 	_test_scumbucket_presentation()
 	_test_projectiles()
 	_test_scumbucket_combat()
+	_test_scumbucket_hop()
 	_test_hobgoblin()
 	_test_blood_rain()
 	_test_slimebug_flee()
@@ -1938,9 +1940,9 @@ func _test_hit_feedback() -> void:
 	var attacking := struck_sprite.animation == &"attack" and struck_sprite.frame == 4 and struck_sprite.position.x > 3.0 and shadow.position == shadow_at
 	struck_view._process(0.15)
 	var home_again := is_equal_approx(struck_sprite.position.x, 0.0) and struck_sprite.animation == &"attack" and shadow.position == shadow_at
-	struck_view.play_hit(11, true)
+	struck_view.play_hit(9, true)
 	var struck_floater := struck_view.get_node("DamageFloater") as DamageFloater
-	var critical := home_again and is_equal_approx(struck_sprite.position.x, UnitView.JOLT_DISTANCE) and true in struck_floater.critical_flags() and "11" in struck_view.shown_damage() and "2" in struck_view.shown_damage() and struck_sprite.animation == &"attack" and struck_sprite.modulate == Color(1, 1, 1, 1) and first.alive
+	var critical := home_again and is_equal_approx(struck_sprite.position.x, UnitView.JOLT_DISTANCE) and true in struck_floater.critical_flags() and "9" in struck_view.shown_damage() and "2" in struck_view.shown_damage() and struck_sprite.animation == &"attack" and struck_sprite.modulate == Color(1, 1, 1, 1) and first.alive
 	_check(
 		"a hit jolts the sprite without darkening it or leaving it displaced",
 		family_colour and idle_jolt and no_stack and settled and walking and attacking and critical and is_equal_approx(UnitView.JOLT_DISTANCE, 4.0) and is_equal_approx(UnitView.JOLT_DURATION, 0.12) and shadow.position == shadow_at and hob_body.health == hob_body.max_health
@@ -1963,6 +1965,126 @@ func _test_hit_feedback() -> void:
 	plain_view.queue_free()
 	for family_view in family_views:
 		family_view.queue_free()
+
+
+func _test_hit_severity() -> void:
+	print("--- hit severity ---")
+	var slime_sheet := UnitBattleSprite.presentation_for(&"slimebug")
+	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
+	var hob_sheet := UnitBattleSprite.presentation_for(&"hobgoblin")
+	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
+	var chief_sheet := UnitBattleSprite.presentation_for(&"chieftain")
+	_check(
+		"hit clips use the approved inflicted-damage thresholds",
+		slime_sheet != null and slime_sheet.hit_animation_threshold == 8 and bucket_sheet != null and bucket_sheet.hit_animation_threshold == 8 and hob_sheet != null and hob_sheet.hit_animation_threshold == 10 and knight_sheet != null and knight_sheet.hit_animation_threshold == 10 and chief_sheet != null and chief_sheet.hit_animation_threshold == 12
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var swordsman := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var shooter := sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 460.0))
+	var thrower := sim.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 560.0))
+	var poked := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 300.0))
+	var shot_victim := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 460.0))
+	var armoured := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 560.0))
+	var melee_amount := BattleSimulation.calculate_damage(swordsman, poked)
+	var shot_amount := BattleSimulation.calculate_damage(shooter, shot_victim)
+	var sludge_amount := BattleSimulation.calculate_damage(thrower, armoured)
+	var routed := {}
+	for soldier in [poked, shot_victim, armoured]:
+		var routed_view := UnitView.new()
+		root.add_child(routed_view)
+		routed_view.setup(soldier)
+		routed_view.set_process(false)
+		routed_view.set_recoil_direction(Vector2.RIGHT)
+		routed[soldier.id] = routed_view
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int) -> void:
+		var shown: UnitView = routed[unit_id]
+		shown.play_hit(amount)
+	)
+	sim.inflict_damage(poked, melee_amount, swordsman.id)
+	sim.inflict_damage(shot_victim, shot_amount, shooter.id)
+	sim.inflict_damage(armoured, sludge_amount, thrower.id)
+	var poked_view: UnitView = routed[poked.id]
+	var shot_view: UnitView = routed[shot_victim.id]
+	var armoured_view: UnitView = routed[armoured.id]
+	var poked_sprite := poked_view.get_node("UnitSprite") as UnitBattleSprite
+	var shot_sprite := shot_view.get_node("UnitSprite") as UnitBattleSprite
+	var armoured_sprite := armoured_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"melee damage and projectile damage use the same hit reaction",
+		melee_amount == 17 and shot_amount == 8 and sludge_amount == 3 and poked_sprite.animation == &"hit" and poked_view.jolt_offset() == Vector2.ZERO and shot_sprite.animation == &"hit" and shot_view.jolt_offset() == Vector2.ZERO and armoured_sprite.animation != &"hit" and is_equal_approx(armoured_view.jolt_offset().x, UnitView.JOLT_DISTANCE),
+		"melee %d shot %d sludge %d" % [melee_amount, shot_amount, sludge_amount]
+	)
+	var rules_ok := true
+	var rule_detail := ""
+	var families: Array[StringName] = [&"slimebug", &"scumbucket", &"hobgoblin", &"knight", &"chieftain"]
+	var lines: Array[int] = [8, 8, 10, 10, 12]
+	var rule_views: Array[UnitView] = []
+	for index in families.size():
+		var family_id: StringName = families[index]
+		var line := lines[index]
+		var body := sim.add_unit(_unit(family_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(320.0, 240.0 + float(index) * 70.0))
+		var view := UnitView.new()
+		root.add_child(view)
+		view.setup(body)
+		view.set_process(false)
+		view.set_recoil_direction(Vector2.RIGHT)
+		rule_views.append(view)
+		var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+		view.play_hit(line - 1)
+		var light: bool = sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+		view.play_attack()
+		var attack_frame := sprite.frame
+		view.play_hit(line - 1)
+		var swing_survives: bool = sprite.animation == &"attack" and sprite.is_striking() and sprite.frame == attack_frame
+		view.play_hit(line)
+		var heavy: bool = sprite.animation == &"hit" and not sprite.is_striking() and view.jolt_offset() == Vector2.ZERO
+		sprite.frame = 3
+		view.play_hit(line + 5)
+		view.play_hit(1)
+		var held: bool = sprite.animation == &"hit" and sprite.frame == 3 and view.jolt_offset() == Vector2.ZERO and sprite.is_hit_reacting()
+		view.play_death()
+		var replaced: bool = sprite.animation == &"death" and not sprite.is_hit_reacting()
+		if not (light and swing_survives and heavy and held and replaced):
+			rules_ok = false
+			rule_detail = "%s light %s swing %s heavy %s held %s death %s" % [family_id, light, swing_survives, heavy, held, replaced]
+	_check(
+		"every family jolts under its threshold, plays the clip on it, and keeps attack, repeat, and death priority",
+		rules_ok,
+		rule_detail
+	)
+	var chief := sim.add_unit(_unit(&"chieftain"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 420.0))
+	var chief_view := UnitView.new()
+	root.add_child(chief_view)
+	chief_view.setup(chief)
+	chief_view.set_process(false)
+	chief_view.set_recoil_direction(Vector2.RIGHT)
+	chief_view.play_invocation()
+	var cast := chief_view.get_node("UnitSprite") as UnitBattleSprite
+	chief_view.play_hit(12)
+	var cast_held: bool = cast.animation == &"invocation" and chief_view.jolt_offset() == Vector2.ZERO and not cast.is_hit_reacting()
+	chief_view.play_hit(4)
+	var cast_jolt: bool = cast.animation == &"invocation" and is_equal_approx(chief_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	_check(
+		"an invocation keeps the Chieftain cast, and a minor hit during it only jolts",
+		cast_held and cast_jolt
+	)
+	var foot := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 180.0))
+	var foot_view := UnitView.new()
+	root.add_child(foot_view)
+	foot_view.setup(foot)
+	foot_view.set_process(false)
+	foot_view.set_recoil_direction(Vector2.RIGHT)
+	foot_view.play_hit(50)
+	_check(
+		"a unit without a hit clip jolts at any inflicted amount",
+		foot_view.get_node_or_null("UnitSprite") == null and is_equal_approx(foot_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+	for routed_id in routed:
+		(routed[routed_id] as UnitView).queue_free()
+	for rule_view in rule_views:
+		rule_view.queue_free()
+	chief_view.queue_free()
+	foot_view.queue_free()
 
 
 func _test_impact_sync() -> void:
@@ -2003,9 +2125,9 @@ func _test_impact_sync() -> void:
 	var clip := UnitBattleSprite.attack_clip_seconds(&"hobgoblin")
 	var windup := statue.health == 5000 and statue_view.shown_damage().is_empty() and hob_sprite.animation == &"attack" and hob_sprite.is_striking() and hob_sprite.frame == 0 and is_equal_approx(hob.attack_motion_remaining, clip) and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1)
 	_tick_for(sim, UnitBattleSprite.attack_contact_seconds(&"hobgoblin"))
-	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and statue_view.jolt_offset().x > 3.0 and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
+	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and statue_view.jolt_offset() == Vector2.ZERO and statue_sprite.animation == &"hit" and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
 	_check(
-		"jolt and damage number start on the damage tick, during the swing",
+		"a heavy blow plays the hit clip on the damage tick, during the swing",
 		during_swing,
 		"hp %d hold %.3f frame %d anim %s numbers %s jolt %s target %d" % [statue.health, hob.attack_motion_remaining, hob_sprite.frame, str(hob_sprite.animation), str(statue_view.shown_damage()), str(statue_view.jolt_offset()), hob.target_id]
 	)
@@ -2016,7 +2138,7 @@ func _test_impact_sync() -> void:
 	sim.inflict_damage(statue, 4, hob.id)
 	sim.inflict_damage(other, 7, hob.id)
 	var statue_jolt := statue_view.jolt_offset()
-	var repeated := after_clip and "16" in statue_view.shown_damage() and "4" in statue_view.shown_damage() and other_view.shown_damage() == PackedStringArray(["7"]) and statue_jolt.x > 3.0 and statue_jolt.x <= UnitView.JOLT_DISTANCE + 0.01 and other_view.jolt_offset().length() > 3.0 and other_view.jolt_offset().x < 3.0 and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame and shadow.position == shadow_at and shadow.rotation == 0.0 and not hob_sprite.is_striking() and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id
+	var repeated := after_clip and "16" in statue_view.shown_damage() and "4" in statue_view.shown_damage() and other_view.shown_damage() == PackedStringArray(["7"]) and statue_jolt == Vector2.ZERO and statue_sprite.animation == &"hit" and other_view.jolt_offset().length() > 3.0 and other_view.jolt_offset().x < 3.0 and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame and shadow.position == shadow_at and shadow.rotation == 0.0 and not hob_sprite.is_striking() and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id
 	_check(
 		"later hits stay tied to damage after the attack clip has finished",
 		repeated,
@@ -2239,9 +2361,9 @@ func _test_melee_lunge() -> void:
 	knight_view.begin_melee_lunge(foe.position, foe.radius)
 	var knight_peak: Vector2 = knight_sprite.sample_melee_lunge(knight_contact)
 	var knight_feet := Vector2(0.0, -knight_sprite.presentation.ground_offset * knight_sprite.scale.y)
-	knight_view.play_hit(4)
+	knight_view.play_hit(10)
 	_check(
-		"the Knight lunge is visual, peaks at contact frame 5, and a hit clears it without a jolt",
+		"the Knight lunge is visual, peaks at contact frame 5, and a heavy hit clears it without a jolt",
 		is_equal_approx(knight_contact, 4.0 / 11.0) and knight_peak.length() > 10.0 and knight_peak.length() <= 12.0 and knight.position == knight_world and knight_view.position == knight_anchor and knight_shadow.position == knight_shadow_at and knight_view.jolt_offset() == Vector2.ZERO and knight_sprite.animation == &"hit" and knight_sprite.melee_lunge_offset().length() < 0.01 and knight_sprite.position.distance_to(knight_feet) < 0.05
 	)
 	knight_view.queue_free()
@@ -6030,7 +6152,7 @@ func _test_knight_presentation() -> void:
 	knight_view.set_process(true)
 	knight_view.play_attack()
 	knight_view.begin_melee_lunge(enemy.position, enemy.radius)
-	knight_view.play_hit(4)
+	knight_view.play_hit(10)
 	var hit_instead := sprite.animation == &"hit" and knight_view.jolt_offset() == Vector2.ZERO and sprite.melee_lunge_offset().length() < 0.01
 	knight_view.play_death()
 	sprite.emit_signal("animation_finished")
@@ -6038,7 +6160,7 @@ func _test_knight_presentation() -> void:
 	var held_death := sprite.animation == &"death" and knight_view.visible and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and sprite.melee_lunge_offset().length() < 0.01
 	knight_view.set_process(false)
 	_check(
-		"a Knight hit plays the hit clip instead of a jolt, and death holds full size",
+		"a heavy Knight hit plays the hit clip instead of a jolt, and death holds full size",
 		hit_instead and held_death and attack_clip != null and attack_clip.contact_frame == 5 and is_equal_approx(attack_clip.fps, 11.0) and not attack_clip.loop
 	)
 	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 300.0))
@@ -6212,21 +6334,23 @@ func _test_scumbucket_presentation() -> void:
 			planted = false
 	_check(
 		"Scumbucket loads his own frames beside Knight and Slimebug",
-		sprites[0].sprite_frames != knight_sprite.sprite_frames and sprites[0].sprite_frames != bug_sprite.sprite_frames and sprites[0].sprite_frames == sprites[1].sprite_frames and sprites[0].sprite_frames.get_frame_count(&"idle") == 13 and sprites[0].sprite_frames.get_frame_count(&"walk") == 13 and sprites[0].sprite_frames.get_frame_count(&"attack") == 13 and sprites[0].sprite_frames.get_frame_count(&"hit") == 13 and sprites[0].sprite_frames.get_frame_count(&"death") == 17 and attack_path.ends_with("scumbucket_attack_11.png") and planted and is_equal_approx(sprites[0].presentation.visual_scale, 0.44) and is_equal_approx(sprites[0].presentation.ground_offset, 119.0) and is_equal_approx(sprites[0].presentation.shadow_width, 58.0) and is_equal_approx(sprites[0].presentation.shadow_height, 20.0) and is_equal_approx(sprites[0].presentation.shadow_offset.x, -24.0) and is_equal_approx(sprites[0].presentation.shadow_offset.y, 2.0) and sprites[0].presentation.shadow_texture == null and is_equal_approx(sprites[0].reference_speed(), 27.0) and sprites[0].sprite_frames.get_animation_loop(&"idle") and sprites[0].sprite_frames.get_animation_loop(&"walk") and not sprites[0].sprite_frames.get_animation_loop(&"attack") and not sprites[0].sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"walk"), 9.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"death"), 24.0) and not foe_sprite.flip_h == false and foe_sprite.flip_h and not sprites[0].flip_h
+		sprites[0].sprite_frames != knight_sprite.sprite_frames and sprites[0].sprite_frames != bug_sprite.sprite_frames and sprites[0].sprite_frames == sprites[1].sprite_frames and sprites[0].sprite_frames.get_frame_count(&"idle") == 13 and sprites[0].sprite_frames.get_frame_count(&"walk") == 17 and sprites[0].sprite_frames.get_frame_count(&"attack") == 13 and sprites[0].sprite_frames.get_frame_count(&"hit") == 13 and sprites[0].sprite_frames.get_frame_count(&"death") == 17 and attack_path.ends_with("scumbucket_attack_11.png") and planted and is_equal_approx(sprites[0].presentation.visual_scale, 0.44) and is_equal_approx(sprites[0].presentation.ground_offset, 119.0) and is_equal_approx(sprites[0].presentation.shadow_width, 58.0) and is_equal_approx(sprites[0].presentation.shadow_height, 20.0) and is_equal_approx(sprites[0].presentation.shadow_offset.x, -24.0) and is_equal_approx(sprites[0].presentation.shadow_offset.y, 2.0) and sprites[0].presentation.shadow_texture == null and is_equal_approx(sprites[0].reference_speed(), 39.0 * 11.0 / 17.0) and sprites[0].sprite_frames.get_animation_loop(&"idle") and sprites[0].sprite_frames.get_animation_loop(&"walk") and not sprites[0].sprite_frames.get_animation_loop(&"attack") and not sprites[0].sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"walk"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"death"), 24.0) and not foe_sprite.flip_h == false and foe_sprite.flip_h and not sprites[0].flip_h
 	)
 	var radii: Array[float] = []
 	for unit in sim.units:
 		radii.append(unit.radius)
 	sprites[0].sync(buckets[0], 0.1)
-	buckets[0].position += Vector2(2.7, 0.0)
+	var walk_reference := sprites[0].reference_speed()
+	buckets[0].position += Vector2(walk_reference * 0.1, 0.0)
 	sprites[0].sync(buckets[0], 0.1)
 	var walk_scale := sprites[0].speed_scale
 	var walk_frame := sprites[0].frame
-	buckets[0].position += Vector2(5.4, 0.0)
+	buckets[0].position += Vector2(walk_reference * 0.2, 0.0)
 	sprites[0].sync(buckets[0], 0.1)
 	_check(
 		"Scumbucket walk speed follows distance travelled and keeps the current frame",
-		sprites[0].animation == &"walk" and sprites[0].frame == walk_frame and is_equal_approx(walk_scale, 1.0) and is_equal_approx(sprites[0].speed_scale, 2.0)
+		sprites[0].animation == &"walk" and sprites[0].frame == walk_frame and absf(walk_scale - 1.0) < 0.001 and absf(sprites[0].speed_scale - 2.0) < 0.001,
+		"hop %.3f scale %.3f to %.3f frame %d to %d anim %s" % [buckets[0].hop_elapsed, walk_scale, sprites[0].speed_scale, walk_frame, sprites[0].frame, String(sprites[0].animation)]
 	)
 	var shadow := views[2].get_node("Shadow") as Polygon2D
 	_check(
@@ -6240,7 +6364,7 @@ func _test_scumbucket_presentation() -> void:
 	sprites[0].sync(buckets[0], 0.1)
 	buckets[1].facing = Vector2.RIGHT
 	sprites[1].sync(buckets[1], 0.1)
-	buckets[1].position += Vector2(-5.4, 0.0)
+	buckets[1].position += Vector2(-sprites[1].reference_speed() * 0.2, 0.0)
 	sprites[1].sync(buckets[1], 0.1)
 	_check("a retreating Scumbucket plays the hop cycle backwards at the distance rate", sprites[1].animation == &"walk" and is_equal_approx(sprites[1].speed_scale, -2.0) and not sprites[1].flip_h)
 	buckets[1].position += Vector2(-0.2, 0.0)
@@ -6431,6 +6555,207 @@ func _test_projectiles() -> void:
 	view.queue_free()
 
 
+func _test_scumbucket_hop() -> void:
+	print("--- scumbucket hop ---")
+	var sheet := load("res://data/presentation/scumbucket.tres") as UnitPresentation
+	var walk: UnitClip = sheet.clip(&"walk") if sheet != null else null
+	var original := load("res://assets/units/goblin/scumbucket/animations/walk_13_backup/scumbucket_walk_01.png") as Texture2D
+	var original_last := load("res://assets/units/goblin/scumbucket/animations/walk_13_backup/scumbucket_walk_13.png") as Texture2D
+	var knight_walk: UnitClip = (load("res://data/presentation/knight.tres") as UnitPresentation).clip(&"walk")
+	_check(
+		"the approved Scumbucket walk is 17 frames at 11 fps and the original frames remain",
+		walk != null and walk.folder == "walk_cycle" and walk.first_frame == 1 and walk.last_frame == 17 and is_equal_approx(walk.fps, 11.0) and walk.loop and original != null and original_last != null and not ResourceLoader.exists("res://assets/units/goblin/scumbucket/animations/walk/scumbucket_walk_01.png") and not ResourceLoader.exists("res://assets/units/goblin/scumbucket/animations/walk_test.png") and knight_walk != null and knight_walk.first_frame == 2 and knight_walk.last_frame == 9 and is_equal_approx(ScumbucketHop.cycle_seconds(), 17.0 / 11.0 + 0.12) and is_equal_approx(ScumbucketHop.air_speed(70.0) * ScumbucketHop.air_seconds(), 70.0 * ScumbucketHop.cycle_seconds())
+	)
+	var data := _unit(&"scumbucket")
+	var sludge: AbilityData = _content.get_ability(&"sludge")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var bucket := sim.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	bucket.cooldown_remaining = 30.0
+	var foe := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	foe.move_speed = 0.0
+	foe.attack = 0
+	foe.attack_range = 0.0
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var hop_view: UnitView = scene.instantiate()
+	root.add_child(hop_view)
+	hop_view.setup(bucket, BattlefieldProjection.new())
+	hop_view.set_process(false)
+	sim.unit_attacked.connect(func(attacker_id: int, _target_id: int) -> void:
+		if attacker_id == bucket.id:
+			hop_view.play_attack()
+	)
+	sim.unit_damaged.connect(func(_unit_id: int, amount: int, _attacker_id: int) -> void:
+		hop_view.play_hit(amount)
+	)
+	sim.unit_died.connect(func(_unit_id: int) -> void:
+		hop_view.play_death()
+	)
+	var hop_sprite := hop_view.get_node("UnitSprite") as UnitBattleSprite
+	var walk_path := hop_sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+	var last_path := hop_sprite.sprite_frames.get_frame_texture(&"walk", 16).resource_path
+	_check(
+		"Scumbucket's walk sprite uses the new cycle and keeps his planted shadow",
+		hop_sprite.sprite_frames.get_frame_count(&"walk") == 17 and is_equal_approx(hop_sprite.sprite_frames.get_animation_speed(&"walk"), 11.0) and walk_path.ends_with("walk_cycle/scumbucket_walk_01.png") and last_path.ends_with("walk_cycle/scumbucket_walk_17.png") and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44)
+	)
+	var origin := bucket.position
+	_tick_for(sim, 0.34)
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"grounded anticipation does not move Scumbucket and holds the plant frames",
+		bucket.hop_active() and bucket.position.distance_to(origin) < 0.05 and bucket.hop_elapsed < float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS and hop_sprite.animation == &"walk" and hop_sprite.frame < ScumbucketHop.AIR_FIRST and is_equal_approx(hop_sprite.speed_scale, 0.0) and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44)
+	)
+	var planted := bucket.position.x
+	_tick_for(sim, 0.2)
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"only the airborne window carries him forward",
+		bucket.position.x > planted + 10.0 and ScumbucketHop.in_air(bucket.hop_elapsed) and hop_sprite.frame >= ScumbucketHop.AIR_FIRST and hop_sprite.frame <= ScumbucketHop.AIR_LAST and is_equal_approx(hop_sprite.speed_scale, 0.0)
+	)
+	var held_x := bucket.position.x
+	bucket.hop_elapsed = ScumbucketHop.anim_seconds() - 0.01
+	_tick_for(sim, 0.1)
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"the 0.12-second recovery hold keeps the settled frame without moving",
+		absf(bucket.position.x - held_x) < 0.05 and bucket.hop_elapsed > ScumbucketHop.anim_seconds() and hop_sprite.frame == 16
+	)
+	var wraps: Array[float] = []
+	var wrap_marks: Array[float] = []
+	var previous := bucket.hop_elapsed
+	for _hop_tick in 240:
+		sim.tick()
+		if previous > 1.4 and bucket.hop_elapsed < 0.2:
+			wraps.append(bucket.position.x)
+			wrap_marks.append(bucket.hop_elapsed)
+			if wraps.size() == 2:
+				break
+		previous = bucket.hop_elapsed
+	var cycle_travel := wraps[1] - wraps[0] if wraps.size() == 2 else 0.0
+	_check(
+		"a complete cycle averages 70 logical pixels per second",
+		wraps.size() == 2 and absf(cycle_travel - 70.0 * ScumbucketHop.cycle_seconds()) < 0.2
+	)
+	var limit := sim.arena.end.x - bucket.radius
+	bucket.position = Vector2(limit - 1.0, 400.0)
+	bucket.hop_elapsed = float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS
+	bucket.cooldown_remaining = 30.0
+	foe.position = Vector2(limit + 300.0, 400.0)
+	sim.tick()
+	_check(
+		"the airborne step stops on the arena edge",
+		bucket.position.x <= limit + 0.01 and bucket.position.x > limit - 1.5
+	)
+	var approach := BattleSimulation.new(BattleSetup.ARENA)
+	var closer := approach.add_unit(data, sludge, BattleUnit.Team.FRIENDLY, Vector2(400.0, 420.0))
+	closer.cooldown_remaining = 30.0
+	closer.hop_elapsed = float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS
+	var near := approach.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(579.0, 420.0))
+	near.move_speed = 0.0
+	near.attack = 0
+	near.attack_range = 0.0
+	var gap_before := closer.position.distance_to(near.position)
+	approach.tick()
+	var gap_after := closer.position.distance_to(near.position)
+	_check(
+		"the airborne step does not pass the destination",
+		gap_before - gap_after > 0.4 and gap_before - gap_after < 1.2
+	)
+	var aim_at := bucket.position
+	var other := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(bucket.position.x, 720.0))
+	other.move_speed = 0.0
+	other.attack = 0
+	other.attack_range = 0.0
+	bucket.target_id = other.id
+	bucket.hop_elapsed = float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS + 0.05
+	bucket.cooldown_remaining = 30.0
+	var aimed := bucket.hop_elapsed
+	sim.tick()
+	_check(
+		"a new target steers the same hop instead of restarting it",
+		bucket.target_id == other.id and bucket.hop_elapsed > aimed and bucket.hop_elapsed < aimed + 0.05 and bucket.position.y > aim_at.y and bucket.position.distance_to(aim_at) > 0.2
+	)
+	var frozen_x := bucket.position.x
+	var frozen_elapsed := bucket.hop_elapsed
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	var frozen_frame := hop_sprite.frame
+	sim.paused = true
+	sim.advance(0.5)
+	hop_sprite.sync(bucket, 0.5)
+	_check(
+		"tactical pause freezes the hop phase, the frame, and the ground position",
+		sim.paused and is_equal_approx(bucket.position.x, frozen_x) and is_equal_approx(bucket.hop_elapsed, frozen_elapsed) and hop_sprite.frame == frozen_frame and not hop_sprite.is_playing()
+	)
+	sim.paused = false
+	bucket.hop_elapsed = float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS + 0.1
+	foe.position = bucket.position + Vector2(180.0, 0.0)
+	bucket.cooldown_remaining = 0.0
+	bucket.target_id = foe.id
+	sim.tick()
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	var attacked := not bucket.hop_active() and bucket.attack_motion_remaining > 0.5 and hop_sprite.animation == &"attack"
+	bucket.attack_motion_remaining = 0.0
+	bucket.cooldown_remaining = 30.0
+	foe.position = bucket.position + Vector2(-500.0, 0.0)
+	other.position = bucket.position + Vector2(0.0, -500.0)
+	hop_sprite.emit_signal("animation_finished")
+	sim.tick()
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"an attack clears the hop and the next step starts a new cycle",
+		attacked and bucket.hop_active() and bucket.hop_elapsed <= BattleSimulation.TICK_SECONDS + 0.001 and hop_sprite.animation == &"walk" and hop_sprite.frame == 0,
+		"attacked %s hop %.3f frame %d anim %s" % [attacked, bucket.hop_elapsed, hop_sprite.frame, String(hop_sprite.animation)]
+	)
+	bucket.hop_elapsed = float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS + 0.2
+	sim.inflict_damage(bucket, 1, foe.id)
+	var struck := not bucket.hop_active() and bucket.alive
+	foe.position = bucket.position + Vector2(-500.0, 0.0)
+	other.position = bucket.position + Vector2(0.0, -500.0)
+	bucket.cooldown_remaining = 30.0
+	sim.tick()
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"a hit clears the hop and locomotion starts again on the plant frames",
+		struck and bucket.hop_active() and bucket.hop_elapsed <= BattleSimulation.TICK_SECONDS + 0.001 and hop_sprite.animation == &"walk" and hop_sprite.frame == 0,
+		"struck %s hop %.3f frame %d anim %s" % [struck, bucket.hop_elapsed, hop_sprite.frame, String(hop_sprite.animation)]
+	)
+	var fled_from := bucket.position
+	bucket.flee_remaining = 0.25
+	bucket.hop_elapsed = 0.05
+	_tick_for(sim, 0.12)
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	var fleeing := not bucket.hop_active() and bucket.position.distance_to(fled_from) > 4.0 and hop_sprite.animation == &"walk" and hop_sprite.speed_scale > 0.0
+	bucket.flee_remaining = BattleSimulation.TICK_SECONDS
+	bucket.cooldown_remaining = 30.0
+	foe.position = bucket.position + Vector2(-500.0, 0.0)
+	other.position = bucket.position + Vector2(0.0, -500.0)
+	sim.tick()
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	_check(
+		"fleeing cancels the hop, and the next walk begins a new cycle",
+		fleeing and bucket.flee_remaining <= 0.0 and bucket.hop_active() and bucket.hop_elapsed <= BattleSimulation.TICK_SECONDS + 0.001 and hop_sprite.frame == 0,
+		"fleeing %s remain %.3f hop %.3f frame %d" % [fleeing, bucket.flee_remaining, bucket.hop_elapsed, hop_sprite.frame]
+	)
+	var death_at := bucket.position
+	sim.inflict_damage(bucket, bucket.health, foe.id)
+	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
+	sim.tick()
+	_check(
+		"death clears the hop, holds the death clip, and stops the body",
+		not bucket.alive and not bucket.hop_active() and hop_sprite.animation == &"death" and bucket.position.distance_to(death_at) < 0.05
+	)
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := plain.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	knight.cooldown_remaining = 30.0
+	var dummy := plain.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 300.0))
+	dummy.move_speed = 0.0
+	dummy.attack = 0
+	dummy.attack_range = 0.0
+	var knight_x := knight.position.x
+	plain.tick()
+	_check("a Knight still steps on the first tick", knight.position.x > knight_x + 0.5 and not knight.hop_active())
+	hop_view.queue_free()
+
+
 func _test_scumbucket_combat() -> void:
 	print("--- scumbucket combat ---")
 	var data := _unit(&"scumbucket")
@@ -6490,7 +6815,7 @@ func _test_scumbucket_combat() -> void:
 	var back_x: float = backer.position.x
 	_tick_for(backing, 0.5)
 	var held_back: bool = backer.position.distance_to(Vector2(back_x, 400.0)) < 1.0
-	_tick_for(backing, 1.0)
+	_tick_for(backing, 1.2)
 	_check("a threatened Scumbucket retreats toward the friendly side", held_back and backer.position.x < back_x - 8.0 and backer.position.x > backing.arena.position.x + backer.radius)
 
 	var cornered := BattleSimulation.new(BattleSetup.ARENA)
@@ -9043,7 +9368,7 @@ func _test_ranged_attack_hold() -> void:
 		thrown += 1
 	_check("a Scumbucket does not step during the rest of the attack", still == bucket_at and throws.projectiles.size() == 1)
 	var resumed := bucket.position
-	_tick_for(throws, 0.2)
+	_tick_for(throws, 0.55)
 	_check("a Scumbucket retreats once the attack animation is over", bucket.attack_motion_remaining == 0.0 and bucket.position.x < resumed.x - 4.0 and throws.projectiles.size() == 1)
 
 	var melee := BattleSimulation.new(BattleSetup.ARENA)

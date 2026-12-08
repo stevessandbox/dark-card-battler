@@ -66,6 +66,7 @@ shadow_height = 28.0
 shadow_offset = Vector2(4, 3)
 shadow_color = Color(0, 0, 0, 0.32)
 hit_uses_animation = true
+hit_animation_threshold = 10
 death_holds_frame = true
 melee_lunge_distance = 12.0
 melee_lunge_extend = 0.18

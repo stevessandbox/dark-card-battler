@@ -36,8 +36,11 @@ extends Resource
 @export var stride_length: float = 48.0
 ## Below this speed, in logical pixels per second, the soldier stands idle.
 @export var stop_speed: float = 8.0
-## When true, a hit plays the hit clip and does not jolt. Left false, the unit
-## keeps the shared jolt even if a hit clip is present.
+## Inflicted damage at or above this plays the hit clip, when the unit has one.
+## A lighter hit uses the shared jolt. Combat never reads this.
+@export var hit_animation_threshold: int = 10
+## Kept so older presentation resources still load. The view no longer reads it.
+## A hit clip and hit_animation_threshold decide the reaction.
 @export var hit_uses_animation: bool = false
 ## When true, death stays full size and opaque and holds the last death frame.
 ## Left false, the unit keeps the shared fade-and-shrink.

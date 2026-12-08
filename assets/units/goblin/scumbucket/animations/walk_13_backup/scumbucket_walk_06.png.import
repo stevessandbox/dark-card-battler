@@ -3,15 +3,15 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://cqo63nc02q2f4"
-path="res://.godot/imported/scumbucket_walk_06.png-f36de80f21c82080f6c6b9d0dff4f0da.ctex"
+path="res://.godot/imported/scumbucket_walk_06.png-1d4b21c0f011db08416f4299eb281e91.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/units/goblin/scumbucket/animations/walk/scumbucket_walk_06.png"
-dest_files=["res://.godot/imported/scumbucket_walk_06.png-f36de80f21c82080f6c6b9d0dff4f0da.ctex"]
+source_file="res://assets/units/goblin/scumbucket/animations/walk_13_backup/scumbucket_walk_06.png"
+dest_files=["res://.godot/imported/scumbucket_walk_06.png-1d4b21c0f011db08416f4299eb281e91.ctex"]
 
 [params]
 

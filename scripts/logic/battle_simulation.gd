@@ -288,6 +288,8 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 	if unit == null or not unit.alive or amount <= 0:
 		return
 	unit.health = maxi(0, unit.health - amount)
+	if ScumbucketHop.applies(unit):
+		unit.clear_hop()
 	unit_damaged.emit(unit.id, amount, attacker_id)
 	if unit.health == 0:
 		unit.alive = false
@@ -397,6 +399,8 @@ func _launch_ranged(unit: BattleUnit, target_id: int) -> bool:
 ## Every committed attack waits out that span. A unit that should move
 ## while attacking would need its own exception; none is configured.
 func _begin_attack_hold(unit: BattleUnit) -> void:
+	if ScumbucketHop.applies(unit):
+		unit.clear_hop()
 	var seconds := 0.0
 	if unit.data != null:
 		seconds = UnitBattleSprite.attack_clip_seconds(unit.data.id)
@@ -1920,6 +1924,8 @@ func _end_flee(unit: BattleUnit) -> void:
 
 
 func _step_flee(unit: BattleUnit, dt: float) -> void:
+	if ScumbucketHop.applies(unit):
+		unit.clear_hop()
 	var before := unit.position
 	var destination := _flee_destination(unit)
 	_move_toward(unit, destination, dt, 1.0, 1.0)
@@ -1992,6 +1998,9 @@ func _add_slime_patch(at: Vector2, owner_team: BattleUnit.Team) -> void:
 
 
 func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale: float, pace: float) -> void:
+	if ScumbucketHop.applies(unit) and unit.alive and unit.flee_remaining <= 0.0:
+		_move_scumbucket(unit, destination, dt, speed_scale, pace)
+		return
 	var delta := destination - unit.position
 	var distance := delta.length()
 	if distance <= 0.01:
@@ -1999,6 +2008,51 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 	var step := minf(_travel_speed(unit) * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
 	_relocate(unit, unit.position + delta / distance * step)
 	unit.move_step_requested = step
+
+
+## Scumbucket walks in hops. Grounded frames stay put. The airborne window
+## carries the whole cycle's travel, still clamped to the destination and the arena.
+func _move_scumbucket(unit: BattleUnit, destination: Vector2, dt: float, speed_scale: float, pace: float) -> void:
+	var delta := destination - unit.position
+	var distance := delta.length()
+	if distance <= 0.01:
+		unit.clear_hop()
+		return
+	var rate := _travel_speed(unit) * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0)
+	if rate <= 0.01:
+		unit.clear_hop()
+		return
+	if not unit.hop_active():
+		unit.hop_elapsed = 0.0
+	var air_rate := ScumbucketHop.air_speed(rate)
+	var left := dt
+	var moved := 0.0
+	var guard := 0
+	while left > 0.0000001 and guard < 8 and distance > 0.01:
+		guard += 1
+		var end := ScumbucketHop.phase_end(unit.hop_elapsed)
+		var span := end - unit.hop_elapsed
+		if span <= 0.0000001:
+			unit.hop_elapsed = 0.0
+			continue
+		var slice := minf(left, span)
+		if ScumbucketHop.in_air(unit.hop_elapsed):
+			var step := minf(air_rate * slice, distance)
+			var before := unit.position
+			_relocate(unit, unit.position + delta / distance * step)
+			moved += before.distance_to(unit.position)
+			delta = destination - unit.position
+			distance = delta.length()
+		if slice >= span - 0.0000001:
+			unit.hop_elapsed = end
+		else:
+			unit.hop_elapsed += slice
+		left -= slice
+		if unit.hop_elapsed >= ScumbucketHop.cycle_seconds() - 0.0000001:
+			unit.hop_elapsed = 0.0
+	if distance <= 0.01:
+		unit.clear_hop()
+	unit.move_step_requested = moved
 
 
 func _slot_leash(unit: BattleUnit, group: FormationGroup) -> float:

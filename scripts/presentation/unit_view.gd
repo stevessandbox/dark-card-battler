@@ -9,8 +9,9 @@ signal attack_released
 ## keeps the placeholder shapes.
 ## All effects are cosmetic and each one means one thing:
 ##   attack -> a presented unit plays its attack clip; the body stays planted
-##   damage -> the sprite jolts a few pixels and a shared floater shows the
-##             damage that was actually applied, both at the damage signal
+##   damage -> inflicted damage at or above the unit's threshold plays its hit
+##             clip; a lighter hit, or a unit with no hit clip, jolts a few
+##             pixels. The floater shows the damage that was actually applied.
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
 
 ## How long a unit with no attack clip stays planted after it commits.
@@ -116,11 +117,16 @@ func shows_blood_drop() -> bool:
 
 
 func play_hit(amount: int, is_critical: bool = false) -> void:
-	if _hit_uses_animation():
+	# An active hit clip owns the body. Another blow, light or heavy, only
+	# adds its number. A minor jolt on top of the clip would fight the drawing.
+	if _sprite != null and _sprite.is_hit_reacting():
+		pass
+	elif _wants_hit_clip(amount):
 		_jolt_remaining = 0.0
-		if _sprite != null:
-			_sprite.set_visual_jolt(Vector2.ZERO)
-			_sprite.play_hit()
+		_sprite.set_visual_jolt(Vector2.ZERO)
+		# Invocation and death refuse the clip inside the sprite, so a cast
+		# stays on its own animation and a killing blow can still replace it.
+		_sprite.play_hit()
 	else:
 		_jolt_remaining = JOLT_DURATION
 		_apply_visual_jolt()
@@ -270,8 +276,13 @@ func _paint_panic(canvas: CanvasItem, crown: float) -> void:
 	canvas.draw_string(font, Vector2(-5.0, -crown - 16.0), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, mark)
 
 
-func _hit_uses_animation() -> bool:
-	return _sprite != null and _sprite.presentation != null and _sprite.presentation.hit_uses_animation
+## The amount is the damage already applied. Attacker family is not consulted.
+func _wants_hit_clip(amount: int) -> bool:
+	if _sprite == null or _sprite.presentation == null or _sprite.sprite_frames == null:
+		return false
+	if not _sprite.sprite_frames.has_animation(&"hit"):
+		return false
+	return amount >= _sprite.presentation.hit_animation_threshold
 
 
 func _holds_death_frame() -> bool:

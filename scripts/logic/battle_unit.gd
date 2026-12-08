@@ -52,6 +52,10 @@ var target_id: int = NO_TARGET
 var cooldown_remaining := 0.0
 ## Seconds left in a ranged attack animation. The soldier does not step until it ends.
 var attack_motion_remaining := 0.0
+## Scumbucket walk clock, in seconds. Negative means he is not in the hop cycle.
+## Other units leave this untouched. Only the simulation advances it, so a
+## tactical pause freezes the phase together with the tick.
+var hop_elapsed := -1.0
 
 # Bookkeeping used by the simulation's "never stay stuck" safeguard.
 var move_step_requested := 0.0
@@ -143,6 +147,14 @@ func _init(
 		configure_blood_rain(unit_data.signature_ability)
 
 	health = max_health
+
+
+func hop_active() -> bool:
+	return hop_elapsed >= 0.0
+
+
+func clear_hop() -> void:
+	hop_elapsed = -1.0
 
 
 ## Copies a Blood Rain definition onto this soldier. The resource itself is not modified.

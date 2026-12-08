@@ -171,7 +171,7 @@ func _lab_problem() -> String:
 		return "missing sprite"
 	if knight.sprite_frames == slime.sprite_frames or knight.sprite_frames == scum.sprite_frames or slime.sprite_frames == scum.sprite_frames:
 		return "units share one frame set"
-	if knight.sprite_frames.get_frame_count(&"walk") != 8 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 13:
+	if knight.sprite_frames.get_frame_count(&"walk") != 8 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 17:
 		return "unexpected walk length"
 	if not slime.sprite_frames.has_animation(&"hit") or not slime.sprite_frames.has_animation(&"death"):
 		return "slimebug is missing hit or death"
