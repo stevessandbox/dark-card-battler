@@ -43,6 +43,9 @@ const SLAVE_COUNT := 3
 ## Provisional. Slaves stop stepping once they are this close to the escort slot,
 ## so a separation nudge does not turn into a correction every tick.
 const SLAVE_FOLLOW_DEAD_ZONE := 8.0
+## Centre distance of every escort slot. Two pixels outside body 52 + Slave 14 + personal
+## space, so a turn follows the tangent around her instead of stepping outward into the others.
+const ESCORT_RING := 78.0
 ## Provisional. Centre-to-centre from the Scumqueen. New targets are chosen inside this.
 const SLAVE_ENGAGE_RADIUS := 200.0
 ## Provisional. Centre-to-centre from the Scumqueen. A chase stops at this distance.
@@ -462,21 +465,22 @@ func _step_inside_leash(origin: Vector2, direction: Vector2, centre: Vector2) ->
 
 
 
-## Behind her centre, on the personal-space ring (body 52 + slave 14 + spacing 10).
-## The same three places, only the ring is larger.
+## In front of her centre, on the personal-space ring (body 52 + slave 14 + spacing 10).
+## Index 1 is the forward centre. Indexes 0 and 2 sit closer to her, one to each side.
+## Each Slave keeps her index, and the triangle turns with facing.
 static func slave_spawn_offsets(facing: Vector2) -> Array[Vector2]:
-	var back := -facing
-	if back.length_squared() < 0.0001:
-		back = Vector2.LEFT
-	back = back.normalized()
-	var side := back.orthogonal().normalized()
-	var ring := 76.0
+	var forward := facing
+	if forward.length_squared() < 0.0001:
+		forward = Vector2.RIGHT
+	forward = forward.normalized()
+	var side := (-forward).orthogonal().normalized()
+	var ring := ESCORT_RING
 	var along := ring * 4.0 / 5.0
 	var across := ring * 3.0 / 5.0
 	return [
-		back * along - side * across,
-		back * ring,
-		back * along + side * across,
+		forward * along - side * across,
+		forward * ring,
+		forward * along + side * across,
 	]
 
 

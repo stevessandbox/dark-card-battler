@@ -6536,7 +6536,7 @@ func _test_scumqueen_slaves() -> void:
 	var army := ArmyState.new()
 	_check(
 		"the Human Slave is a provisional melee soldier outside the roster",
-		data != null and data.id == &"slave" and data.display_name == "Human Slave" and data.max_health == 30 and data.attack == 4 and data.defense == 0 and is_equal_approx(data.move_speed, 66.0) and is_equal_approx(data.move_speed, _unit(&"scumqueen").move_speed * 1.1) and is_equal_approx(data.body_radius, 14.0) and is_equal_approx(data.attack_range, 8.0) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"strike"] and data.family_id == &"" and data.signature_ability == null and not data.poison_immune and not army.is_available(&"slave") and not army.is_tracked(&"slave") and UnitEvolution.recipes_for(_content, &"slave").is_empty() and not UnitCatalog.is_visible(army, data)
+		data != null and data.id == &"slave" and data.display_name == "Human Slave" and data.max_health == 30 and data.attack == 4 and data.defense == 0 and is_equal_approx(data.move_speed, 63.0) and data.move_speed > _unit(&"scumqueen").move_speed and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(data.body_radius, 14.0) and is_equal_approx(data.attack_range, 8.0) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"strike"] and data.family_id == &"" and data.signature_ability == null and not data.poison_immune and not army.is_available(&"slave") and not army.is_tracked(&"slave") and UnitEvolution.recipes_for(_content, &"slave").is_empty() and not UnitCatalog.is_visible(army, data)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -6548,18 +6548,21 @@ func _test_scumqueen_slaves() -> void:
 	var offsets := BattleSimulation.slave_spawn_offsets(returned.facing)
 	for index in slave_ids.size():
 		var slave: BattleUnit = sim.units[slave_ids[index]]
-		if slave.data != data or slave.data.id != &"slave" or slave.team != returned.team or slave.health != 30 or slave.attack != 4 or slave.defense != 0 or not is_equal_approx(slave.move_speed, 66.0) or not is_equal_approx(slave.radius, 14.0):
+		if slave.data != data or slave.data.id != &"slave" or slave.team != returned.team or slave.health != 30 or slave.attack != 4 or slave.defense != 0 or not is_equal_approx(slave.move_speed, 63.0) or not is_equal_approx(slave.radius, 14.0):
 			identity = false
 		if slave.group_id != BattleUnit.NO_GROUP:
 			ungrouped = false
 		var expected: Vector2 = returned.position + offsets[index]
-		var behind := (slave.position - returned.position).dot(returned.facing) < 0.0
-		var ring := returned.radius + slave.radius + BattleSimulation.PERSONAL_SPACE
-		if slave.position.distance_to(expected) > 0.01 or not is_equal_approx(slave.position.distance_to(returned.position), ring) or not is_equal_approx(ring, 76.0) or not behind:
+		var ahead := (slave.position - returned.position).dot(returned.facing) > 0.0
+		var minimum := returned.radius + slave.radius + BattleSimulation.PERSONAL_SPACE
+		if slave.position.distance_to(expected) > 0.01 or not is_equal_approx(slave.position.distance_to(returned.position), BattleSimulation.ESCORT_RING) or slave.position.distance_to(returned.position) < minimum or not ahead:
 			spots = false
+	var centre_leads := offsets[1].dot(returned.facing) > offsets[0].dot(returned.facing) + 8.0 and is_equal_approx(offsets[0].dot(returned.facing), offsets[2].dot(returned.facing))
+	var flanks_mirror := is_equal_approx(offsets[0].dot(returned.facing.orthogonal()), -offsets[2].dot(returned.facing.orthogonal())) and absf(offsets[0].dot(returned.facing.orthogonal())) > 30.0
+	spots = spots and centre_leads and flanks_mirror
 	var kept_id := returned.id == 0 and sim.units[returned.id] == returned and slave_ids.size() == 3 and slave_ids[0] == 1 and slave_ids[1] == 2 and slave_ids[2] == 3
 	_check(
-		"adding a Scumqueen keeps her id and spawns three ungrouped Slaves behind her",
+		"adding a Scumqueen keeps her id and spawns three ungrouped Slaves ahead of her",
 		kept_id and sim.units.size() == 4 and identity and ungrouped and spots
 	)
 
@@ -6633,13 +6636,31 @@ func _escort_ready(sim: BattleSimulation, queen_id: int) -> bool:
 			return false
 		if slave.position.distance_to(queen.position) <= slave.radius + queen.radius:
 			return false
-		if (slave.position - queen.position).dot(queen.facing) >= 0.0:
+		if (slave.position - queen.position).dot(queen.facing) <= 0.0:
 			return false
 	for left in ids.size():
 		for right in range(left + 1, ids.size()):
 			var a := sim.get_unit(ids[left])
 			var b := sim.get_unit(ids[right])
 			if a.position.distance_to(b.position) <= a.radius + b.radius:
+				return false
+	return true
+
+
+func _escort_bodies_clear(sim: BattleSimulation, queen_id: int) -> bool:
+	var queen := sim.get_unit(queen_id)
+	if queen == null:
+		return false
+	var ids := sim.slaves_of(queen_id)
+	for slave_id in ids:
+		var slave := sim.get_unit(slave_id)
+		if slave == null or slave.position.distance_to(queen.position) < slave.radius + queen.radius - 0.5:
+			return false
+	for left in ids.size():
+		for right in range(left + 1, ids.size()):
+			var a := sim.get_unit(ids[left])
+			var b := sim.get_unit(ids[right])
+			if a.position.distance_to(b.position) < a.radius + b.radius - 0.5:
 				return false
 	return true
 
@@ -6669,7 +6690,7 @@ func _test_scumqueen_escort() -> void:
 		var moved := slave.position.distance_to(origins[index])
 		var remaining := slave.position.distance_to(sim.escort_slot(queen.id, ids[index]))
 		var step := slave.move_speed * BattleSimulation.TICK_SECONDS
-		if not is_equal_approx(slave.move_step_requested, step) or not is_equal_approx(slave.move_speed, 66.0):
+		if not is_equal_approx(slave.move_step_requested, step) or not is_equal_approx(slave.move_speed, 63.0):
 			paced = false
 		if moved <= 0.0 or moved > step + BattleSimulation.MAX_SEPARATION_PER_TICK + 0.01 or remaining > gaps[index] - 0.2 or remaining < 100.0:
 			walked = false
@@ -6736,9 +6757,69 @@ func _test_scumqueen_escort() -> void:
 	_tick_for(sim, 8.0)
 	var turned := queen.facing.x < 0.0 and _escort_ready(sim, queen.id)
 	_check(
-		"slaves move behind her when she turns and stay ungrouped",
+		"slaves move ahead of her when she turns and stay ungrouped",
 		turned and sim.groups.is_empty() and anchor.health == anchor.max_health
 	)
+
+	var right_slots := BattleSimulation.slave_spawn_offsets(Vector2.RIGHT)
+	var left_slots := BattleSimulation.slave_spawn_offsets(Vector2.LEFT)
+	var up_slots := BattleSimulation.slave_spawn_offsets(Vector2.UP)
+	var slot_turn := true
+	for index in 3:
+		var quarter := Vector2(right_slots[index].y, -right_slots[index].x)
+		if right_slots[index].distance_to(-left_slots[index]) > 0.01 or quarter.distance_to(up_slots[index]) > 0.01:
+			slot_turn = false
+	var flank_gap := right_slots[1].distance_to(right_slots[0])
+	_check(
+		"escort slots stay a forward triangle and rotate with facing",
+		slot_turn and right_slots[1].x > right_slots[0].x + 8.0 and is_equal_approx(right_slots[0].y, -right_slots[2].y) and flank_gap > 38.0 and right_slots[0].distance_to(right_slots[2]) > 38.0
+	)
+
+	var spin := BattleSimulation.new(BattleSetup.ARENA)
+	var marker := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(1400.0, 500.0), spin)
+	var turning := spin.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(500.0, 500.0))
+	_park_queen(turning)
+	var spin_ids := spin.slaves_of(turning.id)
+	var spin_listed := spin_ids.duplicate()
+	for slave_id in spin_ids:
+		spin.get_unit(slave_id).attack_range = 0.0
+	var aims: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.RIGHT]
+	var spin_ok := true
+	for pass_index in aims.size():
+		var aim := aims[pass_index]
+		marker.position = turning.position + aim * 800.0
+		var arrived := false
+		for _step in 600:
+			spin.tick()
+			if not _escort_bodies_clear(spin, turning.id):
+				spin_ok = false
+			if _escort_ready(spin, turning.id) and turning.facing.dot(aim) > 0.9 and spin.slaves_of(turning.id) == spin_listed:
+				arrived = true
+				break
+		if not arrived:
+			spin_ok = false
+	var held_walk := true
+	marker.position = turning.position + Vector2(900.0, 0.0)
+	for _step in 90:
+		turning.position += Vector2.RIGHT
+		spin.tick()
+		if not _escort_bodies_clear(spin, turning.id) or not _escort_ready(spin, turning.id):
+			held_walk = false
+	marker.position = turning.position + Vector2(-900.0, 0.0)
+	for _step in 40:
+		turning.position += Vector2.LEFT
+		spin.tick()
+		if not _escort_bodies_clear(spin, turning.id):
+			spin_ok = false
+	var recovered := false
+	for _step in 700:
+		spin.tick()
+		if not _escort_bodies_clear(spin, turning.id):
+			spin_ok = false
+		if _escort_ready(spin, turning.id) and turning.facing.x < -0.9 and spin.slaves_of(turning.id) == spin_listed:
+			recovered = true
+			break
+	_check("the forward escort reforms when she turns while stopped or walking", spin_ok and held_walk and recovered)
 
 	var field := BattleSimulation.new(BattleSetup.ARENA)
 	var east := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 200.0), field)
@@ -6891,7 +6972,7 @@ func _test_friendly_routing() -> void:
 		other.attack_range = 0.0
 		other.position = Vector2(70.0, 70.0 + float(slave_id))
 	var mover := around.get_unit(mover_id)
-	mover.position = guarded.position + Vector2(96.0, 0.0)
+	mover.position = guarded.position + Vector2(-96.0, 0.0)
 	var slot := around.escort_slot(guarded.id, mover_id)
 	var settled := false
 	var slave_overlap := false
@@ -6925,7 +7006,7 @@ func _test_friendly_routing() -> void:
 		var slave := behind.get_unit(slave_id)
 		slave.attack_range = 0.0
 		if slave_id == rear_id:
-			slave.position = parked.position + parked.facing * 120.0
+			slave.position = parked.position - parked.facing * 120.0
 		else:
 			slave.position = behind.escort_slot(parked.id, slave_id)
 	var rear := behind.get_unit(rear_id)
@@ -6970,8 +7051,8 @@ func _test_friendly_routing() -> void:
 		if others_home:
 			break
 	_check(
-		"the rear Slave goes around the Scumqueen to its slot without oscillating",
-		rear_home and went_around and not rear_overlap and rear_pushes <= 4 and side_flips <= 1 and others_home and best_slot < rear_start * 0.5 and rear.leader_id == parked.id and rear.group_id == BattleUnit.NO_GROUP and lookout.health == lookout.max_health and is_equal_approx(parked.radius, 52.0) and is_equal_approx(rear.move_speed, 66.0)
+		"the centre Slave goes around the Scumqueen to the forward slot without oscillating",
+		rear_home and went_around and not rear_overlap and rear_pushes <= 4 and side_flips <= 1 and others_home and best_slot < rear_start * 0.5 and rear.leader_id == parked.id and rear.group_id == BattleUnit.NO_GROUP and lookout.health == lookout.max_health and is_equal_approx(parked.radius, 52.0) and is_equal_approx(rear.move_speed, 63.0)
 	)
 
 	var march := BattleSimulation.new(BattleSetup.ARENA)
@@ -7012,7 +7093,7 @@ func _test_friendly_routing() -> void:
 		var pacing := pace.get_unit(slave_id)
 		pacing.attack_range = 0.0
 		if slave_id == pace_rear:
-			pacing.position = leader.position + Vector2(90.0, 0.0)
+			pacing.position = leader.position + Vector2(-90.0, 0.0)
 	var pace_unit := pace.get_unit(pace_rear)
 	var pace_flips := 0
 	var pace_side := 0
@@ -7022,7 +7103,6 @@ func _test_friendly_routing() -> void:
 	var pace_home := false
 	var passed_her := false
 	for _step in 700:
-		leader.position += Vector2(1.0, 0.0)
 		leader.facing = Vector2.RIGHT
 		pace.tick()
 		var stride := pace_unit.position - pace_last
@@ -7034,7 +7114,7 @@ func _test_friendly_routing() -> void:
 			pace_flips += 1
 		if pace_unit.steer_side != 0:
 			pace_side = pace_unit.steer_side
-		if pace_unit.position.x < leader.position.x - leader.radius:
+		if pace_unit.position.x > leader.position.x + leader.radius:
 			passed_her = true
 		pace_last = pace_unit.position
 		if pace_unit.position.distance_to(pace.escort_slot(leader.id, pace_rear)) <= BattleSimulation.SLAVE_FOLLOW_DEAD_ZONE:
@@ -7052,7 +7132,6 @@ func _test_friendly_routing() -> void:
 	var turned_around := false
 	for _step in 700:
 		pace_foe.position = leader.position + Vector2(-800.0, 0.0)
-		leader.position += Vector2(-1.0, 0.0)
 		leader.facing = Vector2.LEFT
 		pace.tick()
 		if pace_unit.steer_side != 0:
@@ -7062,16 +7141,16 @@ func _test_friendly_routing() -> void:
 			var pacing := pace.get_unit(slave_id)
 			if pacing.position.distance_to(pace.escort_slot(leader.id, slave_id)) > BattleSimulation.SLAVE_FOLLOW_DEAD_ZONE:
 				turned_home = false
-			if (pacing.position - leader.position).dot(leader.facing) >= 0.0:
+			if (pacing.position - leader.position).dot(leader.facing) <= 0.0:
 				turned_home = false
 		if turned_home:
 			break
 	_check(
 		"a faster Slave holds one side around a moving Scumqueen and returns to the slot",
-		pace_home and pace_held and passed_her and pace_flips <= 2 and pace_yanks <= 8 and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(pace_unit.move_speed, 66.0) and is_equal_approx(leader.radius, 52.0) and is_equal_approx(pace_unit.radius, 14.0)
+		pace_home and pace_held and passed_her and pace_flips <= 2 and pace_yanks <= 8 and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(pace_unit.move_speed, 63.0) and is_equal_approx(leader.radius, 52.0) and is_equal_approx(pace_unit.radius, 14.0)
 	)
 	_check(
-		"Slaves reconsider the route when the Scumqueen reverses and settle behind her",
+		"Slaves reconsider the route when the Scumqueen reverses and settle ahead of her",
 		turned_home and turned_around
 	)
 
