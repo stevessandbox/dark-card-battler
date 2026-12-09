@@ -11,6 +11,7 @@ move_speed = 63.0
 body_radius = 14.0
 attack_range = 8.0
 attack_speed = 1.0
+charm_immune = true
 ability_ids = Array[StringName]([&"strike"])
 placeholder_color = Color(0.55, 0.42, 0.28, 1)
 id = &"slave"

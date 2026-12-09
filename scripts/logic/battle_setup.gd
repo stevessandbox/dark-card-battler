@@ -104,6 +104,8 @@ static func create_encounter_battle(
 	var enemy_count := FIRST_BATTLE_GOBLINS if encounter == null else encounter.enemy_count
 	var enemy_scale := 1.0 if encounter == null else encounter.enemy_stat_multiplier
 	var simulation := create_battle(content, army, preparation, enemy_id, enemy_count, enemy_scale, resolve_enemy_formation(content, formation_id), doctrine_text, arena)
+	if encounter != null and encounter.type == MapNodeData.Type.BOSS:
+		simulation.protect_enemies_from_charm()
 	if encounter != null:
 		schedule_enemy_waves(simulation, content, encounter.reinforcement_waves, encounter.enemy_stat_multiplier, doctrine)
 		schedule_enemy_reserves(simulation, content, encounter.reserve_stacks, encounter.enemy_stat_multiplier, encounter.counter_response_delay, doctrine)

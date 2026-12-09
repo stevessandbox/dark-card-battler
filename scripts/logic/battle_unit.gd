@@ -18,6 +18,9 @@ const OBJECTIVE_TARGET := -2
 
 var id: int
 var team: Team
+## Side this soldier was given when added. Charm expiry returns here.
+## Combat reads `team`, which is the side they are fighting for right now.
+var home_team: Team
 ## Static definition. Presentation may read it (e.g. placeholder colour).
 var data: UnitData
 
@@ -40,6 +43,10 @@ var preferred_distance: float = 0.0
 var evasion: float = 0.0
 ## Copied from this unit's own data. The family does not grant it.
 var poison_immune := false
+## Copied from this unit's own data. A boss spawn can set it as well.
+var charm_immune := false
+## Seconds of Charm left. Zero means they are fighting for home_team with no timer.
+var charm_remaining := 0.0
 ## Copied from the basic ability. A chance of 0 means hits do not poison.
 var poison_chance := 0.0
 var poison_power := 0
@@ -164,6 +171,7 @@ func _init(
 	id = unit_id
 	data = unit_data
 	team = unit_team
+	home_team = unit_team
 	position = start_position
 	travel_origin = start_position
 	facing = Vector2.RIGHT if unit_team == Team.FRIENDLY else Vector2.LEFT
@@ -178,6 +186,7 @@ func _init(
 		radius = unit_data.body_radius
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 	poison_immune = unit_data.poison_immune
+	charm_immune = unit_data.charm_immune
 
 	var base_cooldown := 1.0
 	ability_power = 0
@@ -206,6 +215,11 @@ func hop_active() -> bool:
 
 func poisoned() -> bool:
 	return alive and poison_remaining > 0.0 and not poison_immune
+
+
+## Drops the timer only. The caller moves living counts when the side actually changes.
+func clear_charm() -> void:
+	charm_remaining = 0.0
 
 
 ## Drops the status and tells the view to redraw. A second call does nothing.

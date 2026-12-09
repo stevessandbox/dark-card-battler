@@ -32,6 +32,9 @@ extends GameDefinition
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
 ## This soldier cannot be poisoned. It is not inherited by the family.
 @export var poison_immune: bool = false
+## This soldier cannot be charmed. It is not inherited by the family.
+## A boss encounter can also set the runtime flag without changing this definition.
+@export var charm_immune: bool = false
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with. The first is the basic attack.

@@ -53,6 +53,8 @@ func _run() -> void:
 	_test_melee_contact()
 	_test_melee_approach()
 	_test_melee_lunge()
+	_test_charm()
+	_test_charm_edges()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -2873,6 +2875,280 @@ func _test_melee_lunge() -> void:
 		"step %.2f peak %.2f hold %.2f back %.2f hob %.2f" % [stepping.length(), arrived.length(), held_out.length(), pulling_back.length(), hob_early_return.length()]
 	)
 	gobber_view.queue_free()
+
+
+func _test_charm() -> void:
+	print("--- charm ---")
+	var strike := _strike()
+	var footman := _unit(&"footman")
+	var open := BattleSimulation.new(BattleSetup.ARENA)
+	var friendly := open.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var turned := open.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1180.0, 80.0))
+	var other := open.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1180.0, 640.0))
+	friendly.move_speed = 0.0
+	turned.move_speed = 0.0
+	other.move_speed = 0.0
+	var health_before := turned.health
+	var attack_before := turned.attack
+	turned.health = 41
+	var applied := open.apply_charm(turned.id, BattleUnit.Team.FRIENDLY)
+	_check(
+		"the first Charm switches allegiance, keeps stats, and moves one living count",
+		applied and turned.team == BattleUnit.Team.FRIENDLY and turned.home_team == BattleUnit.Team.ENEMY and turned.health == 41 and turned.attack == attack_before and turned.max_health == health_before and is_equal_approx(turned.charm_remaining, BattleSimulation.CHARM_DURATION) and open.alive_count(BattleUnit.Team.FRIENDLY) == 2 and open.alive_count(BattleUnit.Team.ENEMY) == 1 and open.result == BattleSimulation.Result.ONGOING
+	)
+	_tick_for(open, 1.0)
+	var refreshed := open.apply_charm(turned.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_check(
+		"reapplying Charm refreshes the duration and does not stack a second timer",
+		refreshed and turned.team == BattleUnit.Team.FRIENDLY and turned.charm_remaining > 9.0 and is_equal_approx(turned.charm_remaining, 10.0) and open.alive_count(BattleUnit.Team.FRIENDLY) == 2
+	)
+	var reversed := open.apply_charm(turned.id, BattleUnit.Team.ENEMY, 0.25)
+	_tick_for(open, 0.25)
+	_check(
+		"the original side can charm them back, and expiry still restores home_team",
+		reversed and turned.home_team == BattleUnit.Team.ENEMY and turned.team == BattleUnit.Team.ENEMY and turned.charm_remaining == 0.0 and open.alive_count(BattleUnit.Team.FRIENDLY) == 1 and open.alive_count(BattleUnit.Team.ENEMY) == 2 and open.result == BattleSimulation.Result.ONGOING
+	)
+
+	var pair := BattleSimulation.new(BattleSetup.ARENA)
+	var anchor := pair.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 200.0))
+	var first := pair.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1000.0, 200.0))
+	var second := pair.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 200.0))
+	var keeper := pair.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1200.0, 200.0))
+	anchor.move_speed = 0.0
+	first.move_speed = 0.0
+	second.move_speed = 0.0
+	keeper.move_speed = 0.0
+	pair.apply_charm(first.id, BattleUnit.Team.FRIENDLY, 0.25)
+	pair.apply_charm(second.id, BattleUnit.Team.FRIENDLY, 1.0)
+	_tick_for(pair, 0.25)
+	_check(
+		"two Charm timers run independently",
+		first.team == BattleUnit.Team.ENEMY and first.charm_remaining == 0.0 and second.team == BattleUnit.Team.FRIENDLY and second.charm_remaining > 0.5 and pair.alive_count(BattleUnit.Team.FRIENDLY) == 2 and pair.alive_count(BattleUnit.Team.ENEMY) == 2
+	)
+
+	var doomed := BattleSimulation.new(BattleSetup.ARENA)
+	var player := doomed.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 300.0))
+	var borrowed := doomed.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1000.0, 300.0))
+	var holdout := doomed.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1200.0, 300.0))
+	player.move_speed = 0.0
+	borrowed.move_speed = 0.0
+	holdout.move_speed = 0.0
+	doomed.apply_charm(borrowed.id, BattleUnit.Team.FRIENDLY, 0.25)
+	doomed.inflict_damage(borrowed, borrowed.health, player.id)
+	_check(
+		"death during Charm clears it and decrements only the current side",
+		not borrowed.alive and borrowed.charm_remaining == 0.0 and borrowed.team == BattleUnit.Team.FRIENDLY and doomed.alive_count(BattleUnit.Team.FRIENDLY) == 1 and doomed.alive_count(BattleUnit.Team.ENEMY) == 1 and not doomed.apply_charm(borrowed.id, BattleUnit.Team.ENEMY, 10.0) and doomed.result == BattleSimulation.Result.ONGOING
+	)
+	doomed.inflict_damage(player, player.health)
+	doomed.tick()
+	_check("a second death does not decrement the charmed soldier again", doomed.alive_count(BattleUnit.Team.FRIENDLY) == 0 and doomed.alive_count(BattleUnit.Team.ENEMY) == 1 and doomed.result == BattleSimulation.Result.DEFEAT)
+
+	var last := BattleSimulation.new(BattleSetup.ARENA)
+	last.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 400.0))
+	var final_enemy := last.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1000.0, 400.0))
+	last.apply_charm(final_enemy.id, BattleUnit.Team.FRIENDLY)
+	_check(
+		"charming the last enemy wins with the updated living counts",
+		last.result == BattleSimulation.Result.VICTORY and last.alive_count(BattleUnit.Team.FRIENDLY) == 2 and last.alive_count(BattleUnit.Team.ENEMY) == 0 and final_enemy.team == BattleUnit.Team.FRIENDLY
+	)
+
+	var fading := BattleSimulation.new(BattleSetup.ARENA)
+	var survivor := fading.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 480.0))
+	var temporary := fading.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1000.0, 480.0))
+	var rival := fading.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1200.0, 480.0))
+	survivor.move_speed = 0.0
+	temporary.move_speed = 0.0
+	rival.move_speed = 0.0
+	fading.apply_charm(temporary.id, BattleUnit.Team.FRIENDLY, 0.25)
+	fading.inflict_damage(survivor, survivor.health)
+	_tick_for(fading, 0.25)
+	_check(
+		"Charm expiry can defeat the player once the converted soldier returns",
+		temporary.team == BattleUnit.Team.ENEMY and temporary.home_team == BattleUnit.Team.ENEMY and fading.alive_count(BattleUnit.Team.FRIENDLY) == 0 and fading.alive_count(BattleUnit.Team.ENEMY) == 2 and fading.result == BattleSimulation.Result.DEFEAT
+	)
+
+	var immune := BattleSimulation.new(BattleSetup.ARENA)
+	var slave := immune.add_unit(_unit(&"slave"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var corpse := immune.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	immune.inflict_damage(corpse, corpse.health)
+	_check(
+		"a Human Slave and a dead soldier cannot be charmed",
+		slave.charm_immune and not footman.charm_immune and not immune.apply_charm(slave.id, BattleUnit.Team.FRIENDLY) and slave.team == BattleUnit.Team.ENEMY and slave.charm_remaining == 0.0 and not immune.apply_charm(corpse.id, BattleUnit.Team.FRIENDLY) and immune.alive_count(BattleUnit.Team.ENEMY) == 1
+	)
+
+	var guarded := BattleSimulation.new(BattleSetup.ARENA)
+	var guarded_friend := guarded.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 520.0))
+	var guarded_enemy := guarded.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(400.0, 520.0))
+	guarded.protect_enemies_from_charm()
+	var later_enemy := guarded.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(460.0, 520.0))
+	_check(
+		"boss protection immunises current and later enemies only",
+		guarded_enemy.charm_immune and later_enemy.charm_immune and not guarded_friend.charm_immune and not guarded.apply_charm(guarded_enemy.id, BattleUnit.Team.FRIENDLY) and guarded_enemy.team == BattleUnit.Team.ENEMY
+	)
+	var session := GameSession.new()
+	var region: RegionData = _content.get_region(&"region_1")
+	var boss_sim := BattleSetup.create_encounter_battle(_content, session.army, region.find_node(&"boss"), _field(session.army, [&"footman"]))
+	var plain_sim := BattleSetup.create_encounter_battle(_content, session.army, region.find_node(&"start"), _field(session.army, [&"footman"]))
+	var boss_enemy: BattleUnit = boss_sim.units.filter(func(unit): return unit.team == BattleUnit.Team.ENEMY)[0]
+	var plain_enemy: BattleUnit = plain_sim.units.filter(func(unit): return unit.team == BattleUnit.Team.ENEMY)[0]
+	var boss_friend: BattleUnit = boss_sim.units.filter(func(unit): return unit.team == BattleUnit.Team.FRIENDLY)[0]
+	_check(
+		"a boss encounter immunises its enemies and an ordinary battle does not",
+		boss_enemy.charm_immune and not boss_friend.charm_immune and not plain_enemy.charm_immune and not boss_sim.apply_charm(boss_enemy.id, BattleUnit.Team.FRIENDLY)
+	)
+
+	var minds := BattleSimulation.new(BattleSetup.ARENA)
+	var ally := minds.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var convert := minds.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(230.0, 300.0))
+	var distant := minds.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 300.0))
+	ally.move_speed = 0.0
+	convert.move_speed = 0.0
+	distant.move_speed = 0.0
+	ally.target_id = convert.id
+	convert.target_id = ally.id
+	minds.apply_charm(convert.id, BattleUnit.Team.FRIENDLY, 10.0)
+	minds.tick()
+	_check(
+		"both sides drop the newly friendly target and the convert can fight its old side",
+		ally.target_id != convert.id and convert.target_id != ally.id and convert.target_id == distant.id and ally.target_id == distant.id and convert.team == BattleUnit.Team.FRIENDLY
+	)
+
+	var swing := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := swing.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var victim := swing.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(418.0, 400.0))
+	var witness := swing.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	attacker.move_speed = 0.0
+	victim.move_speed = 0.0
+	witness.move_speed = 0.0
+	swing.tick()
+	var victim_health := victim.health
+	var attacker_health := attacker.health
+	swing.apply_charm(victim.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_tick_for(swing, 2.0)
+	_check(
+		"a queued melee strike does not land once the target is an ally",
+		victim.health == victim_health and attacker.health == attacker_health and victim.team == BattleUnit.Team.FRIENDLY and swing.result == BattleSimulation.Result.ONGOING
+	)
+
+	var volley := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := volley.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(100.0, 500.0))
+	var mark := volley.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(760.0, 500.0))
+	var spare := volley.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 640.0))
+	shooter.move_speed = 0.0
+	mark.move_speed = 0.0
+	spare.move_speed = 0.0
+	var shot := volley.launch_projectile(shooter.position, mark.position, shooter.team, shooter.id, mark.id, null, 8)
+	var launched_team := shot.team
+	volley.apply_charm(shooter.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_tick_for(volley, 2.0)
+	_check(
+		"a projectile keeps the allegiance it was launched with after its source is charmed",
+		shot.team == launched_team and shot.team == BattleUnit.Team.ENEMY and shooter.team == BattleUnit.Team.FRIENDLY and mark.health < mark.max_health and volley.result == BattleSimulation.Result.ONGOING
+	)
+
+	var block := BattleSimulation.new(BattleSetup.ARENA)
+	var spotter := block.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var member := block.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(900.0, 80.0))
+	var partner := block.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(940.0, 80.0))
+	spotter.move_speed = 0.0
+	var formed := block.add_group(_content.get_formation(&"line"), Vector2.LEFT, [member.id, partner.id])
+	block.apply_charm(member.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_check(
+		"Charm removes the soldier from a formation they would otherwise keep marching with",
+		formed != null and member.group_id == BattleUnit.NO_GROUP and not formed.member_ids.has(member.id) and partner.group_id == formed.id and formed.member_ids.has(partner.id)
+	)
+
+
+func _test_charm_edges() -> void:
+	print("--- charm edges ---")
+	var strike := _strike()
+	var footman := _unit(&"footman")
+	var alternating := BattleSimulation.new(BattleSetup.ARENA)
+	var ally := alternating.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var subject := alternating.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(160.0, 80.0))
+	var keeper := alternating.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1180.0, 640.0))
+	ally.move_speed = 0.0
+	subject.move_speed = 0.0
+	keeper.move_speed = 0.0
+	var to_enemy := alternating.apply_charm(subject.id, BattleUnit.Team.ENEMY, 10.0)
+	_check(
+		"the first switch of an alternating Charm moves one living count",
+		to_enemy and subject.team == BattleUnit.Team.ENEMY and subject.home_team == BattleUnit.Team.FRIENDLY and is_equal_approx(subject.charm_remaining, 10.0) and alternating.alive_count(BattleUnit.Team.FRIENDLY) == 1 and alternating.alive_count(BattleUnit.Team.ENEMY) == 2
+	)
+	_tick_for(alternating, 0.5)
+	_check(
+		"time passing does not switch the charmed unit again",
+		subject.team == BattleUnit.Team.ENEMY and subject.home_team == BattleUnit.Team.FRIENDLY and subject.charm_remaining > 9.4 and subject.charm_remaining < 9.6 and alternating.alive_count(BattleUnit.Team.FRIENDLY) == 1 and alternating.alive_count(BattleUnit.Team.ENEMY) == 2
+	)
+	var back_home := alternating.apply_charm(subject.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_check(
+		"charming the unit back restores its original side and one living count",
+		back_home and subject.team == BattleUnit.Team.FRIENDLY and subject.home_team == BattleUnit.Team.FRIENDLY and is_equal_approx(subject.charm_remaining, 10.0) and alternating.alive_count(BattleUnit.Team.FRIENDLY) == 2 and alternating.alive_count(BattleUnit.Team.ENEMY) == 1
+	)
+	_tick_for(alternating, 0.5)
+	var away_again := alternating.apply_charm(subject.id, BattleUnit.Team.ENEMY, 0.25)
+	_check(
+		"a second switch away from home moves exactly one living count",
+		away_again and subject.team == BattleUnit.Team.ENEMY and subject.home_team == BattleUnit.Team.FRIENDLY and is_equal_approx(subject.charm_remaining, 0.25) and alternating.alive_count(BattleUnit.Team.FRIENDLY) == 1 and alternating.alive_count(BattleUnit.Team.ENEMY) == 2
+	)
+	_tick_for(alternating, 0.25)
+	_check(
+		"the final Charm expires back to home_team once",
+		subject.team == BattleUnit.Team.FRIENDLY and subject.home_team == BattleUnit.Team.FRIENDLY and subject.charm_remaining == 0.0 and alternating.alive_count(BattleUnit.Team.FRIENDLY) == 2 and alternating.alive_count(BattleUnit.Team.ENEMY) == 1 and alternating.result == BattleSimulation.Result.ONGOING
+	)
+
+	var refreshed := BattleSimulation.new(BattleSetup.ARENA)
+	var partner := refreshed.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 200.0))
+	var returned := refreshed.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(160.0, 200.0))
+	var watcher := refreshed.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1180.0, 200.0))
+	partner.move_speed = 0.0
+	returned.move_speed = 0.0
+	watcher.move_speed = 0.0
+	refreshed.apply_charm(returned.id, BattleUnit.Team.ENEMY, 10.0)
+	refreshed.apply_charm(returned.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_tick_for(refreshed, 1.0)
+	var friendly_before := refreshed.alive_count(BattleUnit.Team.FRIENDLY)
+	var enemy_before := refreshed.alive_count(BattleUnit.Team.ENEMY)
+	var renewed := refreshed.apply_charm(returned.id, BattleUnit.Team.FRIENDLY, 0.25)
+	_check(
+		"refreshing Charm on the original side replaces the timer without moving living counts",
+		renewed and returned.team == BattleUnit.Team.FRIENDLY and returned.home_team == BattleUnit.Team.FRIENDLY and is_equal_approx(returned.charm_remaining, 0.25) and refreshed.alive_count(BattleUnit.Team.FRIENDLY) == friendly_before and refreshed.alive_count(BattleUnit.Team.ENEMY) == enemy_before and friendly_before == 2 and enemy_before == 1
+	)
+	_tick_for(refreshed, 0.25)
+	_check(
+		"expiry after that refresh leaves the unit at home without another transfer",
+		returned.team == BattleUnit.Team.FRIENDLY and returned.home_team == BattleUnit.Team.FRIENDLY and returned.charm_remaining == 0.0 and refreshed.alive_count(BattleUnit.Team.FRIENDLY) == 2 and refreshed.alive_count(BattleUnit.Team.ENEMY) == 1 and refreshed.result == BattleSimulation.Result.ONGOING
+	)
+
+	var protected := _counter_encounter(1, [_reserve_stack(2)], 0.5, [_enemy_wave(0.5, &"line", 2, Vector2.ZERO)])
+	protected.protect_enemies_from_charm()
+	var opening: BattleUnit = protected.units[0]
+	var players := _player_group(protected, &"line", 2, Vector2(280.0, 400.0))
+	for unit in protected.units:
+		unit.move_speed = 0.0
+		unit.attack = 0
+	var before_spawn := protected.units.size()
+	_tick_for(protected, 0.5)
+	var spawned_immune := protected.units.size() == before_spawn + 4
+	var saw_wave := false
+	var saw_reserve := false
+	for group in protected.groups:
+		if group.member_ids.is_empty() or group.member_ids[0] < before_spawn:
+			continue
+		if group.formation.id == &"line" and group.member_ids.size() == 2:
+			saw_wave = true
+		if group.formation.id == &"wedge" and group.member_ids.size() == 2:
+			saw_reserve = true
+		for member_id in group.member_ids:
+			var spawned: BattleUnit = protected.units[member_id]
+			if spawned.team != BattleUnit.Team.ENEMY or not spawned.charm_immune:
+				spawned_immune = false
+	var recruit: BattleUnit = protected.units[players.member_ids[0]]
+	var charmed_recruit := protected.apply_charm(recruit.id, BattleUnit.Team.ENEMY, 10.0)
+	_check(
+		"a scheduled wave and reserve inherit boss Charm protection, and friendlies stay charmable",
+		opening.team == BattleUnit.Team.ENEMY and opening.charm_immune and not protected.apply_charm(opening.id, BattleUnit.Team.FRIENDLY) and spawned_immune and saw_wave and saw_reserve and not recruit.charm_immune and charmed_recruit and recruit.team == BattleUnit.Team.ENEMY and recruit.home_team == BattleUnit.Team.FRIENDLY and protected.result == BattleSimulation.Result.ONGOING
+	)
 
 
 func _test_formation_identity() -> void:

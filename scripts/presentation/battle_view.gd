@@ -786,6 +786,8 @@ func start_battle() -> bool:
 	var formations: Dictionary = field["formations"]
 	if _encounter != null:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, centres, _encounter.enemy_id, _encounter.enemy_count, _encounter.enemy_stat_multiplier, formations, _encounter.enemy_formation_id, _encounter.reinforcement_waves, _encounter.reserve_stacks, _encounter.counter_response_delay, _encounter.objective, _encounter.terrain_id, _encounter.enemy_doctrine, battle_arena())
+		if _encounter.type == MapNodeData.Type.BOSS:
+			_simulation.protect_enemies_from_charm()
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, centres, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, formations, &"", [], [], 8.0, null, &"", "", battle_arena())
 	_connect_simulation()

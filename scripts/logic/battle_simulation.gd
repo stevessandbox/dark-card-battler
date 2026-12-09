@@ -37,6 +37,8 @@ enum Impact { ORDINARY, SIGNIFICANT }
 
 ## Simulation step. Fixed so results never depend on the frame rate.
 const TICK_SECONDS := 1.0 / 60.0
+## How long a Charm lasts when the caller does not pass a duration.
+const CHARM_DURATION := 10.0
 ## If the game stalls, drop the backlog instead of running a huge catch-up burst.
 const MAX_TICKS_PER_ADVANCE := 10
 
@@ -141,6 +143,8 @@ var _has_evade := false
 
 var _accumulator := 0.0
 var _alive_counts: Array[int] = [0, 0]
+## Boss encounters set this. Later enemy spawns, including waves, stay immune.
+var _enemies_charm_immune := false
 var _max_radius := BattleUnit.DEFAULT_RADIUS
 ## (attacker_id, target_id) pairs collected during a tick, applied together.
 var _pending_attacks: Array[Vector2i] = []
@@ -238,6 +242,8 @@ func add_unit(
 	unit.bounds_entered = _body_inside(unit.position, unit.radius)
 	units.append(unit)
 	_alive_counts[team] += 1
+	if team == BattleUnit.Team.ENEMY and _enemies_charm_immune:
+		unit.charm_immune = true
 	_max_radius = maxf(_max_radius, unit.radius)
 	if unit_data != null and unit_data.id == &"scumqueen":
 		_spawn_slaves(unit)
@@ -788,6 +794,82 @@ func _advance_poison(unit: BattleUnit, dt: float) -> void:
 		unit.clear_poison()
 
 
+## Converts a living soldier to new_team for duration seconds, or refreshes that
+## timer when they are already on new_team. home_team is never rewritten.
+## A dead or immune soldier is left untouched. Returns true when the timer is set.
+func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CHARM_DURATION) -> bool:
+	var unit := get_unit(target_id)
+	if unit == null or not unit.alive or unit.charm_immune or duration <= 0.0:
+		return false
+	if new_team == unit.team:
+		if unit.charm_remaining <= 0.0:
+			return false
+		unit.charm_remaining = duration
+		return true
+	_alive_counts[unit.team] -= 1
+	_alive_counts[new_team] += 1
+	unit.team = new_team
+	unit.charm_remaining = duration
+	_release_formation_member(unit)
+	_drop_same_side_target(unit)
+	_empty_search_tick.erase(unit.id)
+	_check_result()
+	return true
+
+
+func _advance_charm(unit: BattleUnit, dt: float) -> void:
+	if unit.charm_remaining <= 0.0:
+		return
+	unit.charm_remaining = maxf(0.0, unit.charm_remaining - dt)
+	if unit.charm_remaining > 0.0000001:
+		return
+	unit.charm_remaining = 0.0
+	if not unit.alive or unit.team == unit.home_team:
+		return
+	_alive_counts[unit.team] -= 1
+	_alive_counts[unit.home_team] += 1
+	unit.team = unit.home_team
+	_release_formation_member(unit)
+	_drop_same_side_target(unit)
+	_empty_search_tick.erase(unit.id)
+	_check_result()
+
+
+## The charmed soldier stops chasing a new ally, and anyone now on that side
+## stops chasing them. The next update picks a legal target.
+func _drop_same_side_target(unit: BattleUnit) -> void:
+	_retarget(unit, BattleUnit.NO_TARGET)
+	for other in units:
+		if other.id == unit.id or other.target_id != unit.id:
+			continue
+		if other.team == unit.team:
+			_retarget(other, BattleUnit.NO_TARGET)
+			_empty_search_tick.erase(other.id)
+
+
+func _release_formation_member(unit: BattleUnit) -> void:
+	if unit.group_id == BattleUnit.NO_GROUP:
+		return
+	if unit.group_id >= 0 and unit.group_id < groups.size():
+		var group := groups[unit.group_id]
+		var kept: Array[int] = []
+		for member_id in group.member_ids:
+			if member_id != unit.id:
+				kept.append(member_id)
+		group.member_ids = kept
+	unit.group_id = BattleUnit.NO_GROUP
+	unit.flexible_commit = false
+
+
+## Marks every current enemy, and every enemy added later, as charm immune.
+## Used for a boss encounter. Friendly soldiers and their definitions stay as authored.
+func protect_enemies_from_charm() -> void:
+	_enemies_charm_immune = true
+	for unit in units:
+		if unit.team == BattleUnit.Team.ENEMY:
+			unit.charm_immune = true
+
+
 func _stamp_poison(shot: Projectile, source_id: int) -> void:
 	var source := get_unit(source_id)
 	if source == null or source.poison_chance <= 0.0 or source.poison_power <= 0 or source.poison_duration <= 0.0:
@@ -829,6 +911,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 	unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
 	if unit.health == 0:
 		_release_attacker(unit)
+		unit.clear_charm()
 		unit.alive = false
 		unit.cancel_invocation()
 		unit.set_attack_speed_bonus(0.0)
@@ -1261,6 +1344,7 @@ func _quiet_kill(unit: BattleUnit) -> void:
 		return
 	unit.health = 0
 	_release_attacker(unit)
+	unit.clear_charm()
 	unit.alive = false
 	unit.cancel_invocation()
 	unit.set_attack_speed_bonus(0.0)
@@ -1562,6 +1646,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_update_grouped_unit(unit, dt)
 		return
 	_advance_poison(unit, dt)
+	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
@@ -2574,6 +2659,7 @@ func _update_groups(dt: float) -> void:
 
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_poison(unit, dt)
+	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
