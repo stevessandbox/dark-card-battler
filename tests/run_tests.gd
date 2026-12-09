@@ -106,6 +106,7 @@ func _run() -> void:
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
 	_test_hobgoblin()
+	_test_business_gobber()
 	_test_blood_rain()
 	_test_slimebug_flee()
 	await _test_battlefield_presentation()
@@ -8740,6 +8741,93 @@ func _test_hobgoblin() -> void:
 		hob.position.x > hob_x + 20.0 and foe.health < foe_health and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1) and knight.max_health == 96 and bug.max_health == 40
 	)
 	view.queue_free()
+
+
+func _test_business_gobber() -> void:
+	print("--- business gobber ---")
+	var data := _unit(&"business_gobber")
+	var strike := _strike()
+	var sheet := UnitBattleSprite.presentation_for(&"business_gobber")
+	var loaded := load("res://data/presentation/business_gobber.tres") as UnitPresentation
+	var fresh := ArmyState.new()
+	var attack_clip: UnitClip = sheet.clip(&"attack") if sheet != null else null
+	var walk_clip: UnitClip = sheet.clip(&"walk") if sheet != null else null
+	var idle_clip: UnitClip = sheet.clip(&"idle") if sheet != null else null
+	var hit_clip: UnitClip = sheet.clip(&"hit") if sheet != null else null
+	var death_clip: UnitClip = sheet.clip(&"death") if sheet != null else null
+	_check(
+		"Business Gobber loads as an unrecruited Goblin melee soldier",
+		data != null and data.display_name == "Business Gobber" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 18.0) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"business_gobber") and not ArmyState.AVAILABLE_UNIT_IDS.has(&"business_gobber") and UnitEvolution.recipes_for(_content, &"business_gobber").is_empty() and strike.poison_chance == 0.0
+	)
+	_check(
+		"Business Gobber presentation is discovered with five clips and a frame-14 suitcase contact",
+		sheet != null and sheet == loaded and sheet.unit_id == &"business_gobber" and not sheet.mirror_artwork and not sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.46) and is_equal_approx(sheet.ground_offset, 116.0) and sheet.hit_animation_threshold == 10 and is_equal_approx(sheet.melee_lunge_distance, 16.0) and idle_clip != null and idle_clip.last_frame == 21 and idle_clip.loop and is_equal_approx(idle_clip.fps, 8.0) and walk_clip != null and walk_clip.last_frame == 17 and walk_clip.loop and is_equal_approx(walk_clip.fps, 9.0) and attack_clip != null and attack_clip.last_frame == 17 and attack_clip.contact_frame == 14 and is_equal_approx(attack_clip.fps, 13.0) and not attack_clip.loop and hit_clip != null and hit_clip.last_frame == 17 and is_equal_approx(hit_clip.fps, 14.0) and death_clip != null and death_clip.last_frame == 17 and is_equal_approx(death_clip.fps, 18.0) and not death_clip.loop and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"business_gobber"), 13.0 / 13.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"business_gobber"), 17.0 / 13.0)
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var gobber := sim.add_unit(data, strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(gobber)
+	view.set_process(false)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var idle_path := sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+	var idle_last := sprite.sprite_frames.get_frame_texture(&"idle", 20).resource_path
+	var walk_path := sprite.sprite_frames.get_frame_texture(&"walk", 16).resource_path
+	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 13).resource_path
+	var hit_path := sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
+	var death_path := sprite.sprite_frames.get_frame_texture(&"death", 16).resource_path
+	gobber.facing = Vector2.LEFT
+	sprite.sync(gobber, 0.016)
+	var faces_left := sprite.flip_h
+	gobber.facing = Vector2.RIGHT
+	sprite.sync(gobber, 0.016)
+	gobber.position += Vector2(4.0, 0.0)
+	sprite.sync(gobber, 0.016)
+	sprite.apply_body(1.0, false, -1.0)
+	var walking := sprite.animation == &"walk" and not sprite.flip_h
+	view.play_attack()
+	var swinging := sprite.animation == &"attack" and sprite.frame == 0
+	sprite.emit_signal("animation_finished")
+	view.play_hit(10)
+	var reacting := sprite.animation == &"hit"
+	view.play_death()
+	view._process(0.35)
+	_check(
+		"Business Gobber plays her own idle, walk, suitcase attack, hit and fading death",
+		sprite.sprite_frames.get_animation_loop(&"idle") and not sprite.sprite_frames.get_animation_loop(&"attack") and not sprite.sprite_frames.get_animation_loop(&"death") and sprite.sprite_frames.get_frame_count(&"idle") == 21 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and idle_path.ends_with("business_gobber_idle_01.png") and idle_last.ends_with("business_gobber_idle_21.png") and walk_path.ends_with("business_gobber_walk_17.png") and attack_path.ends_with("business_gobber_attack_14.png") and hit_path.ends_with("business_gobber_hit_01.png") and death_path.ends_with("business_gobber_death_17.png") and faces_left and walking and swinging and reacting and sprite.animation == &"death" and view.z_index == UnitView.Z_DEAD and is_equal_approx(sprite.scale.x, 0.46) and sprite.modulate.a < 1.0 and is_equal_approx(sprite.position.y, -116.0 * 0.46)
+	)
+	view.queue_free()
+
+	var fight := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := fight.add_unit(data, strike, BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var victim := fight.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(340.0, 300.0))
+	victim.attack = 0
+	victim.defense = 0
+	victim.move_speed = 0.0
+	var before := victim.health
+	fight.tick()
+	var held := victim.health == before and attacker.attack_motion_remaining > 17.0 / 13.0 - 0.02
+	_tick_for(fight, UnitBattleSprite.attack_contact_seconds(&"business_gobber"))
+	_check(
+		"the suitcase hit lands on frame 14 through the shared strike",
+		held and victim.health == before - 16 and attacker.attack_motion_remaining > 0.15 and is_equal_approx(attacker.attack_cooldown, 1.5 / 1.1) and is_equal_approx(attacker.attack_range, 18.0)
+	)
+
+	var trial: TrialData = _content.get_trial(&"business_gobber_field")
+	var field := BattleSetup.create_defined_trial(_content, trial)
+	var gobbers := 0
+	var knights := 0
+	if field != null:
+		for soldier in field.units:
+			if soldier.data.id == &"business_gobber":
+				gobbers += 1
+			elif soldier.data.id == &"knight":
+				knights += 1
+	_check(
+		"the Business Gobber field is one of her against one Knight",
+		trial != null and trial.display_name == "Business Gobber Field" and gobbers == 1 and knights == 1 and field.units.size() == 2
+	)
 
 
 func _test_blood_rain() -> void:

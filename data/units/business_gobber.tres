@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 72
+attack = 6
+defense = 2
+move_speed = 64.0
+attack_range = 18.0
+attack_speed = 1.1
+ability_ids = Array[StringName]([&"strike"])
+placeholder_color = Color(0.18, 0.22, 0.2, 1)
+id = &"business_gobber"
+family_id = &"goblin_infantry"
+combat_role = &"infantry"
+roster_order = 25
+display_name = "Business Gobber"
+description = "A Goblin in a suit who fights up close with her suitcase. Provisional, matching the Hobgoblin baseline: 72 health, attack 6, defense 2, move 64, melee range 18, attack speed 1.1. The shared Strike adds 10 power. She is not recruitable, and no evolution cost is set. Bribery is not part of this attack."
