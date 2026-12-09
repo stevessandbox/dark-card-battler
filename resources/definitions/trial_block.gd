@@ -16,3 +16,5 @@ extends Resource
 ## False places the soldiers with the formation and then lets each one fight alone.
 ## Existing trials leave this on, so they stay formed.
 @export var grouped: bool = true
+## Spawned health when greater than 0. Zero keeps the unit definition's health.
+@export var health_override: int = 0

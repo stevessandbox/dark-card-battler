@@ -1306,6 +1306,10 @@ func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.N
 		if away.length_squared() > 0.0001:
 			view.set_recoil_direction(away.normalized())
 	view.play_hit(amount, false, impact)
+	if attacker_id < 0 or _simulation == null or attacker_id >= _simulation.units.size():
+		return
+	if BriberyEffect.plays_for(_simulation.units[attacker_id], amount):
+		view.play_bribery()
 
 
 func _on_unit_died(unit_id: int) -> void:

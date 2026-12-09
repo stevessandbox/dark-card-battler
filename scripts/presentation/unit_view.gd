@@ -164,6 +164,17 @@ func _charm_tenths() -> int:
 	return maxi(0, int(round(_unit.charm_remaining * 10.0)))
 
 
+## Money over this soldier. A second hit restarts the same effect.
+func play_bribery() -> void:
+	var host: Node = _sprite if _sprite != null else self
+	var effect := host.get_node_or_null("Bribery") as BriberyEffect
+	if effect == null or effect.is_queued_for_deletion():
+		effect = BriberyEffect.new()
+		effect.name = "Bribery"
+		host.add_child(effect)
+	effect.restart()
+
+
 func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
 	# An active hit clip owns the body. Another blow only adds its number.
 	# A killing blow leaves the body for the death clip.

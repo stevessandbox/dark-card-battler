@@ -58,6 +58,7 @@ func _run() -> void:
 	_test_gobber_charm()
 	_test_charm_victory()
 	await _test_charm_indicator()
+	_test_bribery()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -3203,8 +3204,8 @@ func _test_gobber_charm() -> void:
 	var poison_before := BattleSimulation.poison_proc(12, 3, 7, 0.5)
 	BattleSimulation.charm_proc(12, 3, 7, 0.2)
 	_check(
-		"Business Gobber is configured for a 20 percent Charm of 10 seconds, on her own roll",
-		is_equal_approx(data.charm_chance, 0.2) and is_equal_approx(data.charm_duration, 10.0) and is_equal_approx(_unit(&"footman").charm_chance, 0.0) and is_equal_approx(copied_gobber.charm_chance, 0.2) and is_equal_approx(copied_gobber.charm_duration, 10.0) and repeated and not BattleSimulation.charm_proc(4, 1, 2, 0.0) and BattleSimulation.charm_proc(4, 1, 2, 1.0) and charm_hits > 0 and charm_misses > 0 and separated and poison_before == BattleSimulation.poison_proc(12, 3, 7, 0.5) and not BattleSimulation.poison_proc(4, 1, 2, 0.0) and BattleSimulation.poison_proc(4, 1, 2, 1.0)
+		"Business Gobber is configured for a 30 percent Charm of 6 seconds, on her own roll",
+		is_equal_approx(data.charm_chance, 0.3) and is_equal_approx(data.charm_duration, 6.0) and is_equal_approx(_unit(&"footman").charm_chance, 0.0) and is_equal_approx(copied_gobber.charm_chance, 0.3) and is_equal_approx(copied_gobber.charm_duration, 6.0) and repeated and not BattleSimulation.charm_proc(4, 1, 2, 0.0) and BattleSimulation.charm_proc(4, 1, 2, 1.0) and charm_hits > 0 and charm_misses > 0 and separated and poison_before == BattleSimulation.poison_proc(12, 3, 7, 0.5) and not BattleSimulation.poison_proc(4, 1, 2, 0.0) and BattleSimulation.poison_proc(4, 1, 2, 1.0)
 	)
 
 	var proc_pad := -1
@@ -3233,8 +3234,8 @@ func _test_gobber_charm() -> void:
 	var miss_target: BattleUnit = miss_again["target"]
 	var miss_again_drop := _await_gobber_hit(miss_again["sim"], miss_target, 90)
 	_check(
-		"a successful suitcase hit Charms when the 20 percent roll succeeds, and the same setup repeats",
-		proc_pad >= 0 and proc_target.team == BattleUnit.Team.FRIENDLY and proc_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(proc_target.charm_remaining, 10.0) and proc_drop > 0 and proc_again_drop == proc_drop and proc_again["sim"].alive_count(BattleUnit.Team.FRIENDLY) == proc_pad + 2 and proc_again["sim"].alive_count(BattleUnit.Team.ENEMY) == 1
+		"a successful suitcase hit Charms when the 30 percent roll succeeds, and the same setup repeats",
+		proc_pad >= 0 and proc_target.team == BattleUnit.Team.FRIENDLY and proc_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(proc_target.charm_remaining, 6.0) and proc_drop > 0 and proc_again_drop == proc_drop and proc_again["sim"].alive_count(BattleUnit.Team.FRIENDLY) == proc_pad + 2 and proc_again["sim"].alive_count(BattleUnit.Team.ENEMY) == 1
 	)
 	_check(
 		"a successful suitcase hit still deals its damage when the Charm roll fails",
@@ -3276,7 +3277,7 @@ func _test_gobber_charm() -> void:
 	var refreshed := refresh_sim.apply_charm(refresh_target.id, refresh_gobber.team, refresh_gobber.charm_duration)
 	_check(
 		"Charm already on Business Gobber's side refreshes to her configured duration without moving living counts",
-		refreshed and worn < 9.5 and refresh_target.team == BattleUnit.Team.FRIENDLY and refresh_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(refresh_target.charm_remaining, 10.0) and refresh_sim.alive_count(BattleUnit.Team.FRIENDLY) == refresh_friendly and refresh_sim.alive_count(BattleUnit.Team.ENEMY) == refresh_enemy
+		refreshed and worn < 5.5 and worn > 4.5 and refresh_target.team == BattleUnit.Team.FRIENDLY and refresh_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(refresh_target.charm_remaining, 6.0) and refresh_sim.alive_count(BattleUnit.Team.FRIENDLY) == refresh_friendly and refresh_sim.alive_count(BattleUnit.Team.ENEMY) == refresh_enemy
 	)
 
 	var reversal := _gobber_bribe_sim(proc_pad)
@@ -3289,7 +3290,7 @@ func _test_gobber_charm() -> void:
 	var second_drop := _await_gobber_hit(reversal_sim, reversal_target, 180)
 	_check(
 		"a later suitcase hit can Charm the target back onto Business Gobber's side",
-		turned_back and second_drop > 0 and reversal_target.team == BattleUnit.Team.FRIENDLY and reversal_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(reversal_target.charm_remaining, 10.0) and reversal_sim.result == BattleSimulation.Result.ONGOING
+		turned_back and second_drop > 0 and reversal_target.team == BattleUnit.Team.FRIENDLY and reversal_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(reversal_target.charm_remaining, 6.0) and reversal_sim.result == BattleSimulation.Result.ONGOING
 	)
 
 	var evaded := _gobber_bribe_sim(0)
@@ -3464,6 +3465,129 @@ func _test_charm_indicator() -> void:
 	)
 	friendly_view.queue_free()
 	enemy_view.queue_free()
+
+
+func _bribe_watch(chance: float) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var strike := _strike()
+	var gobber := sim.add_unit(_unit(&"business_gobber"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var target := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(418.0, 400.0))
+	var keeper := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	gobber.move_speed = 0.0
+	gobber.charm_chance = chance
+	target.move_speed = 0.0
+	target.attack = 0
+	target.health = 400
+	target.max_health = 400
+	keeper.move_speed = 0.0
+	keeper.attack = 0
+	var bribes: Array[int] = []
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, _impact: int) -> void:
+		if BriberyEffect.plays_for(sim.get_unit(attacker_id), amount):
+			bribes.append(unit_id)
+	)
+	return {"sim": sim, "gobber": gobber, "target": target, "bribes": bribes}
+
+
+func _test_bribery() -> void:
+	print("--- bribery money ---")
+	var art := BriberyEffect.money_texture() as AtlasTexture
+	var plain := _bribe_watch(0.0)
+	var plain_target: BattleUnit = plain["target"]
+	var plain_drop := _await_gobber_hit(plain["sim"], plain_target, 90)
+	var plain_bribes: Array = plain["bribes"]
+	_check(
+		"a suitcase hit plays money even when Charm does not proc",
+		art != null and art.region == Rect2(0, 0, BriberyEffect.CELL, BriberyEffect.CELL) and art.atlas.get_width() == 1280 and art.filter_clip and is_equal_approx(BriberyEffect.DURATION, 0.45) and is_equal_approx(BriberyEffect.GROWTH, 1.3) and plain_drop > 0 and plain_target.team == BattleUnit.Team.ENEMY and plain_target.charm_remaining == 0.0 and plain_bribes.size() == 1 and int(plain_bribes[0]) == plain_target.id
+	)
+
+	var charmed := _bribe_watch(1.0)
+	var charmed_target: BattleUnit = charmed["target"]
+	_await_gobber_hit(charmed["sim"], charmed_target, 90)
+	var charmed_bribes: Array = charmed["bribes"]
+	_check(
+		"a Charming suitcase hit still plays money",
+		charmed_target.team == BattleUnit.Team.FRIENDLY and charmed_bribes.size() == 1
+	)
+
+	var immune := _bribe_watch(1.0)
+	var immune_target: BattleUnit = immune["target"]
+	immune_target.charm_immune = true
+	var immune_drop := _await_gobber_hit(immune["sim"], immune_target, 90)
+	var immune_bribes: Array = immune["bribes"]
+	var boss := _bribe_watch(1.0)
+	var boss_sim: BattleSimulation = boss["sim"]
+	var boss_target: BattleUnit = boss["target"]
+	boss_sim.protect_enemies_from_charm()
+	var boss_drop := _await_gobber_hit(boss_sim, boss_target, 90)
+	var boss_bribes: Array = boss["bribes"]
+	_check(
+		"immune and boss-protected targets still get the money effect",
+		immune_drop > 0 and immune_target.team == BattleUnit.Team.ENEMY and immune_bribes.size() == 1 and boss_drop > 0 and boss_target.charm_immune and boss_target.team == BattleUnit.Team.ENEMY and boss_bribes.size() == 1
+	)
+
+	var evaded := _bribe_watch(1.0)
+	var evaded_target: BattleUnit = evaded["target"]
+	evaded_target.evasion = 1.0
+	var evaded_health := evaded_target.health
+	_tick_for(evaded["sim"], 1.5)
+	var missed := _bribe_watch(1.0)
+	var missed_sim: BattleSimulation = missed["sim"]
+	var missed_target: BattleUnit = missed["target"]
+	var missed_health := missed_target.health
+	missed_sim.tick()
+	missed_sim.apply_charm(missed_target.id, BattleUnit.Team.FRIENDLY, 10.0)
+	_tick_for(missed_sim, 1.2)
+	var other := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := other.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var other_bribes: Array[int] = []
+	other.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, _impact: int) -> void:
+		if BriberyEffect.plays_for(other.get_unit(attacker_id), amount):
+			other_bribes.append(unit_id)
+	)
+	other.inflict_damage(other.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 200.0)), 4, soldier.id)
+	var evaded_bribes: Array = evaded["bribes"]
+	var missed_bribes: Array = missed["bribes"]
+	_check(
+		"evades, cancelled strikes, and other attackers do not play money",
+		evaded_target.health == evaded_health and evaded_bribes.is_empty() and missed_target.health == missed_health and missed_bribes.is_empty() and other_bribes.is_empty() and not BriberyEffect.plays_for(soldier, 4) and not BriberyEffect.plays_for(null, 4) and not BriberyEffect.plays_for(plain["gobber"], 0)
+	)
+
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	var first := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(300.0, 300.0))
+	var second := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 300.0))
+	var first_view: UnitView = scene.instantiate()
+	var second_view: UnitView = scene.instantiate()
+	root.add_child(first_view)
+	root.add_child(second_view)
+	first_view.setup(first)
+	second_view.setup(second)
+	first_view.set_process(false)
+	second_view.set_process(false)
+	first_view.play_bribery()
+	var sprite := first_view.get_node("UnitSprite") as UnitBattleSprite
+	var effect := sprite.get_node("Bribery") as BriberyEffect
+	effect._process(0.2)
+	var opened := effect.scale.x > BriberyEffect.START_SCALE and effect.scale.x < BriberyEffect.START_SCALE * BriberyEffect.GROWTH and effect.modulate.a < BriberyEffect.OPACITY and effect.modulate.a > 0.0
+	first_view.play_bribery()
+	second_view.play_bribery()
+	var second_effect := second_view.get_node("UnitSprite").get_node("Bribery") as BriberyEffect
+	var money_nodes := 0
+	for child in sprite.get_children():
+		if child.name == "Bribery":
+			money_nodes += 1
+	var restarted := money_nodes == 1 and effect.age() == 0.0 and is_equal_approx(effect.scale.x, BriberyEffect.START_SCALE) and effect != second_effect and is_equal_approx(effect.modulate.a, BriberyEffect.OPACITY)
+	var status := first_view.get_node("Status") as Node2D
+	var floater := first_view.get_node("DamageFloater") as Node2D
+	var layered := effect.get_parent() == sprite and effect.z_index == 0 and status.z_index == 1 and floater.z_index == 3 and effect.texture == BriberyEffect.money_texture()
+	effect._process(BriberyEffect.DURATION)
+	_check(
+		"money restarts on the same target, runs beside another target, and then clears",
+		opened and restarted and layered and effect.is_queued_for_deletion() and is_instance_valid(second_effect) and not second_effect.is_queued_for_deletion()
+	)
+	first_view.queue_free()
+	second_view.queue_free()
 
 
 func _test_formation_identity() -> void:
@@ -9914,16 +10038,49 @@ func _test_business_gobber() -> void:
 	var field := BattleSetup.create_defined_trial(_content, trial)
 	var gobbers := 0
 	var knights := 0
+	var field_gobber: BattleUnit = null
+	var field_knight: BattleUnit = null
 	if field != null:
 		for soldier in field.units:
 			if soldier.data.id == &"business_gobber":
 				gobbers += 1
+				field_gobber = soldier
 			elif soldier.data.id == &"knight":
 				knights += 1
+				field_knight = soldier
 	_check(
 		"the Business Gobber field is one of her against one Knight",
-		trial != null and trial.display_name == "Business Gobber Field" and gobbers == 1 and knights == 1 and field.units.size() == 2
+		trial != null and trial.display_name == "Business Gobber Field" and gobbers == 1 and knights == 1 and field.units.size() == 2 and data.max_health == 72 and field_gobber.data == data and field_gobber.health == 120 and field_gobber.max_health == 120 and field_knight.health == 96 and field_knight.max_health == 96 and is_equal_approx(field_gobber.charm_chance, 0.3) and is_equal_approx(field_gobber.charm_duration, 6.0) and is_equal_approx(field_knight.charm_chance, 0.0) and not field_knight.charm_immune
 	)
+	var hit_ticks: Array[int] = []
+	var early_charm := false
+	var charmed := false
+	var knight_blows := 0
+	if field != null and field_knight != null and field_gobber != null:
+		while field.result == BattleSimulation.Result.ONGOING and field.tick_count < 800 and hit_ticks.size() < 6:
+			var knight_health := field_knight.health
+			var gobber_health := field_gobber.health
+			field.tick()
+			if field_gobber.health < gobber_health:
+				knight_blows += 1
+			if field_knight.health < knight_health:
+				hit_ticks.append(field.tick_count)
+				if hit_ticks.size() < 6 and (field_knight.team != BattleUnit.Team.ENEMY or field_knight.charm_remaining > 0.0):
+					early_charm = true
+				elif hit_ticks.size() == 6:
+					charmed = field_knight.team == BattleUnit.Team.FRIENDLY and field_knight.home_team == BattleUnit.Team.ENEMY and is_equal_approx(field_knight.charm_remaining, 6.0) and field.result == BattleSimulation.Result.VICTORY and field_gobber.alive and field_gobber.health == 15
+	var expected_ticks: Array[int] = [240, 322, 404, 486, 568, 650]
+	var rolls_match := not BattleSimulation.charm_proc(240, 0, 1, 0.3) and not BattleSimulation.charm_proc(322, 0, 1, 0.3) and not BattleSimulation.charm_proc(404, 0, 1, 0.3) and not BattleSimulation.charm_proc(486, 0, 1, 0.3) and not BattleSimulation.charm_proc(568, 0, 1, 0.3) and BattleSimulation.charm_proc(650, 0, 1, 0.3)
+	var knight_view := UnitView.new()
+	root.add_child(knight_view)
+	if field_knight != null:
+		knight_view.setup(field_knight)
+	_check(
+		"the field's sixth suitcase hit Charms the Knight, shows the heart, and wins",
+		hit_ticks == expected_ticks and not early_charm and charmed and rolls_match and knight_blows == 7 and knight_view.shows_charm() and knight_view.charm_caption() == "♥ 6.0s" and field.alive_count(BattleUnit.Team.ENEMY) == 0 and field.alive_count(BattleUnit.Team.FRIENDLY) == 2,
+		"hits %s blows %d gobber %d" % [hit_ticks, knight_blows, field_gobber.health if field_gobber != null else -1]
+	)
+	knight_view.queue_free()
 
 
 func _test_blood_rain() -> void:

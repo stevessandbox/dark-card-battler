@@ -12,6 +12,7 @@ formation_id = &"line"
 doctrine = 1
 centre = Vector2(420, 400)
 facing = Vector2(1, 0)
+health_override = 120
 
 [sub_resource type="Resource" id="block_knight"]
 script = ExtResource("2_block")
