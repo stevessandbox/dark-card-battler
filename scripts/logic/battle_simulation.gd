@@ -281,6 +281,105 @@ func _escort_step_facing(queen: BattleUnit, step: Vector2) -> Vector2:
 	return step.normalized()
 
 
+## Largest step along `direction` that keeps carry + step inside the speed budget.
+## Carry is kept whole, so matching her walk is not spent on the detour.
+func _escort_budget(carry: Vector2, direction: Vector2, budget: float) -> float:
+	if direction.length_squared() < 0.000001:
+		return 0.0
+	var forward := carry.dot(direction)
+	var spare := budget * budget - carry.length_squared()
+	var disc := forward * forward + spare
+	if disc <= 0.0:
+		return 0.0
+	return maxf(-forward + sqrt(disc), 0.0)
+
+
+## Shortens a relative step until it fits beside her travel. A Slave already on
+## this side of the ring keeps its gap by slowing down, so the tangent itself is
+## not bent outward. Nothing is allowed to step into the Scumqueen.
+func _escort_fit(unit: BattleUnit, queen: BattleUnit, carry: Vector2, relative: Vector2, budget: float) -> Vector2:
+	var step := relative
+	if step.length_squared() > 0.000001:
+		var fitted := minf(_escort_budget(carry, step.normalized(), budget), step.length())
+		step = step.normalized() * fitted
+	var keep := unit.radius * 2.0 + PERSONAL_SPACE + 6.0
+	var orbit := _escort_orbit_sign(queen.id, unit.id)
+	for other in units:
+		if other == unit or not other.alive or other.leader_id != queen.id:
+			continue
+		if absf(_escort_orbit_sign(queen.id, other.id) - orbit) > 0.01:
+			continue
+		var between := other.position - unit.position
+		var dist := between.length()
+		if dist < 0.01 or dist >= keep + 4.0 or step.length_squared() < 0.000001:
+			continue
+		var closing := step.dot(between / dist)
+		var room := maxf(dist - keep, 0.0)
+		if closing > room and closing > 0.0001:
+			step *= room / closing
+	# Keep the paced step on the escort ring. A dip inside her personal circle
+	# makes the later tangent step outward instead of around her.
+	var radial := unit.position + carry - queen.position
+	var radius := radial.length()
+	if radius > 0.01 and step.length_squared() > 0.000001:
+		var radial_n := radial / radius
+		var radial_step := step.dot(radial_n)
+		var target := clampf(radius + radial_step, ESCORT_RING - 0.25, ESCORT_RING + 2.0)
+		step += radial_n * (target - radius - radial_step)
+	elif radius > 0.01 and radius < ESCORT_RING - 0.25:
+		step += radial / radius * minf(ESCORT_RING - radius, 0.35)
+	if step.length_squared() > 0.000001:
+		var fitted_again := minf(_escort_budget(carry, step.normalized(), budget), step.length())
+		step = step.normalized() * fitted_again
+	return carry + step
+
+
+## Both flanks and the centre circle the same way. The rear flank waits until the
+## other two are in their slots, so the three of them do not meet on her nose,
+## where the spare speed can no longer step around a body.
+func _escort_orbit_sign(_queen_id: int, _slave_id: int) -> float:
+	return 1.0
+
+
+func _escort_yields_crossing(unit: BattleUnit, queen: BattleUnit) -> bool:
+	if _escort_index(queen.id, unit.id) != 2:
+		return false
+	for slave_id in slaves_of(queen.id):
+		if slave_id == unit.id:
+			continue
+		var other := get_unit(slave_id)
+		if other == null:
+			continue
+		if other.position.distance_to(escort_slot(queen.id, slave_id)) > SLAVE_FOLLOW_DEAD_ZONE:
+			return true
+	return false
+
+
+## Tangent around the Scumqueen while she stands on the straight route.
+## The shorter arc is used once the slot is off the opposite side of her. A full
+## about-face keeps a stable direction so the three Slaves do not trade sides.
+func _escort_ring_direction(unit: BattleUnit, queen: BattleUnit, frame: Vector2, slot: Vector2) -> Vector2:
+	var radial := frame - queen.position
+	var radius := radial.length()
+	if radius < 0.01:
+		return Vector2.ZERO
+	var tangent := radial.orthogonal().normalized()
+	var to_slot := slot - queen.position
+	var radial_n := radial / radius
+	var tangential := to_slot - radial_n * to_slot.dot(radial_n)
+	var sign := _escort_orbit_sign(queen.id, unit.id)
+	# Near the opposite side of her both arcs are the same length. Keep the
+	# stable direction there. A partial turn, where one arc is clearly shorter,
+	# follows that arc.
+	if tangential.length_squared() > 400.0:
+		sign = 1.0 if tangent.dot(tangential) >= 0.0 else -1.0
+	unit.steer_side = int(sign)
+	unit.steer_blocker_id = queen.id
+	unit.steer_anchor = Vector2(-1.0, 0.0)
+	var gain := clampf((radius - ESCORT_RING) / 36.0, -0.65, 0.75)
+	return (tangent * sign - radial_n * gain).normalized()
+
+
 ## Walks a linked Slave onto its escort slot. Escort and return share this path.
 func _update_escort(unit: BattleUnit, dt: float) -> void:
 	unit.target_id = BattleUnit.NO_TARGET
@@ -289,17 +388,47 @@ func _update_escort(unit: BattleUnit, dt: float) -> void:
 	if queen == null:
 		return
 	var slot := escort_slot(queen.id, unit.id)
-	var delta := slot - unit.position
+	var budget := _travel_speed(unit) * dt
+	# A separation nudge is not a stride. Match her only when this tick's travel
+	# is a real step along the way she is facing. The slot is then measured
+	# from where that step puts the Slave.
+	var travel := queen.travel
+	var travel_sq := travel.length_squared()
+	var facing := queen.facing
+	if facing.length_squared() < 0.0001:
+		facing = Vector2.RIGHT
+	var matching := travel_sq >= 0.81 and travel_sq <= 64.0 and travel.normalized().dot(facing.normalized()) > 0.85
+	var carry := travel.limit_length(budget) if matching else Vector2.ZERO
+	var frame := unit.position + carry
+	var delta := slot - frame
 	var distance := delta.length()
 	if distance <= SLAVE_FOLLOW_DEAD_ZONE:
-		var carry := queen.travel.limit_length(8.0)
-		if carry.length_squared() > 0.0001:
-			_relocate(unit, unit.position + carry.limit_length(_travel_speed(unit) * dt))
+		var stick := travel.limit_length(8.0).limit_length(budget)
+		if stick.length_squared() > 0.0001:
+			_relocate(unit, unit.position + stick)
 		unit.facing = queen.facing
 		_clear_steer(unit)
 		return
 	var origin := unit.position
-	_move_toward(unit, slot, dt, 1.0, 1.0)
+	if not matching:
+		if unit.steer_anchor.x < 0.0:
+			_clear_steer(unit)
+		_move_toward(unit, slot, dt, 1.0, 1.0)
+	else:
+		var direction := Vector2.ZERO
+		var queen_body := unit.radius + queen.radius + PERSONAL_SPACE
+		if _escort_yields_crossing(unit, queen):
+			direction = Vector2.ZERO
+		elif distance > 28.0 and _segment_hits(frame, slot, queen.position, queen_body):
+			direction = _escort_ring_direction(unit, queen, frame, slot)
+		elif distance > 0.01:
+			# Close to the slot, or the line is already clear: finish on the slot.
+			# The moving-friend waypoint walks off the ring, so this step stays direct.
+			direction = delta / distance
+		var along := minf(_escort_budget(carry, direction, budget), distance)
+		var combined := _escort_fit(unit, queen, carry, direction * along, budget)
+		_relocate(unit, unit.position + combined)
+		unit.move_step_requested = along
 	var moved := unit.position - origin
 	if moved.length_squared() > 0.0001:
 		unit.facing = _escort_step_facing(queen, moved)

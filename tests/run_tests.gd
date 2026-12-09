@@ -6332,7 +6332,7 @@ func _test_slave_presentation() -> void:
 	var death: UnitClip = sheet.clip(&"death") if sheet != null else null
 	_check(
 		"the Human Slave presentation loads five clips and holds the death frame",
-		sheet != null and sheet.unit_id == &"slave" and idle != null and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 12.0) and not attack.loop and attack.contact_frame == 0 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 17 and is_equal_approx(death.fps, 18.0) and death.file_prefix == "slave_death" and death.sheet_columns == 0 and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 8 and is_equal_approx(sheet.visual_scale, 0.5) and is_equal_approx(sheet.ground_offset, 119.0)
+		sheet != null and sheet.unit_id == &"slave" and idle != null and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and walk != null and walk.folder == "walk" and walk.last_frame == 17 and is_equal_approx(walk.fps, 9.0) and walk.loop and attack != null and attack.last_frame == 17 and is_equal_approx(attack.fps, 12.0) and not attack.loop and attack.contact_frame == 0 and hit != null and hit.last_frame == 17 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.last_frame == 17 and is_equal_approx(death.fps, 18.0) and death.file_prefix == "slave_death" and death.sheet_columns == 0 and not death.loop and sheet.death_holds_frame and sheet.hit_animation_threshold == 8 and is_equal_approx(sheet.visual_scale, 0.45) and is_equal_approx(sheet.ground_offset, 119.0)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var data := UnitData.new()
@@ -6349,7 +6349,17 @@ func _test_slave_presentation() -> void:
 	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 0).resource_path
 	var hit_path := sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
 	var death_path := sprite.sprite_frames.get_frame_texture(&"death", 16).resource_path
+	var idle_scale := sprite.scale.x
+	var shadow := view.get_node("Shadow") as Node2D
+	var shadow_scale := shadow.scale.x
+	sprite.sync(body, 0.016)
+	body.position += Vector2(2.0, 0.0)
+	sprite.sync(body, 0.016)
+	sprite.apply_body(1.0, false, -1.0)
+	var walking := sprite.animation == &"walk"
+	var walk_scale := sprite.scale.x
 	view.play_attack()
+	var attack_scale := sprite.scale.x
 	var swinging := sprite.animation == &"attack" and sprite.frame == 0
 	sprite.emit_signal("animation_finished")
 	view.set_recoil_direction(Vector2.RIGHT)
@@ -6357,13 +6367,24 @@ func _test_slave_presentation() -> void:
 	var light := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 	view.play_hit(8)
 	var heavy := sprite.animation == &"hit" and view.jolt_offset() == Vector2.ZERO
+	var hit_scale := sprite.scale.x
 	view.play_death()
 	sprite.frame = 16
 	sprite.emit_signal("animation_finished")
 	view._process(1.0)
 	_check(
 		"the Human Slave idle, walk, attack, hit and death clips play from his frames",
-		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 18.0) and not sprite.sprite_frames.get_animation_loop(&"death") and idle_path.ends_with("slave_idle_01.png") and walk_path.ends_with("slave_walk_01.png") and attack_path.ends_with("slave_attack_01.png") and hit_path.ends_with("slave_hit_01.png") and death_path.ends_with("slave_death_17.png") and swinging and light and heavy and sprite.animation == &"death" and sprite.frame == 16 and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -119.0 * 0.5) and body.position == Vector2(400.0, 400.0)
+		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 18.0) and not sprite.sprite_frames.get_animation_loop(&"death") and idle_path.ends_with("slave_idle_01.png") and walk_path.ends_with("slave_walk_01.png") and attack_path.ends_with("slave_attack_01.png") and hit_path.ends_with("slave_hit_01.png") and death_path.ends_with("slave_death_17.png") and swinging and light and heavy and sprite.animation == &"death" and sprite.frame == 16 and is_equal_approx(sprite.scale.x, 0.45) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and body.position == Vector2(402.0, 400.0)
+	)
+	var death_scale := sprite.scale.x
+	var slave_data := load("res://data/units/slave.tres") as UnitData
+	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
+	var bug_sheet := UnitBattleSprite.presentation_for(&"slimebug")
+	var queen_sheet := UnitBattleSprite.presentation_for(&"scumqueen")
+	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
+	_check(
+		"the Human Slave draws at 90 percent of his previous size and the other units keep theirs",
+		is_equal_approx(sheet.visual_scale, 0.5 * 0.9) and is_equal_approx(idle_scale, 0.45) and walking and is_equal_approx(walk_scale, 0.45) and is_equal_approx(attack_scale, 0.45) and is_equal_approx(hit_scale, 0.45) and is_equal_approx(death_scale, 0.45) and is_equal_approx(shadow_scale, 0.45) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and is_equal_approx(slave_data.body_radius, 14.0) and is_equal_approx(slave_data.move_speed, 63.0) and is_equal_approx(slave_data.attack_range, 8.0) and is_equal_approx(BattleSimulation.ESCORT_RING, 78.0) and is_equal_approx(knight_sheet.visual_scale, 0.5) and is_equal_approx(bug_sheet.visual_scale, 0.36) and is_equal_approx(queen_sheet.visual_scale, 0.56) and is_equal_approx(bucket_sheet.visual_scale, 0.44)
 	)
 	view.queue_free()
 
@@ -6735,22 +6756,20 @@ func _test_scumqueen_escort() -> void:
 		yaw_sim.tick()
 	yaw_foe.position = Vector2(yaw_queen.position.x + 420.0, yaw_queen.position.y + 90.0)
 	var kept := true
-	var caught := false
+	var ahead := true
 	for _step in 8:
 		var lower := yaw_sim.get_unit(yaw_ids[2])
-		var correction_from := lower.position
 		yaw_sim.tick()
-		var correction := lower.position - correction_from
 		var march := yaw_queen.facing
-		var along := correction.dot(march)
-		var across := absf(correction.dot(march.orthogonal()))
-		if along < 0.0 and absf(along) < across:
-			caught = true
-			if lower.target_id != BattleUnit.NO_TARGET or lower.facing.dot(march) <= 0.0:
-				kept = false
+		if lower.target_id != BattleUnit.NO_TARGET or lower.facing.dot(march) <= 0.5:
+			kept = false
+		if (lower.position - yaw_queen.position).dot(march) <= 0.0:
+			ahead = false
+		if lower.position.distance_to(yaw_sim.escort_slot(yaw_queen.id, yaw_ids[2])) > 36.0:
+			ahead = false
 	_check(
 		"the lower escort keeps the march facing through a sideways slot correction",
-		bottom_is_last and caught and kept
+		bottom_is_last and kept and ahead
 	)
 
 	anchor.position = queen.position + Vector2(-400.0, 0.0)
@@ -6820,6 +6839,61 @@ func _test_scumqueen_escort() -> void:
 			recovered = true
 			break
 	_check("the forward escort reforms when she turns while stopped or walking", spin_ok and held_walk and recovered)
+
+	var budget_sim := BattleSimulation.new(Rect2(-30000.0, -8000.0, 60000.0, 16000.0))
+	var budget_foe := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(400.0, 400.0), budget_sim)
+	var budget_queen := budget_sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(1100.0, 400.0))
+	_park_queen(budget_queen)
+	var budget_ids := budget_sim.slaves_of(budget_queen.id)
+	var budget_listed := budget_ids.duplicate()
+	for slave_id in budget_ids:
+		budget_sim.get_unit(slave_id).attack_range = 0.0
+	budget_foe.position = budget_queen.position + Vector2(800.0, 0.0)
+	var budget_clear := true
+	var formed := false
+	for _step in 800:
+		budget_sim.tick()
+		if not _escort_bodies_clear(budget_sim, budget_queen.id):
+			budget_clear = false
+		if _escort_ready(budget_sim, budget_queen.id) and budget_queen.facing.x > 0.9 and budget_sim.slaves_of(budget_queen.id) == budget_listed:
+			formed = true
+			break
+	for _step in 1500:
+		budget_foe.position = budget_queen.position + Vector2(-900.0, 0.0)
+		budget_queen.position += Vector2(-1.0, 0.0)
+		budget_sim.tick()
+		if not _escort_bodies_clear(budget_sim, budget_queen.id):
+			budget_clear = false
+	for _step in 1500:
+		budget_foe.position = budget_queen.position + Vector2(900.0, 0.0)
+		budget_queen.position += Vector2(1.0, 0.0)
+		budget_sim.tick()
+		if not _escort_bodies_clear(budget_sim, budget_queen.id):
+			budget_clear = false
+	var about_face := false
+	for _step in 8000:
+		budget_foe.position = budget_queen.position + Vector2(-900.0, 0.0)
+		budget_queen.position += Vector2(-1.0, 0.0)
+		budget_sim.tick()
+		if not _escort_bodies_clear(budget_sim, budget_queen.id):
+			budget_clear = false
+		if _escort_ready(budget_sim, budget_queen.id) and budget_queen.facing.x < -0.9 and budget_sim.slaves_of(budget_queen.id) == budget_listed:
+			about_face = true
+			break
+	var about_again := false
+	for _step in 8000:
+		budget_foe.position = budget_queen.position + Vector2(900.0, 0.0)
+		budget_queen.position += Vector2(1.0, 0.0)
+		budget_sim.tick()
+		if not _escort_bodies_clear(budget_sim, budget_queen.id):
+			budget_clear = false
+		if _escort_ready(budget_sim, budget_queen.id) and budget_queen.facing.x > 0.9 and budget_sim.slaves_of(budget_queen.id) == budget_listed:
+			about_again = true
+			break
+	_check(
+		"slaves keep pace around a full-speed about-face and return to their own slots",
+		formed and about_face and about_again and budget_clear
+	)
 
 	var field := BattleSimulation.new(BattleSetup.ARENA)
 	var east := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 200.0), field)
@@ -7378,7 +7452,7 @@ func _test_scumqueen_linked_death() -> void:
 	linked_sprite.frame = 16
 	linked_sprite.emit_signal("animation_finished")
 	linked_view._process(1.0)
-	var linked_pose := linked_sprite.animation == &"death" and linked_sprite.frame == 16 and linked_path.ends_with("slave_death_17.png") and is_equal_approx(linked_sprite.modulate.a, 1.0) and is_equal_approx(linked_sprite.scale.x, 0.5)
+	var linked_pose := linked_sprite.animation == &"death" and linked_sprite.frame == 16 and linked_path.ends_with("slave_death_17.png") and is_equal_approx(linked_sprite.modulate.a, 1.0) and is_equal_approx(linked_sprite.scale.x, 0.45)
 	linked_view.queue_free()
 	var linked := died.size() == 4 and died[1] == ids[1] and died[2] == ids[2] and died[3] == queen.id
 	var quiet := damaged == [fallen.id, queen.id]
