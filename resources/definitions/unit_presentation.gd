@@ -41,6 +41,18 @@ extends Resource
 @export_group("")
 ## Logical pixels covered by one full walk cycle.
 @export var stride_length: float = 48.0
+## Speed of a committed charge, in logical pixels per second. Separate from the
+## catalog move speed. 0 uses the gallop clip's own cadence when that clip exists.
+@export var charge_speed: float = 0.0
+## Playback rate of the charge gallop and the lance that follows it, in frames
+## per second. 0 keeps the gallop locked to travel speed and plays the lance at
+## its authored frame rate. A set rate is shared by the intro, the loop, and
+## the strike, and the strike's contact time follows it.
+@export var charge_animation_fps: float = 0.0
+## Centre distance at which this unit commits to a charge. 0 never starts one.
+## Leaving this circle does not cancel a charge that has already begun.
+## The lance still lands at weapon reach.
+@export var charge_acquire_distance: float = 0.0
 ## Below this speed, in logical pixels per second, the soldier stands idle.
 @export var stop_speed: float = 8.0
 ## Legacy presentation data. It no longer chooses the hit reaction: ordinary

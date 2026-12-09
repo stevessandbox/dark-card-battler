@@ -29,6 +29,8 @@ var max_health: int
 var attack: int
 var defense: int
 var ability_power: int
+## Added to the opening charge only. Copied from the ability. 0 has no charge hit.
+var charge_power: int
 var ability_kind: AbilityData.Kind = AbilityData.Kind.MELEE
 var fire_bomb: FireBombProfile
 var move_speed: float
@@ -85,6 +87,25 @@ var hop_elapsed := -1.0
 
 # Bookkeeping used by the simulation's "never stay stuck" safeguard.
 var move_step_requested := 0.0
+## True when the previous tick asked this soldier to step forward.
+## Read once, when the next strike is chosen.
+var approached := false
+## Clip the current or next melee swing plays. Attack unless a charge clip applies.
+var strike_animation: StringName = &"attack"
+## The target this charge is being considered against. A new target starts over.
+var charge_target: int = NO_TARGET
+## True once that target has come inside the acquisition distance.
+var charge_armed := false
+## True during the run-up. She is galloping, and the lance has not started.
+var charge_moving := false
+## Current run-up speed. Catalog move_speed is left unchanged.
+var charge_pace := 0.0
+## True when the target was already in weapon reach, so this meeting is a thrust.
+var charge_blocked := false
+## True while the lance clip is closing and she should keep moving.
+var charge_closing := false
+## Target that already took this soldier's charge. She will not charge them again.
+var charge_spent_id: int = NO_TARGET
 var edge_distance_before_move := 0.0
 var stuck_time := 0.0
 var sidestep_remaining := 0.0
@@ -199,6 +220,7 @@ func _init(
 	if ability != null:
 		base_cooldown = ability.cooldown
 		ability_power = ability.power
+		charge_power = maxi(0, ability.charge_power)
 		ability_kind = ability.kind
 		fire_bomb = ability.fire_bomb
 		projectile_speed = maxf(0.0, ability.projectile_speed)

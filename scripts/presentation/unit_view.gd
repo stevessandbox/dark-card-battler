@@ -94,7 +94,10 @@ func play_attack() -> void:
 	if _sprite != null and _sprite.is_striking():
 		return
 	if _sprite != null:
-		_sprite.play_strike()
+		var clip_name := &"attack"
+		if _unit != null and _unit.strike_animation != &"":
+			clip_name = _unit.strike_animation
+		_sprite.play_strike(clip_name)
 
 
 ## Starts MeleeLunge toward a target. Units without a configured distance stay planted.
@@ -106,8 +109,11 @@ func begin_melee_lunge(target_position: Vector2, target_radius: float) -> void:
 	if sheet.melee_lunge_distance <= 0.0 or _unit.data == null:
 		_sprite.begin_melee_lunge(Vector2.ZERO, -1.0, 0.0, 0.0, 0)
 		return
-	var contact := UnitBattleSprite.attack_contact_seconds(_unit.data.id)
-	var attack := sheet.clip(&"attack")
+	var clip_name := &"attack"
+	if _unit.strike_animation != &"":
+		clip_name = _unit.strike_animation
+	var contact := UnitBattleSprite.clip_contact_seconds(_unit.data.id, clip_name)
+	var attack := sheet.clip(clip_name)
 	var frame_seconds := 0.0 if attack == null or attack.fps <= 0.0 else 1.0 / attack.fps
 	# Lead moves only this sprite's step. Damage still uses the contact frame.
 	contact = maxf(contact - float(sheet.melee_lunge_lead_frames) * frame_seconds, 0.0)

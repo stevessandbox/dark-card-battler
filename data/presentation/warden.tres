@@ -1,0 +1,116 @@
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
+[ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
+
+[sub_resource type="Resource" id="clip_idle"]
+script = ExtResource("2_clip")
+animation = &"idle"
+folder = "idle"
+file_prefix = "solace_warden_idle"
+first_frame = 1
+last_frame = 9
+fps = 8.0
+loop = true
+
+[sub_resource type="Resource" id="clip_walk"]
+script = ExtResource("2_clip")
+animation = &"walk"
+folder = "trot"
+file_prefix = "warden_trot_original"
+first_frame = 1
+last_frame = 9
+fps = 15.0
+loop = true
+stride_length = 35.34
+sheet_columns = 3
+sheet_frame_size = 256
+sheet_path = "res://assets/units/solace_human/warden/source/warden_trot_original.png"
+
+[sub_resource type="Resource" id="clip_gallop"]
+script = ExtResource("2_clip")
+animation = &"gallop"
+folder = "gallop"
+file_prefix = "solace_warden_gallop"
+first_frame = 1
+last_frame = 8
+fps = 12.0
+loop = true
+stride_length = 60.0
+
+[sub_resource type="Resource" id="clip_attack"]
+script = ExtResource("2_clip")
+animation = &"attack"
+file_prefix = "warden_attack_original"
+first_frame = 1
+last_frame = 21
+fps = 15.0
+loop = false
+contact_frame = 16
+sheet_columns = 5
+sheet_frame_size = 256
+sheet_path = "res://assets/units/solace_human/warden/source/warden_attack_original.png"
+
+[sub_resource type="Resource" id="clip_charge_run"]
+script = ExtResource("2_clip")
+animation = &"charge_run"
+file_prefix = "warden_charge_original"
+first_frame = 1
+last_frame = 12
+fps = 12.0
+loop = true
+loop_from_frame = 7
+stride_length = 45.0
+sheet_columns = 5
+sheet_frame_size = 256
+sheet_path = "res://assets/units/solace_human/warden/source/warden_charge_original.png"
+
+[sub_resource type="Resource" id="clip_charge"]
+script = ExtResource("2_clip")
+animation = &"charge"
+folder = "charge_strike"
+file_prefix = "solace_warden_charge_strike"
+first_frame = 1
+last_frame = 9
+fps = 12.0
+loop = false
+contact_frame = 7
+
+[sub_resource type="Resource" id="clip_hit"]
+script = ExtResource("2_clip")
+animation = &"hit"
+folder = "hit"
+file_prefix = "solace_warden_hit"
+first_frame = 1
+last_frame = 9
+fps = 14.0
+loop = false
+
+[sub_resource type="Resource" id="clip_death"]
+script = ExtResource("2_clip")
+animation = &"death"
+folder = "death"
+file_prefix = "solace_warden_death"
+first_frame = 1
+last_frame = 9
+fps = 10.0
+loop = false
+
+[resource]
+script = ExtResource("1_presentation")
+unit_id = &"warden"
+frame_root = "res://assets/units/solace_human/warden/animations"
+visual_scale = 0.62
+ground_offset = 124.0
+shadow_width = 200.0
+shadow_height = 34.0
+shadow_offset = Vector2(8, 3)
+shadow_color = Color(0, 0, 0, 0.34)
+hit_animation_threshold = 10
+death_holds_frame = true
+stride_length = 30.0
+charge_speed = 240.0
+charge_animation_fps = 16.0
+charge_acquire_distance = 800.0
+stop_speed = 8.0
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_gallop"), SubResource("clip_attack"), SubResource("clip_charge_run"), SubResource("clip_charge"), SubResource("clip_hit"), SubResource("clip_death")])

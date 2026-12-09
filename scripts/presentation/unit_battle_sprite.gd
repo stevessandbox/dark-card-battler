@@ -37,7 +37,15 @@ var _lunge_ease := 0
 var _body_scale := 1.0
 var _last_speed := 0.0
 var _last_travel := Vector2.ZERO
+## True while the committed run should show the charge sheet, not the trot.
+var _charge_run := false
+## True after this charge has started its intro. Later syncs must not play frame 1 again.
+var _charge_intro_started := false
 var _release_sent := false
+## Walk or gallop, kept so a speed change does not flicker between the two.
+var _gait := &"walk"
+## Attack or charge, whichever swing is on screen.
+var _strike_clip := &"attack"
 
 ## A backward creep slower than this stays idle, so a standing soldier does not hop.
 const RETREAT_START_SPEED := 1.5
@@ -67,26 +75,49 @@ static func create_for(unit: BattleUnit) -> UnitBattleSprite:
 
 
 static func attack_clip_seconds(unit_id: StringName) -> float:
+	return clip_seconds(unit_id, &"attack")
+
+
+static func clip_seconds(unit_id: StringName, clip_name: StringName) -> float:
 	var source := presentation_for(unit_id)
 	if source == null:
 		return 0.0
-	var attack := source.clip(&"attack")
-	if attack == null or attack.fps <= 0.0:
+	var clip := source.clip(clip_name)
+	if clip == null or clip.fps <= 0.0:
 		return 0.0
-	return float(attack.last_frame - attack.first_frame + 1) / attack.fps
+	return float(clip.last_frame - clip.first_frame + 1) / clip.fps
 
 
 ## Seconds from the start of the attack clip to its melee contact frame.
 ## Negative when this unit has no attack clip, or the clip does not name a contact frame.
 static func attack_contact_seconds(unit_id: StringName) -> float:
+	return clip_contact_seconds(unit_id, &"attack")
+
+
+## Seconds from the start of one clip to its melee contact frame.
+## Negative when that clip is missing or does not name a contact frame.
+static func clip_contact_seconds(unit_id: StringName, clip_name: StringName) -> float:
 	var source := presentation_for(unit_id)
 	if source == null:
 		return -1.0
-	var attack := source.clip(&"attack")
-	if attack == null or attack.fps <= 0.0 or attack.contact_frame <= attack.first_frame:
+	var clip := source.clip(clip_name)
+	if clip == null or clip.fps <= 0.0 or clip.contact_frame <= clip.first_frame:
 		return -1.0
-	var index := mini(attack.contact_frame, attack.last_frame) - attack.first_frame
-	return float(index) / attack.fps
+	var index := mini(clip.contact_frame, clip.last_frame) - clip.first_frame
+	var rate := clip.fps
+	if clip_name == &"charge" and source.charge_animation_fps > 0.0:
+		rate = source.charge_animation_fps
+	return float(index) / rate
+
+
+## Planted swings use attack. The charge clip is chosen by the simulation, not by a step.
+static func clip_for_strike(unit_id: StringName, approached: bool) -> StringName:
+	if not approached or unit_id == &"":
+		return &"attack"
+	var source := presentation_for(unit_id)
+	if source == null or not source.has_clip(&"charge"):
+		return &"attack"
+	return &"charge"
 
 
 ## Seconds the invocation clip plays. Zero when this unit has no invocation.
@@ -113,12 +144,42 @@ static func invocation_release_seconds(unit_id: StringName) -> float:
 	return float(index) / clip.fps
 
 
+## Centre distance at which this unit commits to a charge. 0 never starts one.
+static func charge_acquire_distance_for(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	return source.charge_acquire_distance
+
+
+## Authored charge speed, or the gallop clip's own cadence when none is set.
+static func charge_speed_for(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	if source.charge_speed > 0.0:
+		return source.charge_speed
+	var clip := source.clip(&"gallop")
+	if clip == null or clip.fps <= 0.0:
+		return 0.0
+	var frames := maxi(1, clip.last_frame - clip.first_frame + 1)
+	var stride := clip.stride_length if clip.stride_length > 0.0 else source.stride_length
+	return stride * clip.fps / float(frames)
+
+
 func reference_speed() -> float:
-	var walk := presentation.clip(&"walk") if presentation != null else null
-	if walk == null:
+	return _clip_reference(&"walk")
+
+
+func _clip_reference(clip_name: StringName) -> float:
+	var clip := presentation.clip(clip_name) if presentation != null else null
+	if clip == null or clip.fps <= 0.0:
 		return 1.0
-	var frames := maxi(1, walk.last_frame - walk.first_frame + 1)
-	return presentation.stride_length * walk.fps / float(frames)
+	var frames := maxi(1, clip.last_frame - clip.first_frame + 1)
+	if clip.loop_from_frame > clip.first_frame and clip.loop_from_frame <= clip.last_frame:
+		frames = clip.last_frame - clip.loop_from_frame + 1
+	var stride := clip.stride_length if clip.stride_length > 0.0 else presentation.stride_length
+	return stride * clip.fps / float(frames)
 
 
 func bind(view: UnitView) -> void:
@@ -150,6 +211,10 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_has_sample = true
 	_last_speed = speed
 	_last_travel = travel
+	if not unit.charge_moving:
+		_charge_intro_started = false
+	# Closing still belongs to the run. The lance clip replaces it when the strike starts.
+	_charge_run = unit.charge_moving
 	_apply_facing(unit.facing)
 	_poll_release()
 	if _attacking or _invoking or _hitting or _dying:
@@ -201,7 +266,9 @@ func sample_melee_lunge(elapsed: float) -> Vector2:
 func _process(_delta: float) -> void:
 	if not _lunge_active or presentation == null:
 		return
-	var clip := presentation.clip(&"attack")
+	var clip := presentation.clip(animation)
+	if clip == null:
+		clip = presentation.clip(&"attack")
 	if clip == null or clip.fps <= 0.0 or not _attacking:
 		_clear_melee_lunge()
 		return
@@ -221,14 +288,24 @@ func _clear_melee_lunge() -> void:
 	_plant_feet()
 
 
-func play_strike() -> void:
-	if _dying or presentation == null or not sprite_frames.has_animation(&"attack"):
+func play_strike(clip_name: StringName = &"attack") -> void:
+	if _dying or presentation == null:
+		return
+	if not sprite_frames.has_animation(clip_name):
+		clip_name = &"attack"
+	if not sprite_frames.has_animation(clip_name):
 		return
 	_hitting = false
 	_attacking = true
 	_release_sent = false
+	_strike_clip = clip_name
 	speed_scale = 1.0
-	_play_clip(&"attack")
+	if clip_name == &"charge":
+		var charge_rate := _charge_playback_scale(&"charge")
+		if charge_rate >= 0.0:
+			speed_scale = charge_rate
+		_align_charge_strike_to_gallop()
+	_play_clip(clip_name)
 	_poll_release()
 
 
@@ -266,6 +343,8 @@ func _plant_feet() -> void:
 
 
 func play_death() -> void:
+	if _dying:
+		return
 	_dying = true
 	_attacking = false
 	_invoking = false
@@ -335,19 +414,105 @@ func _sync_scumbucket_hop(unit: BattleUnit) -> bool:
 
 
 func _sync_locomotion(speed: float, travel: Vector2) -> void:
+	if _play_charge_run(speed):
+		return
 	var backing := _is_backing_up(travel)
 	var walking := speed > presentation.stop_speed or (backing and speed > RETREAT_START_SPEED)
 	if walking and sprite_frames.has_animation(&"walk"):
-		if not _is_playing_clip(&"walk") or not is_playing():
-			_play_clip(&"walk")
-		var rate := speed / reference_speed()
+		var gait := _gait_for(speed)
+		_play_gait(gait)
+		var rate := speed / _clip_reference(gait)
 		if backing:
-			rate = -maxf(rate, RETREAT_MIN_PLAYBACK)
+			rate = -maxf(absf(rate), RETREAT_MIN_PLAYBACK)
 		speed_scale = rate
 	elif sprite_frames.has_animation(&"idle"):
+		_gait = &"walk"
 		if not _is_playing_clip(&"idle"):
 			_play_clip(&"idle")
 		speed_scale = 1.0
+
+
+## The charge run owns its clip from the moment she commits. Frames 1–6 play
+## once. Frames 7–12 then repeat until the lance replaces them. A later sync
+## never starts the intro again, and it never selects the trot while she is committed.
+func _play_charge_run(speed: float) -> bool:
+	if not _charge_run or not sprite_frames.has_animation(&"charge_run"):
+		return false
+	if not _charge_intro_started:
+		_charge_intro_started = true
+		_gait = &"charge_run"
+		_play_clip(&"charge_run")
+	elif animation == &"charge_run_intro" and not is_playing():
+		_gait = &"charge_run"
+		play(&"charge_run")
+	elif not _is_playing_clip(&"charge_run"):
+		_gait = &"charge_run"
+		play(&"charge_run")
+	var locked := _charge_playback_scale(&"charge_run")
+	if locked >= 0.0:
+		speed_scale = locked
+	else:
+		speed_scale = maxf(speed / _clip_reference(&"charge_run"), 0.0)
+	return true
+
+
+## The strike clip's opening drawings are copies of gallop frames 7–10, then the
+## older lance poses. The gallop may be on any beat of 7–12, so starting at
+## frame 0 rewinds the cycle, and the fifth drawing snaps the lance off the
+## horizontal shaft. Keep this sprite's copy of the strike, and put the next
+## six gallop poses in front of the contact drawing. Frame 7 stays that
+## contact drawing. The shared frames are left alone.
+func _align_charge_strike_to_gallop() -> void:
+	if animation != &"charge_run" or sprite_frames == null:
+		return
+	if not sprite_frames.has_animation(&"charge_run") or not sprite_frames.has_animation(&"charge"):
+		return
+	var loop_count := sprite_frames.get_frame_count(&"charge_run")
+	if loop_count <= 0 or sprite_frames.get_frame_count(&"charge") < 7:
+		return
+	var copied := sprite_frames.duplicate() as SpriteFrames
+	if copied == null:
+		return
+	var start := (frame + 1) % loop_count
+	for step in 6:
+		var texture := sprite_frames.get_frame_texture(&"charge_run", (start + step) % loop_count)
+		if texture == null:
+			return
+		copied.set_frame(&"charge", step, texture)
+	sprite_frames = copied
+
+
+## Frames per second of the charge clips divided into the authored clip rate.
+## Negative when this presentation keeps the travel-locked gallop.
+func _charge_playback_scale(clip_name: StringName) -> float:
+	if presentation == null or presentation.charge_animation_fps <= 0.0:
+		return -1.0
+	var clip := presentation.clip(clip_name)
+	if clip == null or clip.fps <= 0.0:
+		return -1.0
+	return presentation.charge_animation_fps / clip.fps
+
+
+## Ordinary movement uses the walk cycle. The Warden's walk cycle is her trot.
+## The old gallop clip stays on the presentation and is not selected.
+func _gait_for(_speed: float) -> StringName:
+	return &"walk"
+
+
+func _play_gait(gait: StringName) -> void:
+	if _is_playing_clip(gait) and is_playing():
+		_gait = gait
+		return
+	var phase := 0.0
+	if is_playing() and (animation == &"walk" or animation == &"gallop"):
+		var count := maxi(1, sprite_frames.get_frame_count(animation))
+		phase = (float(frame) + frame_progress) / float(count)
+	_gait = gait
+	_play_clip(gait)
+	var next := maxi(1, sprite_frames.get_frame_count(animation))
+	var scaled := phase * float(next)
+	frame = mini(int(scaled), next - 1)
+	frame_progress = scaled - float(frame)
 
 
 func _is_backing_up(travel: Vector2) -> bool:
@@ -414,7 +579,7 @@ func _on_animation_finished() -> void:
 		# without asking locomotion to choose a clip again.
 		play(intro_base)
 		return
-	if animation == &"attack":
+	if _strike_clip != &"" and animation == _strike_clip:
 		_attacking = false
 		_clear_melee_lunge()
 	elif animation == &"invocation":
@@ -510,7 +675,7 @@ static func _load_frame(source: UnitPresentation, entry: UnitClip, index: int) -
 
 
 static func _load_sheet_frame(source: UnitPresentation, entry: UnitClip, index: int) -> Texture2D:
-	var path := "%s/%s/%s.png" % [source.frame_root, entry.folder, entry.file_prefix]
+	var path := entry.sheet_path if entry.sheet_path != "" else "%s/%s/%s.png" % [source.frame_root, entry.folder, entry.file_prefix]
 	if not ResourceLoader.exists(path):
 		push_error("unit sprite: cannot load %s" % path)
 		return null

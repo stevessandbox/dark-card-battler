@@ -6,6 +6,7 @@
 script = ExtResource("1_ability")
 cooldown = 1.8
 power = 16
+charge_power = 9
 id = &"brace"
 display_name = "Brace"
-description = "A heavy spear thrust. Slow to recover, and it hits harder than a sword chop."
+description = "A heavy spear thrust. The opening charge hits harder. Later thrusts are slower to recover than a sword chop."

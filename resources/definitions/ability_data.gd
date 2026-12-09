@@ -9,6 +9,8 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
 
 @export var cooldown: float = 1.0
 @export var power: int = 0
+## Added only to an opening charge. 0 means this ability has no charge hit.
+@export var charge_power: int = 0
 @export var kind: Kind = Kind.MELEE
 ## Set only for a Fire Bomb. Melee and ranged abilities leave this empty.
 @export var fire_bomb: FireBombProfile
