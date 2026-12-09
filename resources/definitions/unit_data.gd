@@ -35,6 +35,11 @@ extends GameDefinition
 ## This soldier cannot be charmed. It is not inherited by the family.
 ## A boss encounter can also set the runtime flag without changing this definition.
 @export var charm_immune: bool = false
+## Chance, from 0 to 1, that a successful melee hit Charms the target.
+## 0 never rolls. This is not part of the shared Strike ability.
+@export_range(0.0, 1.0, 0.01) var charm_chance: float = 0.0
+## How long that Charm lasts, in seconds. Unused when the chance is 0.
+@export var charm_duration: float = 10.0
 
 @export_group("References")
 ## Ids of AbilityData entries this unit starts with. The first is the basic attack.

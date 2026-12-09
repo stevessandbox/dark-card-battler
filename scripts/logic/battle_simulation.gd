@@ -751,6 +751,30 @@ static func poison_proc(tick: int, attacker_id: int, target_id: int, chance: flo
 	return _poison_roll(tick, attacker_id, target_id) < threshold
 
 
+## True when this melee hit's Charm chance succeeds. A chance of 0 never
+## Charms and a chance of 1 always does. The mix differs from evasion and poison,
+## so those rolls stay independent. Only a landed melee hit calls this.
+static func charm_proc(tick: int, attacker_id: int, target_id: int, chance: float) -> bool:
+	if chance <= 0.0:
+		return false
+	if chance >= 1.0:
+		return true
+	var span := 1000
+	var threshold := clampi(roundi(chance * float(span)), 0, span)
+	if threshold <= 0:
+		return false
+	if threshold >= span:
+		return true
+	return _charm_roll(tick, attacker_id, target_id) < threshold
+
+
+static func _charm_roll(tick: int, attacker_id: int, target_id: int) -> int:
+	var mixed := (tick + 1) * 668265263
+	mixed = (mixed ^ (attacker_id + 1) * 374761393) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 3266489917) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
 static func _poison_roll(tick: int, attacker_id: int, target_id: int) -> int:
 	var mixed := (tick + 1) * 374761393
 	mixed = (mixed ^ (attacker_id + 1) * 1442695041) & 0x7fffffff
@@ -798,6 +822,8 @@ func _advance_poison(unit: BattleUnit, dt: float) -> void:
 ## timer when they are already on new_team. home_team is never rewritten.
 ## A dead or immune soldier is left untouched. Returns true when the timer is set.
 func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CHARM_DURATION) -> bool:
+	if result != Result.ONGOING:
+		return false
 	var unit := get_unit(target_id)
 	if unit == null or not unit.alive or unit.charm_immune or duration <= 0.0:
 		return false
@@ -1123,7 +1149,12 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 		return
 	if _direct_hit_evaded(attacker, target):
 		return
-	inflict_damage(target, calculate_damage(attacker, target, _incoming_damage_scale(target)), attacker.id)
+	var amount := calculate_damage(attacker, target, _incoming_damage_scale(target))
+	inflict_damage(target, amount, attacker.id)
+	if amount <= 0 or not target.alive or attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
+		return
+	if charm_proc(tick_count, attacker.id, target.id, attacker.charm_chance):
+		apply_charm(target.id, attacker.team, attacker.charm_duration)
 
 
 ## Arms the configured throw at the target's current ground position.

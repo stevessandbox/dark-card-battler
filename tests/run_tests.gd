@@ -55,6 +55,7 @@ func _run() -> void:
 	_test_melee_lunge()
 	_test_charm()
 	_test_charm_edges()
+	_test_gobber_charm()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -3148,6 +3149,191 @@ func _test_charm_edges() -> void:
 	_check(
 		"a scheduled wave and reserve inherit boss Charm protection, and friendlies stay charmable",
 		opening.team == BattleUnit.Team.ENEMY and opening.charm_immune and not protected.apply_charm(opening.id, BattleUnit.Team.FRIENDLY) and spawned_immune and saw_wave and saw_reserve and not recruit.charm_immune and charmed_recruit and recruit.team == BattleUnit.Team.ENEMY and recruit.home_team == BattleUnit.Team.FRIENDLY and protected.result == BattleSimulation.Result.ONGOING
+	)
+
+
+func _gobber_bribe_sim(pad: int) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var strike := _strike()
+	for extra in pad:
+		var filler := sim.add_unit(_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, Vector2(40.0, 40.0))
+		filler.move_speed = 0.0
+		filler.attack = 0
+		filler.attack_range = 0.0
+	var gobber := sim.add_unit(_unit(&"business_gobber"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var target := sim.add_unit(_unit(&"footman"), strike, BattleUnit.Team.ENEMY, Vector2(418.0, 400.0))
+	var keeper := sim.add_unit(_unit(&"footman"), strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	gobber.move_speed = 0.0
+	target.move_speed = 0.0
+	target.attack = 0
+	target.max_health = 400
+	target.health = 400
+	keeper.move_speed = 0.0
+	keeper.attack = 0
+	return {"sim": sim, "gobber": gobber, "target": target, "keeper": keeper}
+
+
+func _await_gobber_hit(sim: BattleSimulation, target: BattleUnit, limit: int) -> int:
+	var before := target.health
+	var steps := 0
+	while target.health == before and target.alive and sim.result == BattleSimulation.Result.ONGOING and steps < limit:
+		sim.tick()
+		steps += 1
+	return before - target.health
+
+
+func _test_gobber_charm() -> void:
+	print("--- business gobber charm ---")
+	var data := _unit(&"business_gobber")
+	var copied := _gobber_bribe_sim(0)
+	var copied_gobber: BattleUnit = copied["gobber"]
+	var repeated := BattleSimulation.charm_proc(12, 3, 7, 0.2) == BattleSimulation.charm_proc(12, 3, 7, 0.2)
+	var charm_hits := 0
+	var charm_misses := 0
+	var separated := false
+	for sample in 80:
+		if BattleSimulation.charm_proc(sample, 1, 2, 0.2):
+			charm_hits += 1
+		else:
+			charm_misses += 1
+		if BattleSimulation.charm_proc(sample, 1, 2, 0.5) != BattleSimulation.poison_proc(sample, 1, 2, 0.5):
+			separated = true
+	var poison_before := BattleSimulation.poison_proc(12, 3, 7, 0.5)
+	BattleSimulation.charm_proc(12, 3, 7, 0.2)
+	_check(
+		"Business Gobber is configured for a 20 percent Charm of 10 seconds, on her own roll",
+		is_equal_approx(data.charm_chance, 0.2) and is_equal_approx(data.charm_duration, 10.0) and is_equal_approx(_unit(&"footman").charm_chance, 0.0) and is_equal_approx(copied_gobber.charm_chance, 0.2) and is_equal_approx(copied_gobber.charm_duration, 10.0) and repeated and not BattleSimulation.charm_proc(4, 1, 2, 0.0) and BattleSimulation.charm_proc(4, 1, 2, 1.0) and charm_hits > 0 and charm_misses > 0 and separated and poison_before == BattleSimulation.poison_proc(12, 3, 7, 0.5) and not BattleSimulation.poison_proc(4, 1, 2, 0.0) and BattleSimulation.poison_proc(4, 1, 2, 1.0)
+	)
+
+	var proc_pad := -1
+	var miss_pad := -1
+	var proc_drop := 0
+	var miss_drop := 0
+	for pad in 48:
+		var trial := _gobber_bribe_sim(pad)
+		var trial_target: BattleUnit = trial["target"]
+		var drop := _await_gobber_hit(trial["sim"], trial_target, 90)
+		if drop <= 0:
+			continue
+		if trial_target.team == BattleUnit.Team.FRIENDLY:
+			if proc_pad < 0:
+				proc_pad = pad
+				proc_drop = drop
+		elif miss_pad < 0:
+			miss_pad = pad
+			miss_drop = drop
+		if proc_pad >= 0 and miss_pad >= 0:
+			break
+	var proc_again := _gobber_bribe_sim(proc_pad)
+	var proc_target: BattleUnit = proc_again["target"]
+	var proc_again_drop := _await_gobber_hit(proc_again["sim"], proc_target, 90)
+	var miss_again := _gobber_bribe_sim(miss_pad)
+	var miss_target: BattleUnit = miss_again["target"]
+	var miss_again_drop := _await_gobber_hit(miss_again["sim"], miss_target, 90)
+	_check(
+		"a successful suitcase hit Charms when the 20 percent roll succeeds, and the same setup repeats",
+		proc_pad >= 0 and proc_target.team == BattleUnit.Team.FRIENDLY and proc_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(proc_target.charm_remaining, 10.0) and proc_drop > 0 and proc_again_drop == proc_drop and proc_again["sim"].alive_count(BattleUnit.Team.FRIENDLY) == proc_pad + 2 and proc_again["sim"].alive_count(BattleUnit.Team.ENEMY) == 1
+	)
+	_check(
+		"a successful suitcase hit still deals its damage when the Charm roll fails",
+		miss_pad >= 0 and miss_target.team == BattleUnit.Team.ENEMY and miss_target.charm_remaining == 0.0 and miss_drop > 0 and miss_again_drop == miss_drop and miss_drop == proc_drop
+	)
+
+	var immune := _gobber_bribe_sim(0)
+	var immune_gobber: BattleUnit = immune["gobber"]
+	var immune_target: BattleUnit = immune["target"]
+	immune_gobber.charm_chance = 1.0
+	immune_target.charm_immune = true
+	var immune_drop := _await_gobber_hit(immune["sim"], immune_target, 90)
+	_check(
+		"an immune target still takes the suitcase hit and is not Charmed",
+		immune_drop > 0 and immune_target.charm_immune and immune_target.team == BattleUnit.Team.ENEMY and immune_target.charm_remaining == 0.0
+	)
+
+	var boss := _gobber_bribe_sim(0)
+	var boss_gobber: BattleUnit = boss["gobber"]
+	var boss_target: BattleUnit = boss["target"]
+	boss["sim"].protect_enemies_from_charm()
+	boss_gobber.charm_chance = 1.0
+	var boss_drop := _await_gobber_hit(boss["sim"], boss_target, 90)
+	_check(
+		"a boss-protected enemy still takes the suitcase hit and is not Charmed",
+		boss_drop > 0 and boss_target.charm_immune and boss["keeper"].charm_immune and not boss_gobber.charm_immune and boss_target.team == BattleUnit.Team.ENEMY and boss_target.charm_remaining == 0.0
+	)
+
+	var refresh := _gobber_bribe_sim(proc_pad)
+	var refresh_gobber: BattleUnit = refresh["gobber"]
+	var refresh_target: BattleUnit = refresh["target"]
+	_await_gobber_hit(refresh["sim"], refresh_target, 90)
+	refresh_gobber.attack = 0
+	_tick_for(refresh["sim"], 1.0)
+	var worn := refresh_target.charm_remaining
+	var refresh_sim: BattleSimulation = refresh["sim"]
+	var refresh_friendly := refresh_sim.alive_count(BattleUnit.Team.FRIENDLY)
+	var refresh_enemy := refresh_sim.alive_count(BattleUnit.Team.ENEMY)
+	var refreshed := refresh_sim.apply_charm(refresh_target.id, refresh_gobber.team, refresh_gobber.charm_duration)
+	_check(
+		"Charm already on Business Gobber's side refreshes to her configured duration without moving living counts",
+		refreshed and worn < 9.5 and refresh_target.team == BattleUnit.Team.FRIENDLY and refresh_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(refresh_target.charm_remaining, 10.0) and refresh_sim.alive_count(BattleUnit.Team.FRIENDLY) == refresh_friendly and refresh_sim.alive_count(BattleUnit.Team.ENEMY) == refresh_enemy
+	)
+
+	var reversal := _gobber_bribe_sim(proc_pad)
+	var reversal_sim: BattleSimulation = reversal["sim"]
+	var reversal_gobber: BattleUnit = reversal["gobber"]
+	var reversal_target: BattleUnit = reversal["target"]
+	_await_gobber_hit(reversal_sim, reversal_target, 90)
+	var turned_back := reversal_sim.apply_charm(reversal_target.id, BattleUnit.Team.ENEMY, 10.0)
+	reversal_gobber.charm_chance = 1.0
+	var second_drop := _await_gobber_hit(reversal_sim, reversal_target, 180)
+	_check(
+		"a later suitcase hit can Charm the target back onto Business Gobber's side",
+		turned_back and second_drop > 0 and reversal_target.team == BattleUnit.Team.FRIENDLY and reversal_target.home_team == BattleUnit.Team.ENEMY and is_equal_approx(reversal_target.charm_remaining, 10.0) and reversal_sim.result == BattleSimulation.Result.ONGOING
+	)
+
+	var evaded := _gobber_bribe_sim(0)
+	var evaded_gobber: BattleUnit = evaded["gobber"]
+	var evaded_target: BattleUnit = evaded["target"]
+	evaded_gobber.charm_chance = 1.0
+	evaded_target.evasion = 1.0
+	var evaded_health := evaded_target.health
+	_tick_for(evaded["sim"], 1.5)
+	_check(
+		"an evaded suitcase attack does not Charm",
+		evaded_target.health == evaded_health and evaded_target.team == BattleUnit.Team.ENEMY and evaded_target.charm_remaining == 0.0
+	)
+
+	var cancelled := _gobber_bribe_sim(0)
+	var cancelled_sim: BattleSimulation = cancelled["sim"]
+	var cancelled_target: BattleUnit = cancelled["target"]
+	var cancelled_health := cancelled_target.health
+	cancelled_sim.tick()
+	cancelled_sim.apply_charm(cancelled_target.id, BattleUnit.Team.FRIENDLY, 10.0)
+	cancelled_target.charm_remaining = 2.0
+	_tick_for(cancelled_sim, 1.2)
+	_check(
+		"a queued suitcase strike cancelled by allegiance does not Charm or refresh",
+		cancelled_target.health == cancelled_health and cancelled_target.team == BattleUnit.Team.FRIENDLY and cancelled_target.charm_remaining > 0.0 and cancelled_target.charm_remaining < 2.0
+	)
+
+	var lethal := _gobber_bribe_sim(proc_pad)
+	var lethal_target: BattleUnit = lethal["target"]
+	lethal_target.health = 1
+	_await_gobber_hit(lethal["sim"], lethal_target, 90)
+	_check(
+		"a killing suitcase hit deals its damage and does not Charm the corpse",
+		not lethal_target.alive and lethal_target.team == BattleUnit.Team.ENEMY and lethal_target.charm_remaining == 0.0 and lethal["sim"].alive_count(BattleUnit.Team.ENEMY) == 1
+	)
+
+	var closed := BattleSimulation.new(BattleSetup.ARENA)
+	closed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var last := closed.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 80.0))
+	var finished := closed.apply_charm(last.id, BattleUnit.Team.FRIENDLY)
+	var closed_friendly := closed.alive_count(BattleUnit.Team.FRIENDLY)
+	var closed_enemy := closed.alive_count(BattleUnit.Team.ENEMY)
+	var after := closed.apply_charm(last.id, BattleUnit.Team.ENEMY, 10.0)
+	_check(
+		"Charm does not change allegiance after the battle has already ended",
+		finished and closed.result == BattleSimulation.Result.VICTORY and not after and last.team == BattleUnit.Team.FRIENDLY and last.charm_remaining > 0.0 and closed.alive_count(BattleUnit.Team.FRIENDLY) == closed_friendly and closed.alive_count(BattleUnit.Team.ENEMY) == closed_enemy
 	)
 
 

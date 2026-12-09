@@ -47,6 +47,10 @@ var poison_immune := false
 var charm_immune := false
 ## Seconds of Charm left. Zero means they are fighting for home_team with no timer.
 var charm_remaining := 0.0
+## Copied from this unit's own data. A chance of 0 means melee hits do not Charm.
+var charm_chance := 0.0
+## Seconds passed to Charm when this unit's melee hit procs. 0 does not Charm.
+var charm_duration := 0.0
 ## Copied from the basic ability. A chance of 0 means hits do not poison.
 var poison_chance := 0.0
 var poison_power := 0
@@ -187,6 +191,8 @@ func _init(
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 	poison_immune = unit_data.poison_immune
 	charm_immune = unit_data.charm_immune
+	charm_chance = clampf(unit_data.charm_chance, 0.0, 1.0)
+	charm_duration = maxf(0.0, unit_data.charm_duration)
 
 	var base_cooldown := 1.0
 	ability_power = 0
