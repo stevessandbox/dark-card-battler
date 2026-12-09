@@ -41,6 +41,11 @@ var _last_travel := Vector2.ZERO
 var _charge_run := false
 ## True after this charge has started its intro. Later syncs must not play frame 1 again.
 var _charge_intro_started := false
+## True while she stands on the collected pose between the trot and the ramp.
+var _charge_pose := false
+## Holds the last charge drawing while she is planted, so idle does not cut in
+## before the recovery step.
+var _charge_recover := 0.0
 var _release_sent := false
 ## Walk or gallop, kept so a speed change does not flicker between the two.
 var _gait := &"walk"
@@ -152,6 +157,19 @@ static func charge_acquire_distance_for(unit_id: StringName) -> float:
 	return source.charge_acquire_distance
 
 
+## Ground distance of one ordinary walk cycle. 0 when this unit has no stride.
+static func walk_stride_for(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	var clip := source.clip(&"walk")
+	if clip == null:
+		return 0.0
+	if clip.stride_length > 0.0:
+		return clip.stride_length
+	return source.stride_length
+
+
 ## Authored charge speed, or the gallop clip's own cadence when none is set.
 static func charge_speed_for(unit_id: StringName) -> float:
 	var source := presentation_for(unit_id)
@@ -211,16 +229,20 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_has_sample = true
 	_last_speed = speed
 	_last_travel = travel
+	if _charge_recover > 0.0:
+		_charge_recover = maxf(0.0, _charge_recover - delta)
 	if not unit.charge_moving:
 		_charge_intro_started = false
-	# Closing still belongs to the run. The lance clip replaces it when the strike starts.
-	_charge_run = unit.charge_moving
+	# The trot finishes, then the charge intro plays while she stands.
+	_charge_pose = unit.charge_hold > 0.0
+	_charge_run = unit.charge_moving and unit.charge_trot_left <= 0.0 and unit.charge_hold <= 0.0
 	_apply_facing(unit.facing)
 	_poll_release()
 	if _attacking or _invoking or _hitting or _dying:
 		return
 	if _sync_scumbucket_hop(unit):
 		return
+	_note_trot_phase(unit)
 	_sync_locomotion(speed, travel)
 
 
@@ -333,13 +355,20 @@ func set_visual_jolt(offset: Vector2) -> void:
 	_plant_feet()
 
 
+func _rear_shift() -> float:
+	if presentation == null or is_zero_approx(presentation.visual_rear_offset):
+		return 0.0
+	# flip_h points the nose left, so behind the fighting point is to the right.
+	return presentation.visual_rear_offset * (1.0 if flip_h else -1.0)
+
+
 func _plant_feet() -> void:
 	if presentation == null:
 		return
 	var body := scale.y
 	if body <= 0.001:
 		body = presentation.visual_scale
-	position = _jolt + _lunge + Vector2(0.0, -presentation.ground_offset * body)
+	position = _jolt + _lunge + Vector2(_rear_shift(), -presentation.ground_offset * body)
 
 
 func play_death() -> void:
@@ -414,7 +443,13 @@ func _sync_scumbucket_hop(unit: BattleUnit) -> bool:
 
 
 func _sync_locomotion(speed: float, travel: Vector2) -> void:
+	if _charge_pose:
+		_play_stationary_intro()
+		return
 	if _play_charge_run(speed):
+		return
+	if _charge_recover > 0.0 and speed <= presentation.stop_speed:
+		pause()
 		return
 	var backing := _is_backing_up(travel)
 	var walking := speed > presentation.stop_speed or (backing and speed > RETREAT_START_SPEED)
@@ -432,9 +467,9 @@ func _sync_locomotion(speed: float, travel: Vector2) -> void:
 		speed_scale = 1.0
 
 
-## The charge run owns its clip from the moment she commits. Frames 1–6 play
-## once. Frames 7–12 then repeat until the lance replaces them. A later sync
-## never starts the intro again, and it never selects the trot while she is committed.
+## The charge run plays frames 1–6 once, then frames 7–12 until the lance
+## replaces them. A later sync never restarts the intro. The stationary
+## wind-up has already started it, so the launch frame continues in place.
 func _play_charge_run(speed: float) -> bool:
 	if not _charge_run or not sprite_frames.has_animation(&"charge_run"):
 		return false
@@ -503,16 +538,85 @@ func _play_gait(gait: StringName) -> void:
 	if _is_playing_clip(gait) and is_playing():
 		_gait = gait
 		return
+	var continued := _walk_frame_continuing_charge() if gait == &"walk" else -1
 	var phase := 0.0
-	if is_playing() and (animation == &"walk" or animation == &"gallop"):
+	if continued < 0 and is_playing() and (animation == &"walk" or animation == &"gallop"):
 		var count := maxi(1, sprite_frames.get_frame_count(animation))
 		phase = (float(frame) + frame_progress) / float(count)
 	_gait = gait
 	_play_clip(gait)
 	var next := maxi(1, sprite_frames.get_frame_count(animation))
+	if continued >= 0:
+		frame = mini(continued, next - 1)
+		frame_progress = 0.0
+		return
 	var scaled := phase * float(next)
 	frame = mini(int(scaled), next - 1)
 	frame_progress = scaled - float(frame)
+
+
+## Intro sheet frame that begins the stride. The lance is already on the
+## charging line, and this is the first drawing whose foreleg has left the ground.
+const CHARGE_LAUNCH_FRAME := 5
+
+
+## Seconds the charge intro plays before that launch frame. Zero for units
+## without a charge wind-up.
+static func charge_windup_seconds(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null or source.unit_id != &"warden" or source.charge_animation_fps <= 0.0:
+		return 0.0
+	return float(CHARGE_LAUNCH_FRAME) / source.charge_animation_fps
+
+
+## The intro lowers the lance while the horse stays where the trot finished.
+## Playback runs, so the launch frame arrives with the movement.
+func _play_stationary_intro() -> void:
+	if not sprite_frames.has_animation(&"charge_run"):
+		return
+	if not _charge_intro_started:
+		_charge_intro_started = true
+		_gait = &"charge_run"
+		_play_clip(&"charge_run")
+	var locked := _charge_playback_scale(&"charge_run")
+	if locked >= 0.0:
+		speed_scale = locked
+
+
+## The simulation finishes whatever trot step is on screen. Record that step
+## as distance along the stride so the stop lands on the cycle, not inside it.
+func _note_trot_phase(unit: BattleUnit) -> void:
+	if presentation == null or unit.charge_moving or unit.charge_closing:
+		return
+	if animation != &"walk" or not is_playing():
+		return
+	var clip := presentation.clip(&"walk")
+	if clip == null or clip.stride_length <= 0.0:
+		return
+	var count := sprite_frames.get_frame_count(&"walk")
+	if count <= 0:
+		return
+	unit.gait_travel = (float(frame) + frame_progress) / float(count) * clip.stride_length
+
+
+## Walk frame to show when a charge clip gives way to the trot. -1 keeps the
+## usual restart. The numbers are the trot frames whose hooves sit nearest the
+## outgoing charge pose.
+func _walk_frame_continuing_charge() -> int:
+	if presentation == null or presentation.unit_id != &"warden":
+		return -1
+	if animation == &"charge_run_intro":
+		return 0
+	if animation == &"charge_run":
+		var loop_frames := [8, 2, 10, 7, 3, 7]
+		return loop_frames[posmod(frame, loop_frames.size())]
+	if animation != &"charge":
+		return -1
+	if frame >= 8:
+		return 10
+	if frame >= 6:
+		return 4
+	return -1
 
 
 func _is_backing_up(travel: Vector2) -> bool:
@@ -533,6 +637,7 @@ func _apply_facing(facing: Vector2) -> void:
 		flip_h = not mirrored
 	elif facing.x > 0.0:
 		flip_h = mirrored
+	_plant_feet()
 	if _shadow != null and presentation != null:
 		_place_shadow(_shown_alpha)
 
@@ -559,7 +664,7 @@ func _place_shadow(body_alpha: float) -> void:
 	var offset := presentation.shadow_offset
 	if flip_h:
 		offset.x = -offset.x
-	_shadow.position = offset * shown
+	_shadow.position = offset * shown + Vector2(_rear_shift(), 0.0)
 	_shadow.scale = Vector2(shown, shown)
 	var tint := presentation.shadow_color
 	tint.a *= body_alpha
@@ -579,9 +684,12 @@ func _on_animation_finished() -> void:
 		# without asking locomotion to choose a clip again.
 		play(intro_base)
 		return
+	var finished_charge := _strike_clip == &"charge" and animation == &"charge"
 	if _strike_clip != &"" and animation == _strike_clip:
 		_attacking = false
 		_clear_melee_lunge()
+		if finished_charge:
+			_charge_recover = 0.35
 	elif animation == &"invocation":
 		_invoking = false
 	elif animation == &"hit":

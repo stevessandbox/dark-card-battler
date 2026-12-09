@@ -113,8 +113,8 @@ const TOXIC_POOL_INTERVAL := 1.0
 const PLACEHOLDER_CONTACT_RATIO := 0.5
 ## A step that stops on the reach circle can land a fraction of a pixel outside it.
 const REACH_EPSILON := 0.05
-## Seconds to ease from catalog speed up to the charge speed. Short enough that
-## full speed arrives with the gallop loop, not after it has already started.
+## Seconds to ease from catalog speed up to the charge speed. It starts on the
+## launch frame, once the lance is down and the horse is no longer standing.
 const CHARGE_RAMP_SECONDS := 0.25
 ## Edge gap she is aimed at when the lance connects. Inside weapon reach, so the
 ## hit lands. She is not held on this line: the last step arrives with the blow.
@@ -992,6 +992,34 @@ func _is_ranged(unit: BattleUnit) -> bool:
 	return unit.ability_kind == AbilityData.Kind.RANGED and unit.projectile_speed > 0.0
 
 
+## The charge rides in to the lance. Once that blow has landed, the Warden may
+## take one step back to the weapon reach she uses on the approach. The distance
+## is fixed at that moment. An enemy walking closer does not start another
+## retreat, and reaching the reach or leaving it ends the step.
+func _arm_charge_settle(unit: BattleUnit) -> void:
+	unit.charge_settle_left = 0.0
+	if unit.data == null or unit.data.id != &"warden":
+		return
+	var target := get_unit(unit.charge_spent_id)
+	if target == null or not target.alive or target.team == unit.team:
+		return
+	var edge := unit.position.distance_to(target.position) - unit.radius - target.radius
+	var hold := _hold_edge(unit)
+	unit.charge_settle_left = maxf(0.0, hold - edge)
+
+
+func _ease_out_to_weapon_reach(unit: BattleUnit, direction: Vector2, edge_distance: float, hold: float, dt: float) -> void:
+	if unit.charge_settle_left <= 0.0 or unit.charge_closing:
+		return
+	if edge_distance >= hold - 0.5:
+		unit.charge_settle_left = 0.0
+		return
+	var step := minf(unit.move_speed * dt, unit.charge_settle_left)
+	step = minf(step, hold - edge_distance)
+	_relocate(unit, unit.position - direction * step)
+	unit.charge_settle_left = maxf(0.0, unit.charge_settle_left - step)
+
+
 ## Edge gap this soldier walks to. Preferred distance holds them short of the
 ## target, and never beyond the distance at which the weapon can still land.
 ## Zero means the weapon reach itself. Callers measure edge after both bodies.
@@ -1082,6 +1110,8 @@ func _begin_attack_hold(unit: BattleUnit) -> void:
 func _advance_charge_pace(unit: BattleUnit, dt: float) -> void:
 	if not unit.charge_moving or unit.charge_closing:
 		return
+	if unit.charge_trot_left > 0.0 or unit.charge_hold > 0.0:
+		return
 	var top := _charge_top_speed(unit)
 	if unit.charge_pace <= 0.0:
 		unit.charge_pace = unit.move_speed
@@ -1132,6 +1162,49 @@ func _release_charge_run(unit: BattleUnit) -> void:
 	unit.charge_pace = 0.0
 	unit.charge_armed = false
 	unit.charge_closing = false
+	unit.charge_trot_left = -1.0
+	unit.charge_hold = 0.0
+
+
+## The committed run finishes the trot, then holds still while the charge intro
+## lowers the lance. The ramp starts on the launch frame. A stride that has
+## just begun, or just ended, does not play another full cycle.
+func _begin_charge_anticipation(unit: BattleUnit) -> void:
+	unit.charge_pace = 0.0
+	unit.charge_hold = 0.0
+	unit.charge_trot_left = 0.0
+	var windup := 0.0
+	if unit.data != null:
+		windup = UnitBattleSprite.charge_windup_seconds(unit.data.id)
+	var stride := 0.0
+	if unit.data != null:
+		stride = UnitBattleSprite.walk_stride_for(unit.data.id)
+	if stride <= 0.0 or windup <= 0.0:
+		unit.charge_hold = windup
+		return
+	var into := fposmod(unit.gait_travel, stride)
+	var left := stride - into
+	if into <= 0.75 or left <= 0.75:
+		unit.charge_hold = windup
+		return
+	unit.charge_trot_left = left
+
+
+func _tick_charge_anticipation(unit: BattleUnit, dt: float) -> void:
+	if not unit.charge_moving or unit.charge_closing or unit.charge_hold <= 0.0:
+		return
+	unit.charge_hold = maxf(0.0, unit.charge_hold - dt)
+	if unit.charge_hold <= 0.0:
+		unit.charge_pace = unit.move_speed
+
+
+func _note_charge_stride(unit: BattleUnit, before: Vector2) -> void:
+	if unit.charge_trot_left <= 0.0:
+		return
+	unit.charge_trot_left = maxf(0.0, unit.charge_trot_left - unit.position.distance_to(before))
+	if unit.charge_trot_left <= 0.35:
+		unit.charge_trot_left = 0.0
+		unit.charge_hold = UnitBattleSprite.charge_windup_seconds(unit.data.id) if unit.data != null else 0.0
 
 
 ## Acquires a charge inside this unit's authored radius and starts the run at once.
@@ -1159,10 +1232,12 @@ func _maybe_start_charge(unit: BattleUnit, target_id: int, target_position: Vect
 			return
 		unit.charge_armed = true
 		unit.charge_moving = true
-		if unit.charge_pace <= 0.0:
-			unit.charge_pace = unit.move_speed
+		unit.charge_settle_left = 0.0
+		_begin_charge_anticipation(unit)
 	else:
 		unit.charge_armed = true
+	if unit.charge_trot_left > 0.0 or unit.charge_hold > 0.0:
+		return
 	var contact := UnitBattleSprite.clip_contact_seconds(unit.data.id, &"charge")
 	if contact < 0.0:
 		return
@@ -1269,6 +1344,7 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 	if strike.charge:
 		attacker.charge_spent_id = strike.target_id
 		_release_charge_run(attacker)
+		_arm_charge_settle(attacker)
 	if not bool(living.get(attacker.id, false)):
 		return
 	if strike.target_id == BattleUnit.OBJECTIVE_TARGET:
@@ -1879,6 +1955,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	# At the hold gap: stand and attack. Committing stops the soldier for the
 	# whole attack clip, including a swing that starts before the hold gap.
 	# A charge is the exception: she keeps riding until the lance arrives.
+	_tick_charge_anticipation(unit, dt)
 	_advance_charge_pace(unit, dt)
 	_maybe_start_charge(unit, unit.target_id, target_position, edge_distance)
 	var hold := _hold_edge(unit)
@@ -1898,6 +1975,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	if edge_distance <= hold and not unit.charge_closing:
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
+		_ease_out_to_weapon_reach(unit, direction, edge_distance, hold, dt)
 		_commit_melee(unit, unit.target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, unit.target_id, target_position, edge_distance):
@@ -2157,6 +2235,12 @@ func _drop_invalid_target(unit: BattleUnit) -> void:
 
 func _forget_target(dead_id: int) -> void:
 	for other in units:
+		if other.charge_target == dead_id and (other.charge_moving or other.charge_closing or other.charge_hold > 0.0 or other.charge_trot_left > 0.0):
+			if other.charge_closing:
+				_cancel_melee_strikes(other.id)
+				other.attack_motion_remaining = 0.0
+				other.strike_animation = &"attack"
+			_release_charge_run(other)
 		if other.target_id == dead_id:
 			_retarget(other, BattleUnit.NO_TARGET)
 
@@ -2218,7 +2302,7 @@ func _separate_units() -> void:
 						_push_apart(unit, units[other_id])
 
 	for unit in units:
-		if unit.alive and unit.attack_motion_remaining <= 0.0:
+		if unit.alive and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
 			_relocate(unit, unit.position + correction)
 
@@ -2720,15 +2804,16 @@ func _body_inside(point: Vector2, radius: float) -> bool:
 ## A soldier who has not yet crossed into the arena keeps an outside position.
 ## The first step that lands inside marks them entered, and every later step stays in.
 func _relocate(unit: BattleUnit, point: Vector2) -> void:
+	var before := unit.position
 	if unit.bounds_entered:
 		unit.position = _clamp_to_arena(point, unit.radius)
-		_shift_threat_cell(unit)
-		return
-	unit.position = point
-	if _body_inside(point, unit.radius):
-		unit.bounds_entered = true
-		unit.position = _clamp_to_arena(point, unit.radius)
+	else:
+		unit.position = point
+		if _body_inside(point, unit.radius):
+			unit.bounds_entered = true
+			unit.position = _clamp_to_arena(point, unit.radius)
 	_shift_threat_cell(unit)
+	_note_charge_stride(unit, before)
 
 
 ## Slides the anchor so entered soldiers' slots stay on the battlefield.
@@ -2969,11 +3054,13 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if gap > 0.0 and gap <= 0.01:
 		_relocate(unit, unit.position + direction * gap)
 		edge_distance = hold
+	_tick_charge_anticipation(unit, dt)
 	_advance_charge_pace(unit, dt)
 	_maybe_start_charge(unit, target_id, target_position, edge_distance)
 	if unit.charge_closing and edge_distance <= 0.0:
 		return
 	if edge_distance <= hold and not unit.charge_closing:
+		_ease_out_to_weapon_reach(unit, direction, edge_distance, hold, dt)
 		_commit_melee(unit, target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
@@ -2996,7 +3083,11 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 
 func _travel_speed(unit: BattleUnit) -> float:
 	var speed := unit.move_speed
-	if (unit.charge_moving or unit.charge_closing) and unit.charge_pace > 0.0:
+	if unit.charge_hold > 0.0:
+		return 0.0
+	if unit.charge_trot_left > 0.0:
+		speed = unit.move_speed
+	elif (unit.charge_moving or unit.charge_closing) and unit.charge_pace > 0.0:
 		speed = unit.charge_pace
 	if unit.slime_slow_remaining > 0.0:
 		return speed * SLIME_SLOW_SCALE

@@ -5100,7 +5100,7 @@ func _test_body_and_standoff() -> void:
 			if not is_equal_approx(data.body_radius, 14.0):
 				shipped_radius = false
 		elif data.id == &"warden":
-			if not is_equal_approx(data.body_radius, 18.0):
+			if not is_equal_approx(data.body_radius, 24.0):
 				shipped_radius = false
 		elif not is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS):
 			shipped_radius = false
@@ -7546,7 +7546,7 @@ func _test_warden_presentation() -> void:
 	var data := _unit(&"warden")
 	_check(
 		"the Warden presentation plays idle, trot, gallop, lance, hit and a one-shot fall",
-		sheet != null and data.max_health == 140 and data.attack == 9 and data.defense == 8 and is_equal_approx(data.move_speed, 48.0) and is_equal_approx(data.attack_range, 36.0) and is_equal_approx(data.attack_speed, 0.8) and data.ability_ids == [&"brace"] and idle != null and idle.file_prefix == "solace_warden_idle" and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and trot != null and trot.folder == "trot" and trot.file_prefix == "warden_trot_original" and trot.last_frame == 9 and is_equal_approx(trot.fps, 15.0) and trot.loop and is_equal_approx(trot.stride_length, 35.34) and trot.sheet_columns == 3 and trot.sheet_frame_size == 256 and trot.sheet_path.ends_with("warden_trot_original.png") and gallop != null and gallop.folder == "gallop" and gallop.last_frame == 8 and is_equal_approx(gallop.fps, 12.0) and gallop.loop and is_equal_approx(gallop.stride_length, 60.0) and attack != null and attack.file_prefix == "warden_attack_original" and attack.contact_frame == 16 and attack.first_frame == 1 and attack.last_frame == 21 and attack.sheet_columns == 5 and attack.sheet_frame_size == 256 and attack.sheet_path.ends_with("warden_attack_original.png") and is_equal_approx(attack.fps, 15.0) and not attack.loop and charge_run != null and charge_run.file_prefix == "warden_charge_original" and charge_run.first_frame == 1 and charge_run.last_frame == 12 and charge_run.loop_from_frame == 7 and charge_run.loop and charge_run.sheet_columns == 5 and charge_run.sheet_path.ends_with("warden_charge_original.png") and is_equal_approx(charge_run.stride_length, 45.0) and is_equal_approx(charge_run.fps, 12.0) and is_equal_approx(sheet.charge_acquire_distance, 800.0) and is_equal_approx(UnitBattleSprite.charge_acquire_distance_for(&"warden"), 800.0) and charge != null and charge.folder == "charge_strike" and charge.file_prefix == "solace_warden_charge_strike" and charge.contact_frame == 7 and charge.last_frame == 9 and is_equal_approx(charge.fps, 12.0) and not charge.loop and charge.sheet_columns == 0 and hit != null and hit.file_prefix == "solace_warden_hit" and hit.last_frame == 9 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.folder == "death" and death.file_prefix == "solace_warden_death" and death.first_frame == 1 and death.last_frame == 9 and is_equal_approx(death.fps, 10.0) and not death.loop and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.62) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"warden"), 15.0 / 15.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"warden"), 21.0 / 15.0) and is_equal_approx(sheet.charge_animation_fps, 16.0) and is_equal_approx(UnitBattleSprite.clip_contact_seconds(&"warden", &"charge"), 6.0 / 16.0) and is_equal_approx(UnitBattleSprite.clip_seconds(&"warden", &"charge"), 9.0 / 12.0)
+		sheet != null and data.max_health == 140 and data.attack == 9 and data.defense == 8 and is_equal_approx(data.move_speed, 48.0) and is_equal_approx(data.attack_range, 36.0) and is_equal_approx(data.attack_speed, 0.8) and data.ability_ids == [&"brace"] and idle != null and idle.file_prefix == "solace_warden_idle" and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and trot != null and trot.folder == "trot" and trot.file_prefix == "warden_trot_original" and trot.last_frame == 12 and is_equal_approx(trot.fps, 15.0) and trot.loop and is_equal_approx(trot.stride_length, 79.6) and trot.sheet_columns == 5 and trot.sheet_frame_size == 256 and trot.sheet_path.ends_with("warden_trot_original.png") and gallop != null and gallop.folder == "gallop" and gallop.last_frame == 8 and is_equal_approx(gallop.fps, 12.0) and gallop.loop and is_equal_approx(gallop.stride_length, 60.0) and attack != null and attack.file_prefix == "warden_attack_original" and attack.contact_frame == 16 and attack.first_frame == 1 and attack.last_frame == 21 and attack.sheet_columns == 5 and attack.sheet_frame_size == 256 and attack.sheet_path.ends_with("warden_attack_original.png") and is_equal_approx(attack.fps, 15.0) and not attack.loop and charge_run != null and charge_run.file_prefix == "warden_charge_original" and charge_run.first_frame == 1 and charge_run.last_frame == 12 and charge_run.loop_from_frame == 7 and charge_run.loop and charge_run.sheet_columns == 5 and charge_run.sheet_path.ends_with("warden_charge_original.png") and is_equal_approx(charge_run.stride_length, 45.0) and is_equal_approx(charge_run.fps, 12.0) and is_equal_approx(sheet.charge_acquire_distance, 800.0) and is_equal_approx(UnitBattleSprite.charge_acquire_distance_for(&"warden"), 800.0) and charge != null and charge.folder == "charge_strike" and charge.file_prefix == "solace_warden_charge_strike" and charge.contact_frame == 7 and charge.last_frame == 9 and is_equal_approx(charge.fps, 12.0) and not charge.loop and charge.sheet_columns == 0 and hit != null and hit.file_prefix == "solace_warden_hit" and hit.last_frame == 9 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.folder == "death" and death.file_prefix == "solace_warden_death" and death.first_frame == 1 and death.last_frame == 9 and is_equal_approx(death.fps, 10.0) and not death.loop and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.62) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"warden"), 15.0 / 15.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"warden"), 21.0 / 15.0) and is_equal_approx(sheet.charge_animation_fps, 14.0) and is_equal_approx(UnitBattleSprite.clip_contact_seconds(&"warden", &"charge"), 6.0 / 14.0) and is_equal_approx(UnitBattleSprite.clip_seconds(&"warden", &"charge"), 9.0 / 12.0)
 	)
 	var shown := BattleSimulation.new(BattleSetup.ARENA)
 	var rider := shown.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
@@ -7558,7 +7558,7 @@ func _test_warden_presentation() -> void:
 	var planted := is_equal_approx(sprite.position.y, -124.0 * 0.62)
 	var idle_path := sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
 	var trot_sheet := sprite.sprite_frames.get_frame_texture(&"walk", 0) as AtlasTexture
-	var trot_loop := sprite.sprite_frames.get_frame_texture(&"walk", 8) as AtlasTexture
+	var trot_loop := sprite.sprite_frames.get_frame_texture(&"walk", 11) as AtlasTexture
 	var gallop_path := sprite.sprite_frames.get_frame_texture(&"gallop", 7).resource_path
 	var thrust_sheet := sprite.sprite_frames.get_frame_texture(&"attack", 0) as AtlasTexture
 	var thrust_contact := sprite.sprite_frames.get_frame_texture(&"attack", 15) as AtlasTexture
@@ -7566,7 +7566,7 @@ func _test_warden_presentation() -> void:
 	sprite.sync(rider, 0.1)
 	rider.position += Vector2(4.8, 0.0)
 	sprite.sync(rider, 0.1)
-	var trot_ref := 35.34 * 15.0 / 9.0
+	var trot_ref := 79.6 * 15.0 / 12.0
 	var catalog_trot := sprite.animation == &"walk" and is_equal_approx(sprite.speed_scale, 48.0 / trot_ref)
 	rider.position += Vector2(8.0, 0.0)
 	sprite.sync(rider, 0.1)
@@ -7579,7 +7579,7 @@ func _test_warden_presentation() -> void:
 	sprite.sync(rider, 0.1)
 	var run_intro := sprite.sprite_frames.get_frame_texture(&"charge_run_intro", 0) as AtlasTexture
 	var run_loop := sprite.sprite_frames.get_frame_texture(&"charge_run", 0) as AtlasTexture
-	var charging_gait := sprite.animation == &"charge_run_intro" and sprite.frame == 0 and sprite.animation != &"walk" and sprite.animation != &"gallop" and is_equal_approx(sprite.speed_scale, 16.0 / 12.0) and sprite.sprite_frames.get_frame_count(&"charge_run_intro") == 6 and not sprite.sprite_frames.get_animation_loop(&"charge_run_intro") and sprite.sprite_frames.get_frame_count(&"charge_run") == 6 and sprite.sprite_frames.get_animation_loop(&"charge_run") and run_intro != null and run_intro.region.position == Vector2.ZERO and run_loop != null and run_loop.region.position == Vector2(256, 256)
+	var charging_gait := sprite.animation == &"charge_run_intro" and sprite.frame == 0 and sprite.animation != &"walk" and sprite.animation != &"gallop" and is_equal_approx(sprite.speed_scale, 14.0 / 12.0) and sprite.sprite_frames.get_frame_count(&"charge_run_intro") == 6 and not sprite.sprite_frames.get_animation_loop(&"charge_run_intro") and sprite.sprite_frames.get_frame_count(&"charge_run") == 6 and sprite.sprite_frames.get_animation_loop(&"charge_run") and run_intro != null and run_intro.region.position == Vector2.ZERO and run_loop != null and run_loop.region.position == Vector2(256, 256)
 	sprite.emit_signal("animation_finished")
 	var charging_loop := sprite.animation == &"charge_run" and sprite.frame == 0
 	rider.position += Vector2(9.0, 0.0)
@@ -7607,7 +7607,7 @@ func _test_warden_presentation() -> void:
 	view.play_attack()
 	var thrusting := sprite.animation == &"attack" and sprite.frame == 0
 	sprite.play_strike(&"charge")
-	var charging := sprite.animation == &"charge" and sprite.frame == 0 and is_equal_approx(sprite.speed_scale, 16.0 / 12.0)
+	var charging := sprite.animation == &"charge" and sprite.frame == 0 and is_equal_approx(sprite.speed_scale, 14.0 / 12.0)
 	sprite.play(&"charge_run")
 	sprite.frame = 4
 	var shared_frames := sprite.sprite_frames
@@ -7615,14 +7615,61 @@ func _test_warden_presentation() -> void:
 	var next_gallop := shared_frames.get_frame_texture(&"charge_run", 5)
 	var contact_drawing := shared_frames.get_frame_texture(&"charge", 6)
 	sprite.play_strike(&"charge")
-	var continued := sprite.animation == &"charge" and sprite.frame == 0 and sprite.sprite_frames != shared_frames and sprite.sprite_frames.get_frame_texture(&"charge", 0) == next_gallop and sprite.sprite_frames.get_frame_texture(&"charge", 1) == shared_frames.get_frame_texture(&"charge_run", 0) and sprite.sprite_frames.get_frame_texture(&"charge", 2) == shared_frames.get_frame_texture(&"charge_run", 1) and sprite.sprite_frames.get_frame_texture(&"charge", 3) == shared_frames.get_frame_texture(&"charge_run", 2) and sprite.sprite_frames.get_frame_texture(&"charge", 4) == shared_frames.get_frame_texture(&"charge_run", 3) and sprite.sprite_frames.get_frame_texture(&"charge", 5) == shared_frames.get_frame_texture(&"charge_run", 4) and sprite.sprite_frames.get_frame_texture(&"charge", 6) == contact_drawing and shared_frames.get_frame_texture(&"charge", 0) == authored_open and is_equal_approx(sprite.speed_scale, 16.0 / 12.0)
+	var continued := sprite.animation == &"charge" and sprite.frame == 0 and sprite.sprite_frames != shared_frames and sprite.sprite_frames.get_frame_texture(&"charge", 0) == next_gallop and sprite.sprite_frames.get_frame_texture(&"charge", 1) == shared_frames.get_frame_texture(&"charge_run", 0) and sprite.sprite_frames.get_frame_texture(&"charge", 2) == shared_frames.get_frame_texture(&"charge_run", 1) and sprite.sprite_frames.get_frame_texture(&"charge", 3) == shared_frames.get_frame_texture(&"charge_run", 2) and sprite.sprite_frames.get_frame_texture(&"charge", 4) == shared_frames.get_frame_texture(&"charge_run", 3) and sprite.sprite_frames.get_frame_texture(&"charge", 5) == shared_frames.get_frame_texture(&"charge_run", 4) and sprite.sprite_frames.get_frame_texture(&"charge", 6) == contact_drawing and shared_frames.get_frame_texture(&"charge", 0) == authored_open and is_equal_approx(sprite.speed_scale, 14.0 / 12.0)
 	sprite.play_hit()
 	var reacting := sprite.animation == &"hit"
 	_check(
 		"catalog speed trots, gallop stays unused, and the lance and hit clips play",
-		planted and idle_path.ends_with("solace_warden_idle_01.png") and trot_sheet != null and trot_sheet.atlas.resource_path.ends_with("warden_trot_original.png") and trot_sheet.region.position == Vector2.ZERO and trot_loop != null and trot_loop.region.position == Vector2(512, 512) and gallop_path.ends_with("solace_warden_gallop_08.png") and charge_path.ends_with("solace_warden_charge_strike_07.png") and thrust_sheet != null and thrust_sheet.atlas.resource_path.ends_with("warden_attack_original.png") and thrust_sheet.region.position == Vector2.ZERO and thrust_contact != null and thrust_contact.region.position == Vector2(0, 768) and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 9 and sprite.sprite_frames.get_frame_count(&"gallop") == 8 and sprite.sprite_frames.get_frame_count(&"attack") == 21 and sprite.sprite_frames.get_frame_count(&"charge") == 9 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 15.0) and not sprite.sprite_frames.get_animation_loop(&"attack") and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 10.0) and sprite.sprite_frames.get_frame_texture(&"death", 0).resource_path.ends_with("solace_warden_death_01.png") and sprite.sprite_frames.get_frame_texture(&"death", 8).resource_path.ends_with("solace_warden_death_09.png") and catalog_trot and fast_trot and slow_trot and charging_gait and charging_loop and loop_holds and loop_frame_holds and closing_holds and trot_resumes and faced and reversed and thrusting and charging and continued and reacting and is_equal_approx(sprite.scale.x, 0.62),
+		planted and idle_path.ends_with("solace_warden_idle_01.png") and trot_sheet != null and trot_sheet.atlas.resource_path.ends_with("warden_trot_original.png") and trot_sheet.region.position == Vector2.ZERO and trot_loop != null and trot_loop.region.position == Vector2(256, 512) and gallop_path.ends_with("solace_warden_gallop_08.png") and charge_path.ends_with("solace_warden_charge_strike_07.png") and thrust_sheet != null and thrust_sheet.atlas.resource_path.ends_with("warden_attack_original.png") and thrust_sheet.region.position == Vector2.ZERO and thrust_contact != null and thrust_contact.region.position == Vector2(0, 768) and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 12 and sprite.sprite_frames.get_frame_count(&"gallop") == 8 and sprite.sprite_frames.get_frame_count(&"attack") == 21 and sprite.sprite_frames.get_frame_count(&"charge") == 9 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 15.0) and not sprite.sprite_frames.get_animation_loop(&"attack") and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 10.0) and sprite.sprite_frames.get_frame_texture(&"death", 0).resource_path.ends_with("solace_warden_death_01.png") and sprite.sprite_frames.get_frame_texture(&"death", 8).resource_path.ends_with("solace_warden_death_09.png") and catalog_trot and fast_trot and slow_trot and charging_gait and charging_loop and loop_holds and loop_frame_holds and closing_holds and trot_resumes and faced and reversed and thrusting and charging and continued and reacting and is_equal_approx(sprite.scale.x, 0.62),
 		"anim %s frame %d scale %.3f" % [sprite.animation, sprite.frame, sprite.speed_scale]
 	)
+	var handoff_view := UnitView.new()
+	root.add_child(handoff_view)
+	var handoff_rider := shown.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(120.0, 240.0))
+	handoff_view.setup(handoff_rider)
+	handoff_view.set_process(false)
+	var handoff_sprite := handoff_view.get_node("UnitSprite") as UnitBattleSprite
+	handoff_sprite.sync(handoff_rider, 0.1)
+	handoff_rider.position += Vector2(4.8, 0.0)
+	handoff_sprite.sync(handoff_rider, 0.1)
+	handoff_sprite.frame = 5
+	handoff_sprite.frame_progress = 0.25
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_trot_left = 30.0
+	handoff_rider.position += Vector2(4.8, 0.0)
+	handoff_sprite.sync(handoff_rider, 0.1)
+	var kept_trot := handoff_sprite.animation == &"walk" and handoff_sprite.frame == 5 and is_equal_approx(handoff_sprite.speed_scale, 48.0 / trot_ref)
+	handoff_rider.charge_trot_left = 0.0
+	handoff_rider.charge_hold = 0.15
+	handoff_sprite.sync(handoff_rider, 0.01)
+	var held_pose := handoff_sprite.animation == &"charge_run_intro" and handoff_sprite.frame == 0 and is_equal_approx(handoff_sprite.speed_scale, 14.0 / 12.0)
+	handoff_rider.charge_hold = 0.0
+	handoff_rider.position += Vector2(9.0, 0.0)
+	handoff_sprite.sync(handoff_rider, 0.01)
+	var joined_charge := handoff_sprite.animation == &"charge_run_intro" and handoff_sprite.frame == 0 and is_equal_approx(handoff_sprite.speed_scale, 14.0 / 12.0)
+	handoff_sprite.play(&"charge_run")
+	handoff_sprite.frame = 2
+	handoff_rider.charge_moving = false
+	handoff_rider.position += Vector2(4.8, 0.0)
+	handoff_sprite.sync(handoff_rider, 0.1)
+	var resumed_trot := handoff_sprite.animation == &"walk" and handoff_sprite.frame == 10 and is_equal_approx(handoff_sprite.speed_scale, 48.0 / trot_ref)
+	var mark_knight := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(420.0, 240.0))
+	var mark_view := UnitView.new()
+	root.add_child(mark_view)
+	mark_view.setup(mark_knight)
+	mark_view.set_process(false)
+	handoff_rider.charge_target = mark_knight.id
+	handoff_rider.charge_hold = 0.15
+	var marked := mark_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.0
+	var mark_cleared := not mark_view.shows_charge_mark()
+	_check(
+		"the trot finishes before the charge, and the target is marked only while she stands",
+		kept_trot and held_pose and joined_charge and resumed_trot and marked and mark_cleared,
+		"kept %s planted %s joined %s resumed %s mark %s cleared %s frame %d" % [kept_trot, held_pose, joined_charge, resumed_trot, marked, mark_cleared, handoff_sprite.frame]
+	)
+	handoff_view.queue_free()
+	mark_view.queue_free()
 	view.play_death()
 	var fall_started := sprite.animation == &"death" and sprite.frame == 0
 	sprite.play_hit()
@@ -7762,11 +7809,9 @@ func _test_warden_presentation() -> void:
 	var parked := rider_right.position
 	rider_right.position += Vector2(9.0, 0.0)
 	charge_sprite.sync(rider_right, 0.1)
-	var started_intro := charge_sprite.animation == &"charge_run_intro" and charge_sprite.frame == 0 and rider_right.strike_animation != &"charge"
+	var posed := rider_right.charge_hold > 0.0 and charge_sprite.animation == &"charge_run_intro" and rider_right.strike_animation != &"charge"
 	rider_right.position = parked
-	charge_sprite.emit_signal("animation_finished")
-	var started_loop := charge_sprite.animation == &"charge_run"
-	_tick_for(acquire, 0.5)
+	_tick_for(acquire, 0.9)
 	var rushed := rider_right.position.distance_to(armed_at) > 30.0 and rider_right.strike_animation != &"charge" and rider_right.charge_moving
 	for acquire_step in 1200:
 		acquire.tick()
@@ -7784,7 +7829,7 @@ func _test_warden_presentation() -> void:
 	var right_lance := far_knight.health == far_health - 31 and acquire_hits.size() >= 1 and int(acquire_hits[0][0]) == 31 and int(acquire_hits[0][1]) == BattleSimulation.Impact.SIGNIFICANT
 	_check(
 		"a charge run starts at 800 pixels, and the lance is only the final approach",
-		still_far and moving_immediately and started_intro and started_loop and rushed and acquired_at > 700.0 and acquired_at <= acquire_distance and acquired_gap > 100.0 and right_gap > 55.0 and faced_right and rider_right.strike_animation == &"charge" and charge_sprite.animation == &"charge" and is_equal_approx(lance_pace, 240.0) and right_lance and is_equal_approx(rider_right.move_speed, 48.0),
+		still_far and moving_immediately and posed and rushed and acquired_at > 700.0 and acquired_at <= acquire_distance and acquired_gap > 100.0 and right_gap > 55.0 and faced_right and rider_right.strike_animation == &"charge" and charge_sprite.animation == &"charge" and is_equal_approx(lance_pace, 240.0) and right_lance and is_equal_approx(rider_right.move_speed, 48.0),
 		"armed %.1f lance %.1f pace %.1f hp %d" % [acquired_at, right_gap, lance_pace, far_knight.health]
 	)
 	charge_view.queue_free()
@@ -7849,12 +7894,36 @@ func _test_warden_presentation() -> void:
 	cadence_sprite.sync(driver, 0.1)
 	driver.position += Vector2(24.0, 0.0)
 	cadence_sprite.sync(driver, 0.1)
-	var full_gallop := cadence_sprite.animation == &"charge_run_intro" and is_equal_approx(cadence_sprite.speed_scale, 16.0 / 12.0)
+	var full_gallop := cadence_sprite.animation == &"charge_run_intro" and is_equal_approx(cadence_sprite.speed_scale, 14.0 / 12.0)
 	cadence.queue_free()
 	_check(
 		"the lance windup keeps charge speed until the blow, and the gallop matches that speed",
 		windup_edge > 55.0 and windup_travel > 50.0 and windup_moved > 10 and windup_still == 0 and contact_edge <= 36.0 and contact_edge > 0.0 and post.health == post_health - 31 and chase_edge > windup_edge and chase_still == 0 and coming.health == coming_health - 31 and full_gallop and is_equal_approx(driver.move_speed, 48.0),
 		"start %.1f travel %.1f still %d contact %.1f chase %.1f chase_still %d scale %.2f" % [windup_edge, windup_travel, windup_still, contact_edge, chase_edge, chase_still, cadence_sprite.speed_scale]
+	)
+	for settle_step in 90:
+		drive.tick()
+	var settled_edge := driver.position.distance_to(post.position) - driver.radius - post.radius
+	var settled_at := driver.position
+	_check(
+		"after the charge the Warden stands at her weapon reach",
+		settled_edge > 28.0 and settled_edge <= 36.5 and post.alive and is_equal_approx(driver.radius, 24.0) and is_equal_approx(driver.move_speed, 48.0) and driver.charge_settle_left <= 0.5,
+		"edge %.1f" % settled_edge
+	)
+	post.move_speed = 68.0
+	for knight_press_step in 150:
+		drive.tick()
+	var press_edge := driver.position.distance_to(post.position) - driver.radius - post.radius
+	var press_backed := driver.position.distance_to(settled_at)
+	post.position = driver.position + Vector2(220.0, 0.0)
+	post.move_speed = 0.0
+	var reopen_at := driver.position
+	for reopen_step in 180:
+		drive.tick()
+	_check(
+		"a closer knight does not make her retreat again, and she advances once he is out of reach",
+		press_backed < 8.0 and press_edge < settled_edge and driver.position.x > reopen_at.x + 10.0 and post.health < post_health,
+		"backed %.1f press %.1f advanced %.1f" % [press_backed, press_edge, driver.position.x - reopen_at.x]
 	)
 	var latched := BattleSimulation.new(BattleSetup.ARENA)
 	var holder := latched.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
@@ -7941,6 +8010,7 @@ func _test_warden_presentation() -> void:
 	var charge_sheets: Array[int] = []
 	var last_charge_sheet := -1
 	var saw_trot := false
+	var run_started := false
 	for film_step in 700:
 		film.advance(1.0 / 60.0)
 		film_sprite.sync(filmed, 1.0 / 60.0)
@@ -7954,7 +8024,9 @@ func _test_warden_presentation() -> void:
 			charge_sheet = 0
 		elif film_sprite.animation == &"charge":
 			charge_sheet = 100
-		if filmed.charge_moving and charge_sheet == 0:
+		if charge_sheet > 0 and charge_sheet < 100:
+			run_started = true
+		if run_started and filmed.charge_moving and charge_sheet == 0:
 			saw_trot = true
 		if charge_sheet != last_charge_sheet and charge_sheet > 0:
 			charge_sheets.append(charge_sheet)

@@ -96,16 +96,26 @@ var strike_animation: StringName = &"attack"
 var charge_target: int = NO_TARGET
 ## True once that target has come inside the acquisition distance.
 var charge_armed := false
-## True during the run-up. She is galloping, and the lance has not started.
+## True during the run-up, once the anticipation pause is over. The lance has not started.
 var charge_moving := false
 ## Current run-up speed. Catalog move_speed is left unchanged.
 var charge_pace := 0.0
+## Pixels of the current trot still to play after the charge is committed.
+## Negative when she is not finishing a cycle.
+var charge_trot_left := -1.0
+## Seconds she stands on the collected pose before the ramp. Zero when she is not waiting.
+var charge_hold := 0.0
+## How far the on-screen trot has travelled through its stride, in pixels.
+var gait_travel := 0.0
 ## True when the target was already in weapon reach, so this meeting is a thrust.
 var charge_blocked := false
 ## True while the lance clip is closing and she should keep moving.
 var charge_closing := false
 ## Target that already took this soldier's charge. She will not charge them again.
 var charge_spent_id: int = NO_TARGET
+## Pixels of one post-charge step back to weapon reach. It is not refilled when
+## the enemy walks closer, and it is cleared once that step is finished.
+var charge_settle_left := 0.0
 var edge_distance_before_move := 0.0
 var stuck_time := 0.0
 var sidestep_remaining := 0.0

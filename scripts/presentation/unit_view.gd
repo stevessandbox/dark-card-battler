@@ -29,6 +29,9 @@ const BAR_GAP := 6.0
 const CHARM_LINE := 14.0
 const CHARM_FONT_SIZE := 12
 const CHARM_COLOR := Color(0.98, 0.45, 0.72)
+## Crossed swords above the committed charge target. Dark underlay keeps the gold readable on armour.
+const CHARGE_MARK := Color(0.96, 0.78, 0.42)
+const CHARGE_MARK_SHADE := Color(0.16, 0.09, 0.03, 0.95)
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
@@ -62,6 +65,7 @@ var _drawn_bonus := -1.0
 var _drawn_poison_token := 0
 ## Last painted Charm tenth. -1 means the indicator is hidden.
 var _drawn_charm_tenths := -1
+var _charge_marked := false
 var _charm_paint_requests := 0
 var _sprite: UnitBattleSprite
 
@@ -248,7 +252,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 
-	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token or _charm_tenths() != _drawn_charm_tenths:
+	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token or _charm_tenths() != _drawn_charm_tenths or shows_charge_mark() != _charge_marked:
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
@@ -306,6 +310,7 @@ func _draw() -> void:
 	_paint_panic(self, radius)
 	_paint_blood_drop(self, radius)
 	_paint_poison_mark(self, radius)
+	_paint_charge_mark(self, radius)
 
 
 ## Health bar and damage numbers for a presented sprite. The sprite covers this node's own draw.
@@ -319,6 +324,43 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	_paint_panic(canvas, crown)
 	_paint_blood_drop(canvas, crown)
 	_paint_poison_mark(canvas, crown)
+	_paint_charge_mark(canvas, crown)
+
+
+func shows_charge_mark() -> bool:
+	if _unit == null or not _unit.alive:
+		return false
+	var host := get_parent()
+	if host == null:
+		return false
+	for child in host.get_children():
+		var other := child as UnitView
+		if other == null or other == self:
+			continue
+		var attacker := other._unit
+		if attacker == null or attacker.charge_hold <= 0.0:
+			continue
+		if attacker.charge_target == _unit.id:
+			return true
+	return false
+
+
+## Crossed swords above the health bar, clear of the bar and the Charm line.
+func _paint_charge_mark(canvas: CanvasItem, crown: float) -> void:
+	var marked := shows_charge_mark()
+	_charge_marked = marked
+	if not marked:
+		return
+	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
+	var origin := Vector2(0.0, bar_top - CHARM_LINE - 16.0)
+	var down_left := origin + Vector2(-6.5, 6.5)
+	var up_right := origin + Vector2(6.5, -6.5)
+	var up_left := origin + Vector2(-6.5, -6.5)
+	var down_right := origin + Vector2(6.5, 6.5)
+	canvas.draw_line(down_left, up_right, CHARGE_MARK_SHADE, 4.5, true)
+	canvas.draw_line(up_left, down_right, CHARGE_MARK_SHADE, 4.5, true)
+	canvas.draw_line(down_left, up_right, CHARGE_MARK, 2.2, true)
+	canvas.draw_line(up_left, down_right, CHARGE_MARK, 2.2, true)
 
 
 func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:

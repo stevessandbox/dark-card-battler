@@ -55,6 +55,10 @@ extends Resource
 @export var charge_acquire_distance: float = 0.0
 ## Below this speed, in logical pixels per second, the soldier stands idle.
 @export var stop_speed: float = 8.0
+## How far behind the fighting point the artwork and its shadow sit, in logical
+## pixels. 0 keeps the drawing centred on the body. A mounted sprite uses this
+## so the horse's chest, not the middle of the picture, meets the enemy.
+@export var visual_rear_offset: float = 0.0
 ## Legacy presentation data. It no longer chooses the hit reaction: ordinary
 ## damage always jolts, and a significant impact plays the hit clip. Kept so
 ## existing presentation resources still load.
