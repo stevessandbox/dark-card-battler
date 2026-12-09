@@ -839,7 +839,7 @@ func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CH
 	_release_formation_member(unit)
 	_drop_same_side_target(unit)
 	_empty_search_tick.erase(unit.id)
-	_check_result()
+	_check_result(true)
 	return true
 
 
@@ -2249,7 +2249,8 @@ func _damage_objective(attacker: BattleUnit) -> void:
 ## defeat, and that beats the survival timer on the same tick. A destroyed
 ## Destroy objective is a victory. Protect victory is the timer while the
 ## entity still stands. Elimination still waits out reinforcement waves.
-func _check_result() -> void:
+## Charm also waits while a counter reserve is unspent. A kill does not.
+func _check_result(from_charm: bool = false) -> void:
 	if result != Result.ONGOING:
 		return
 	if _alive_counts[BattleUnit.Team.FRIENDLY] == 0:
@@ -2258,7 +2259,7 @@ func _check_result() -> void:
 		result = Result.DEFEAT if objective.kind == BattleObjectiveData.Kind.PROTECT else Result.VICTORY
 	elif _objective_for(BattleUnit.Team.ENEMY) and elapsed + 0.000001 >= objective.survival_duration:
 		result = Result.VICTORY
-	elif objective == null and _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending():
+	elif objective == null and _alive_counts[BattleUnit.Team.ENEMY] == 0 and not _enemy_waves_pending() and not (from_charm and _next_enemy_reserve() != null):
 		result = Result.VICTORY
 	else:
 		return

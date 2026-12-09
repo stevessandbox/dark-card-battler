@@ -56,6 +56,7 @@ func _run() -> void:
 	_test_charm()
 	_test_charm_edges()
 	_test_gobber_charm()
+	_test_charm_victory()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -3334,6 +3335,83 @@ func _test_gobber_charm() -> void:
 	_check(
 		"Charm does not change allegiance after the battle has already ended",
 		finished and closed.result == BattleSimulation.Result.VICTORY and not after and last.team == BattleUnit.Team.FRIENDLY and last.charm_remaining > 0.0 and closed.alive_count(BattleUnit.Team.FRIENDLY) == closed_friendly and closed.alive_count(BattleUnit.Team.ENEMY) == closed_enemy
+	)
+
+
+func _test_charm_victory() -> void:
+	print("--- charm victory ---")
+	var strike := _strike()
+	var footman := _unit(&"footman")
+	var clear := BattleSimulation.new(BattleSetup.ARENA)
+	var winner := clear.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var survivor := clear.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(400.0, 80.0))
+	var survivor_health := survivor.health
+	var charmed := clear.apply_charm(survivor.id, BattleUnit.Team.FRIENDLY)
+	var blocked := clear.apply_charm(survivor.id, BattleUnit.Team.ENEMY, 10.0)
+	_check(
+		"charming the last enemy wins, and the survivor stays alive on the friendly side",
+		charmed and survivor.alive and survivor.health == survivor_health and survivor.team == BattleUnit.Team.FRIENDLY and survivor.home_team == BattleUnit.Team.ENEMY and survivor.charm_remaining > 0.0 and clear.result == BattleSimulation.Result.VICTORY and clear.alive_count(BattleUnit.Team.FRIENDLY) == 2 and clear.alive_count(BattleUnit.Team.ENEMY) == 0 and clear.units.size() == 2 and not blocked and winner.alive
+	)
+
+	var waved := _waved_battle(1, [_enemy_wave(30.0, &"line", 2, Vector2.ZERO)])
+	var waved_enemy: BattleUnit = waved.units[0]
+	waved.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 200.0))
+	var before_wave := waved.units.size()
+	waved.apply_charm(waved_enemy.id, BattleUnit.Team.FRIENDLY)
+	_check(
+		"charming the last enemy does not win while a reinforcement wave is pending",
+		waved_enemy.alive and waved_enemy.team == BattleUnit.Team.FRIENDLY and waved.alive_count(BattleUnit.Team.ENEMY) == 0 and waved.units.size() == before_wave and waved.result == BattleSimulation.Result.ONGOING
+	)
+
+	var reserved := _counter_encounter(1, [_reserve_stack(2)], 30.0)
+	var reserved_enemy: BattleUnit = reserved.units[0]
+	_player_group(reserved, &"line", 2, Vector2(280.0, 400.0))
+	var before_reserve := reserved.units.size()
+	reserved.apply_charm(reserved_enemy.id, BattleUnit.Team.FRIENDLY)
+	_check(
+		"charming the last enemy does not win while a counter reserve is pending",
+		reserved_enemy.alive and reserved_enemy.team == BattleUnit.Team.FRIENDLY and reserved.alive_count(BattleUnit.Team.ENEMY) == 0 and reserved.units.size() == before_reserve and reserved.result == BattleSimulation.Result.ONGOING
+	)
+
+	var killed := BattleSimulation.new(BattleSetup.ARENA)
+	var killer := killed.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 320.0))
+	var victim := killed.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 320.0))
+	killer.move_speed = 0.0
+	killer.attack = 0
+	victim.move_speed = 0.0
+	killed.inflict_damage(victim, victim.health, killer.id)
+	killed.tick()
+	_check(
+		"killing the last enemy still wins when nothing is pending",
+		not victim.alive and killed.alive_count(BattleUnit.Team.ENEMY) == 0 and killed.result == BattleSimulation.Result.VICTORY
+	)
+
+	var reserved_kill := _counter_encounter(1, [_reserve_stack(2)], 30.0)
+	var reserved_victim: BattleUnit = reserved_kill.units[0]
+	var reserved_killer := _player_group(reserved_kill, &"line", 2, Vector2(280.0, 480.0))
+	for member_id in reserved_killer.member_ids:
+		reserved_kill.units[member_id].move_speed = 0.0
+		reserved_kill.units[member_id].attack = 0
+	reserved_victim.move_speed = 0.0
+	reserved_victim.attack = 0
+	reserved_kill.inflict_damage(reserved_victim, reserved_victim.health)
+	reserved_kill.tick()
+	_check(
+		"killing the last enemy still wins while a counter reserve is pending",
+		not reserved_victim.alive and reserved_kill.result == BattleSimulation.Result.VICTORY
+	)
+
+	var lost := BattleSimulation.new(BattleSetup.ARENA)
+	var fallen := lost.add_unit(footman, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 480.0))
+	var standing := lost.add_unit(footman, strike, BattleUnit.Team.ENEMY, Vector2(1100.0, 480.0))
+	fallen.move_speed = 0.0
+	standing.move_speed = 0.0
+	standing.attack = 0
+	lost.inflict_damage(fallen, fallen.health)
+	lost.tick()
+	_check(
+		"the last friendly dying is still a defeat",
+		not fallen.alive and standing.alive and lost.alive_count(BattleUnit.Team.FRIENDLY) == 0 and lost.result == BattleSimulation.Result.DEFEAT
 	)
 
 
