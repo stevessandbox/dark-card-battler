@@ -10,20 +10,26 @@ enum Ease { SMOOTH, LINEAR }
 
 
 ## Offset at `elapsed` seconds after the attack animation starts.
-## `full` is the offset at the contact moment. Extension finishes on `contact`,
-## then recovery brings the sprite back.
-static func sample(elapsed: float, contact: float, extend: float, recover: float, full: Vector2, ease: int) -> Vector2:
+## `full` is the offset at `contact`. Extension finishes there, an optional
+## `hold` keeps that offset, then recovery brings the sprite back.
+## `hold` of zero recovers on the next instant, which is every unit except one
+## whose presentation asks to stay extended.
+static func sample(elapsed: float, contact: float, extend: float, recover: float, full: Vector2, ease: int, hold: float = 0.0) -> Vector2:
 	if full.length_squared() <= 0.0000001 or contact < 0.0:
 		return Vector2.ZERO
 	var extend_time := minf(maxf(extend, 0.0), contact)
 	var start := contact - extend_time
-	var finish := contact + maxf(recover, 0.0)
+	var held := contact + maxf(hold, 0.0)
+	var finish := held + maxf(recover, 0.0)
 	if elapsed <= start or elapsed >= finish:
 		return Vector2.ZERO
 	if elapsed <= contact:
 		var out_t := 1.0 if extend_time <= 0.0001 else (elapsed - start) / extend_time
 		return full * _ease(out_t, ease)
-	var back_t := 1.0 if recover <= 0.0001 else (elapsed - contact) / recover
+	if elapsed <= held:
+		return full
+	var back_span := finish - held
+	var back_t := 1.0 if back_span <= 0.0001 else (elapsed - held) / back_span
 	return full * (1.0 - _ease(back_t, ease))
 
 

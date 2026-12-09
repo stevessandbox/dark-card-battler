@@ -30,6 +30,7 @@ var _lunge_elapsed := 0.0
 var _lunge_contact := 0.0
 var _lunge_extend := 0.0
 var _lunge_recover := 0.0
+var _lunge_hold := 0.0
 var _lunge_full := Vector2.ZERO
 var _lunge_ease := 0
 ## Uniform body scale. Shadows and feet use this so a jolt cannot resize them.
@@ -172,15 +173,16 @@ func cancel_strike() -> void:
 	_clear_melee_lunge()
 
 
-func begin_melee_lunge(full: Vector2, contact: float, extend: float, recover: float, ease: int) -> void:
+func begin_melee_lunge(full: Vector2, contact: float, extend: float, recover: float, ease: int, hold: float = 0.0) -> void:
 	_lunge_full = full
 	_lunge_contact = contact
 	_lunge_extend = extend
 	_lunge_recover = recover
+	_lunge_hold = hold
 	_lunge_ease = ease
 	_lunge_elapsed = 0.0
 	_lunge_active = full.length_squared() > 0.0000001 and contact >= 0.0
-	_lunge = MeleeLunge.sample(0.0, contact, extend, recover, full, ease)
+	_lunge = MeleeLunge.sample(0.0, contact, extend, recover, full, ease, hold)
 	_plant_feet()
 
 
@@ -191,7 +193,7 @@ func melee_lunge_offset() -> Vector2:
 ## Sets the lunge as if this many seconds of the attack clip had played.
 func sample_melee_lunge(elapsed: float) -> Vector2:
 	_lunge_elapsed = elapsed
-	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease)
+	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease, _lunge_hold)
 	_plant_feet()
 	return _lunge
 
@@ -206,9 +208,9 @@ func _process(_delta: float) -> void:
 	# The attack clip has already stepped this frame, so the lunge matches the drawn frame.
 	var elapsed := (float(frame) + frame_progress) / clip.fps
 	_lunge_elapsed = elapsed
-	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease)
+	_lunge = MeleeLunge.sample(elapsed, _lunge_contact, _lunge_extend, _lunge_recover, _lunge_full, _lunge_ease, _lunge_hold)
 	_plant_feet()
-	if elapsed >= _lunge_contact + _lunge_recover:
+	if elapsed >= _lunge_contact + _lunge_hold + _lunge_recover:
 		_clear_melee_lunge()
 
 

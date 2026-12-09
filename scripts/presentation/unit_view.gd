@@ -100,8 +100,13 @@ func begin_melee_lunge(target_position: Vector2, target_radius: float) -> void:
 		_sprite.begin_melee_lunge(Vector2.ZERO, -1.0, 0.0, 0.0, 0)
 		return
 	var contact := UnitBattleSprite.attack_contact_seconds(_unit.data.id)
+	var attack := sheet.clip(&"attack")
+	var frame_seconds := 0.0 if attack == null or attack.fps <= 0.0 else 1.0 / attack.fps
+	# Lead moves only this sprite's step. Damage still uses the contact frame.
+	contact = maxf(contact - float(sheet.melee_lunge_lead_frames) * frame_seconds, 0.0)
+	var hold := float(sheet.melee_lunge_hold_frames) * frame_seconds
 	var full := MeleeLunge.displacement(_unit.position, target_position, _unit.radius, target_radius, sheet.melee_lunge_distance, projection)
-	_sprite.begin_melee_lunge(full, contact, sheet.melee_lunge_extend, sheet.melee_lunge_recover, sheet.melee_lunge_ease)
+	_sprite.begin_melee_lunge(full, contact, sheet.melee_lunge_extend, sheet.melee_lunge_recover, sheet.melee_lunge_ease, hold)
 
 
 ## Call before play_hit() to say which way the blow pushes the sprite.

@@ -836,6 +836,33 @@ func begin_trial(trial_id: StringName) -> void:
 	_refresh_hazards()
 
 
+## Presents a simulation this view did not build. Development scenes use it so
+## a test field can launch without a campaign trial id. Restart Battle on the
+## game scene does not rebuild this field; the development scene does.
+func begin_simulation(simulation: BattleSimulation) -> void:
+	if simulation == null:
+		return
+	_clear_views()
+	_clear_scenery()
+	_environment = null
+	_presentation = null
+	_rebuild_atmosphere()
+	_started = true
+	_centers.clear()
+	_roster.reset()
+	_formation_ids.clear()
+	_clear_drag()
+	_trial_id = &""
+	_encounter = null
+	_start_delay_remaining = START_DELAY
+	_simulation = simulation
+	_connect_simulation()
+	_attach_views_from(0)
+	_apply_environment_choice()
+	queue_redraw()
+	_refresh_hazards()
+
+
 func running_trial() -> StringName:
 	return _trial_id
 

@@ -43,10 +43,12 @@ func _run() -> void:
 	_test_flexible_regroup_threshold()
 	_test_coordinated_support()
 	_test_target_reassessment()
+	_test_target_search_cadence()
 	_test_target_reacquisition()
 	_test_hit_feedback()
 	_test_hit_severity()
 	_test_impact_class()
+	_test_hit_reaction_field()
 	_test_impact_sync()
 	_test_melee_contact()
 	_test_melee_approach()
@@ -1742,6 +1744,145 @@ func _test_target_reassessment() -> void:
 	_check("archers keep their distance and stay on the formation leash", archers_held and closest > opening + 12.0 and closest > 18.0, "opened %.1f now %.1f" % [opening, closest])
 
 
+## Steps until the soldier's next tick is not a whole-army reassessment slot.
+func _advance_off_reassess(sim: BattleSimulation, unit: BattleUnit) -> void:
+	var guard := 0
+	while posmod(sim.tick_count + 1, BattleSimulation.TARGET_REASSESS_TICKS) == posmod(unit.id, BattleSimulation.TARGET_REASSESS_TICKS) and guard < BattleSimulation.TARGET_REASSESS_TICKS:
+		sim.tick()
+		guard += 1
+
+
+func _test_target_search_cadence() -> void:
+	print("--- target search cadence ---")
+	var period := BattleSimulation.TARGET_REASSESS_TICKS
+	var line := _form_battle(&"line", 1, Vector2(420.0, 400.0))
+	var line_sim: BattleSimulation = line["sim"]
+	var soldier: BattleUnit = line_sim.units[line["group"].member_ids[0]]
+	var far := _add_statue(line_sim, soldier.position + Vector2(220.0, 0.0))
+	far.attack = 0
+	far.health = 5000
+	_tick_for(line_sim, 0.4)
+	_advance_off_reassess(line_sim, soldier)
+	var kept_far := soldier.target_id
+	var nearer := _add_statue(line_sim, soldier.position + Vector2(100.0, 0.0))
+	nearer.attack = 0
+	nearer.health = 5000
+	line_sim.tick()
+	var held_off_slot := soldier.target_id == kept_far and posmod(line_sim.tick_count, period) != posmod(soldier.id, period)
+	var switched_on_slot := false
+	var switched_early := false
+	for _step in period:
+		line_sim.tick()
+		var due := posmod(line_sim.tick_count, period) == posmod(soldier.id, period)
+		if soldier.target_id == nearer.id:
+			if due:
+				switched_on_slot = true
+			else:
+				switched_early = true
+			break
+	_check("a legal target is kept until that soldier's reassessment tick", held_off_slot and switched_on_slot and not switched_early and nearer.position.distance_to(soldier.position) > 70.0)
+
+	var fresh := _form_battle(&"line", 1, Vector2(380.0, 240.0))
+	var fresh_sim: BattleSimulation = fresh["sim"]
+	var fresh_soldier: BattleUnit = fresh_sim.units[fresh["group"].member_ids[0]]
+	var quarry := _add_statue(fresh_sim, fresh_soldier.position + Vector2(180.0, 0.0))
+	quarry.attack = 0
+	fresh_sim.tick()
+	_check("a soldier with no target acquires one without waiting for reassessment", fresh_soldier.target_id == quarry.id and posmod(fresh_sim.tick_count, period) != posmod(fresh_soldier.id, period))
+
+	var threat_battle := _form_battle(&"line", 1, Vector2(400.0, 520.0))
+	var threat_sim: BattleSimulation = threat_battle["sim"]
+	var threatened: BattleUnit = threat_sim.units[threat_battle["group"].member_ids[0]]
+	var distant := _add_statue(threat_sim, threatened.position + Vector2(220.0, 0.0))
+	distant.attack = 0
+	distant.health = 5000
+	_tick_for(threat_sim, 0.35)
+	_advance_off_reassess(threat_sim, threatened)
+	var close := _add_statue(threat_sim, threatened.position + Vector2(36.0, 0.0))
+	close.attack = 0
+	close.health = 5000
+	threat_sim.tick()
+	_check("a nearer enemy inside the threat radius is taken on a non-reassessment tick", threatened.target_id == close.id and posmod(threat_sim.tick_count, period) != posmod(threatened.id, period) and distant.alive)
+
+	var dying := _form_battle(&"column", 1, Vector2(360.0, 640.0))
+	var dying_sim: BattleSimulation = dying["sim"]
+	var mourner: BattleUnit = dying_sim.units[dying["group"].member_ids[0]]
+	var corpse := _add_statue(dying_sim, mourner.position + Vector2(48.0, 0.0))
+	var spare := _add_statue(dying_sim, mourner.position + Vector2(200.0, 0.0))
+	corpse.attack = 0
+	spare.attack = 0
+	corpse.health = 5000
+	spare.health = 5000
+	_tick_for(dying_sim, 0.3)
+	_advance_off_reassess(dying_sim, mourner)
+	corpse.health = 0
+	corpse.alive = false
+	dying_sim.tick()
+	_check("a dead target is dropped on the tick it dies", mourner.target_id != corpse.id and mourner.target_id == spare.id and posmod(dying_sim.tick_count, period) != posmod(mourner.id, period))
+
+	var phalanx := _form_battle(&"phalanx", 9, Vector2(440.0, 300.0))
+	var phalanx_sim: BattleSimulation = phalanx["sim"]
+	var phalanx_group: FormationGroup = phalanx["group"]
+	var front := _member_of_rank(phalanx_sim, phalanx_group, 0)
+	var rear := _member_of_rank(phalanx_sim, phalanx_group, 1)
+	var melee := _add_statue(phalanx_sim, front.position + Vector2(36.0, 0.0))
+	var flank := _add_statue(phalanx_sim, rear.position + Vector2(30.0, 160.0))
+	melee.attack = 0
+	flank.attack = 0
+	melee.health = 5000
+	flank.health = 5000
+	_tick_for(phalanx_sim, 0.8)
+	var rear_slot := phalanx_group.slot_position(rear.home_offset)
+	_check("support still keeps a rear rank on its slot while the front fights", front.target_id == melee.id and rear.target_id != flank.id and rear.position.distance_to(rear_slot) < 24.0 and phalanx_group.formation.engage_ranks == 1)
+
+	var counts := BattleSimulation.new(BattleSetup.ARENA)
+	var strike := _strike()
+	var foot := _unit(&"footman")
+	var friends: Array[BattleUnit] = []
+	for index in 4:
+		friends.append(counts.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(240.0, 280.0 + float(index) * 36.0)))
+	var first := counts.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(520.0, 320.0))
+	var second := counts.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(520.0, 420.0))
+	friends[0].target_id = first.id
+	friends[1].target_id = first.id
+	friends[2].target_id = second.id
+	friends[3].target_id = first.id
+	var on_first := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, first.id, BattleUnit.NO_TARGET)
+	var on_first_except := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, first.id, friends[0].id)
+	var on_second := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, second.id, BattleUnit.NO_TARGET)
+	counts._retarget(friends[0], second.id)
+	var moved_first := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, first.id, BattleUnit.NO_TARGET)
+	var moved_second := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, second.id, BattleUnit.NO_TARGET)
+	counts._attacker_cache_tick = -1
+	var rebuilt_first := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, first.id, BattleUnit.NO_TARGET)
+	var rebuilt_second := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, second.id, BattleUnit.NO_TARGET)
+	counts._release_attacker(friends[1])
+	friends[1].alive = false
+	var after_death := counts._flexible_attackers(BattleUnit.Team.FRIENDLY, first.id, BattleUnit.NO_TARGET)
+	_check("flexible attacker counts match the soldiers' current targets", on_first == 3 and on_first_except == 2 and on_second == 1 and moved_first == 2 and moved_second == 2 and rebuilt_first == 2 and rebuilt_second == 2 and after_death == 1)
+
+	var archers := _one_soldier(&"archer", _content.get_ability(&"shoot"), Vector2(460.0, 180.0))
+	var archer_sim: BattleSimulation = archers["sim"]
+	var archer: BattleUnit = archers["unit"]
+	var marked := _add_statue(archer_sim, archer.position + Vector2(200.0, 0.0))
+	marked.attack = 0
+	marked.health = 5000
+	_tick_for(archer_sim, 0.2)
+	var settled := false
+	for _step in 40:
+		if archer.target_id == marked.id and archer.attack_motion_remaining <= 0.0 and posmod(archer_sim.tick_count + 1, period) != posmod(archer.id, period):
+			settled = true
+			break
+		archer_sim.tick()
+	var pressed := _add_statue(archer_sim, archer.position + Vector2(28.0, 0.0))
+	pressed.attack = 0
+	pressed.health = 5000
+	var edge_before := archer.position.distance_to(pressed.position)
+	archer_sim.tick()
+	var responded := archer.target_id == pressed.id or archer.position.distance_to(pressed.position) > edge_before
+	_check("a ranged soldier answers a contact threat without waiting to reassess", settled and responded and posmod(archer_sim.tick_count, period) != posmod(archer.id, period) and pressed.position.x > archer.position.x)
+
+
 func _one_soldier(unit_id: StringName, ability: AbilityData, centre: Vector2) -> Dictionary:
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var formation := _formation(&"line")
@@ -2370,6 +2511,65 @@ func _still_view(unit: BattleUnit) -> UnitView:
 	return view
 
 
+func _test_hit_reaction_field() -> void:
+	print("--- hit reaction field ---")
+	var catalog: FireBombProfile = _content.get_ability(&"fire_bomb").fire_bomb
+	var catalog_travel := catalog.travel_speed
+	var catalog_roll := catalog.roll_speed
+	var catalog_damage := catalog.explosion_damage
+	var catalog_burn := catalog.burn_damage
+	var catalog_radius := catalog.explosion_radius
+	var catalog_margin := catalog.evade_margin
+	var simulation := HitReactionField.build_simulation(_content)
+	var melee_knight: BattleUnit = simulation.units[0]
+	var hob: BattleUnit = simulation.units[1]
+	var archer: BattleUnit = simulation.units[2]
+	var ranged_knight: BattleUnit = simulation.units[3]
+	var footman: BattleUnit = simulation.units[4]
+	var slime: BattleUnit = simulation.units[5]
+	var bomb: FireBomb = simulation.bombs[0]
+	var flight_time := HitReactionField.APPROACH / bomb.profile.travel_speed + bomb.profile.roll_distance / bomb.profile.roll_speed
+	var catalog_time := HitReactionField.APPROACH / catalog_travel + bomb.profile.roll_distance / catalog_roll
+	var reach := melee_knight.radius + hob.radius + melee_knight.attack_range
+	_check("the field places the melee pair, the archer, and the bomb pair", melee_knight.data.id == &"knight" and hob.data.id == &"hobgoblin" and archer.data.id == &"archer" and ranged_knight.data.id == &"knight" and footman.data.id == &"footman" and slime.data.id == &"slimebug" and melee_knight.team != hob.team and archer.team != ranged_knight.team and footman.team == slime.team and melee_knight.position.distance_to(hob.position) <= reach and archer.position.distance_to(ranged_knight.position) <= archer.attack_range and footman.position.distance_to(HitReactionField.BOMB_IMPACT) < catalog_radius and slime.position.distance_to(HitReactionField.BOMB_IMPACT) < catalog_radius)
+	_check("the test bomb keeps catalog damage and the 94px danger radius, on a shorter flight", bomb.profile != catalog and bomb.profile.explosion_damage == 12 and bomb.profile.burn_damage == 2 and is_equal_approx(bomb.profile.explosion_radius + bomb.profile.evade_margin, 94.0) and is_equal_approx(bomb.profile.explosion_radius, catalog_radius) and is_equal_approx(bomb.profile.burn_radius, catalog.burn_radius) and flight_time < catalog_time and bomb.profile.travel_speed == HitReactionField.FLIGHT_SPEED)
+	_check("building the field does not change the Fire Bomb resource", is_equal_approx(catalog.travel_speed, catalog_travel) and is_equal_approx(catalog.roll_speed, catalog_roll) and catalog.explosion_damage == catalog_damage and catalog.burn_damage == catalog_burn and is_equal_approx(catalog.explosion_radius, catalog_radius) and is_equal_approx(catalog.evade_margin, catalog_margin) and catalog.travel_speed == 240.0 and catalog.roll_speed == 120.0)
+	var hits: Array = []
+	simulation.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, impact: int) -> void:
+		hits.append({"unit": unit_id, "amount": amount, "attacker": attacker_id, "impact": impact})
+	)
+	for _step in 180:
+		if simulation.result != BattleSimulation.Result.ONGOING:
+			break
+		simulation.tick()
+	var knight_hit := false
+	var hob_hit := false
+	var shot_ordinary := false
+	var blasted := {}
+	var burned := {}
+	for hit in hits:
+		var unit_id: int = hit["unit"]
+		var amount: int = hit["amount"]
+		var attacker_id: int = hit["attacker"]
+		var impact: int = hit["impact"]
+		if unit_id == hob.id and attacker_id == melee_knight.id and impact == BattleSimulation.Impact.ORDINARY:
+			knight_hit = true
+		if unit_id == melee_knight.id and attacker_id == hob.id and impact == BattleSimulation.Impact.ORDINARY:
+			hob_hit = true
+		if unit_id == ranged_knight.id and attacker_id == archer.id and impact == BattleSimulation.Impact.ORDINARY:
+			shot_ordinary = true
+		if (unit_id == footman.id or unit_id == slime.id) and attacker_id == BattleUnit.NO_TARGET and amount == catalog_damage and impact == BattleSimulation.Impact.SIGNIFICANT:
+			blasted[unit_id] = true
+		elif blasted.has(unit_id) and (unit_id == footman.id or unit_id == slime.id) and attacker_id == BattleUnit.NO_TARGET and amount == catalog_burn and impact == BattleSimulation.Impact.ORDINARY:
+			burned[unit_id] = true
+	_check("melee and the shot stay ordinary, and the blast is significant before ordinary burn", knight_hit and hob_hit and shot_ordinary and blasted.has(footman.id) and blasted.has(slime.id) and burned.has(footman.id) and burned.has(slime.id))
+	var scene: PackedScene = load("res://scenes/dev/hit_reaction_field.tscn")
+	var field := scene.instantiate()
+	var restart := field.get_node("UI/Panel/Rows/Restart")
+	_check("the development scene labels the three reactions and can restart", field.get_node("UI/Panel/Rows/Melee") is Label and field.get_node("UI/Panel/Rows/Ranged") is Label and field.get_node("UI/Panel/Rows/Bomb") is Label and restart is Button and restart.text == "Restart Battle")
+	field.free()
+
+
 func _test_impact_sync() -> void:
 	print("--- impact sync ---")
 	var fight := _one_soldier(&"hobgoblin", _strike(), Vector2(420.0, 400.0))
@@ -2650,6 +2850,29 @@ func _test_melee_lunge() -> void:
 		is_equal_approx(knight_contact, 4.0 / 11.0) and knight_peak.length() > 10.0 and knight_peak.length() <= 12.0 and knight.position == knight_world and knight_view.position == knight_anchor and knight_shadow.position == knight_shadow_at and knight_view.jolt_offset() == Vector2.ZERO and knight_sprite.animation == &"hit" and knight_sprite.melee_lunge_offset().length() < 0.01 and knight_sprite.position.distance_to(knight_feet) < 0.05
 	)
 	knight_view.queue_free()
+
+	var gobber_sheet := UnitBattleSprite.presentation_for(&"business_gobber")
+	var frame_time := 1.0 / 13.0
+	var damage_contact := UnitBattleSprite.attack_contact_seconds(&"business_gobber")
+	var lunge_contact := damage_contact - 2.0 * frame_time
+	var gobber_view := UnitView.new()
+	root.add_child(gobber_view)
+	var gobber := sim.add_unit(_unit(&"business_gobber"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var gobber_world: Vector2 = gobber.position
+	gobber_view.setup(gobber)
+	var gobber_sprite := gobber_view.get_node("UnitSprite") as UnitBattleSprite
+	gobber_view.begin_melee_lunge(foe.position, foe.radius)
+	var stepping: Vector2 = gobber_sprite.sample_melee_lunge(lunge_contact - frame_time * 0.5)
+	var arrived: Vector2 = gobber_sprite.sample_melee_lunge(lunge_contact)
+	var held_out: Vector2 = gobber_sprite.sample_melee_lunge(lunge_contact + frame_time)
+	var pulling_back: Vector2 = gobber_sprite.sample_melee_lunge(lunge_contact + 3.5 * frame_time)
+	var hob_early_return: Vector2 = MeleeLunge.sample(contact + frame_time, contact, 0.12, 0.18, reach, MeleeLunge.Ease.SMOOTH)
+	_check(
+		"Business Gobber steps with the suitcase and Hobgoblin still returns on the contact frame",
+		gobber_sheet.melee_lunge_lead_frames == 2 and gobber_sheet.melee_lunge_hold_frames == 2 and is_equal_approx(damage_contact, 13.0 / 13.0) and is_equal_approx(lunge_contact, 11.0 / 13.0) and stepping.length() > 1.0 and stepping.length() < arrived.length() and arrived.length() > 15.0 and held_out.distance_to(arrived) < 0.01 and pulling_back.length() < arrived.length() * 0.85 and pulling_back.length() > 1.0 and hob_early_return.length() < reach.length() * 0.85 and sheet.melee_lunge_lead_frames == 0 and sheet.melee_lunge_hold_frames == 0 and gobber.position == gobber_world,
+		"step %.2f peak %.2f hold %.2f back %.2f hob %.2f" % [stepping.length(), arrived.length(), held_out.length(), pulling_back.length(), hob_early_return.length()]
+	)
+	gobber_view.queue_free()
 
 
 func _test_formation_identity() -> void:
@@ -9040,7 +9263,7 @@ func _test_business_gobber() -> void:
 	)
 	_check(
 		"Business Gobber presentation is discovered with five clips and a frame-14 suitcase contact",
-		sheet != null and sheet == loaded and sheet.unit_id == &"business_gobber" and not sheet.mirror_artwork and not sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.46) and is_equal_approx(sheet.ground_offset, 116.0) and sheet.hit_animation_threshold == 10 and is_equal_approx(sheet.melee_lunge_distance, 16.0) and idle_clip != null and idle_clip.last_frame == 21 and idle_clip.loop and is_equal_approx(idle_clip.fps, 8.0) and walk_clip != null and walk_clip.last_frame == 17 and walk_clip.loop and is_equal_approx(walk_clip.fps, 9.0) and attack_clip != null and attack_clip.last_frame == 17 and attack_clip.contact_frame == 14 and is_equal_approx(attack_clip.fps, 13.0) and not attack_clip.loop and hit_clip != null and hit_clip.last_frame == 17 and is_equal_approx(hit_clip.fps, 14.0) and death_clip != null and death_clip.last_frame == 17 and is_equal_approx(death_clip.fps, 18.0) and not death_clip.loop and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"business_gobber"), 13.0 / 13.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"business_gobber"), 17.0 / 13.0)
+		sheet != null and sheet == loaded and sheet.unit_id == &"business_gobber" and not sheet.mirror_artwork and not sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.46) and is_equal_approx(sheet.ground_offset, 116.0) and sheet.hit_animation_threshold == 10 and is_equal_approx(sheet.melee_lunge_distance, 16.0) and sheet.melee_lunge_lead_frames == 2 and sheet.melee_lunge_hold_frames == 2 and is_equal_approx(sheet.melee_lunge_extend, 1.0 / 13.0) and idle_clip != null and idle_clip.last_frame == 21 and idle_clip.loop and is_equal_approx(idle_clip.fps, 8.0) and walk_clip != null and walk_clip.last_frame == 17 and walk_clip.loop and is_equal_approx(walk_clip.fps, 9.0) and attack_clip != null and attack_clip.last_frame == 17 and attack_clip.contact_frame == 14 and is_equal_approx(attack_clip.fps, 13.0) and not attack_clip.loop and hit_clip != null and hit_clip.last_frame == 17 and is_equal_approx(hit_clip.fps, 14.0) and death_clip != null and death_clip.last_frame == 17 and is_equal_approx(death_clip.fps, 18.0) and not death_clip.loop and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"business_gobber"), 13.0 / 13.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"business_gobber"), 17.0 / 13.0)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)

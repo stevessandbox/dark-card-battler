@@ -25,9 +25,16 @@ extends Resource
 ## Combat never reads these. Only a unit with a distance set plays MeleeLunge.
 @export_group("Melee Lunge")
 @export var melee_lunge_distance: float = 0.0
-## Seconds spent reaching full extension. The peak is the attack clip's contact frame.
+## Seconds spent reaching full extension. The peak is the attack clip's contact
+## frame, moved earlier by melee_lunge_lead_frames.
 @export var melee_lunge_extend: float = 0.12
-## Seconds spent returning to the planted sprite position after contact.
+## Attack frames before the contact frame when the step is fully extended.
+## Zero keeps the peak on the contact frame.
+@export var melee_lunge_lead_frames: int = 0
+## Attack frames to stay fully extended before stepping back. Zero steps back
+## as soon as the peak is reached.
+@export var melee_lunge_hold_frames: int = 0
+## Seconds spent returning to the planted sprite position after the hold.
 @export var melee_lunge_recover: float = 0.18
 ## 0 is smoothstep. 1 is linear. See MeleeLunge.Ease.
 @export_enum("Smooth", "Linear") var melee_lunge_ease: int = 0

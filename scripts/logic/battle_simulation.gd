@@ -147,6 +147,20 @@ var _pending_attacks: Array[Vector2i] = []
 var _melee_strikes: Array[MeleeStrike] = []
 var _separation := PackedVector2Array()
 var _grid: Dictionary = {}
+## True while _grid indexes living soldiers for threat queries. Separation reuses
+## the same dictionary afterwards and turns this off first.
+var _threat_ready := false
+var _threat_cell := 192.0
+var _threat_cells: Dictionary = {}
+## team, target_id -> living soldiers of that team currently selecting it.
+## Rebuilt at the start of each tick's unit pass and adjusted as targets change,
+## so a later soldier in the same tick sees the same counts a full scan would.
+var _attacker_counts: Dictionary = {}
+var _attacker_cache_tick := -1
+## unit id -> tick_count of the last whole-army search that found nobody.
+## That empty result is kept until the soldier's next slot. A target that
+## dies is not in this map, so the replacement search still runs at once.
+var _empty_search_tick: Dictionary = {}
 ## Formed bodies. Empty for a battle that never assigned a formation.
 ## Index == FormationGroup.id.
 var groups: Array[FormationGroup] = []
@@ -386,7 +400,7 @@ func _escort_ring_direction(unit: BattleUnit, queen: BattleUnit, frame: Vector2,
 
 ## Walks a linked Slave onto its escort slot. Escort and return share this path.
 func _update_escort(unit: BattleUnit, dt: float) -> void:
-	unit.target_id = BattleUnit.NO_TARGET
+	_retarget(unit, BattleUnit.NO_TARGET)
 	_slave_chase.erase(unit.id)
 	var queen := get_unit(unit.leader_id)
 	if queen == null:
@@ -445,12 +459,12 @@ func _update_escort(unit: BattleUnit, dt: float) -> void:
 func _refresh_slave_target(unit: BattleUnit) -> void:
 	var queen := get_unit(unit.leader_id)
 	if queen == null:
-		unit.target_id = BattleUnit.NO_TARGET
+		_retarget(unit, BattleUnit.NO_TARGET)
 		return
 	if unit.position.distance_to(queen.position) > SLAVE_LEASH:
 		_slave_chase.erase(unit.id)
 		if not _slave_melee_threat(unit, unit.target_id):
-			unit.target_id = BattleUnit.NO_TARGET
+			_retarget(unit, BattleUnit.NO_TARGET)
 		return
 	if _slave_keeps_target(unit, queen):
 		var better := _best_slave_target(unit, queen)
@@ -461,7 +475,7 @@ func _refresh_slave_target(unit: BattleUnit) -> void:
 
 
 func _set_slave_target(unit: BattleUnit, queen: BattleUnit, enemy_id: int) -> void:
-	unit.target_id = enemy_id
+	_retarget(unit, enemy_id)
 	if enemy_id == BattleUnit.NO_TARGET:
 		_slave_chase.erase(unit.id)
 		return
@@ -814,6 +828,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.clear_hop()
 	unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
 	if unit.health == 0:
+		_release_attacker(unit)
 		unit.alive = false
 		unit.cancel_invocation()
 		unit.set_attack_speed_bonus(0.0)
@@ -1245,13 +1260,14 @@ func _quiet_kill(unit: BattleUnit) -> void:
 	if unit == null or not unit.alive:
 		return
 	unit.health = 0
+	_release_attacker(unit)
 	unit.alive = false
 	unit.cancel_invocation()
 	unit.set_attack_speed_bonus(0.0)
 	unit.flee_remaining = 0.0
 	unit.flee_panic_remaining = 0.0
 	unit.clear_poison()
-	unit.target_id = BattleUnit.NO_TARGET
+	_retarget(unit, BattleUnit.NO_TARGET)
 	_slave_chase.erase(unit.id)
 	_alive_counts[unit.team] -= 1
 	_forget_target(unit.id)
@@ -1447,6 +1463,8 @@ func tick() -> void:
 	_advance_projectiles()
 	_advance_armed_throws()
 	_update_groups(TICK_SECONDS)
+	_rebuild_threat_grid()
+	_rebuild_attacker_counts()
 	for unit in units:
 		if unit.alive:
 			_update_unit(unit, TICK_SECONDS)
@@ -1584,7 +1602,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	elif unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 	elif not _has_valid_target(unit):
-		unit.target_id = _find_nearest_enemy(unit)
+		_retarget(unit, _find_nearest_enemy(unit))
 		unit.stuck_time = 0.0
 		unit.sidestep_remaining = 0.0
 	if unit.target_id == BattleUnit.NO_TARGET:
@@ -1610,7 +1628,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 			unit.sidestep_remaining = 0.0
 			_commit_melee(unit, unit.target_id, target_position, edge_distance)
 		else:
-			unit.target_id = BattleUnit.NO_TARGET
+			_retarget(unit, BattleUnit.NO_TARGET)
 			_update_escort(unit, dt)
 		return
 	if edge_distance <= hold:
@@ -1638,7 +1656,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		if queen != null:
 			var room := _step_inside_leash(unit.position, direction, queen.position)
 			if unit.position.distance_to(queen.position) >= SLAVE_LEASH or room <= 0.01:
-				unit.target_id = BattleUnit.NO_TARGET
+				_retarget(unit, BattleUnit.NO_TARGET)
 				_update_escort(unit, dt)
 				return
 			step = minf(step, room)
@@ -1671,6 +1689,184 @@ func _apply_attacks() -> void:
 		inflict_damage(target, damage, attacker.id)
 
 
+## Points target_id at new_id and keeps the per-tick attacker counts in step.
+## A repeat write changes nothing. A dead soldier is not counted.
+func _retarget(unit: BattleUnit, new_id: int) -> void:
+	var old_id := unit.target_id
+	if old_id == new_id:
+		return
+	if _attacker_cache_tick == tick_count and unit.alive:
+		_bump_attackers(unit.team, old_id, -1)
+		_bump_attackers(unit.team, new_id, 1)
+	unit.target_id = new_id
+
+
+## Removes a soldier who is about to die from the attacker counts. Call this
+## while the soldier is still marked alive and still holds the old target.
+func _release_attacker(unit: BattleUnit) -> void:
+	if unit == null or _attacker_cache_tick != tick_count or not unit.alive:
+		return
+	_bump_attackers(unit.team, unit.target_id, -1)
+
+
+func _bump_attackers(team: BattleUnit.Team, target_id: int, delta: int) -> void:
+	if target_id == BattleUnit.NO_TARGET or delta == 0:
+		return
+	var key := Vector2i(int(team), target_id)
+	var next := int(_attacker_counts.get(key, 0)) + delta
+	if next <= 0:
+		_attacker_counts.erase(key)
+	else:
+		_attacker_counts[key] = next
+
+
+func _rebuild_attacker_counts() -> void:
+	_attacker_counts.clear()
+	for other in units:
+		if not other.alive or other.target_id == BattleUnit.NO_TARGET:
+			continue
+		_bump_attackers(other.team, other.target_id, 1)
+	_attacker_cache_tick = tick_count
+
+
+## Indexes living soldiers so a threat query reads nearby cells only.
+## Separation clears this index when it reuses _grid.
+func _rebuild_threat_grid() -> void:
+	_threat_cell = THREAT_CELL_SIZE
+	_grid.clear()
+	_threat_cells.clear()
+	_threat_ready = true
+	for unit in units:
+		if unit.alive:
+			_shift_threat_cell(unit)
+
+
+func _shift_threat_cell(unit: BattleUnit) -> void:
+	if not _threat_ready or unit == null or not unit.alive:
+		return
+	var next := _cell_of(unit.position, _threat_cell)
+	if _threat_cells.has(unit.id) and (_threat_cells[unit.id] as Vector2i) == next:
+		return
+	if _threat_cells.has(unit.id):
+		var prev: Vector2i = _threat_cells[unit.id]
+		var previous: Array = _grid.get(prev, [])
+		previous.erase(unit.id)
+	var placed: Array = _grid.get(next, [])
+	placed.append(unit.id)
+	_grid[next] = placed
+	_threat_cells[unit.id] = next
+
+
+## Living soldier ids whose cell can intersect a circle of the given radius.
+## The radius check itself stays with the caller. An unbuilt index returns
+## every living id, which is the same scan the query used to do.
+func _ids_within(origin: Vector2, radius: float) -> Array:
+	if not _threat_ready:
+		var everyone: Array = []
+		for unit in units:
+			if unit.alive:
+				everyone.append(unit.id)
+		return everyone
+	var found: Array = []
+	if radius < 0.0:
+		return found
+	var rings := int(ceil((radius + 0.01) / _threat_cell))
+	var centre := _cell_of(origin, _threat_cell)
+	for dx in range(-rings, rings + 1):
+		for dy in range(-rings, rings + 1):
+			var bucket: Array = _grid.get(centre + Vector2i(dx, dy), [])
+			for other_id in bucket:
+				found.append(other_id)
+	return found
+
+
+## A previous search already found nobody. Repeat it on this soldier's slot,
+## or at once when a body has entered the threat or engage radius.
+func _can_hold_empty_target(unit: BattleUnit, group: FormationGroup, personal: int) -> bool:
+	if not _empty_search_tick.has(unit.id) or _reassess_due(unit):
+		return false
+	if personal != BattleUnit.NO_TARGET:
+		return false
+	if _is_ranged(unit) and _ranged_contact_threat(unit):
+		return false
+	if _uses_flexible(group) and _flexible_needs_search(unit, group):
+		return false
+	return true
+
+
+func _reassess_due(unit: BattleUnit) -> bool:
+	return posmod(unit.id, TARGET_REASSESS_TICKS) == posmod(tick_count, TARGET_REASSESS_TICKS)
+
+
+func _living_selected_target(unit: BattleUnit) -> bool:
+	var target_id := unit.target_id
+	if target_id == BattleUnit.OBJECTIVE_TARGET:
+		return _objective_alive()
+	if target_id < 0 or target_id >= units.size():
+		return false
+	var other := units[target_id]
+	return other.alive and other.team != unit.team
+
+
+## True when the soldier may keep target_id without another whole-army search.
+## Personal threat is the caller's already-resolved local result.
+func _hold_grouped_target(unit: BattleUnit, group: FormationGroup, personal: int) -> bool:
+	if not _living_selected_target(unit):
+		return _can_hold_empty_target(unit, group, personal)
+	if _reassess_due(unit):
+		return false
+	if personal != BattleUnit.NO_TARGET and personal != unit.target_id:
+		if _significantly_closer(unit, personal, unit.target_id) or _blocks_approach(unit, personal, unit.target_id) or _outside_immediate(unit, group, unit.target_id):
+			return false
+	if _is_ranged(unit) and _ranged_contact_threat(unit):
+		return false
+	if _uses_flexible(group):
+		return not _flexible_needs_search(unit, group)
+	return _target_remains_legal(unit, group, unit.target_id)
+
+
+## A hostile already inside the short contact range. Ranged soldiers search
+## immediately so they can step away, instead of waiting for the next slot.
+func _ranged_contact_threat(unit: BattleUnit) -> bool:
+	var reach := _contact_range(unit) + unit.radius + _max_radius
+	for other_id in _ids_within(unit.position, reach):
+		var other: BattleUnit = units[other_id]
+		if not other.alive or other.team == unit.team or other.id == unit.target_id:
+			continue
+		var edge := unit.position.distance_to(other.position) - unit.radius - other.radius
+		if edge <= _contact_range(unit):
+			return true
+	return false
+
+
+## The kept march target is no longer legal once a nearby fight exists.
+## Soldiers already in that fight wait for their normal reassessment.
+func _flexible_needs_search(unit: BattleUnit, group: FormationGroup) -> bool:
+	if _flexible_fight(unit, group):
+		return false
+	if _hostile_near(group.anchor, EngagementDoctrine.ENGAGE_RADIUS, unit.team):
+		return true
+	if _objective_for(unit.team) and group.anchor.distance_to(objective.position) <= EngagementDoctrine.ENGAGE_RADIUS:
+		return true
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member == null or not member.alive or member.id == unit.id:
+			continue
+		if member.target_id == BattleUnit.NO_TARGET or member.target_id == unit.target_id:
+			continue
+		if member.flexible_commit or _in_melee_with_current_target(member):
+			return true
+	return false
+
+
+func _hostile_near(origin: Vector2, radius: float, team: BattleUnit.Team) -> bool:
+	for other_id in _ids_within(origin, radius):
+		var other: BattleUnit = units[other_id]
+		if other.alive and other.team != team:
+			return true
+	return false
+
+
 ## Drops a corpse, a missing id, or a friendly. A living target is left for the
 ## normal priority rules. Called when a swing is still playing, so the soldier
 ## does not keep the dead id, and again implicitly by not selecting until the
@@ -1681,16 +1877,16 @@ func _drop_invalid_target(unit: BattleUnit) -> void:
 		return
 	if target_id == BattleUnit.OBJECTIVE_TARGET:
 		if not _objective_alive():
-			unit.target_id = BattleUnit.NO_TARGET
+			_retarget(unit, BattleUnit.NO_TARGET)
 		return
 	if target_id < 0 or target_id >= units.size() or not units[target_id].alive or units[target_id].team == unit.team:
-		unit.target_id = BattleUnit.NO_TARGET
+		_retarget(unit, BattleUnit.NO_TARGET)
 
 
 func _forget_target(dead_id: int) -> void:
 	for other in units:
 		if other.target_id == dead_id:
-			other.target_id = BattleUnit.NO_TARGET
+			_retarget(other, BattleUnit.NO_TARGET)
 
 
 func _has_valid_target(unit: BattleUnit) -> bool:
@@ -1722,6 +1918,10 @@ func _find_nearest_enemy(unit: BattleUnit, exclude_id: int = BattleUnit.NO_TARGE
 ## the number of units, not with the number of pairs.
 func _separate_units() -> void:
 	# A cell must be at least as wide as the largest interaction distance.
+	# The threat index uses this same dictionary and must not be updated
+	# while separation is filling it.
+	_threat_ready = false
+	_threat_cells.clear()
 	var cell_size := maxf(_max_radius * 2.0 + PERSONAL_SPACE, 1.0)
 	_grid.clear()
 	_separation.resize(units.size())
@@ -1810,7 +2010,7 @@ func _update_stuck_state(dt: float) -> void:
 			if unit.leader_id == BattleUnit.NO_TARGET:
 				var alternative := _find_nearest_enemy(unit, unit.target_id)
 				if alternative != BattleUnit.NO_TARGET:
-					unit.target_id = alternative
+					_retarget(unit, alternative)
 
 
 func _objective_alive() -> bool:
@@ -1912,9 +2112,9 @@ func _refresh_objective_target(unit: BattleUnit) -> void:
 		return
 	var engaged := _nearest_engaged_enemy(unit)
 	if engaged != BattleUnit.NO_TARGET:
-		unit.target_id = engaged
+		_retarget(unit, engaged)
 		return
-	unit.target_id = BattleUnit.OBJECTIVE_TARGET
+	_retarget(unit, BattleUnit.OBJECTIVE_TARGET)
 
 
 func _damage_objective(attacker: BattleUnit) -> void:
@@ -2249,11 +2449,13 @@ func _body_inside(point: Vector2, radius: float) -> bool:
 func _relocate(unit: BattleUnit, point: Vector2) -> void:
 	if unit.bounds_entered:
 		unit.position = _clamp_to_arena(point, unit.radius)
+		_shift_threat_cell(unit)
 		return
 	unit.position = point
 	if _body_inside(point, unit.radius):
 		unit.bounds_entered = true
 		unit.position = _clamp_to_arena(point, unit.radius)
+	_shift_threat_cell(unit)
 
 
 ## Slides the anchor so entered soldiers' slots stay on the battlefield.
@@ -2420,29 +2622,39 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		var personal := _personal_threat(unit, group)
 		var proposal := BattleUnit.NO_TARGET
 		var local_contact := false
-		if may_chase:
-			proposal = _grouped_target(unit, group)
-			if flexible and proposal == BattleUnit.NO_TARGET:
-				proposal = _melee_target(unit)
-				local_contact = proposal != BattleUnit.NO_TARGET
-			elif not flexible and proposal == BattleUnit.NO_TARGET:
-				# Support names a shared fight. It does not drop the slot leash.
+		# A legal target, and a search that already found nobody, is kept until
+		# this soldier's reassessment slot. A dead target and a nearer threat
+		# inside the threat radius still search on this tick.
+		if not _hold_grouped_target(unit, group, personal):
+			if may_chase:
+				proposal = _grouped_target(unit, group)
+				if flexible and proposal == BattleUnit.NO_TARGET:
+					proposal = _melee_target(unit)
+					local_contact = proposal != BattleUnit.NO_TARGET
+				elif not flexible and proposal == BattleUnit.NO_TARGET:
+					# Support names a shared fight. It does not drop the slot leash.
+					proposal = _support_target(unit, group)
+			elif personal != BattleUnit.NO_TARGET:
+				proposal = personal
+			elif not flexible:
 				proposal = _support_target(unit, group)
-		elif personal != BattleUnit.NO_TARGET:
-			proposal = personal
-		elif not flexible:
-			proposal = _support_target(unit, group)
-		if personal != BattleUnit.NO_TARGET and personal != proposal and (_significantly_closer(unit, personal, proposal) or _blocks_approach(unit, personal, proposal) or _outside_immediate(unit, group, proposal)):
-			proposal = personal
-			local_contact = false
-		if _retain_target(unit, group, proposal, personal):
+			if personal != BattleUnit.NO_TARGET and personal != proposal and (_significantly_closer(unit, personal, proposal) or _blocks_approach(unit, personal, proposal) or _outside_immediate(unit, group, proposal)):
+				proposal = personal
+				local_contact = false
+			if _retain_target(unit, group, proposal, personal):
+				proposal = unit.target_id
+			if proposal == BattleUnit.NO_TARGET:
+				_empty_search_tick[unit.id] = tick_count
+			else:
+				_empty_search_tick.erase(unit.id)
+		else:
 			proposal = unit.target_id
 		target_id = proposal
 		# A rear or local soldier may step out to an enemy who has reached them.
 		# Joining someone else's fight stays on the leash.
 		defending = local_contact or (not may_chase and personal != BattleUnit.NO_TARGET and target_id == personal)
 	if target_id == BattleUnit.NO_TARGET:
-		unit.target_id = BattleUnit.NO_TARGET
+		_retarget(unit, BattleUnit.NO_TARGET)
 		unit.flexible_commit = false
 		# A trailing slot is behind the chase. Walking back to it reverses a
 		# soldier who is still with a living pursuit.
@@ -2460,7 +2672,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		unit.facing = group.facing
 		return
 	var previous_target := unit.target_id
-	unit.target_id = target_id
+	_retarget(unit, target_id)
 	if flexible:
 		if target_id != previous_target:
 			unit.flexible_commit = false
@@ -2539,7 +2751,7 @@ func _tick_flee(unit: BattleUnit, dt: float) -> bool:
 	if unit.flee_remaining <= 0.0001:
 		_end_flee(unit)
 		return false
-	unit.target_id = BattleUnit.NO_TARGET
+	_retarget(unit, BattleUnit.NO_TARGET)
 	return true
 
 
@@ -2547,7 +2759,7 @@ func _tick_flee(unit: BattleUnit, dt: float) -> bool:
 func _end_flee(unit: BattleUnit) -> void:
 	unit.flee_remaining = 0.0
 	unit.flee_panic_remaining = 0.0
-	unit.target_id = BattleUnit.NO_TARGET
+	_retarget(unit, BattleUnit.NO_TARGET)
 	unit.flexible_commit = false
 
 
@@ -3439,6 +3651,14 @@ const FLEXIBLE_RELEASE := 24.0
 ## A living target is kept when the alternative is not at least this much closer.
 ## Same width as the flexible release band, so two nearly equal fights do not swap.
 const TARGET_RETAIN_MARGIN := 24.0
+## How often a soldier with a legal target repeats the whole-army search.
+## Soldiers are spread across the window by id, so one tick never searches the
+## whole formation. A dead target, a missing target, and a nearer threat inside
+## the threat radius still resolve on the current tick. Anything else waits.
+const TARGET_REASSESS_TICKS := 6
+## Wide enough that one ring of cells covers a formation threat radius and the
+## flexible engage radius. A larger query adds rings rather than missing units.
+const THREAT_CELL_SIZE := 192.0
 
 
 func _flexible_reaches(unit: BattleUnit, _releasing: bool) -> bool:
@@ -3557,12 +3777,13 @@ func _flexible_prefers(unit: BattleUnit, candidate_id: int, distance: float, bes
 
 ## Anyone already committed to this target, whether or not they are in range yet.
 func _flexible_attackers(team: BattleUnit.Team, target_id: int, except_id: int) -> int:
-	var count := 0
-	for other in units:
-		if not other.alive or other.team != team or other.id == except_id:
-			continue
-		if other.target_id == target_id:
-			count += 1
+	if _attacker_cache_tick != tick_count:
+		_rebuild_attacker_counts()
+	var count := int(_attacker_counts.get(Vector2i(int(team), target_id), 0))
+	if except_id >= 0 and except_id < units.size():
+		var excluded := units[except_id]
+		if excluded.alive and excluded.team == team and excluded.target_id == target_id:
+			count -= 1
 	return count
 
 
@@ -3624,7 +3845,11 @@ func _personal_threat(unit: BattleUnit, group: FormationGroup) -> int:
 		return BattleUnit.NO_TARGET
 	var best_id := BattleUnit.NO_TARGET
 	var best_gap := INF
-	for other in units:
+	var query := formation.threat_radius
+	if formation.engage == FormationData.EngageMode.LOCAL:
+		query = _contact_range(unit) + unit.radius + _max_radius + 12.0
+	for other_id in _ids_within(unit.position, query):
+		var other: BattleUnit = units[other_id]
 		if not other.alive or other.team == unit.team:
 			continue
 		if unit.position.distance_to(other.position) > _immediate_radius(unit, formation, other.radius):
