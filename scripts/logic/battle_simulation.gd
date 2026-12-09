@@ -11,7 +11,8 @@ extends RefCounted
 ## a spatial hash rather than comparing every pair.
 
 signal unit_attacked(attacker_id: int, target_id: int)
-signal unit_damaged(unit_id: int, amount: int, attacker_id: int)
+## impact is Impact. Ordinary jolts. Significant plays a hit clip when the unit has one.
+signal unit_damaged(unit_id: int, amount: int, attacker_id: int, impact: int)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
@@ -30,6 +31,9 @@ signal unit_invoked(unit_id: int)
 signal blood_rain_started(rain_id: int, caster_id: int)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
+## How hard a damage event should look. Ordinary is the default, so existing
+## callers keep the shared jolt. Significant asks for the unit's hit clip.
+enum Impact { ORDINARY, SIGNIFICANT }
 
 ## Simulation step. Fixed so results never depend on the frame rate.
 const TICK_SECONDS := 1.0 / 60.0
@@ -788,15 +792,27 @@ func _try_poison_hit(shot: Projectile, target: BattleUnit) -> void:
 	apply_poison(target, shot.poison_damage, shot.poison_duration, shot.poison_interval)
 
 
+## Ordinary unless the caller asked for significant, or the attacker is Colossal.
+## Future abilities can pass Impact.SIGNIFICANT without a new reaction path.
+func resolve_impact(attacker_id: int, requested: int = Impact.ORDINARY) -> int:
+	if requested == Impact.SIGNIFICANT:
+		return Impact.SIGNIFICANT
+	var attacker := get_unit(attacker_id)
+	if attacker != null and attacker.data != null and attacker.data.classification_ids.has(&"colossal"):
+		return Impact.SIGNIFICANT
+	return Impact.ORDINARY
+
+
 ## Health, the damage signal, and death. Callers decide the amount.
-## attacker_id is only so presentation can aim the jolt. It does not change the hit.
-func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET) -> void:
+## impact defaults to ordinary. A Colossal attacker promotes it to significant.
+## attacker_id aims the jolt and supplies that classification. It does not change the amount.
+func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = Impact.ORDINARY) -> void:
 	if unit == null or not unit.alive or amount <= 0:
 		return
 	unit.health = maxi(0, unit.health - amount)
 	if ScumbucketHop.applies(unit):
 		unit.clear_hop()
-	unit_damaged.emit(unit.id, amount, attacker_id)
+	unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
 	if unit.health == 0:
 		unit.alive = false
 		unit.cancel_invocation()
@@ -1180,7 +1196,7 @@ func _explode(bomb: FireBomb) -> void:
 			continue
 		if unit.position.distance_to(bomb.impact) > radius:
 			continue
-		inflict_damage(unit, bomb.profile.explosion_damage)
+		inflict_damage(unit, bomb.profile.explosion_damage, BattleUnit.NO_TARGET, Impact.SIGNIFICANT)
 	if not bomb.persistent_fire:
 		return
 	var effect := EnvironmentalEffect.new()

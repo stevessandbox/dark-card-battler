@@ -45,7 +45,8 @@ extends GameDefinition
 ## only. UnitCatalog, evolution, and deployment do not read it.
 @export var combat_role: StringName = &""
 ## UnitClassification ids. Empty means unclassified. Several are allowed.
-## Descriptive only. Combat, evolution, preparation, and the army catalog do not read them.
+## Descriptive, except that a Colossal attacker makes its damage a significant hit.
+## Evolution, preparation, and the army catalog do not read them.
 @export var classification_ids: Array[StringName] = []
 ## Order inside the family browser. Lower comes first.
 @export var roster_order: int = 0

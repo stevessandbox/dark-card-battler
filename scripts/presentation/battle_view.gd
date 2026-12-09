@@ -1268,7 +1268,7 @@ func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
 	_views[target_id].set_recoil_direction(away.normalized())
 
 
-func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.NO_TARGET) -> void:
+func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
 	if unit_id < 0 or unit_id >= _views.size():
 		return
 	var view := _views[unit_id]
@@ -1276,7 +1276,7 @@ func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.N
 		var away := _simulation.units[unit_id].position - _simulation.units[attacker_id].position
 		if away.length_squared() > 0.0001:
 			view.set_recoil_direction(away.normalized())
-	view.play_hit(amount)
+	view.play_hit(amount, false, impact)
 
 
 func _on_unit_died(unit_id: int) -> void:

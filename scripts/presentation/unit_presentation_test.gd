@@ -73,7 +73,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_views[_selected].play_hit(3)
 		KEY_J:
 			_marching = false
-			_views[_selected].play_hit(_heavy_hit_amount())
+			_views[_selected].play_hit(_heavy_hit_amount(), false, BattleSimulation.Impact.SIGNIFICANT)
 		KEY_K:
 			_marching = false
 			_views[_selected].play_death()
@@ -224,15 +224,18 @@ func _lab_problem() -> String:
 		var threshold := body.presentation.hit_animation_threshold
 		_views[index].play_hit(3)
 		if body.sprite_frames.has_animation(&"hit") and body.animation == &"hit":
-			return "a light hit played a hit clip"
+			return "an ordinary hit played a hit clip"
 		if not body.sprite_frames.has_animation(&"hit") and _views[index].jolt_offset() == Vector2.ZERO:
-			return "a light hit did not jolt a unit without a hit clip"
+			return "an ordinary hit did not jolt a unit without a hit clip"
 		_views[index].play_hit(threshold + 1)
+		if body.sprite_frames.has_animation(&"hit") and body.animation == &"hit":
+			return "damage above the old threshold played a hit clip"
+		_views[index].play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 		if body.sprite_frames.has_animation(&"hit"):
 			if body.animation != &"hit" or _views[index].jolt_offset() != Vector2.ZERO:
-				return "a heavy hit did not play the hit clip"
+				return "a significant hit did not play the hit clip"
 		elif _views[index].jolt_offset() == Vector2.ZERO:
-			return "a heavy hit did not jolt a unit without a hit clip"
+			return "a significant hit did not jolt a unit without a hit clip"
 		body.emit_signal("animation_finished")
 	if not queen.flip_h:
 		return "scumqueen lost her mirror while changing animation"
@@ -241,7 +244,7 @@ func _lab_problem() -> String:
 		return "scumqueen attack did not play"
 	queen.emit_signal("animation_finished")
 	_views[4].set_recoil_direction(Vector2.RIGHT)
-	_views[4].play_hit(12)
+	_views[4].play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	if queen.animation != &"hit" or _views[4].jolt_offset() != Vector2.ZERO:
 		return "scumqueen hit did not play"
 	_views[4].play_death()
@@ -258,21 +261,21 @@ func _lab_problem() -> String:
 		return "slave playback speeds are wrong"
 	if not slave.sprite_frames.get_frame_texture(&"idle", 0).resource_path.ends_with("slave_idle_01.png") or not slave.sprite_frames.get_frame_texture(&"walk", 16).resource_path.ends_with("slave_walk_17.png") or not slave.sprite_frames.get_frame_texture(&"death", 16).resource_path.ends_with("slave_death_17.png"):
 		return "slave frames did not load from his folders"
-	if not slave.presentation.death_holds_frame or not is_equal_approx(slave.position.y, -119.0 * 0.5):
+	if not slave.presentation.death_holds_frame or not is_equal_approx(slave.position.y, -119.0 * 0.45):
 		return "slave death does not hold, or his feet are not planted"
 	_views[3].play_attack()
 	if slave.animation != &"attack":
 		return "slave attack did not play"
 	slave.emit_signal("animation_finished")
 	_views[3].set_recoil_direction(Vector2.RIGHT)
-	_views[3].play_hit(8)
+	_views[3].play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	if slave.animation != &"hit" or _views[3].jolt_offset() != Vector2.ZERO:
 		return "slave hit did not play"
 	_views[3].play_death()
 	slave.frame = 16
 	slave.emit_signal("animation_finished")
 	_views[3]._process(1.0)
-	if slave.animation != &"death" or slave.frame != 16 or not is_equal_approx(slave.scale.x, 0.5) or not is_equal_approx(slave.modulate.a, 1.0):
+	if slave.animation != &"death" or slave.frame != 16 or not is_equal_approx(slave.scale.x, 0.45) or not is_equal_approx(slave.modulate.a, 1.0):
 		return "slave death did not hold its final frame"
 	if knight.sprite_frames.get_frame_count(&"walk") != 8 or slime.sprite_frames.get_frame_count(&"walk") != 9 or scum.sprite_frames.get_frame_count(&"walk") != 17:
 		return "unexpected walk length"

@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_target_reacquisition()
 	_test_hit_feedback()
 	_test_hit_severity()
+	_test_impact_class()
 	_test_impact_sync()
 	_test_melee_contact()
 	_test_melee_approach()
@@ -1895,9 +1896,9 @@ func _test_hit_feedback() -> void:
 	var views := {}
 	views[first.id] = first_view
 	views[second.id] = second_view
-	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int) -> void:
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, _impact: int) -> void:
 		var shown: UnitView = views[unit_id]
-		shown.play_hit(amount)
+		shown.play_hit(amount, false, _impact)
 	)
 	var first_health := first.health
 	var second_health := second.health
@@ -1986,7 +1987,7 @@ func _test_hit_severity() -> void:
 	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
 	var chief_sheet := UnitBattleSprite.presentation_for(&"chieftain")
 	_check(
-		"hit clips use the approved inflicted-damage thresholds",
+		"stored hit thresholds remain as unused presentation data",
 		slime_sheet != null and slime_sheet.hit_animation_threshold == 8 and bucket_sheet != null and bucket_sheet.hit_animation_threshold == 8 and hob_sheet != null and hob_sheet.hit_animation_threshold == 10 and knight_sheet != null and knight_sheet.hit_animation_threshold == 10 and chief_sheet != null and chief_sheet.hit_animation_threshold == 12
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -2007,9 +2008,11 @@ func _test_hit_severity() -> void:
 		routed_view.set_process(false)
 		routed_view.set_recoil_direction(Vector2.RIGHT)
 		routed[soldier.id] = routed_view
-	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int) -> void:
+	var impacts: Array[int] = []
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		impacts.append(impact)
 		var shown: UnitView = routed[unit_id]
-		shown.play_hit(amount)
+		shown.play_hit(amount, false, impact)
 	)
 	sim.inflict_damage(poked, melee_amount, swordsman.id)
 	sim.inflict_damage(shot_victim, shot_amount, shooter.id)
@@ -2021,8 +2024,8 @@ func _test_hit_severity() -> void:
 	var shot_sprite := shot_view.get_node("UnitSprite") as UnitBattleSprite
 	var armoured_sprite := armoured_view.get_node("UnitSprite") as UnitBattleSprite
 	_check(
-		"melee damage and projectile damage use the same hit reaction",
-		melee_amount == 17 and shot_amount == 8 and sludge_amount == 3 and poked_sprite.animation == &"hit" and poked_view.jolt_offset() == Vector2.ZERO and shot_sprite.animation == &"hit" and shot_view.jolt_offset() == Vector2.ZERO and armoured_sprite.animation != &"hit" and is_equal_approx(armoured_view.jolt_offset().x, UnitView.JOLT_DISTANCE),
+		"melee, projectile, and sludge damage stay ordinary and jolt",
+		melee_amount == 17 and shot_amount == 8 and sludge_amount == 3 and impacts == [BattleSimulation.Impact.ORDINARY, BattleSimulation.Impact.ORDINARY, BattleSimulation.Impact.ORDINARY] and poked_sprite.animation != &"hit" and is_equal_approx(poked_view.jolt_offset().x, UnitView.JOLT_DISTANCE) and shot_sprite.animation != &"hit" and is_equal_approx(shot_view.jolt_offset().x, UnitView.JOLT_DISTANCE) and armoured_sprite.animation != &"hit" and is_equal_approx(armoured_view.jolt_offset().x, UnitView.JOLT_DISTANCE),
 		"melee %d shot %d sludge %d" % [melee_amount, shot_amount, sludge_amount]
 	)
 	var rules_ok := true
@@ -2045,13 +2048,13 @@ func _test_hit_severity() -> void:
 		var light: bool = sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 		view.play_attack()
 		var attack_frame := sprite.frame
-		view.play_hit(line - 1)
-		var swing_survives: bool = sprite.animation == &"attack" and sprite.is_striking() and sprite.frame == attack_frame
 		view.play_hit(line)
+		var swing_survives: bool = sprite.animation == &"attack" and sprite.is_striking() and sprite.frame == attack_frame
+		view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 		var heavy: bool = sprite.animation == &"hit" and not sprite.is_striking() and view.jolt_offset() == Vector2.ZERO
 		sprite.frame = 3
 		view.play_hit(line + 5)
-		view.play_hit(1)
+		view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 		var held: bool = sprite.animation == &"hit" and sprite.frame == 3 and view.jolt_offset() == Vector2.ZERO and sprite.is_hit_reacting()
 		view.play_death()
 		var replaced: bool = sprite.animation == &"death" and not sprite.is_hit_reacting()
@@ -2059,7 +2062,7 @@ func _test_hit_severity() -> void:
 			rules_ok = false
 			rule_detail = "%s light %s swing %s heavy %s held %s death %s" % [family_id, light, swing_survives, heavy, held, replaced]
 	_check(
-		"every family jolts under its threshold, plays the clip on it, and keeps attack, repeat, and death priority",
+		"ordinary hits jolt at the old threshold, a significant hit plays the clip, and attack, repeat, and death keep priority",
 		rules_ok,
 		rule_detail
 	)
@@ -2071,7 +2074,7 @@ func _test_hit_severity() -> void:
 	chief_view.set_recoil_direction(Vector2.RIGHT)
 	chief_view.play_invocation()
 	var cast := chief_view.get_node("UnitSprite") as UnitBattleSprite
-	chief_view.play_hit(12)
+	chief_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var cast_held: bool = cast.animation == &"invocation" and chief_view.jolt_offset() == Vector2.ZERO and not cast.is_hit_reacting()
 	chief_view.play_hit(4)
 	var cast_jolt: bool = cast.animation == &"invocation" and is_equal_approx(chief_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
@@ -2086,9 +2089,11 @@ func _test_hit_severity() -> void:
 	foot_view.set_process(false)
 	foot_view.set_recoil_direction(Vector2.RIGHT)
 	foot_view.play_hit(50)
+	var ordinary_jolt := is_equal_approx(foot_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	foot_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	_check(
-		"a unit without a hit clip jolts at any inflicted amount",
-		foot_view.get_node_or_null("UnitSprite") == null and is_equal_approx(foot_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+		"a unit without a hit clip jolts for ordinary and significant damage",
+		foot_view.get_node_or_null("UnitSprite") == null and ordinary_jolt and is_equal_approx(foot_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 	)
 	for routed_id in routed:
 		(routed[routed_id] as UnitView).queue_free()
@@ -2096,6 +2101,273 @@ func _test_hit_severity() -> void:
 		rule_view.queue_free()
 	chief_view.queue_free()
 	foot_view.queue_free()
+
+
+func _test_impact_class() -> void:
+	print("--- impact class ---")
+	_check("the shared jolt stays 4 pixels over 0.12 seconds", is_equal_approx(UnitView.JOLT_DISTANCE, 4.0) and is_equal_approx(UnitView.JOLT_DURATION, 0.12))
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 200.0))
+	bug.attack = 0
+	bug.move_speed = 0.0
+	var bug_view := _still_view(bug)
+	var events: Array = []
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, impact: int) -> void:
+		events.append({"id": unit_id, "amount": amount, "attacker": attacker_id, "impact": impact})
+		if unit_id == bug.id:
+			bug_view.play_hit(amount, false, impact)
+	)
+	var bug_health := bug.health
+	sim.inflict_damage(bug, 30, knight.id)
+	var bug_sprite := bug_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"an ordinary hit jolts even when damage exceeds the old threshold",
+		bug.health == bug_health - 30 and int(events[0]["impact"]) == BattleSimulation.Impact.ORDINARY and int(events[0]["amount"]) == 30 and bug_sprite.animation != &"hit" and is_equal_approx(bug_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+
+	var low := sim.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 300.0))
+	low.attack = 0
+	low.move_speed = 0.0
+	var low_view := _still_view(low)
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == low.id:
+			low_view.play_hit(amount, false, impact)
+	)
+	var low_health := low.health
+	sim.inflict_damage(low, 1, BattleUnit.NO_TARGET, BattleSimulation.Impact.SIGNIFICANT)
+	var low_sprite := low_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a low-damage significant hit plays the dedicated clip",
+		low.health == low_health - 1 and low_sprite.animation == &"hit" and low_view.jolt_offset() == Vector2.ZERO and low_view.shown_damage() == PackedStringArray(["1"])
+	)
+
+	var plain := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	plain.attack = 0
+	var plain_view := _still_view(plain)
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == plain.id:
+			plain_view.play_hit(amount, false, impact)
+	)
+	var plain_health := plain.health
+	sim.inflict_damage(plain, 1, BattleUnit.NO_TARGET, BattleSimulation.Impact.SIGNIFICANT)
+	_check(
+		"a significant hit still jolts a unit without a hit clip",
+		plain.health == plain_health - 1 and plain_view.get_node_or_null("UnitSprite") == null and is_equal_approx(plain_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+
+	var doomed := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 500.0))
+	var doomed_view := _still_view(doomed)
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == doomed.id:
+			doomed_view.play_hit(amount, false, impact)
+	)
+	sim.unit_died.connect(func(unit_id: int) -> void:
+		if unit_id == doomed.id:
+			doomed_view.play_death()
+	)
+	var killing_blow := doomed.health
+	sim.inflict_damage(doomed, killing_blow, knight.id, BattleSimulation.Impact.SIGNIFICANT)
+	var doomed_sprite := doomed_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"lethal damage plays death rather than the hit clip",
+		not doomed.alive and doomed.health == 0 and doomed_sprite.animation == &"death" and not doomed_sprite.is_hit_reacting() and doomed_view.jolt_offset() == Vector2.ZERO and doomed_view.shown_damage() == PackedStringArray([str(killing_blow)])
+	)
+
+	var giant_data := (_unit(&"knight") as UnitData).duplicate() as UnitData
+	var colossal_tags: Array[StringName] = [&"colossal"]
+	giant_data.classification_ids = colossal_tags
+	var clash := BattleSimulation.new(BattleSetup.ARENA)
+	var giant := clash.add_unit(giant_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var normal := clash.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var crushed := clash.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(338.0, 300.0))
+	crushed.attack = 0
+	crushed.move_speed = 0.0
+	var same_damage := BattleSimulation.calculate_damage(giant, crushed) == BattleSimulation.calculate_damage(normal, crushed)
+	var crush_view := _still_view(crushed)
+	var crush_hits: Array[int] = []
+	clash.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, impact: int) -> void:
+		if unit_id != crushed.id:
+			return
+		crush_hits.append(impact)
+		crush_view.play_hit(amount, false, impact)
+		_check(
+			"a Colossal attack keeps its damage and is significant",
+			same_damage and amount == BattleSimulation.calculate_damage(giant, crushed) and attacker_id == giant.id and impact == BattleSimulation.Impact.SIGNIFICANT
+		)
+	)
+	var crush_health := crushed.health
+	while crushed.health == crush_health and clash.tick_count < 120:
+		clash.tick()
+	var crush_sprite := crush_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a Colossal melee attack plays the hit clip",
+		crush_hits == [BattleSimulation.Impact.SIGNIFICANT] and crushed.health == crush_health - BattleSimulation.calculate_damage(giant, crushed) and crush_sprite.animation == &"hit" and crush_view.jolt_offset() == Vector2.ZERO
+	)
+	var tapped := clash.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 300.0))
+	tapped.attack = 0
+	tapped.move_speed = 0.0
+	var tap_view := _still_view(tapped)
+	var tap_health := tapped.health
+	clash.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, impact: int) -> void:
+		if unit_id == tapped.id:
+			tap_view.play_hit(amount, false, impact)
+	)
+	clash.inflict_damage(tapped, 1, giant.id)
+	var tap_sprite := tap_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a one-point Colossal hit is not downgraded",
+		tapped.health == tap_health - 1 and tap_sprite.animation == &"hit" and tap_view.jolt_offset() == Vector2.ZERO
+	)
+
+	var status := BattleSimulation.new(BattleSetup.ARENA)
+	var bucket := status.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var poisoned := status.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 200.0))
+	poisoned.attack = 0
+	poisoned.move_speed = 0.0
+	var sludge_target := status.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 320.0))
+	sludge_target.attack = 0
+	sludge_target.move_speed = 0.0
+	var cloud_target := status.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 440.0))
+	cloud_target.attack = 0
+	cloud_target.move_speed = 0.0
+	var poison_view := _still_view(poisoned)
+	var sludge_view := _still_view(sludge_target)
+	var cloud_view := _still_view(cloud_target)
+	var status_impacts := {}
+	status.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		status_impacts[unit_id] = impact
+		if unit_id == poisoned.id:
+			poison_view.play_hit(amount, false, impact)
+		elif unit_id == sludge_target.id:
+			sludge_view.play_hit(amount, false, impact)
+		elif unit_id == cloud_target.id:
+			cloud_view.play_hit(amount, false, impact)
+	)
+	var poison_health := poisoned.health
+	status.apply_poison(poisoned, 9, 2.0, BattleSimulation.TICK_SECONDS)
+	status.tick()
+	var poison_sprite := poison_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a poison pulse stays ordinary above the old threshold",
+		poisoned.health == poison_health - 9 and int(status_impacts[poisoned.id]) == BattleSimulation.Impact.ORDINARY and poison_sprite.animation != &"hit" and is_equal_approx(poison_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+	var sludge_health := sludge_target.health
+	status.inflict_damage(sludge_target, 20, bucket.id)
+	var sludge_sprite := sludge_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"sludge damage stays ordinary above the old threshold",
+		sludge_target.health == sludge_health - 20 and int(status_impacts[sludge_target.id]) == BattleSimulation.Impact.ORDINARY and sludge_sprite.animation != &"hit" and is_equal_approx(sludge_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+	var cloud_health := cloud_target.health
+	status.add_poison_cloud(cloud_target.position, 48.0, 1.0, 20, BattleSimulation.TICK_SECONDS)
+	status.tick()
+	var cloud_sprite := cloud_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a poison cloud stays ordinary above the old threshold",
+		cloud_target.health == cloud_health - 20 and int(status_impacts[cloud_target.id]) == BattleSimulation.Impact.ORDINARY and cloud_sprite.animation != &"hit" and is_equal_approx(cloud_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	)
+
+	var blast := BattleSimulation.new(BattleSetup.ARENA)
+	var burned := blast.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	burned.attack = 0
+	burned.move_speed = 0.0
+	var spotter := blast.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(100.0, 100.0))
+	spotter.attack = 0
+	spotter.move_speed = 0.0
+	var burn_view := _still_view(burned)
+	var burn_events: Array[int] = []
+	var burn_amounts: Array[int] = []
+	blast.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id != burned.id:
+			return
+		burn_events.append(impact)
+		burn_amounts.append(amount)
+		burn_view.play_hit(amount, false, impact)
+	)
+	var bomb := _timed_bomb()
+	bomb.travel_speed = 100000.0
+	bomb.roll_distance = 0.0
+	bomb.roll_speed = 100000.0
+	bomb.explosion_damage = 1
+	bomb.explosion_radius = 48.0
+	bomb.burn_damage = 2
+	bomb.burn_duration = 0.2
+	bomb.burn_radius = 48.0
+	bomb.evade_margin = 0.0
+	var burn_health := burned.health
+	blast.launch_fire_bomb(burned.position, burned.position, bomb)
+	blast.tick()
+	blast.tick()
+	var burst_sprite := burn_view.get_node("UnitSprite") as UnitBattleSprite
+	var burst := burn_events == [BattleSimulation.Impact.SIGNIFICANT] and burn_amounts == [1] and burned.health == burn_health - 1 and burst_sprite.animation == &"hit"
+	blast.tick()
+	_check(
+		"a fire-bomb explosion is significant and its burning ground stays ordinary",
+		burst and burn_events == [BattleSimulation.Impact.SIGNIFICANT, BattleSimulation.Impact.ORDINARY] and burn_amounts == [1, 2] and burned.health == burn_health - 3 and burst_sprite.animation == &"hit"
+	)
+
+	var spill := BattleSimulation.new(BattleSetup.ARENA)
+	var queen := spill.add_unit(_unit(&"scumqueen"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var bystander := spill.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, queen.position)
+	bystander.attack = 0
+	bystander.move_speed = 0.0
+	var keeper := spill.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, queen.position + Vector2(0.0, 300.0))
+	keeper.attack = 0
+	keeper.move_speed = 0.0
+	var pool_impacts: Array[int] = []
+	spill.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == bystander.id:
+			pool_impacts.append(impact)
+	)
+	var pool_health := bystander.health
+	spill.inflict_damage(queen, queen.health)
+	for _step in 65:
+		spill.tick()
+	_check(
+		"toxic pool damage stays ordinary",
+		pool_impacts == [BattleSimulation.Impact.ORDINARY] and bystander.health == pool_health - BattleSimulation.TOXIC_POOL_DAMAGE
+	)
+
+	var duel := BattleSimulation.new(BattleSetup.ARENA)
+	var swordsman := duel.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var dummy := duel.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(338.0, 300.0))
+	dummy.attack = 0
+	dummy.move_speed = 0.0
+	var landed := {"amount": 0, "impact": -1}
+	duel.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == dummy.id:
+			landed["amount"] = amount
+			landed["impact"] = impact
+	)
+	var dummy_health := dummy.health
+	var expected := BattleSimulation.calculate_damage(swordsman, dummy)
+	while dummy.health == dummy_health and duel.tick_count < 120:
+		duel.tick()
+	_check(
+		"an ordinary melee attack deals the same damage and stays ordinary",
+		int(landed["amount"]) == expected and int(landed["impact"]) == BattleSimulation.Impact.ORDINARY and dummy.health == dummy_health - expected
+	)
+	bug_view.queue_free()
+	low_view.queue_free()
+	plain_view.queue_free()
+	doomed_view.queue_free()
+	crush_view.queue_free()
+	tap_view.queue_free()
+	poison_view.queue_free()
+	sludge_view.queue_free()
+	cloud_view.queue_free()
+	burn_view.queue_free()
+
+
+func _still_view(unit: BattleUnit) -> UnitView:
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(unit)
+	view.set_process(false)
+	view.set_recoil_direction(Vector2.RIGHT)
+	return view
 
 
 func _test_impact_sync() -> void:
@@ -2136,9 +2408,9 @@ func _test_impact_sync() -> void:
 	var clip := UnitBattleSprite.attack_clip_seconds(&"hobgoblin")
 	var windup := statue.health == 5000 and statue_view.shown_damage().is_empty() and hob_sprite.animation == &"attack" and hob_sprite.is_striking() and hob_sprite.frame == 0 and is_equal_approx(hob.attack_motion_remaining, clip) and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1)
 	_tick_for(sim, UnitBattleSprite.attack_contact_seconds(&"hobgoblin"))
-	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and statue_view.jolt_offset() == Vector2.ZERO and statue_sprite.animation == &"hit" and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
+	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and is_equal_approx(statue_view.jolt_offset().x, UnitView.JOLT_DISTANCE) and statue_sprite.animation != &"hit" and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
 	_check(
-		"a heavy blow plays the hit clip on the damage tick, during the swing",
+		"an ordinary blow jolts on the damage tick, during the swing",
 		during_swing,
 		"hp %d hold %.3f frame %d anim %s numbers %s jolt %s target %d" % [statue.health, hob.attack_motion_remaining, hob_sprite.frame, str(hob_sprite.animation), str(statue_view.shown_damage()), str(statue_view.jolt_offset()), hob.target_id]
 	)
@@ -2149,7 +2421,7 @@ func _test_impact_sync() -> void:
 	sim.inflict_damage(statue, 4, hob.id)
 	sim.inflict_damage(other, 7, hob.id)
 	var statue_jolt := statue_view.jolt_offset()
-	var repeated := after_clip and "16" in statue_view.shown_damage() and "4" in statue_view.shown_damage() and other_view.shown_damage() == PackedStringArray(["7"]) and statue_jolt == Vector2.ZERO and statue_sprite.animation == &"hit" and other_view.jolt_offset().length() > 3.0 and other_view.jolt_offset().x < 3.0 and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame and shadow.position == shadow_at and shadow.rotation == 0.0 and not hob_sprite.is_striking() and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id
+	var repeated := after_clip and "16" in statue_view.shown_damage() and "4" in statue_view.shown_damage() and other_view.shown_damage() == PackedStringArray(["7"]) and is_equal_approx(statue_jolt.x, UnitView.JOLT_DISTANCE) and statue_sprite.animation != &"hit" and other_view.jolt_offset().length() > 3.0 and other_view.jolt_offset().x < 3.0 and statue_sprite.animation == victim_pose and statue_sprite.frame == victim_frame and shadow.position == shadow_at and shadow.rotation == 0.0 and not hob_sprite.is_striking() and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id
 	_check(
 		"later hits stay tied to damage after the attack clip has finished",
 		repeated,
@@ -2372,9 +2644,9 @@ func _test_melee_lunge() -> void:
 	knight_view.begin_melee_lunge(foe.position, foe.radius)
 	var knight_peak: Vector2 = knight_sprite.sample_melee_lunge(knight_contact)
 	var knight_feet := Vector2(0.0, -knight_sprite.presentation.ground_offset * knight_sprite.scale.y)
-	knight_view.play_hit(10)
+	knight_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	_check(
-		"the Knight lunge is visual, peaks at contact frame 5, and a heavy hit clears it without a jolt",
+		"the Knight lunge is visual, peaks at contact frame 5, and a significant hit clears it without a jolt",
 		is_equal_approx(knight_contact, 4.0 / 11.0) and knight_peak.length() > 10.0 and knight_peak.length() <= 12.0 and knight.position == knight_world and knight_view.position == knight_anchor and knight_shadow.position == knight_shadow_at and knight_view.jolt_offset() == Vector2.ZERO and knight_sprite.animation == &"hit" and knight_sprite.melee_lunge_offset().length() < 0.01 and knight_sprite.position.distance_to(knight_feet) < 0.05
 	)
 	knight_view.queue_free()
@@ -6171,7 +6443,10 @@ func _test_knight_presentation() -> void:
 	knight_view.set_process(true)
 	knight_view.play_attack()
 	knight_view.begin_melee_lunge(enemy.position, enemy.radius)
+	knight_view.set_recoil_direction(Vector2.RIGHT)
 	knight_view.play_hit(10)
+	var ordinary_hit := sprite.animation != &"hit" and is_equal_approx(knight_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	knight_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var hit_instead := sprite.animation == &"hit" and knight_view.jolt_offset() == Vector2.ZERO and sprite.melee_lunge_offset().length() < 0.01
 	knight_view.play_death()
 	sprite.emit_signal("animation_finished")
@@ -6179,8 +6454,8 @@ func _test_knight_presentation() -> void:
 	var held_death := sprite.animation == &"death" and knight_view.visible and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and sprite.melee_lunge_offset().length() < 0.01
 	knight_view.set_process(false)
 	_check(
-		"a heavy Knight hit plays the hit clip instead of a jolt, and death holds full size",
-		hit_instead and held_death and attack_clip != null and attack_clip.contact_frame == 5 and is_equal_approx(attack_clip.fps, 11.0) and not attack_clip.loop
+		"an ordinary Knight hit jolts, a significant hit plays the clip, and death holds full size",
+		ordinary_hit and hit_instead and held_death and attack_clip != null and attack_clip.contact_frame == 5 and is_equal_approx(attack_clip.fps, 11.0) and not attack_clip.loop
 	)
 	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 300.0))
 	var bug_view := UnitView.new()
@@ -6367,6 +6642,8 @@ func _test_slave_presentation() -> void:
 	view.play_hit(7)
 	var light := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 	view.play_hit(8)
+	var at_line := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var heavy := sprite.animation == &"hit" and view.jolt_offset() == Vector2.ZERO
 	var hit_scale := sprite.scale.x
 	view.play_death()
@@ -6375,7 +6652,7 @@ func _test_slave_presentation() -> void:
 	view._process(1.0)
 	_check(
 		"the Human Slave idle, walk, attack, hit and death clips play from his frames",
-		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 18.0) and not sprite.sprite_frames.get_animation_loop(&"death") and idle_path.ends_with("slave_idle_01.png") and walk_path.ends_with("slave_walk_01.png") and attack_path.ends_with("slave_attack_01.png") and hit_path.ends_with("slave_hit_01.png") and death_path.ends_with("slave_death_17.png") and swinging and light and heavy and sprite.animation == &"death" and sprite.frame == 16 and is_equal_approx(sprite.scale.x, 0.45) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and body.position == Vector2(402.0, 400.0)
+		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 18.0) and not sprite.sprite_frames.get_animation_loop(&"death") and idle_path.ends_with("slave_idle_01.png") and walk_path.ends_with("slave_walk_01.png") and attack_path.ends_with("slave_attack_01.png") and hit_path.ends_with("slave_hit_01.png") and death_path.ends_with("slave_death_17.png") and swinging and light and at_line and heavy and sprite.animation == &"death" and sprite.frame == 16 and is_equal_approx(sprite.scale.x, 0.45) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and body.position == Vector2(402.0, 400.0)
 	)
 	var death_scale := sprite.scale.x
 	var slave_data := load("res://data/units/slave.tres") as UnitData
@@ -6426,6 +6703,8 @@ func _test_scumqueen_presentation() -> void:
 	view.play_hit(11)
 	var light := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 	view.play_hit(12)
+	var at_line := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var heavy := sprite.animation == &"hit" and view.jolt_offset() == Vector2.ZERO and sprite.flip_h
 	view.play_death()
 	sprite.frame = 20
@@ -6436,7 +6715,7 @@ func _test_scumqueen_presentation() -> void:
 	var turned := not sprite.flip_h and is_equal_approx(sprite.position.y, -114.0 * 0.56) and is_equal_approx(shadow.position.x, -4.0 * 0.56)
 	_check(
 		"the Scumqueen idle, walk, attack, hit and death clips play from her frames",
-		sprite.sprite_frames.get_frame_count(&"idle") == 17 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 21 and idle_path.ends_with("scumqueen_idle_01.png") and walk_path.ends_with("scumqueen_walk_17.png") and attack_path.ends_with("scumqueen_attack_01.png") and hit_path.ends_with("scumqueen_hit_01.png") and death_path.ends_with("scumqueen_death_21.png") and planted and swinging and light and heavy and turned and sprite.animation == &"death" and sprite.frame == 20 and is_equal_approx(sprite.scale.x, 0.56) and is_equal_approx(sprite.modulate.a, 1.0) and body.position == Vector2(480.0, 400.0)
+		sprite.sprite_frames.get_frame_count(&"idle") == 17 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 21 and idle_path.ends_with("scumqueen_idle_01.png") and walk_path.ends_with("scumqueen_walk_17.png") and attack_path.ends_with("scumqueen_attack_01.png") and hit_path.ends_with("scumqueen_hit_01.png") and death_path.ends_with("scumqueen_death_21.png") and planted and swinging and light and at_line and heavy and turned and sprite.animation == &"death" and sprite.frame == 20 and is_equal_approx(sprite.scale.x, 0.56) and is_equal_approx(sprite.modulate.a, 1.0) and body.position == Vector2(480.0, 400.0)
 	)
 	view.queue_free()
 
@@ -7427,7 +7706,7 @@ func _test_scumqueen_linked_death() -> void:
 	var damaged: Array[int] = []
 	var died: Array[int] = []
 	var pool_before_slaves := true
-	sim.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker: int) -> void:
+	sim.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker: int, _impact: int) -> void:
 		damaged.append(unit_id)
 	)
 	sim.unit_died.connect(func(unit_id: int) -> void:
@@ -7948,7 +8227,7 @@ func _test_toxic_pool() -> void:
 	var before_queen := _toxic_pool_count(field)
 	var hits: Array[int] = []
 	var deaths: Array[int] = []
-	field.unit_damaged.connect(func(unit_id: int, amount: int, _attacker: int) -> void:
+	field.unit_damaged.connect(func(unit_id: int, amount: int, _attacker: int, _impact: int) -> void:
 		if unit_id == inside.id:
 			hits.append(amount)
 	)
@@ -8243,8 +8522,8 @@ func _test_scumbucket_hop() -> void:
 		if attacker_id == bucket.id:
 			hop_view.play_attack()
 	)
-	sim.unit_damaged.connect(func(_unit_id: int, amount: int, _attacker_id: int) -> void:
-		hop_view.play_hit(amount)
+	sim.unit_damaged.connect(func(_unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		hop_view.play_hit(amount, false, impact)
 	)
 	sim.unit_died.connect(func(_unit_id: int) -> void:
 		hop_view.play_death()
@@ -8789,13 +9068,16 @@ func _test_business_gobber() -> void:
 	view.play_attack()
 	var swinging := sprite.animation == &"attack" and sprite.frame == 0
 	sprite.emit_signal("animation_finished")
+	view.set_recoil_direction(Vector2.RIGHT)
 	view.play_hit(10)
+	var ordinary := sprite.animation != &"hit" and is_equal_approx(view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var reacting := sprite.animation == &"hit"
 	view.play_death()
 	view._process(0.35)
 	_check(
 		"Business Gobber plays her own idle, walk, suitcase attack, hit and fading death",
-		sprite.sprite_frames.get_animation_loop(&"idle") and not sprite.sprite_frames.get_animation_loop(&"attack") and not sprite.sprite_frames.get_animation_loop(&"death") and sprite.sprite_frames.get_frame_count(&"idle") == 21 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and idle_path.ends_with("business_gobber_idle_01.png") and idle_last.ends_with("business_gobber_idle_21.png") and walk_path.ends_with("business_gobber_walk_17.png") and attack_path.ends_with("business_gobber_attack_14.png") and hit_path.ends_with("business_gobber_hit_01.png") and death_path.ends_with("business_gobber_death_17.png") and faces_left and walking and swinging and reacting and sprite.animation == &"death" and view.z_index == UnitView.Z_DEAD and is_equal_approx(sprite.scale.x, 0.46) and sprite.modulate.a < 1.0 and is_equal_approx(sprite.position.y, -116.0 * 0.46)
+		sprite.sprite_frames.get_animation_loop(&"idle") and not sprite.sprite_frames.get_animation_loop(&"attack") and not sprite.sprite_frames.get_animation_loop(&"death") and sprite.sprite_frames.get_frame_count(&"idle") == 21 and sprite.sprite_frames.get_frame_count(&"walk") == 17 and sprite.sprite_frames.get_frame_count(&"attack") == 17 and sprite.sprite_frames.get_frame_count(&"hit") == 17 and sprite.sprite_frames.get_frame_count(&"death") == 17 and idle_path.ends_with("business_gobber_idle_01.png") and idle_last.ends_with("business_gobber_idle_21.png") and walk_path.ends_with("business_gobber_walk_17.png") and attack_path.ends_with("business_gobber_attack_14.png") and hit_path.ends_with("business_gobber_hit_01.png") and death_path.ends_with("business_gobber_death_17.png") and faces_left and walking and swinging and ordinary and reacting and sprite.animation == &"death" and view.z_index == UnitView.Z_DEAD and is_equal_approx(sprite.scale.x, 0.46) and sprite.modulate.a < 1.0 and is_equal_approx(sprite.position.y, -116.0 * 0.46)
 	)
 	view.queue_free()
 
@@ -12210,7 +12492,7 @@ func _test_environment_hazards() -> void:
 	var outside := dry.add_unit(still_enemy, null, BattleUnit.Team.ENEMY, cloud_at + Vector2(200.0, 0.0))
 	var hurt: Array[int] = []
 	var died: Array[int] = []
-	dry.unit_damaged.connect(func(unit_id, _amount, _attacker_id): hurt.append(unit_id))
+	dry.unit_damaged.connect(func(unit_id, _amount, _attacker_id, _impact): hurt.append(unit_id))
 	dry.unit_died.connect(func(unit_id): died.append(unit_id))
 	_check("a poison cloud spawns with its area and pulse", poison.type == EnvironmentalEffect.Type.POISON_CLOUD and poison.active and poison.radius == 80.0 and is_equal_approx(poison.duration, 1.0) and is_equal_approx(poison.damage_interval, step * 2.0))
 	dry.tick()

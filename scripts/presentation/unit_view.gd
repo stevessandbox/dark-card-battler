@@ -9,9 +9,10 @@ signal attack_released
 ## keeps the placeholder shapes.
 ## All effects are cosmetic and each one means one thing:
 ##   attack -> a presented unit plays its attack clip; the body stays planted
-##   damage -> inflicted damage at or above the unit's threshold plays its hit
-##             clip; a lighter hit, or a unit with no hit clip, jolts a few
-##             pixels. The floater shows the damage that was actually applied.
+##   damage -> ordinary damage jolts a few pixels. A significant hit plays the
+##             unit's hit clip when it has one, and jolts when it does not.
+##             A killing blow leaves the body to the death clip. The floater
+##             shows the damage that was actually applied.
 ##   death  -> the body turns grey, shrinks and fades, and drops behind living units
 
 ## How long a unit with no attack clip stays planted after it commits.
@@ -127,18 +128,18 @@ func observed_poison_token() -> int:
 	return _drawn_poison_token
 
 
-func play_hit(amount: int, is_critical: bool = false) -> void:
-	# An active hit clip owns the body. Another blow, light or heavy, only
-	# adds its number. A minor jolt on top of the clip would fight the drawing.
-	if _sprite != null and _sprite.is_hit_reacting():
+func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
+	# An active hit clip owns the body. Another blow only adds its number.
+	# A killing blow leaves the body for the death clip.
+	var living := _unit != null and _unit.health > 0
+	if living and _sprite != null and _sprite.is_hit_reacting():
 		pass
-	elif _wants_hit_clip(amount):
+	elif living and _plays_significant_clip(impact):
 		_jolt_remaining = 0.0
 		_sprite.set_visual_jolt(Vector2.ZERO)
-		# Invocation and death refuse the clip inside the sprite, so a cast
-		# stays on its own animation and a killing blow can still replace it.
+		# Invocation refuses the clip inside the sprite, so a cast stays put.
 		_sprite.play_hit()
-	else:
+	elif living:
 		_jolt_remaining = JOLT_DURATION
 		_apply_visual_jolt()
 	if _floater != null:
@@ -315,13 +316,14 @@ func _paint_panic(canvas: CanvasItem, crown: float) -> void:
 	canvas.draw_string(font, Vector2(-5.0, -crown - 16.0), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, mark)
 
 
-## The amount is the damage already applied. Attacker family is not consulted.
-func _wants_hit_clip(amount: int) -> bool:
-	if _sprite == null or _sprite.presentation == null or _sprite.sprite_frames == null:
+## Significant damage uses the dedicated clip. Ordinary damage, and a unit
+## with no hit clip, keep the shared jolt. The old damage threshold is not read.
+func _plays_significant_clip(impact: int) -> bool:
+	if impact != BattleSimulation.Impact.SIGNIFICANT:
 		return false
-	if not _sprite.sprite_frames.has_animation(&"hit"):
+	if _sprite == null or _sprite.sprite_frames == null:
 		return false
-	return amount >= _sprite.presentation.hit_animation_threshold
+	return _sprite.sprite_frames.has_animation(&"hit")
 
 
 func _holds_death_frame() -> bool:
