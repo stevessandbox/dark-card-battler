@@ -57,6 +57,7 @@ func _run() -> void:
 	_test_charm_edges()
 	_test_gobber_charm()
 	_test_charm_victory()
+	await _test_charm_indicator()
 	_test_formation_identity()
 	_test_enemy_formations()
 	_test_enemy_waves()
@@ -3413,6 +3414,56 @@ func _test_charm_victory() -> void:
 		"the last friendly dying is still a defeat",
 		not fallen.alive and standing.alive and lost.alive_count(BattleUnit.Team.FRIENDLY) == 0 and lost.result == BattleSimulation.Result.DEFEAT
 	)
+
+
+func _test_charm_indicator() -> void:
+	print("--- charm indicator ---")
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var friendly := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var enemy := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 300.0))
+	var friendly_view: UnitView = scene.instantiate()
+	var enemy_view: UnitView = scene.instantiate()
+	root.add_child(friendly_view)
+	root.add_child(enemy_view)
+	friendly_view.setup(friendly)
+	enemy_view.setup(enemy)
+	friendly_view.set_process(false)
+	enemy_view.set_process(false)
+	await _paint_unit(friendly_view)
+	var plain_floater := friendly_view.get_node("DamageFloater") as DamageFloater
+	var plain_y := plain_floater.position.y
+	var bare := not friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and friendly_view.observed_charm_paints() == 0
+	friendly.charm_remaining = 10.0
+	enemy.charm_remaining = 10.0
+	await _paint_unit(friendly_view)
+	await _paint_unit(enemy_view)
+	var shown := friendly_view.shows_charm() and friendly_view.charm_caption() == "♥ 10.0s" and enemy_view.shows_charm() and enemy_view.charm_caption() == "♥ 10.0s"
+	var raised := plain_floater.position.y
+	friendly.charm_remaining = 9.84
+	var paints_before := friendly_view.observed_charm_paints()
+	await _paint_unit(friendly_view)
+	var counted := friendly_view.charm_caption() == "♥ 9.8s" and friendly_view.observed_charm_paints() == paints_before + 1
+	friendly.charm_remaining = 9.81
+	await _paint_unit(friendly_view)
+	var held := friendly_view.charm_caption() == "♥ 9.8s" and friendly_view.observed_charm_paints() == paints_before + 1
+	friendly.charm_remaining = 10.0
+	await _paint_unit(friendly_view)
+	var refreshed := friendly_view.charm_caption() == "♥ 10.0s" and friendly_view.shows_charm()
+	friendly.charm_remaining = 0.0
+	await _paint_unit(friendly_view)
+	var expired := not friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and is_equal_approx(plain_floater.position.y, plain_y)
+	enemy.charm_remaining = 4.2
+	await _paint_unit(enemy_view)
+	sim.inflict_damage(enemy, enemy.health)
+	await _paint_unit(enemy_view)
+	var dead := not enemy.alive and enemy.charm_remaining == 0.0 and not enemy_view.shows_charm() and enemy_view.charm_caption().is_empty()
+	_check(
+		"the Charm countdown sits above the health bar and the damage number steps up with it",
+		bare and shown and counted and held and refreshed and expired and dead and is_equal_approx(raised, plain_y - UnitView.CHARM_LINE)
+	)
+	friendly_view.queue_free()
+	enemy_view.queue_free()
 
 
 func _test_formation_identity() -> void:

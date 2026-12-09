@@ -25,6 +25,10 @@ const DEATH_END_SCALE := 0.6
 ## Narrower than a body (28 px) so neighbouring health bars never overlap.
 const BAR_SIZE := Vector2(24.0, 4.0)
 const BAR_GAP := 6.0
+## One text line above the health bar. The damage number uses it only while Charm shows.
+const CHARM_LINE := 14.0
+const CHARM_FONT_SIZE := 12
+const CHARM_COLOR := Color(0.98, 0.45, 0.72)
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
@@ -56,6 +60,9 @@ var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
 var _drawn_bonus := -1.0
 var _drawn_poison_token := 0
+## Last painted Charm tenth. -1 means the indicator is hidden.
+var _drawn_charm_tenths := -1
+var _charm_paint_requests := 0
 var _sprite: UnitBattleSprite
 
 
@@ -133,6 +140,30 @@ func observed_poison_token() -> int:
 	return _drawn_poison_token
 
 
+## True while this living soldier is Charmed. A corpse never shows the countdown.
+func shows_charm() -> bool:
+	return _unit != null and _unit.alive and _unit.charm_remaining > 0.0 and _death_progress < 0.0
+
+
+## "♥ 9.8s", or empty when the indicator is hidden. One decimal place.
+func charm_caption() -> String:
+	var tenths := _charm_tenths()
+	if tenths < 0:
+		return ""
+	return "♥ %.1fs" % (float(tenths) / 10.0)
+
+
+## How many times a Charm change has been painted. Unchanged tenths do not add one.
+func observed_charm_paints() -> int:
+	return _charm_paint_requests
+
+
+func _charm_tenths() -> int:
+	if not shows_charm():
+		return -1
+	return maxi(0, int(round(_unit.charm_remaining * 10.0)))
+
+
 func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
 	# An active hit clip owns the body. Another blow only adds its number.
 	# A killing blow leaves the body for the death clip.
@@ -200,7 +231,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 
-	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token:
+	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token or _charm_tenths() != _drawn_charm_tenths:
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
@@ -213,6 +244,10 @@ func _draw() -> void:
 	_drawn_facing = _unit.facing
 	_drawn_bonus = _unit.attack_speed_bonus
 	_drawn_poison_token = _unit.poison_token
+	var charm_tenths := _charm_tenths()
+	if charm_tenths != _drawn_charm_tenths:
+		_charm_paint_requests += 1
+	_drawn_charm_tenths = charm_tenths
 	if _sprite != null:
 		_sprite.queue_status()
 		return
@@ -249,6 +284,7 @@ func _draw() -> void:
 		draw_line(jolt + facing_visual * radius * 0.3, jolt + facing_visual * (radius + 7.0), ring_color, 3.0, true)
 
 		_paint_bar(self, radius, alpha)
+		_paint_charm(self, radius, alpha)
 
 	_paint_panic(self, radius)
 	_paint_blood_drop(self, radius)
@@ -262,6 +298,7 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	var alpha := _shown_alpha()
 	if _death_progress < 0.0:
 		_paint_bar(canvas, crown, alpha)
+		_paint_charm(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
 	_paint_blood_drop(canvas, crown)
 	_paint_poison_mark(canvas, crown)
@@ -351,6 +388,22 @@ func _paint_bar(canvas: CanvasItem, crown: float, alpha: float) -> void:
 	canvas.draw_rect(Rect2(bar_origin, Vector2(BAR_SIZE.x * ratio, BAR_SIZE.y)), fill)
 
 
+## Centred on the health bar, one line above it. The baseline sits clear of the bar.
+func _paint_charm(canvas: CanvasItem, crown: float, alpha: float) -> void:
+	var text := charm_caption()
+	if text.is_empty():
+		return
+	var font := ThemeDB.fallback_font
+	var width := 64.0
+	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
+	var origin := Vector2(-width * 0.5, bar_top - 3.0)
+	var ink := CHARM_COLOR
+	ink.a = alpha
+	var shade := Color(0.1, 0.04, 0.08, alpha)
+	canvas.draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, CHARM_FONT_SIZE, 3, shade)
+	canvas.draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, CHARM_FONT_SIZE, ink)
+
+
 func _jolt_offset() -> Vector2:
 	if _jolt_remaining <= 0.0 or _recoil_direction.length_squared() < 0.0001:
 		return Vector2.ZERO
@@ -374,7 +427,8 @@ func _place_floater() -> void:
 	var crown := _unit.radius
 	if _sprite != null:
 		crown = _sprite.visual_crown()
-	_floater.position = Vector2(0.0, -crown - BAR_GAP - BAR_SIZE.y - 6.0)
+	var lift := CHARM_LINE if shows_charm() else 0.0
+	_floater.position = Vector2(0.0, -crown - BAR_GAP - BAR_SIZE.y - 6.0 - lift)
 
 
 ## Logical offset mapped into this soldier's local view space.
