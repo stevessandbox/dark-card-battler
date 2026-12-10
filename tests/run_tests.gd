@@ -2147,22 +2147,43 @@ func _test_knockback() -> void:
 	print("--- knockback ---")
 	var brace: AbilityData = _content.get_ability(&"brace")
 	var strike: AbilityData = _strike()
-	var shipped := [&"footman", &"knight", &"archer", &"ravager", &"slimebug", &"hobgoblin", &"chieftain", &"scumbucket", &"scumqueen", &"slave", &"business_gobber", &"warden"]
-	var defaults_hold := true
+	var shipped := {
+		&"footman": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.ARMOURED],
+		&"archer": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.ARMOURED],
+		&"knight": [UnitData.SizeClass.LARGE, UnitData.ArmourClass.ARMOURED],
+		&"ravager": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"warden": [UnitData.SizeClass.LARGE, UnitData.ArmourClass.ARMOURED],
+		&"slimebug": [UnitData.SizeClass.SMALL, UnitData.ArmourClass.UNARMOURED],
+		&"scumbucket": [UnitData.SizeClass.SMALL, UnitData.ArmourClass.UNARMOURED],
+		&"hobgoblin": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"chieftain": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"business_gobber": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"slave": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"scumqueen": [UnitData.SizeClass.HUGE, UnitData.ArmourClass.UNARMOURED],
+	}
+	var classes_match := true
 	for shipped_name in shipped:
 		var shipped_unit := _unit(shipped_name)
-		if shipped_unit == null or shipped_unit.size_class != UnitData.SizeClass.MEDIUM or shipped_unit.armour_class != UnitData.ArmourClass.UNARMOURED:
-			defaults_hold = false
+		var shipped_row: Array = shipped[shipped_name]
+		if shipped_unit == null or shipped_unit.size_class != shipped_row[0] or shipped_unit.armour_class != shipped_row[1]:
+			classes_match = false
 	var small := _unit(&"knight").duplicate() as UnitData
 	small.size_class = UnitData.SizeClass.SMALL
+	small.armour_class = UnitData.ArmourClass.UNARMOURED
 	var medium := _unit(&"knight").duplicate() as UnitData
+	medium.size_class = UnitData.SizeClass.MEDIUM
+	medium.armour_class = UnitData.ArmourClass.UNARMOURED
 	var large := _unit(&"knight").duplicate() as UnitData
 	large.size_class = UnitData.SizeClass.LARGE
+	large.armour_class = UnitData.ArmourClass.UNARMOURED
 	var huge := _unit(&"knight").duplicate() as UnitData
 	huge.size_class = UnitData.SizeClass.HUGE
+	huge.armour_class = UnitData.ArmourClass.UNARMOURED
 	var colossal := _unit(&"knight").duplicate() as UnitData
 	colossal.size_class = UnitData.SizeClass.COLOSSAL
+	colossal.armour_class = UnitData.ArmourClass.UNARMOURED
 	var plated := _unit(&"knight").duplicate() as UnitData
+	plated.size_class = UnitData.SizeClass.MEDIUM
 	plated.armour_class = UnitData.ArmourClass.ARMOURED
 	var plated_small := _unit(&"knight").duplicate() as UnitData
 	plated_small.size_class = UnitData.SizeClass.SMALL
@@ -2183,8 +2204,8 @@ func _test_knockback() -> void:
 	var plated_distance := Knockback.distance(40.0, plated_body)
 	var plated_small_distance := Knockback.distance(40.0, plated_small_body)
 	_check(
-		"size and armour scale a knockback, and the shipped roster stays at full strength",
-		defaults_hold and _unit(&"knight").size_class == UnitData.SizeClass.MEDIUM and _unit(&"knight").armour_class == UnitData.ArmourClass.UNARMOURED and is_equal_approx(small_distance, 50.0) and is_equal_approx(medium_distance, 40.0) and is_equal_approx(large_distance, 30.0) and is_equal_approx(huge_distance, 20.0) and is_equal_approx(colossal_distance, 10.0) and small_distance > medium_distance and medium_distance > large_distance and large_distance > huge_distance and huge_distance > colossal_distance and is_equal_approx(plated_distance, 30.0) and plated_distance < medium_distance and is_equal_approx(plated_small_distance, 37.5) and plated_small_distance < small_distance and Knockback.distance(0.0, medium_body) == 0.0 and Knockback.distance(40.0, null) == 0.0 and brace.charge_knockback == 35.0 and strike.charge_knockback == 0.0,
+		"shipped units keep their size and armour, and those classes scale a knockback",
+		classes_match and _unit(&"knight").size_class == UnitData.SizeClass.LARGE and _unit(&"knight").armour_class == UnitData.ArmourClass.ARMOURED and is_equal_approx(small_distance, 50.0) and is_equal_approx(medium_distance, 40.0) and is_equal_approx(large_distance, 30.0) and is_equal_approx(huge_distance, 20.0) and is_equal_approx(colossal_distance, 10.0) and small_distance > medium_distance and medium_distance > large_distance and large_distance > huge_distance and huge_distance > colossal_distance and is_equal_approx(plated_distance, 30.0) and plated_distance < medium_distance and is_equal_approx(plated_small_distance, 37.5) and plated_small_distance < small_distance and Knockback.distance(0.0, medium_body) == 0.0 and Knockback.distance(40.0, null) == 0.0 and is_equal_approx(Knockback.distance(35.0, medium_body), 35.0) and is_equal_approx(Knockback.distance(35.0, sample.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(80.0, 80.0))), 19.6875) and brace.charge_knockback == 35.0 and strike.charge_knockback == 0.0,
 		"small %.1f plate %.1f" % [small_distance, plated_distance]
 	)
 	var small_jump := _knock_jump(small)
@@ -8079,7 +8100,7 @@ func _test_warden_presentation() -> void:
 			break
 	_check(
 		"a landed charge shoves only its living target, and only as far as the field allows",
-		is_equal_approx(shover.charge_knockback, 35.0) and planted_damage == 31 and planted_jump > 34.0 and planted_jump < 36.0 and planted_hold > 0.0 and absf(plain_jump) < 4.0 and coming_damage == 31 and coming_jump > 30.0 and coming_jump < 37.0 and wall_damage == 31 and wall_jump > 0.0 and wall_jump <= wall_room + 0.2 and wall_knight.position.x <= 1346.05 and crowd_damage == 31 and crowd_jump > 0.0 and crowd_jump < 20.0 and crowd_clear and not fatal_knight.alive and fatal_jump < 0.5 and first_jump > 34.0 and first_jump < 36.0 and second_jump > 34.0 and second_jump < 36.0,
+		is_equal_approx(shover.charge_knockback, 35.0) and planted_damage == 31 and planted_jump > 18.5 and planted_jump < 21.0 and planted_hold > 0.0 and absf(plain_jump) < 4.0 and coming_damage == 31 and coming_jump > 17.0 and coming_jump < 22.0 and wall_damage == 31 and wall_jump > 0.0 and wall_jump <= wall_room + 0.2 and wall_knight.position.x <= 1346.05 and crowd_damage == 31 and crowd_jump > 0.0 and crowd_jump < 20.0 and crowd_clear and not fatal_knight.alive and fatal_jump < 0.5 and first_jump > 18.5 and first_jump < 21.0 and second_jump > 18.5 and second_jump < 21.0,
 		"still %.1f approach %.1f wall %.1f crowd %.1f dead %.1f again %.1f %.1f plain %.1f" % [planted_jump, coming_jump, wall_jump, crowd_jump, fatal_jump, first_jump, second_jump, plain_jump]
 	)
 	var cd_lock := BattleSimulation.new(BattleSetup.ARENA)
