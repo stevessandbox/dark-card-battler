@@ -101,6 +101,8 @@ func _run() -> void:
 	await _test_reward_flow()
 	await _test_display()
 	await _test_battlefield_projection()
+	_test_battlefield_measure()
+	_test_battlefield_grid()
 	await _test_knight_presentation()
 	_test_ballista_presentation()
 	await _test_warden_presentation()
@@ -7865,6 +7867,122 @@ func _test_battlefield_projection() -> void:
 	_check("the objective is drawn at its projected position", field.objective_has_visual and field.objective_visual_position.distance_to(field.projection.project(objective_at)) <= 0.01 and field.objective_visual_position.distance_to(objective_at) > 1.0)
 	field.queue_free()
 	await process_frame
+
+
+func _test_battlefield_measure() -> void:
+	print("--- battlefield measure ---")
+	_check(
+		"48 pixels is one tile",
+		is_equal_approx(BattlefieldMeasure.PIXELS_PER_TILE, 48.0) and is_equal_approx(BattlefieldMeasure.pixels_to_tiles(48.0), 1.0) and BattlefieldMeasure.format_distance(48.0) == "1 tile"
+	)
+	_check(
+		"96 pixels is two tiles",
+		is_equal_approx(BattlefieldMeasure.pixels_to_tiles(96.0), 2.0) and BattlefieldMeasure.format_distance(96.0) == "2 tiles"
+	)
+	_check(
+		"192 pixels is four tiles",
+		is_equal_approx(BattlefieldMeasure.pixels_to_tiles(192.0), 4.0) and BattlefieldMeasure.format_distance(192.0) == "4 tiles" and BattlefieldMeasure.format_radius(192.0) == "radius of 4 tiles"
+	)
+	_check(
+		"one tile is 48 pixels",
+		is_equal_approx(BattlefieldMeasure.tiles_to_pixels(1.0), 48.0) and is_equal_approx(BattlefieldMeasure.tiles_to_pixels(2.0), 96.0) and is_equal_approx(BattlefieldMeasure.tiles_to_pixels(0.5), 24.0)
+	)
+	_check(
+		"fractional lengths keep their pixel value",
+		is_equal_approx(BattlefieldMeasure.pixels_to_tiles(24.0), 0.5) and is_equal_approx(BattlefieldMeasure.pixels_to_tiles(18.0), 0.375) and is_equal_approx(BattlefieldMeasure.pixels_to_tiles(72.0), 1.5) and is_equal_approx(BattlefieldMeasure.pixels_to_tiles(36.0), 0.75)
+	)
+	_check(
+		"tile text rounds to the nearest hundredth and drops trailing zeros",
+		BattlefieldMeasure.format_tiles(0.375) == "0.38 tiles" and BattlefieldMeasure.format_distance(18.0) == "0.38 tiles" and BattlefieldMeasure.format_distance(24.0) == "0.5 tiles" and BattlefieldMeasure.format_distance(36.0) == "0.75 tiles" and BattlefieldMeasure.format_distance(72.0) == "1.5 tiles" and BattlefieldMeasure.format_tiles(1.004) == "1 tile" and BattlefieldMeasure.format_tiles(1.006) == "1.01 tiles" and BattlefieldMeasure.format_distance(0.0) == "0 tiles"
+	)
+	var radius := BattlefieldMeasure.tiles_to_pixels(1.0)
+	var diagonal := Vector2(36.0, 36.0)
+	_check(
+		"a one-tile radius stays a Euclidean circle of 48 pixels",
+		is_equal_approx(radius, 48.0) and Vector2(47.0, 0.0).length() <= radius and Vector2(49.0, 0.0).length() > radius and diagonal.length() > radius and maxf(absf(diagonal.x), absf(diagonal.y)) < radius and is_equal_approx(Vector2(96.0, 0.0).distance_to(Vector2.ZERO), 96.0)
+	)
+	var archer := _unit(&"archer")
+	var footman := _unit(&"footman")
+	var warden := _unit(&"warden")
+	var line := _formation(&"line")
+	var loose := _formation(&"loose")
+	var phalanx := _formation(&"phalanx")
+	var rain: AbilityData = _content.get_ability(&"blood_rain")
+	var bomb: AbilityData = _content.get_ability(&"fire_bomb")
+	var sludge := load("res://data/projectiles/sludge.tres") as ProjectileProfile
+	_check(
+		"catalog reach and areas are still the pixel values combat uses",
+		is_equal_approx(footman.attack_range, 18.0) and is_equal_approx(warden.attack_range, 36.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(line.front_spacing, 48.0) and is_equal_approx(loose.front_spacing, 72.0) and is_equal_approx(phalanx.front_spacing, 40.0) and is_equal_approx(rain.area_radius, 160.0) and is_equal_approx(bomb.fire_bomb.explosion_radius, 70.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(BattleSimulation.TOXIC_POOL_RADIUS, 200.0)
+	)
+	_check(
+		"those same pixel values format as tiles without being rewritten",
+		BattlefieldMeasure.format_distance(footman.attack_range) == "0.38 tiles" and BattlefieldMeasure.format_distance(warden.attack_range) == "0.75 tiles" and BattlefieldMeasure.format_distance(archer.attack_range) == "5.21 tiles" and BattlefieldMeasure.format_distance(archer.preferred_distance) == "3.75 tiles" and BattlefieldMeasure.format_distance(line.front_spacing) == "1 tile" and BattlefieldMeasure.format_distance(loose.front_spacing) == "1.5 tiles" and BattlefieldMeasure.format_distance(phalanx.front_spacing) == "0.83 tiles" and BattlefieldMeasure.format_radius(rain.area_radius) == "radius of 3.33 tiles" and BattlefieldMeasure.format_radius(bomb.fire_bomb.explosion_radius) == "radius of 1.46 tiles" and BattlefieldMeasure.format_radius(sludge.impact_radius) == "radius of 0.46 tiles" and BattlefieldMeasure.format_radius(BattleSimulation.TOXIC_POOL_RADIUS) == "radius of 4.17 tiles"
+	)
+
+
+func _test_battlefield_grid() -> void:
+	print("--- battlefield grid ---")
+	var step := BattlefieldMeasure.PIXELS_PER_TILE
+	var arena := Rect2(-80.0, -5.0, 1440.0, 780.0)
+	var lines := BattlefieldGrid.logical_lines(arena)
+	var vertical := lines[0]
+	var horizontal := PackedVector2Array()
+	var gap := 0.0
+	var vertical_count := 0
+	var horizontal_count := 0
+	for segment in lines:
+		if is_equal_approx(segment[0].x, segment[1].x):
+			vertical_count += 1
+			if vertical_count == 2:
+				gap = segment[0].x - vertical[0].x
+		else:
+			horizontal_count += 1
+			if horizontal.is_empty():
+				horizontal = segment
+	var partial := BattlefieldGrid.logical_lines(Rect2(0.0, 0.0, 100.0, 50.0))
+	var partial_xs: Array[float] = []
+	var partial_ys: Array[float] = []
+	for segment in partial:
+		if is_equal_approx(segment[0].x, segment[1].x):
+			partial_xs.append(segment[0].x)
+		else:
+			partial_ys.append(segment[0].y)
+	_check(
+		"grid lines start at the arena corner and step one tile",
+		is_equal_approx(step, 48.0) and is_equal_approx(gap, step) and vertical_count == 31 and horizontal_count == 17 and vertical[0] == Vector2(-80.0, -5.0) and vertical[1] == Vector2(-80.0, 775.0) and horizontal[0] == Vector2(-80.0, -5.0) and horizontal[1] == Vector2(1360.0, -5.0) and partial_xs == [0.0, 48.0, 96.0] and partial_ys == [0.0, 48.0]
+	)
+	var ground := BattlefieldProjection.new()
+	var projected := BattlefieldGrid.projected_lines(arena, ground)
+	var leaned := projected[0]
+	var level := PackedVector2Array()
+	for segment in projected:
+		if not is_equal_approx(segment[0].y, segment[1].y):
+			continue
+		level = segment
+		break
+	var origin := ground.project(Vector2(-80.0, -5.0))
+	var foot := ground.project(Vector2(-80.0, 775.0))
+	_check(
+		"grid endpoints pass through the battlefield projection",
+		leaned[0].distance_to(origin) <= 0.001 and leaned[1].distance_to(foot) <= 0.001 and absf(leaned[1].x - leaned[0].x) > 1.0 and level.size() == 2 and absf(level[0].y - level[1].y) <= 0.001 and not ground.preserves_circles()
+	)
+	var grid := BattlefieldGrid.new()
+	grid.visible = false
+	grid.toggle()
+	var shown := grid.visible
+	grid.toggle()
+	_check("the grid starts hidden and toggles", not grid.visible and shown)
+	grid.free()
+	var simulation := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := simulation.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 300.0))
+	var placed := soldier.position
+	var reach := soldier.attack_range
+	BattlefieldGrid.logical_lines(BattleSetup.ARENA)
+	BattlefieldGrid.projected_lines(BattleSetup.ARENA, ground)
+	_check(
+		"building the grid leaves the soldier where combat put him",
+		soldier.position == placed and is_equal_approx(soldier.attack_range, reach) and is_equal_approx(reach, 18.0)
+	)
 
 
 func _test_ballista_presentation() -> void:

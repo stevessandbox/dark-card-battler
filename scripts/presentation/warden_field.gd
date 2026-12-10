@@ -23,6 +23,7 @@ var _idle_left := IDLE_HOLD
 func _ready() -> void:
 	%Restart.pressed.connect(_restart)
 	_restart()
+	(%BattleView as BattleView).enable_development_grid()
 
 
 func _restart() -> void:

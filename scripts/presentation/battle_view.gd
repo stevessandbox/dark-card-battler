@@ -122,6 +122,9 @@ var _environment: BattlefieldEnvironment
 var _presentation: EnvironmentPresentation
 var _atmosphere: AtmosphereCanvas
 var _scenery: Array[Node] = []
+var _grid: BattlefieldGrid
+## G shows the measurement grid. Development scenes turn this on. The campaign does not.
+var _development_grid := false
 
 
 func _ready() -> void:
@@ -147,6 +150,13 @@ func _ready() -> void:
 	_toxic_pools.z_index = 0
 	_stage.add_child(_toxic_pools)
 	_stage.move_child(_toxic_pools, 0)
+	_grid = BattlefieldGrid.new()
+	_grid.name = "BattlefieldGrid"
+	_grid.view = self
+	_grid.visible = false
+	_grid.z_index = 0
+	_stage.add_child(_grid)
+	_stage.move_child(_grid, _units_root.get_index())
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	reset_view()
@@ -218,6 +228,8 @@ func set_environment(environment: BattlefieldEnvironment) -> void:
 	_rebuild_scenery()
 	_rebuild_atmosphere()
 	queue_redraw()
+	if _grid != null:
+		_grid.queue_redraw()
 	if not _view_customized:
 		_apply_automatic_frame()
 
@@ -912,7 +924,29 @@ func get_encounter() -> MapNodeData:
 	return current
 
 
+## Lets G show the measurement grid. The campaign battle never calls this.
+func enable_development_grid() -> void:
+	_development_grid = true
+
+
+func grid_visible() -> bool:
+	return _grid != null and _grid.visible
+
+
+func set_grid_visible(shown: bool) -> void:
+	if _grid == null:
+		return
+	_grid.visible = shown
+	_grid.queue_redraw()
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _development_grid and event is InputEventKey:
+		var key := event as InputEventKey
+		if key.pressed and not key.echo and key.keycode == KEY_G:
+			set_grid_visible(not grid_visible())
+			get_viewport().set_input_as_handled()
+			return
 	if _handle_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
