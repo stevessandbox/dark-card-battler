@@ -1,14 +1,17 @@
 extends Control
-## Development field for the Warden's charge-path displacement.
+## Development field for a trot past small and medium bodies, then a charge.
 ##
 ## Open scenes/dev/charge_path_field.tscn and run the current scene. It is not
-## on the main menu. After a short hold she charges the far knight. Bodies on
-## that route slide aside over a short reaction, playing a hit clip when they
-## have one. Footmen have no hit clip, so they only slide. A pair just off the
-## line stops against each other. The far knight takes the lance on his own.
+## on the main menu. After a short hold she trots. The bug ahead of her is
+## Small and eases aside. The footman beside that stretch is Medium and stays.
+## Inside 800px she charges. Bodies on that route, including the Huge queen,
+## slide aside over a short reaction. The oversized knight is Colossal and
+## stays where he is. Footmen have no hit clip, so a charge shove only slides
+## them. A pair just off the line stops against each other. The far knight
+## takes the lance on his own.
 
 
-const CATALOG_SPEED := 48.0
+const CATALOG_SPEED := 56.0
 const IDLE_HOLD := 1.2
 const LINE_Y := 40.0
 
@@ -43,8 +46,11 @@ static func build_simulation(content: Object) -> BattleSimulation:
 	var knight: UnitData = content.get_unit(&"knight")
 	var line := Vector2(140.0, LINE_Y)
 	var rider := simulation.add_unit(warden, brace, BattleUnit.Team.FRIENDLY, line)
-	# Gallop starts once she is inside 800px, so the route ahead of that is clear
-	# during the trot and these bodies are met at a charge.
+	# She trots until the far knight is inside 800px (about x = 460). These two
+	# are met on that trot: the bug eases aside, the footman does not.
+	_stand(simulation, content.get_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(300.0, LINE_Y + 30.0))
+	_stand(simulation, content.get_unit(&"footman"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, LINE_Y + 36.0))
+	# Gallop meets the rest. The bug here is Small and takes the charge shove.
 	_stand(simulation, content.get_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(540.0, LINE_Y))
 	_stand(simulation, content.get_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, Vector2(680.0, LINE_Y))
 	_stand(simulation, content.get_unit(&"business_gobber"), strike, BattleUnit.Team.ENEMY, Vector2(820.0, LINE_Y))
@@ -53,9 +59,15 @@ static func build_simulation(content: Object) -> BattleSimulation:
 	# cannot pass through the pair.
 	_stand(simulation, content.get_unit(&"footman"), strike, BattleUnit.Team.ENEMY, Vector2(740.0, LINE_Y + 32.0))
 	_stand(simulation, content.get_unit(&"footman"), strike, BattleUnit.Team.ENEMY, Vector2(740.0, LINE_Y + 70.0))
-	# Huge body, barely in the path, so the small shove and the slide past it
+	# Huge body, barely in the path, so the charge shove and the slide past it
 	# are both visible before the lance.
 	_stand(simulation, content.get_unit(&"scumqueen"), strike, BattleUnit.Team.ENEMY, Vector2(1100.0, LINE_Y + 70.0))
+	# Colossal, also clipped by the corridor. She slides along him and does not
+	# start a shove. A copied knight keeps the knight sprite without spawning slaves.
+	var colossus := content.get_unit(&"knight").duplicate() as UnitData
+	colossus.size_class = UnitData.SizeClass.COLOSSAL
+	colossus.body_radius = 52.0
+	_stand(simulation, colossus, strike, BattleUnit.Team.ENEMY, Vector2(900.0, LINE_Y + 58.0))
 	var mark := _stand(simulation, knight, strike, BattleUnit.Team.ENEMY, Vector2(1260.0, LINE_Y))
 	rider.target_id = mark.id
 	rider.move_speed = 0.0

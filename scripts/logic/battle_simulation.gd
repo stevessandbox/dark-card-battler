@@ -2102,7 +2102,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 				return
 			step = minf(step, room)
 	var stand := target_position - direction * (unit.radius + target_radius + ride_limit)
-	var moved := _ride_charge(unit, direction, step) if _gallop_active(unit) else _steer_past_friendly(unit, stand, direction * step)
+	var moved := _ride_charge(unit, direction, step) if _gallop_active(unit) else _mount_trot_step(unit, _steer_past_friendly(unit, stand, direction * step))
 	_relocate(unit, unit.position + moved)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
@@ -2434,8 +2434,22 @@ func _push_apart(a: BattleUnit, b: BattleUnit) -> void:
 	var distance := sqrt(distance_sq)
 	var direction := offset / distance if distance > 0.0001 else _fallback_direction(a.id * 7919 + b.id)
 	var push := direction * (min_distance - distance) * SEPARATION_STRENGTH * 0.5
-	_separation[a.id] -= push
-	_separation[b.id] += push
+	var rider := _passage_rider(a, b)
+	if rider == null:
+		_separation[a.id] -= push
+		_separation[b.id] += push
+		return
+	# A trotting mount eases Small bodies sideways on her own step, so this
+	# pair must not also drive them forward. Anything larger keeps its ground
+	# and she is the one who gives way. A gallop still shares separation,
+	# except against a Colossal body.
+	var other := b if rider == a else a
+	if not _gallop_active(rider) and other.size_class == UnitData.SizeClass.SMALL:
+		return
+	if rider == a:
+		_separation[a.id] -= push * 2.0
+	else:
+		_separation[b.id] += push * 2.0
 
 
 ## Detects units that are walking but not getting any closer (blocked by a crowd).
@@ -2889,9 +2903,102 @@ func _gallop_active(unit: BattleUnit) -> bool:
 	return unit.charge_pace > 0.0 and unit.charge_hold <= 0.0 and unit.charge_trot_left <= 0.0 and (unit.charge_moving or unit.charge_closing)
 
 
+## The mounted soldier whose ordinary passage owns this pair, or null when both
+## bodies use the shared separation. Only a galloping mount treats the pair as
+## special, and then only against a Colossal body.
+func _passage_rider(a: BattleUnit, b: BattleUnit) -> BattleUnit:
+	var a_rides := _claims_passage(a, b)
+	var b_rides := _claims_passage(b, a)
+	if a_rides and not b_rides:
+		return a
+	if b_rides and not a_rides:
+		return b
+	return null
+
+
+func _claims_passage(rider: BattleUnit, other: BattleUnit) -> bool:
+	if rider.charge_knockback <= 0.0:
+		return false
+	if _gallop_active(rider):
+		return other.size_class == UnitData.SizeClass.COLOSSAL
+	return true
+
+
+## A trotting mount eases Small bodies off her step and stops against every
+## larger body. This is not a charge shove: nobody is signalled, damaged, or
+## played as a hit. Her own step is what remains after that contact.
+func _mount_trot_step(unit: BattleUnit, step: Vector2) -> Vector2:
+	if unit.charge_knockback <= 0.0 or _gallop_active(unit):
+		return step
+	if step.length_squared() <= 0.000001:
+		return step
+	_yield_small_bodies(unit, step)
+	return _limit_trot_step(unit, step)
+
+
+## Slides each Small body just far enough to leave her step, at no more than
+## one trot-length per tick, and only into ground that is actually open.
+func _yield_small_bodies(unit: BattleUnit, step: Vector2) -> void:
+	var travel := step.length()
+	var dir := step / travel
+	var cap := _travel_speed(unit) * TICK_SECONDS
+	if cap <= 0.05:
+		return
+	for other in units:
+		if other == null or other == unit or not other.alive:
+			continue
+		if other.size_class != UnitData.SizeClass.SMALL or other.shove_active:
+			continue
+		if other.id == unit.target_id or other.id == unit.charge_target:
+			continue
+		var offset := other.position - unit.position
+		var along := offset.dot(dir)
+		if along < -other.radius or along > travel + unit.radius + other.radius:
+			continue
+		var lateral := offset - dir * along
+		var clear := unit.radius + other.radius
+		var lat := lateral.length()
+		if lat >= clear - 0.01:
+			continue
+		var side := dir.orthogonal()
+		if lateral.length_squared() > 0.25:
+			side = lateral.normalized()
+		var need := clear - lat
+		var probe := maxf(need, cap)
+		if _slide_limit(other, -side, probe) > _slide_limit(other, side, probe) + 0.5:
+			side = -side
+		var give := minf(need, minf(cap, _slide_limit(other, side, cap)))
+		if give <= 0.05:
+			continue
+		_relocate(other, other.position + side * give)
+
+
+## Keeps a trot step out of every living body. Larger bodies are never moved
+## to make room; a Small body that could not ease aside is treated the same.
+func _limit_trot_step(unit: BattleUnit, step: Vector2) -> Vector2:
+	var result := step
+	var length := step.length()
+	for _pass in 2:
+		for other in units:
+			if other == null or other == unit or not other.alive:
+				continue
+			var clear := unit.radius + other.radius
+			if (unit.position + result).distance_to(other.position) >= clear:
+				continue
+			var radial := unit.position - other.position
+			if radial.length_squared() < 0.0001:
+				radial = step.orthogonal()
+			radial = radial.normalized()
+			var tangent := radial.orthogonal()
+			if tangent.dot(step) < 0.0:
+				tangent = -tangent
+			result = tangent * length
+	return result
+
+
 ## Pushes bodies out of this gallop step, once each. A body the shove cannot
 ## clear is slid along instead of entered. The primary target is left for the
-## lance. The shove deals no damage.
+## lance. The shove deals no damage. A Colossal body is not a shove target.
 func _ride_charge(unit: BattleUnit, direction: Vector2, step: float) -> Vector2:
 	if step <= 0.0 or direction.length_squared() < 0.0001:
 		return Vector2.ZERO
@@ -2907,6 +3014,8 @@ func _displace_charge_path(unit: BattleUnit, direction: Vector2, step: float) ->
 		if other == null or other == unit or not other.alive or other.id == unit.charge_target:
 			continue
 		if unit.charge_path_ids.has(other.id):
+			continue
+		if other.size_class == UnitData.SizeClass.COLOSSAL:
 			continue
 		var offset := other.position - unit.position
 		var along := offset.dot(direction)
@@ -3499,7 +3608,7 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 	if _gallop_active(unit):
 		straight = _ride_charge(unit, heading, step)
 	else:
-		straight = _steer_past_friendly(unit, destination, straight)
+		straight = _mount_trot_step(unit, _steer_past_friendly(unit, destination, straight))
 	_relocate(unit, unit.position + straight)
 	unit.move_step_requested = step
 

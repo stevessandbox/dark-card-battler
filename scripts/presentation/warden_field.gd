@@ -8,7 +8,7 @@ extends Control
 ## the approach is visible; the pack on the other side is the return charge.
 ## Catalog stats stay as authored.
 
-const CATALOG_SPEED := 48.0
+const CATALOG_SPEED := 56.0
 const DUEL_LIMIT := 900.0
 const IDLE_HOLD := 1.2
 
