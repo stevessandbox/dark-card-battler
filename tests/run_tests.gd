@@ -102,6 +102,7 @@ func _run() -> void:
 	await _test_display()
 	await _test_battlefield_projection()
 	await _test_knight_presentation()
+	_test_ballista_presentation()
 	await _test_warden_presentation()
 	_test_scumbucket_presentation()
 	_test_slave_presentation()
@@ -7864,6 +7865,52 @@ func _test_battlefield_projection() -> void:
 	_check("the objective is drawn at its projected position", field.objective_has_visual and field.objective_visual_position.distance_to(field.projection.project(objective_at)) <= 0.01 and field.objective_visual_position.distance_to(objective_at) > 1.0)
 	field.queue_free()
 	await process_frame
+
+
+func _test_ballista_presentation() -> void:
+	print("--- ballista presentation ---")
+	var sheet := load("res://data/presentation/ballista.tres") as UnitPresentation
+	var idle := sheet.clip(&"idle")
+	var walk := sheet.clip(&"walk")
+	var attack := sheet.clip(&"attack")
+	var hit := sheet.clip(&"hit")
+	var death := sheet.clip(&"death")
+	var listed := false
+	for unit in _content.get_all(&"units"):
+		if unit.id == &"ballista":
+			listed = true
+	_check(
+		"the Ballista presentation is five numbered clips and not a catalog unit",
+		not listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 0 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
+	)
+	var data := UnitData.new()
+	data.id = &"ballista"
+	data.display_name = "Ballista"
+	data.max_health = 1
+	data.attack = 0
+	data.move_speed = 0.0
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var engine := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(engine)
+	view.set_process(false)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var planted := is_equal_approx(sprite.position.y, -101.0 * 0.72)
+	view.play_attack()
+	var firing := sprite.animation == &"attack" and sprite.frame == 0 and sprite.presentation.clip(&"attack").release_frame == 0
+	sprite.emit_signal("animation_finished")
+	view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
+	var reacting := sprite.animation == &"hit" and sprite.frame == 0
+	view.play_death()
+	sprite.frame = 8
+	sprite.emit_signal("animation_finished")
+	view._process(1.0)
+	_check(
+		"the Ballista plays its numbered frames and holds the wreck",
+		sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 12 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and sprite.sprite_frames.get_animation_loop(&"idle") and sprite.sprite_frames.get_animation_loop(&"walk") and not sprite.sprite_frames.get_animation_loop(&"attack") and not sprite.sprite_frames.get_animation_loop(&"hit") and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"idle"), 8.0) and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"walk"), 8.0) and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"hit"), 14.0) and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 12.0) and is_equal_approx(sprite.reference_speed(), 32.0) and sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path.ends_with("solace_ballista_idle_01.png") and sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path.ends_with("solace_ballista_walk_01.png") and sprite.sprite_frames.get_frame_texture(&"walk", 11).resource_path.ends_with("solace_ballista_walk_12.png") and sprite.sprite_frames.get_frame_texture(&"attack", 4).resource_path.ends_with("solace_ballista_attack_05.png") and sprite.sprite_frames.get_frame_texture(&"death", 8).resource_path.ends_with("solace_ballista_death_09.png") and planted and firing and reacting and sprite.animation == &"death" and sprite.frame == 8 and is_equal_approx(sprite.scale.x, 0.72) and is_equal_approx(sprite.modulate.a, 1.0),
+		"anim %s frame %d" % [sprite.animation, sprite.frame]
+	)
 
 
 func _test_knight_presentation() -> void:
