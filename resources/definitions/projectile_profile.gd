@@ -32,6 +32,12 @@ enum Impact { UNIT, GROUND }
 @export var impact_damage: int = 0
 @export var impact_radius: float = 0.0
 @export var impact_lifetime: float = 0.0
+## Other enemies this close to a unit impact, in logical pixels, also take a hit.
+## Measured centre to centre from the landed point. Zero means no splash.
+@export var splash_radius: float = 0.0
+## Share of that enemy's own hit. Defence and Phalanx are included, then this
+## scale. Zero means no splash.
+@export var splash_scale: float = 0.0
 ## 1-based attack frame that releases the shot. Zero releases immediately.
 @export var release_frame: int = 0
 @export var release_fps: float = 11.0

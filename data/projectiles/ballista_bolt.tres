@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="ProjectileProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/projectile_profile.gd" id="1_profile"]
+
+[resource]
+script = ExtResource("1_profile")
+trajectory = 1
+speed = 480.0
+travel_duration = 0.0
+arc_height = 56.0
+launch_height = 94.0
+launch_forward = 61.0
+spin_speed = 0.0
+visual_scale = 0.4
+impact = 0
+impact_damage = 0
+impact_radius = 0.0
+impact_lifetime = 0.0
+splash_radius = 125.0
+splash_scale = 0.25
+release_frame = 5
+release_fps = 11.0

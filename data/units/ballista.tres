@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 120
+attack = 16
+defense = 3
+move_speed = 40.0
+body_radius = 28.0
+attack_range = 800.0
+attack_speed = 1.0
+preferred_distance = 250.0
+size_class = 3
+armour_class = 1
+ability_ids = Array[StringName]([&"ballista_shot"])
+placeholder_color = Color(0.45, 0.34, 0.22, 1)
+id = &"ballista"
+family_id = &"human_ranged"
+classification_ids = Array[StringName]([&"siege"])
+combat_role = &"ranged"
+roster_order = 10
+display_name = "Ballista"
+description = "A slow mobile siege engine. Provisional, not final balance: 120 health, attack 16, defense 3, move 40, range 800, holds about 250 away, and looses a bolt every 4 seconds. It is Huge and armoured, with a body radius of 28. It is not recruitable, and no evolution cost is set."

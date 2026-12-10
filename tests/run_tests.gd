@@ -106,6 +106,8 @@ func _run() -> void:
 	_test_battlefield_range()
 	await _test_knight_presentation()
 	_test_ballista_presentation()
+	_test_ballista_resources()
+	_test_ballista_splash()
 	_test_ballista_impact_field()
 	_test_ballista_projectile_field()
 	await _test_warden_presentation()
@@ -5646,9 +5648,14 @@ func _test_unit_classifications() -> void:
 	var shipped_clear := true
 	for definition in _content.get_all(&"units"):
 		var unit := definition as UnitData
-		if unit == null or not unit.classification_ids.is_empty() or not unit.classification_errors(_content).is_empty():
+		if unit == null or not unit.classification_errors(_content).is_empty():
 			shipped_clear = false
-	_check("shipped units stay unclassified and valid", shipped_clear)
+		elif unit.id == &"ballista":
+			if unit.classification_ids != [&"siege"]:
+				shipped_clear = false
+		elif not unit.classification_ids.is_empty():
+			shipped_clear = false
+	_check("shipped units stay unclassified and valid, and the Ballista is Siege", shipped_clear)
 
 	var tagged: UnitData = _unit(&"footman").duplicate()
 	tagged.classification_ids = [&"colossal", &"arcane"]
@@ -5690,6 +5697,9 @@ func _test_body_and_standoff() -> void:
 				shipped_radius = false
 		elif data.id == &"warden":
 			if not is_equal_approx(data.body_radius, 24.0):
+				shipped_radius = false
+		elif data.id == &"ballista":
+			if not is_equal_approx(data.body_radius, 28.0):
 				shipped_radius = false
 		elif not is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS):
 			shipped_radius = false
@@ -8048,6 +8058,199 @@ func _test_battlefield_range() -> void:
 	)
 
 
+func _test_ballista_resources() -> void:
+	print("--- ballista resources ---")
+	var data := _unit(&"ballista")
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var profile: ProjectileProfile = load("res://data/projectiles/ballista_bolt.tres")
+	var presentation := UnitBattleSprite.presentation_for(&"ballista")
+	var fresh := ArmyState.new()
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.spawn_group(sim, data, ability, BattleUnit.Team.FRIENDLY, 1)
+	var engine := sim.units[0]
+	var clip_seconds := 9.0 / 11.0
+	_check(
+		"the Ballista, its shot, and its bolt load as a ranged siege unit",
+		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 480.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25)
+	)
+	_check(
+		"the Ballista can be spawned for a fight and is not recruitable",
+		presentation != null and presentation.unit_id == &"ballista" and sim.units.size() == 1 and sim._is_ranged(engine) and engine.ability_kind == AbilityData.Kind.RANGED and engine.projectile_profile == profile and is_equal_approx(engine.radius, 28.0) and is_equal_approx(engine.move_speed, 40.0) and is_equal_approx(engine.attack_range, 800.0) and is_equal_approx(engine.preferred_distance, 250.0) and is_equal_approx(engine.attack_cooldown, 4.0) and engine.attack_cooldown > clip_seconds and not fresh.is_available(&"ballista") and not fresh.is_tracked(&"ballista") and not ArmyState.AVAILABLE_UNIT_IDS.has(&"ballista") and not UnitCatalog.is_visible(fresh, data) and UnitCatalog.units_in(_content, fresh, &"human_ranged").is_empty() and UnitEvolution.recipes_for(_content, &"ballista").is_empty() and UnitEvolution.recipe_to(_content, &"footman", &"ballista") == null
+	)
+
+
+## Flies the latest shot until it lands. Returns null when none appears.
+func _land_shot(sim: BattleSimulation) -> Projectile:
+	var guard := 0
+	while sim.projectiles.is_empty() and guard < 180:
+		sim.tick()
+		guard += 1
+	if sim.projectiles.is_empty():
+		return null
+	var shot: Projectile = sim.projectiles[sim.projectiles.size() - 1]
+	while shot.active and guard < 500:
+		sim.tick()
+		guard += 1
+	return shot
+
+
+func _test_ballista_splash() -> void:
+	print("--- ballista splash ---")
+	var data := _unit(&"ballista")
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var profile: ProjectileProfile = ability.projectile_profile
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(sim)
+	var engine := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 400.0))
+	engine.move_speed = 0.0
+	var aim := Vector2(700.0, 400.0)
+	var primary := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim, sim)
+	var near := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(0.0, 100.0), sim)
+	var edge := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(125.0, 0.0), sim)
+	var outside := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(0.0, -126.0), sim)
+	var friend := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, aim + Vector2(0.0, 50.0), sim)
+	var alongside := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(-40.0, 0.0), sim)
+	var turned := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, aim + Vector2(0.0, -40.0), sim)
+	var shielded := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(-125.0, 0.0), sim)
+	var frail := _still_soldier(&"footman", BattleUnit.Team.ENEMY, aim + Vector2(40.0, 40.0), sim)
+	frail.defense = 15
+	sim.add_group(_content.get_formation(&"phalanx"), Vector2.LEFT, [shielded.id])
+	sim.apply_charm(alongside.id, BattleUnit.Team.FRIENDLY, 10.0)
+	sim.apply_charm(turned.id, BattleUnit.Team.ENEMY, 10.0)
+	var full: int = BattleSimulation.calculate_damage(engine, primary)
+	var quarter: int = BattleSimulation.calculate_damage(engine, near, profile.splash_scale)
+	var phalanx_scale: float = BattleSimulation.PHALANX_INCOMING_SCALE * profile.splash_scale
+	var shielded_amount: int = BattleSimulation.calculate_damage(engine, shielded, phalanx_scale)
+	var minimum: int = BattleSimulation.calculate_damage(engine, frail, profile.splash_scale)
+	var primary_before := primary.health
+	var near_before := near.health
+	var edge_before := edge.health
+	var outside_before := outside.health
+	var friend_before := friend.health
+	var alongside_before := alongside.health
+	var turned_before := turned.health
+	var shielded_before := shielded.health
+	var frail_before := frail.health
+	sim._launch_ranged(engine, primary.id)
+	var shot := _land_shot(sim)
+	var raw := engine.attack - near.defense
+	_check(
+		"a bolt deals full damage to the aimed soldier and a quarter to each other enemy",
+		shot != null and shot.arrived and shot.hit and is_equal_approx(shot.splash_radius, 125.0) and is_equal_approx(shot.splash_scale, 0.25) and shot.position.distance_to(aim) < 1.0 and full == 14 and primary.health == primary_before - full and quarter == roundi(float(raw) * 0.25) and quarter == 4 and near.health == near_before - quarter and edge.position.distance_to(aim) <= 125.0 and edge.health == edge_before - quarter and outside.position.distance_to(aim) > 125.0 and outside.health == outside_before and friend.health == friend_before and alongside.team == BattleUnit.Team.FRIENDLY and alongside.health == alongside_before and turned.team == BattleUnit.Team.ENEMY and turned.health == turned_before - quarter and shielded_amount == roundi(float(raw) * phalanx_scale) and shielded_amount == 3 and shielded.health == shielded_before - shielded_amount and roundi(0.25) == 0 and minimum == BattleSimulation.MIN_DAMAGE and frail.health == frail_before - minimum and primary.health == primary_before - full
+	)
+
+	var evaded := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(evaded)
+	var evader_gun := evaded.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 300.0))
+	evader_gun.move_speed = 0.0
+	var dodger := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(520.0, 300.0), evaded)
+	dodger.evasion = 1.0
+	var bystander := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(520.0, 380.0), evaded)
+	var dodger_before := dodger.health
+	var bystander_before := bystander.health
+	evaded._launch_ranged(evader_gun, dodger.id)
+	var evaded_shot := _land_shot(evaded)
+	var bystander_loss: int = BattleSimulation.calculate_damage(evader_gun, bystander, profile.splash_scale)
+	_check(
+		"an evaded bolt still splashes other enemies and does not hit the aimed soldier",
+		evaded_shot != null and evaded_shot.arrived and not evaded_shot.hit and dodger.health == dodger_before and bystander.health == bystander_before - bystander_loss
+	)
+
+	var shifted := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(shifted)
+	var shifted_gun := shifted.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 240.0))
+	shifted_gun.move_speed = 0.0
+	var runner := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(520.0, 240.0), shifted)
+	var stayed := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(600.0, 240.0), shifted)
+	var runner_before := runner.health
+	var stayed_before := stayed.health
+	shifted._launch_ranged(shifted_gun, runner.id)
+	var release_guard := 0
+	while shifted.projectiles.is_empty() and release_guard < 180:
+		shifted.tick()
+		release_guard += 1
+	var shifted_shot: Projectile = shifted.projectiles[0]
+	var landed_at := shifted_shot.aim
+	runner.position = landed_at + Vector2(0.0, 200.0)
+	while shifted_shot.active and release_guard < 500:
+		shifted.tick()
+		release_guard += 1
+	var stayed_loss: int = BattleSimulation.calculate_damage(shifted_gun, stayed, profile.splash_scale)
+	_check(
+		"a soldier who leaves the aim point takes no damage, and splash still lands there",
+		shifted_shot.arrived and not shifted_shot.hit and runner.position.distance_to(landed_at) > 125.0 and runner.health == runner_before and stayed.position.distance_to(landed_at) < 125.0 and stayed.health == stayed_before - stayed_loss
+	)
+
+	var archer_sim := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(archer_sim)
+	var archer := archer_sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 500.0))
+	archer.move_speed = 0.0
+	var archer_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(460.0, 500.0), archer_sim)
+	var archer_near := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(500.0, 500.0), archer_sim)
+	var archer_full: int = BattleSimulation.calculate_damage(archer, archer_target)
+	var archer_target_before := archer_target.health
+	var archer_near_before := archer_near.health
+	archer_sim._launch_ranged(archer, archer_target.id)
+	var arrow := _land_shot(archer_sim)
+	var queen_sim := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(queen_sim)
+	var queen := queen_sim.add_unit(_unit(&"scumqueen"), _content.get_ability(&"scumqueen_throw"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 180.0))
+	queen.move_speed = 0.0
+	var queen_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(520.0, 180.0), queen_sim)
+	var queen_near := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(620.0, 180.0), queen_sim)
+	var queen_full: int = BattleSimulation.calculate_damage(queen, queen_target)
+	var queen_target_before := queen_target.health
+	var queen_near_before := queen_near.health
+	queen_sim._launch_ranged(queen, queen_target.id)
+	queen.cooldown_remaining = 100.0
+	_quiet_slaves(queen_sim)
+	var glob := _land_shot(queen_sim)
+	var sludge: ProjectileProfile = load("res://data/projectiles/sludge.tres")
+	var mud := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(mud)
+	var bucket := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(200.0, 620.0), mud)
+	var mud_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(460.0, 620.0), mud)
+	var mud_wide := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(560.0, 620.0), mud)
+	var mud_friend := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(470.0, 620.0), mud)
+	mud_target.attack_motion_remaining = 30.0
+	mud_wide.attack_motion_remaining = 30.0
+	mud_friend.attack_motion_remaining = 30.0
+	var mud_target_before := mud_target.health
+	var mud_wide_before := mud_wide.health
+	var mud_friend_before := mud_friend.health
+	var mud_shot := mud.launch_projectile(bucket.position, mud_target.position, bucket.team, bucket.id, mud_target.id, sludge, 0)
+	var mud_guard := 0
+	while mud_shot.active and mud_guard < 80:
+		mud.tick()
+		mud_guard += 1
+	var bomb_ability: AbilityData = _content.get_ability(&"fire_bomb")
+	var bomb_profile: FireBombProfile = bomb_ability.fire_bomb.duplicate()
+	bomb_profile.travel_speed = 4000.0
+	bomb_profile.roll_speed = 4000.0
+	var blast := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(blast)
+	var thrower := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0), blast)
+	var blast_at := Vector2(460.0, 300.0)
+	var blast_enemy := _still_soldier(&"footman", BattleUnit.Team.ENEMY, blast_at, blast)
+	var blast_friend := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, blast_at + Vector2(16.0, 0.0), blast)
+	var blast_enemy_before := blast_enemy.health
+	var blast_friend_before := blast_friend.health
+	blast.launch_fire_bomb(thrower.position, blast_at - Vector2(bomb_profile.roll_distance, 0.0), bomb_profile)
+	var blast_guard := 0
+	while blast.bombs[0].phase != FireBomb.Phase.EXPLODED and blast_guard < 40:
+		blast.tick()
+		blast_guard += 1
+	var kept_arrow := arrow != null and arrow.arrived and arrow.hit and is_zero_approx(arrow.splash_radius) and is_zero_approx(arrow.splash_scale) and archer_full == 6 and archer_target.health == archer_target_before - archer_full and archer_near.health == archer_near_before
+	var kept_glob := glob != null and glob.arrived and glob.hit and is_zero_approx(glob.splash_radius) and is_zero_approx(queen.projectile_profile.splash_scale) and queen_full == 7 and queen_target.health == queen_target_before - queen_full and queen_near.health == queen_near_before
+	var kept_mud := is_zero_approx(sludge.splash_radius) and is_zero_approx(sludge.splash_scale) and mud_shot.arrived and mud_shot.hit and mud_target.health == mud_target_before - sludge.impact_damage and mud_wide.position.distance_to(mud_shot.position) > sludge.impact_radius and mud_wide.position.distance_to(mud_shot.position) < 125.0 and mud_wide.health == mud_wide_before and mud_friend.position.distance_to(mud_shot.position) <= sludge.impact_radius and mud_friend.health == mud_friend_before
+	var kept_bomb := blast.bombs[0].phase == FireBomb.Phase.EXPLODED and blast_enemy.health == blast_enemy_before - bomb_ability.fire_bomb.explosion_damage and blast_friend.health == blast_friend_before - bomb_ability.fire_bomb.explosion_damage
+	_check(
+		"archer, scumqueen, sludge, and fire bomb shots keep their own damage",
+		kept_arrow and kept_glob and kept_mud and kept_bomb,
+		"arrow %s glob %s mud %s bomb %s enemy %d friend %d phase %d" % [kept_arrow, kept_glob, kept_mud, kept_bomb, blast_enemy.health, blast_friend.health, blast.bombs[0].phase]
+	)
+
+
 func _test_ballista_presentation() -> void:
 	print("--- ballista presentation ---")
 	var sheet := load("res://data/presentation/ballista.tres") as UnitPresentation
@@ -8061,8 +8264,8 @@ func _test_ballista_presentation() -> void:
 		if unit.id == &"ballista":
 			listed = true
 	_check(
-		"the Ballista presentation is five numbered clips and not a catalog unit",
-		not listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 0 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
+		"the Ballista presentation is five numbered clips and matches its unit",
+		listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 0 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
 	)
 	var data := UnitData.new()
 	data.id = &"ballista"

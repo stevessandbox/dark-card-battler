@@ -1559,6 +1559,8 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.impact_radius = 0.0 if profile == null else maxf(profile.impact_radius, 0.0)
 		shot.impact_lifetime = 0.0 if profile == null else maxf(profile.impact_lifetime, 0.0)
 		shot.remaining_lifetime = travel.length() / maxf(pace, 1.0) + TICK_SECONDS
+	shot.splash_radius = 0.0 if profile == null else maxf(profile.splash_radius, 0.0)
+	shot.splash_scale = 0.0 if profile == null else maxf(profile.splash_scale, 0.0)
 	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)
@@ -1593,8 +1595,27 @@ func _resolve_projectile(shot: Projectile) -> void:
 					inflict_damage(target, shot.damage, shot.source_id)
 					if target.alive:
 						_try_poison_hit(shot, target)
+		_apply_splash(shot)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
+
+
+## Other living enemies around a unit impact. The aimed soldier is not hit again.
+## Each body is rolled on its own, with its defence and Phalanx scale, then the
+## splash scale. An evade or a step off the aim point does not cancel this.
+func _apply_splash(shot: Projectile) -> void:
+	if shot.splash_radius <= 0.0 or shot.splash_scale <= 0.0:
+		return
+	var attacker := get_unit(shot.source_id)
+	if attacker == null:
+		return
+	for unit in units:
+		if not unit.alive or unit.id == shot.target_id or unit.team == shot.team:
+			continue
+		if unit.position.distance_to(shot.position) > shot.splash_radius:
+			continue
+		var scale := _incoming_damage_scale(unit) * shot.splash_scale
+		inflict_damage(unit, calculate_damage(attacker, unit, scale), shot.source_id)
 
 
 func _resolve_ground_impact(shot: Projectile) -> void:

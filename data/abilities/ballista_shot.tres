@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+[ext_resource type="Resource" path="res://data/projectiles/ballista_bolt.tres" id="2_bolt"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 4.0
+power = 0
+kind = 2
+projectile_speed = 0.0
+projectile_profile = ExtResource("2_bolt")
+id = &"ballista_shot"
+display_name = "Bolt"
+description = "Looses one bolt on attack frame 5. The shot arcs and is aimed at one soldier. Provisional, not final balance: the windup is 4 seconds. A soldier still on the landing takes the Ballista's full attack. Other enemies within 125 pixels take a quarter. Friendlies are not targets."
