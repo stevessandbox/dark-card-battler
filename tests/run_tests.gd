@@ -110,6 +110,7 @@ func _run() -> void:
 	_test_ballista_splash()
 	_test_ballista_release()
 	await _test_ballista_combat_bolt()
+	_test_ballista_battle()
 	_test_ballista_impact_field()
 	_test_ballista_projectile_field()
 	await _test_warden_presentation()
@@ -8073,7 +8074,7 @@ func _test_ballista_resources() -> void:
 	var clip_seconds := 9.0 / 11.0
 	_check(
 		"the Ballista, its shot, and its bolt load as a ranged siege unit",
-		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 480.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25)
+		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 720.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25)
 	)
 	_check(
 		"the Ballista can be spawned for a fight and is not recruitable",
@@ -8138,7 +8139,7 @@ func _test_ballista_splash() -> void:
 	var raw := engine.attack - near.defense
 	_check(
 		"a bolt deals full damage to the aimed soldier and a quarter to each other enemy",
-		shot != null and shot.arrived and shot.hit and is_equal_approx(shot.splash_radius, 125.0) and is_equal_approx(shot.splash_scale, 0.25) and shot.position.distance_to(aim) < 1.0 and full == 14 and primary.health == primary_before - full and quarter == roundi(float(raw) * 0.25) and quarter == 4 and near.health == near_before - quarter and edge.position.distance_to(aim) <= 125.0 and edge.health == edge_before - quarter and outside.position.distance_to(aim) > 125.0 and outside.health == outside_before and friend.health == friend_before and alongside.team == BattleUnit.Team.FRIENDLY and alongside.health == alongside_before and turned.team == BattleUnit.Team.ENEMY and turned.health == turned_before - quarter and shielded_amount == roundi(float(raw) * phalanx_scale) and shielded_amount == 3 and shielded.health == shielded_before - shielded_amount and roundi(0.25) == 0 and minimum == BattleSimulation.MIN_DAMAGE and frail.health == frail_before - minimum and primary.health == primary_before - full
+		shot != null and shot.arrived and shot.hit and is_equal_approx(shot.speed, 720.0) and is_equal_approx(shot.arc_height, 56.0) and is_equal_approx(shot.travel_duration * shot.speed, shot.origin.distance_to(shot.aim) + profile.launch_forward) and is_equal_approx(shot.splash_radius, 125.0) and is_equal_approx(shot.splash_scale, 0.25) and shot.position.distance_to(aim) < 1.0 and full == 14 and primary.health == primary_before - full and quarter == roundi(float(raw) * 0.25) and quarter == 4 and near.health == near_before - quarter and edge.position.distance_to(aim) <= 125.0 and edge.health == edge_before - quarter and outside.position.distance_to(aim) > 125.0 and outside.health == outside_before and friend.health == friend_before and alongside.team == BattleUnit.Team.FRIENDLY and alongside.health == alongside_before and turned.team == BattleUnit.Team.ENEMY and turned.health == turned_before - quarter and shielded_amount == roundi(float(raw) * phalanx_scale) and shielded_amount == 3 and shielded.health == shielded_before - shielded_amount and roundi(0.25) == 0 and minimum == BattleSimulation.MIN_DAMAGE and frail.health == frail_before - minimum and primary.health == primary_before - full
 	)
 
 	var evaded := BattleSimulation.new(BattleSetup.ARENA)
@@ -8490,6 +8491,187 @@ func _test_ballista_combat_bolt() -> void:
 	await process_frame
 
 
+func _test_ballista_battle() -> void:
+	print("--- ballista battle ---")
+	var trial: TrialData = _content.get_trial(&"ballista_battle")
+	var field := BattleSetup.create_defined_trial(_content, trial)
+	var engine: BattleUnit = null
+	var friend: BattleUnit = null
+	var bugs: Array[BattleUnit] = []
+	if field != null:
+		for soldier in field.units:
+			if soldier.data.id == &"ballista":
+				engine = soldier
+			elif soldier.data.id == &"footman":
+				friend = soldier
+			elif soldier.data.id == &"slimebug":
+				bugs.append(soldier)
+	var placed := engine != null and friend != null and bugs.size() == 5
+	var expected := PackedVector2Array([
+		Vector2(1000.0, 470.0),
+		Vector2(1000.0, 430.0),
+		Vector2(1000.0, 390.0),
+		Vector2(1000.0, 350.0),
+		Vector2(1000.0, 310.0),
+	])
+	var spots := placed and engine.position.is_equal_approx(Vector2(220.0, 390.0)) and friend.position.is_equal_approx(Vector2(760.0, 390.0))
+	for point in expected:
+		var found := false
+		for bug in bugs:
+			if bug.position.is_equal_approx(point):
+				found = true
+		spots = spots and found
+	var clear := placed
+	for bug in bugs:
+		var gap := friend.position.distance_to(bug.position)
+		if gap <= friend.radius + bug.radius + bug.attack_range or gap < friend.radius + bug.radius:
+			clear = false
+	var ballista_group := false
+	var phalanx_group := false
+	var footman_alone := placed and friend.group_id == BattleUnit.NO_GROUP
+	if field != null:
+		for group in field.groups:
+			if engine != null and group.member_ids.has(engine.id) and group.member_ids.size() == 1 and group.formation.id == &"line":
+				ballista_group = true
+			if group.formation.id == &"phalanx" and group.member_ids.size() == 5:
+				phalanx_group = true
+	var reach := placed and engine.position.distance_to(Vector2(1000.0, 390.0)) - engine.radius - bugs[0].radius <= engine.attack_range and engine.position.distance_to(Vector2(1000.0, 390.0)) > 700.0
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	var launcher := FileAccess.get_file_as_string("res://scripts/presentation/ballista_battle_launch.gd")
+	_check(
+		"the ballista battle trial places the engine, the phalanx, and the footman",
+		trial != null and trial.validate(_content).is_empty() and trial.terrain_id == &"dry" and trial.objective == null and trial.category_id == &"unit" and spots and clear and ballista_group and phalanx_group and footman_alone and reach and not menu.contains("ballista_battle") and launcher.contains("start_development_trial") and launcher.contains("ballista_battle") and FileAccess.file_exists("res://scenes/dev/ballista_battle.tscn"),
+		"engine %s foot %s bugs %d" % [engine.position if engine != null else Vector2.ZERO, friend.position if friend != null else Vector2.ZERO, bugs.size()]
+	)
+	var bolt_speed := 0.0
+	var impact := Vector2.ZERO
+	var landed := false
+	if field != null and engine != null:
+		for _step in 400:
+			field.tick()
+			for projectile in field.projectiles:
+				if projectile.source_id == engine.id:
+					bolt_speed = projectile.speed
+				if projectile.source_id == engine.id and not projectile.active and projectile.arrived:
+					impact = projectile.position
+					landed = true
+					break
+			if landed:
+				break
+	var splash_gap := friend.position.distance_to(impact) if friend != null else 999.0
+	_check(
+		"the footman stands inside the first bolt's splash and is not hurt by it",
+		landed and friend != null and splash_gap <= 125.0 and friend.health == friend.max_health and friend.position.distance_to(Vector2(760.0, 390.0)) > 1.0 and is_equal_approx(bolt_speed, 720.0),
+		"impact %s gap %.1f health %d speed %.0f" % [impact, splash_gap, friend.health if friend != null else -1, bolt_speed]
+	)
+	var dust := BallistaWheelDust.new()
+	root.add_child(dust)
+	var walker_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := walker_sim.add_unit(_unit(&"ballista"), _content.get_ability(&"ballista_shot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var walker_view := UnitView.new()
+	root.add_child(walker_view)
+	walker_view.setup(walker)
+	walker_view.set_process(false)
+	var walker_body := walker_view.get_node("UnitSprite") as UnitBattleSprite
+	var attached: BallistaWheelDust = walker_view.get_node("WheelDust")
+	walker_body.play(&"walk")
+	attached.follow(walker, walker_body, 0.4)
+	var first_puff: Node2D = attached.get_child(0) as Node2D
+	var near_wheel: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0])
+	var puff_layer := _canvas_layer(first_puff)
+	var rolling: bool = attached.spawned_count() == 1 and first_puff != null and first_puff.position.is_equal_approx(near_wheel) and near_wheel.x > 0.0 and first_puff.z_index == 0 and attached.z_index < 0 and puff_layer == 0 and is_equal_approx(first_puff.scale.x, BallistaWheelDust.PUFF_SCALE)
+	attached.follow(walker, walker_body, 0.9)
+	var both_wheels: bool = attached.spawned_count() == 2
+	walker_body.play(&"attack")
+	attached.follow(walker, walker_body, 3.0)
+	var planted_quiet: bool = attached.spawned_count() == 2 and attached.puff_count() == 0
+	var foot_view := UnitView.new()
+	root.add_child(foot_view)
+	foot_view.setup(friend if friend != null else walker)
+	var foot_dust := foot_view.get_node_or_null("WheelDust")
+	_check(
+		"wheel dust puffs while the Ballista walks and stops when it fires",
+		rolling and both_wheels and planted_quiet and foot_dust == null and dust.spawned_count() == 0,
+		"spawned %d left %d" % [attached.spawned_count(), attached.puff_count()]
+	)
+	dust.free()
+	var battle = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(battle)
+	battle.begin_trial(&"goblin_field")
+	_key(battle, KEY_G)
+	var others_hidden: bool = not battle.grid_visible()
+	battle.begin_trial(&"ballista_battle")
+	var starts_hidden: bool = not battle.grid_visible()
+	_key(battle, KEY_G)
+	var grid: Node2D = battle.get_node("Stage/BattlefieldGrid")
+	var units: Node = battle.get_node("%Units")
+	var shown: bool = battle.grid_visible() and grid.z_index == 0 and grid.get_index() < units.get_index() and is_equal_approx(BattlefieldMeasure.PIXELS_PER_TILE, 48.0)
+	battle.begin_simulation(BattleSimulation.new(BattleSetup.ARENA))
+	_key(battle, KEY_G)
+	var isolated: bool = not battle.grid_visible()
+	_check(
+		"the measurement grid toggles only in the Ballista trial",
+		others_hidden and starts_hidden and shown and isolated
+	)
+	battle.free()
+	var shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var layer = shots.new()
+	root.add_child(layer)
+	layer.projection = BattlefieldProjection.new()
+	var first := Projectile.new()
+	first.id = 1
+	first.origin = Vector2(80.0, 300.0)
+	first.aim = Vector2(420.0, 300.0)
+	first.position = first.aim
+	first.progress = 1.0
+	first.launch_height = 94.0
+	first.arc_height = 56.0
+	first.visual_scale = 0.4
+	first.active = false
+	layer.launch(first, Vector2.INF)
+	layer.resolve(first)
+	for _tick in 12:
+		layer.present([], 1.0 / 60.0)
+	var early_dust: BallistaImpactDust = layer.get_node("ImpactDust")
+	var early: bool = layer.dust_count() == 1 and layer.dust_playing(0) and layer.lodged_count() == 1 and early_dust.frame < BallistaImpactDust.FRAME_COUNT - 1 and is_equal_approx(early_dust.scale.x, early_dust.preview_scale)
+	var on_last := 0.0
+	var grounded := true
+	for _tick in 180:
+		layer.present([], 1.0 / 60.0)
+		if layer.dust_count() == 0:
+			break
+		var impact_dust: BallistaImpactDust = layer.get_node("ImpactDust")
+		if impact_dust.playback_frame() == BallistaImpactDust.FRAME_COUNT:
+			on_last += 1.0 / 60.0
+			var planted: Vector2 = layer.projection.project(impact_dust.anchor) + BallistaImpactDust.anchor_shift(impact_dust.drawn_scale())
+			if not impact_dust.position.is_equal_approx(planted) or not is_equal_approx(impact_dust.scale.x, BallistaImpactDust.FINAL_DRAW_SCALE):
+				grounded = false
+	var second := Projectile.new()
+	second.id = 2
+	second.origin = Vector2(80.0, 360.0)
+	second.aim = Vector2(640.0, 360.0)
+	second.position = second.aim
+	second.progress = 1.0
+	second.launch_height = 94.0
+	second.arc_height = 56.0
+	second.visual_scale = 0.4
+	second.active = false
+	layer.launch(second, Vector2.INF)
+	layer.resolve(second)
+	var again: bool = layer.dust_count() == 1 and layer.lodged_count() == 2
+	layer.present([], 3.0)
+	var orphans := 0
+	for child in layer.get_children():
+		if str(child.name) == "ImpactDust" and not child.is_queued_for_deletion():
+			orphans += 1
+	_check(
+		"impact debris stays for its hold, then clears, and a second impact is independent",
+		early and grounded and on_last >= BallistaImpactDust.FINAL_HOLD and layer.dust_count() == 0 and again and layer.lodged_count() == 2 and orphans == 0,
+		"held %.3f" % on_last
+	)
+	layer.free()
+
+
 func _test_ballista_presentation() -> void:
 	print("--- ballista presentation ---")
 	var sheet := load("res://data/presentation/ballista.tres") as UnitPresentation
@@ -8504,7 +8686,7 @@ func _test_ballista_presentation() -> void:
 			listed = true
 	_check(
 		"the Ballista presentation is five numbered clips and matches its unit",
-		listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 5 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
+		listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 5 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 105.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
 	)
 	var data := UnitData.new()
 	data.id = &"ballista"
@@ -8519,7 +8701,7 @@ func _test_ballista_presentation() -> void:
 	view.setup(engine)
 	view.set_process(false)
 	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
-	var planted := is_equal_approx(sprite.position.y, -101.0 * 0.72)
+	var planted := is_equal_approx(sprite.position.y, -105.0 * 0.72)
 	view.play_attack()
 	var firing := sprite.animation == &"attack" and sprite.frame == 0 and sprite.presentation.clip(&"attack").release_frame == 5
 	sprite.emit_signal("animation_finished")
@@ -8546,27 +8728,30 @@ func _test_ballista_impact_field() -> void:
 	var camera := field.get_node("Stage/BattlefieldCamera") as Camera2D
 	var frames := dust.sprite_frames
 	var first := frames.get_frame_texture(&"impact", 0) as AtlasTexture
-	var last := frames.get_frame_texture(&"impact", 22) as AtlasTexture
+	var last := frames.get_frame_texture(&"impact", BallistaImpactDust.FRAME_COUNT - 1) as AtlasTexture
+	var breakup := frames.get_frame_texture(&"impact", BallistaImpactDust.REPEAT_AT) as AtlasTexture
 	var menu := FileAccess.get_file_as_string("res://scenes/main_menu/main_menu.tscn")
 	var game := FileAccess.get_file_as_string("res://scenes/game/game.tscn")
 	_check(
-		"the impact preview uses the 23 clean frames and stays off the menus",
-		frames.get_frame_count(&"impact") == 23 and not frames.get_animation_loop(&"impact") and is_equal_approx(frames.get_animation_speed(&"impact"), 18.0) and first.region == Rect2(256, 0, 256, 256) and last.region == Rect2(768, 1024, 256, 256) and field.playback_frame() == 0 and is_equal_approx(field.preview_scale, 1.0) and field.anchor == Vector2(640, 400) and is_equal_approx(field.anchor_shift(1.0).y, -98.0) and not menu.contains("ballista_impact") and not game.contains("ballista_impact")
+		"the impact preview skips the repeated billow and keeps the final debris",
+		frames.get_frame_count(&"impact") == BallistaImpactDust.FRAME_COUNT and BallistaImpactDust.FRAME_COUNT == 19 and not frames.get_animation_loop(&"impact") and is_equal_approx(frames.get_animation_speed(&"impact"), 18.0) and first.region == Rect2(256, 0, 256, 256) and breakup.region == Rect2(256, 768, 256, 256) and last.region == Rect2(768, 1024, 256, 256) and field.playback_frame() == 0 and is_equal_approx(field.preview_scale, 1.0) and field.anchor == Vector2(640, 400) and is_equal_approx(field.anchor_shift(1.0).y, -98.0) and is_zero_approx(field.anchor_shift(1.0).x) and not menu.contains("ballista_impact") and not game.contains("ballista_impact")
 	)
 	_key(field, KEY_SPACE)
 	var followed := true
-	for step in 22:
+	for step in BallistaImpactDust.FRAME_COUNT - 1:
 		if field.playback_frame() != step + 1:
 			followed = false
-		field.advance(1.0 / 18.0)
-	var finished: bool = field.playback_frame() == 23 and dust.visible
-	field.advance(1.0 / 18.0)
+		field.advance(1.0 / BallistaImpactDust.PLAYBACK_FPS)
+	var finished: bool = field.playback_frame() == BallistaImpactDust.FRAME_COUNT and dust.visible and field.playing()
+	field.advance(BallistaImpactDust.FINAL_HOLD * 0.5)
+	var held: bool = field.playback_frame() == BallistaImpactDust.FRAME_COUNT and dust.visible and dust.position.is_equal_approx(field.projection.project(field.anchor) + BallistaImpactDust.anchor_shift(field.preview_scale))
+	field.advance(BallistaImpactDust.FINAL_HOLD * 0.5 + 1.0 / BallistaImpactDust.PLAYBACK_FPS + 0.02)
 	var cleared: bool = field.playback_frame() == 0 and not dust.visible and not field.playing() and is_equal_approx(field.playback_progress(), 1.0)
 	_key(field, KEY_SPACE)
 	var replayed: bool = field.playback_frame() == 1 and dust.visible and is_equal_approx(field.playback_progress(), 0.0)
 	_check(
-		"space plays all 23 frames, clears the last debris, and replays",
-		followed and finished and cleared and replayed
+		"space plays the shortened impact, holds the debris, and replays",
+		followed and finished and held and cleared and replayed
 	)
 	for _step in 5:
 		_key(field, KEY_MINUS)
@@ -8603,7 +8788,7 @@ func _test_ballista_projectile_field() -> void:
 	var game := FileAccess.get_file_as_string("res://scenes/game/game.tscn")
 	_check(
 		"the bolt texture loads at native scale and stays off the menus",
-		sprite.texture != null and sprite.texture.get_width() == 256 and sprite.texture.get_height() == 256 and sprite.texture.resource_path.ends_with("solace_ballista_bolt.png") and sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and is_equal_approx(field.projectile_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(field.flight_speed, 480.0) and is_equal_approx(bolt.visual_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(BallistaBolt.VISIBLE_HALF_LENGTH, 121.0) and not bolt.visible and not menu.contains("ballista_projectile") and not game.contains("ballista_projectile")
+		sprite.texture != null and sprite.texture.get_width() == 256 and sprite.texture.get_height() == 256 and sprite.texture.resource_path.ends_with("solace_ballista_bolt.png") and sprite.texture_filter == CanvasItem.TEXTURE_FILTER_NEAREST and is_equal_approx(field.projectile_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(field.flight_speed, 720.0) and is_equal_approx(bolt.visual_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(BallistaBolt.VISIBLE_HALF_LENGTH, 121.0) and not bolt.visible and not menu.contains("ballista_projectile") and not game.contains("ballista_projectile")
 	)
 	var body := field.get_node("Stage/BallistaView/UnitSprite") as UnitBattleSprite
 	_key(field, KEY_SPACE)
@@ -8624,15 +8809,15 @@ func _test_ballista_projectile_field() -> void:
 	var moved: Vector2 = field.bolt_position()
 	var climbed: float = field.projection.project(moved, field.flight_height()).y - bolt.position.y
 	var climb_span: float = field.flight_span()
-	var climb_progress := 120.0 / climb_span
+	var climb_progress := 180.0 / climb_span
 	var start_height: float = field.flight_height()
 	var end_height: float = field.center_end_height()
 	var expected_climb: float = BallistaBolt.arc_lift(climb_progress, 56.0) + (end_height - start_height) * climb_progress
-	var stepped := moved.x > started.x and is_equal_approx(moved.y, started.y) and is_equal_approx(moved.x - started.x, 120.0) and is_equal_approx(field.distance_travelled(), 120.0) and bolt.rotation < 0.0 and is_equal_approx(climbed, expected_climb)
+	var stepped := moved.x > started.x and is_equal_approx(moved.y, started.y) and is_equal_approx(moved.x - started.x, 180.0) and is_equal_approx(field.distance_travelled(), 180.0) and bolt.rotation < 0.0 and is_equal_approx(climbed, expected_climb)
 	_key(field, KEY_RIGHT)
 	field.advance_projectile(0.1)
 	var quicker: Vector2 = field.bolt_position()
-	var sped := is_equal_approx(field.flight_speed, 520.0) and is_equal_approx(quicker.x - moved.x, 52.0)
+	var sped := is_equal_approx(field.flight_speed, 760.0) and is_equal_approx(quicker.x - moved.x, 76.0)
 	var remain: float = field.target_distance - field.distance_travelled()
 	field.advance_projectile(remain / field.flight_speed + 0.01)
 	var impact_at: Vector2 = field.projection.project(field.target_point(), field.impact_height())
@@ -8646,7 +8831,7 @@ func _test_ballista_projectile_field() -> void:
 	var buried_scale: float = field.embedded_scale(0)
 	var buried_entry: Vector2 = buried_at + BallistaBolt.world_offset(buried_angle, buried_scale, BallistaBolt.ENTRY_LOCAL)
 	var lodged: bool = field.embedded_count() == 1 and field.impact_playing() and field.embedded_visible(0) and field.embedded_clipped(0) and is_equal_approx(buried_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(buried_angle, bolt.rotation) and buried_at.is_equal_approx(bolt.position) and buried_entry.distance_to(impact_at) < 1.0 and is_equal_approx(field.impact_scale(), 0.5) and field.impact_position(0).is_equal_approx(impact_at + BallistaImpactDust.anchor_shift(0.5)) and is_equal_approx(field.impact_height(), 24.0)
-	field.advance_impacts(BallistaImpactDust.FRAME_COUNT / BallistaImpactDust.PLAYBACK_FPS + 0.02)
+	field.advance_impacts(BallistaImpactDust.FRAME_COUNT / BallistaImpactDust.PLAYBACK_FPS + BallistaImpactDust.FINAL_HOLD + 0.02)
 	var settled: bool = lodged and field.embedded_count() == 1 and field.embedded_visible(0) and not field.impact_playing()
 	body.frame = body.sprite_frames.get_frame_count(&"attack") - 1
 	body.emit_signal("animation_finished")
@@ -8662,7 +8847,7 @@ func _test_ballista_projectile_field() -> void:
 	_key(field, KEY_MINUS)
 	_key(field, KEY_UP)
 	_key(field, KEY_R)
-	var restored: bool = is_equal_approx(field.projectile_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(field.flight_speed, 480.0) and is_equal_approx(field.arc_height, 56.0) and is_equal_approx(field.target_distance, 640.0) and not bolt.visible and not field.in_flight() and not field.has_arrived() and field.embedded_count() == 0 and not field.impact_playing()
+	var restored: bool = is_equal_approx(field.projectile_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(field.flight_speed, 720.0) and is_equal_approx(field.arc_height, 56.0) and is_equal_approx(field.target_distance, 640.0) and not bolt.visible and not field.in_flight() and not field.has_arrived() and field.embedded_count() == 0 and not field.impact_playing()
 	var soldier: BattleUnit = field._ballista
 	_check(
 		"launch, speed, arrival, replay, and reset stay on the logical line",
@@ -8680,6 +8865,19 @@ func _test_ballista_projectile_field() -> void:
 		aimed and soldier.attack == 0 and soldier.health == 1 and is_equal_approx(soldier.move_speed, 0.0) and field._simulation.projectiles.is_empty() and is_zero_approx(field._simulation.elapsed) and is_equal_approx(footman.attack_range, foot_attack) and footman.max_health == foot_health and is_equal_approx(foot_attack, 18.0) and sludge.impact_damage == sludge_damage and sludge.impact_damage == 6
 	)
 	field.free()
+
+
+func _canvas_layer(node: Node) -> int:
+	if not node is CanvasItem:
+		return -99
+	var layer := (node as CanvasItem).z_index
+	var cursor: Node = node
+	while cursor is CanvasItem and (cursor as CanvasItem).z_as_relative:
+		cursor = cursor.get_parent()
+		if not cursor is CanvasItem:
+			break
+		layer += (cursor as CanvasItem).z_index
+	return layer
 
 
 func _key(host: Node, code: Key) -> void:

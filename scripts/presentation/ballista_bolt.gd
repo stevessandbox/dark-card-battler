@@ -10,7 +10,7 @@ extends Node2D
 const TEXTURE_PATH := "res://assets/units/solace_human/ballista/animations/projectile/solace_ballista_bolt.png"
 ## 244px of art. 0.4 is two thirds of the previous 0.6 preview size.
 const DEFAULT_SCALE := 0.4
-const DEFAULT_SPEED := 480.0
+const DEFAULT_SPEED := 720.0
 ## Peak of the siege arc, in logical pixels. Zero is a flat shot.
 const DEFAULT_ARC_HEIGHT := 56.0
 ## Distance from the texture centre to the tail, at scale 1.

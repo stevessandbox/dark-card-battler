@@ -73,6 +73,7 @@ var _charge_mark_wait := false
 var _charge_mark_shown := false
 var _charm_paint_requests := 0
 var _sprite: UnitBattleSprite
+var _wheel_dust: BallistaWheelDust
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -85,6 +86,10 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	if _sprite != null:
 		_sprite.bind(self)
 		_sprite.attack_released.connect(func() -> void: attack_released.emit())
+	if unit.data != null and unit.data.id == &"ballista":
+		_wheel_dust = BallistaWheelDust.new()
+		_wheel_dust.name = "WheelDust"
+		add_child(_wheel_dust)
 	_floater = DamageFloater.new()
 	_floater.name = "DamageFloater"
 	_floater.z_index = 3
@@ -258,6 +263,8 @@ func _process(delta: float) -> void:
 		_sprite.sync(_unit, delta)
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
 		_apply_visual_jolt()
+	if _wheel_dust != null:
+		_wheel_dust.follow(_unit, _sprite, delta)
 	_place_floater()
 
 	var numbers_done := _floater == null or _floater.texts().is_empty()

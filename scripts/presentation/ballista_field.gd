@@ -150,7 +150,7 @@ func _lab_problem() -> String:
 		return "loop flags"
 	if sprite.presentation.clip(&"attack").release_frame != 5:
 		return "release frame"
-	if not sprite.presentation.death_holds_frame or not is_equal_approx(sprite.position.y, -101.0 * 0.72):
+	if not sprite.presentation.death_holds_frame or not is_equal_approx(sprite.position.y, -105.0 * 0.72):
 		return "feet are not planted"
 	if not frames.get_frame_texture(&"idle", 0).resource_path.ends_with("solace_ballista_idle_01.png") or not frames.get_frame_texture(&"death", 8).resource_path.ends_with("solace_ballista_death_09.png"):
 		return "frames did not load from the numbered files"

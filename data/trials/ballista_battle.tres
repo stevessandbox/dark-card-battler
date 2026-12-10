@@ -1,0 +1,45 @@
+[gd_resource type="Resource" script_class="TrialData" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/trial_data.gd" id="1_trial"]
+[ext_resource type="Script" path="res://resources/definitions/trial_block.gd" id="2_block"]
+
+[sub_resource type="Resource" id="block_ballista"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"ballista"
+count = 1
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(220, 390)
+facing = Vector2(1, 0)
+
+[sub_resource type="Resource" id="block_phalanx"]
+script = ExtResource("2_block")
+team = 1
+unit_id = &"slimebug"
+count = 5
+formation_id = &"phalanx"
+doctrine = 1
+centre = Vector2(1000, 390)
+facing = Vector2(-1, 0)
+
+[sub_resource type="Resource" id="block_footman"]
+script = ExtResource("2_block")
+team = 0
+unit_id = &"footman"
+count = 1
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(760, 390)
+facing = Vector2(1, 0)
+grouped = false
+
+[resource]
+script = ExtResource("1_trial")
+sort_order = 80
+category_id = &"unit"
+terrain_id = &"dry"
+blocks = Array[TrialBlock]([SubResource("block_ballista"), SubResource("block_phalanx"), SubResource("block_footman")])
+id = &"ballista_battle"
+display_name = "Ballista Battle"
+description = "A development battle for the Ballista. One engine faces a Slimebug phalanx at long range, with a Footman beside the first impact. Not a campaign encounter."

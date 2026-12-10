@@ -129,7 +129,7 @@ func resolve(shot: Projectile) -> void:
 	_lodged.append(lodged)
 	var dust := BallistaImpactDust.new()
 	dust.name = "ImpactDust"
-	dust.z_index = 2
+	dust.z_index = 3
 	dust.anchor = shot.position
 	dust.anchor_height = 0.0
 	dust.preview_scale = DUST_SCALE

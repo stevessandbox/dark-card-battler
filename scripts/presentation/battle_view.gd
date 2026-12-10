@@ -814,6 +814,8 @@ func start_battle() -> bool:
 	_clear_drag()
 	_start_delay_remaining = START_DELAY
 	_encounter = get_encounter()
+	_development_grid = false
+	set_grid_visible(false)
 
 	var session := GameManager.session
 	var centres: Dictionary = field["centers"]
@@ -869,6 +871,7 @@ func begin_trial(trial_id: StringName) -> void:
 	_connect_simulation()
 	_attach_views_from(0)
 	_apply_environment_choice()
+	_use_development_grid()
 	_refresh_development_range()
 	queue_redraw()
 	_refresh_hazards()
@@ -898,6 +901,7 @@ func begin_simulation(simulation: BattleSimulation) -> void:
 	_connect_simulation()
 	_attach_views_from(0)
 	_apply_environment_choice()
+	_use_development_grid()
 	_refresh_development_range()
 	queue_redraw()
 	_refresh_hazards()
@@ -955,6 +959,16 @@ func get_encounter() -> MapNodeData:
 ## Lets G show the grid and R show a selected strike ring. The campaign never calls this.
 func enable_development_grid() -> void:
 	_development_grid = true
+
+
+## The Ballista trial can toggle the measurement grid. Every other battle hides it.
+func _use_development_grid() -> void:
+	var allow := _trial_id == &"ballista_battle"
+	_development_grid = allow
+	if not allow:
+		_range_enabled = false
+		_selected_id = -1
+		set_grid_visible(false)
 
 
 func grid_visible() -> bool:
