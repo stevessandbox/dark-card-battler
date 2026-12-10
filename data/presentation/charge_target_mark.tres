@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="ChargeTargetMark" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/presentation/charge_target_mark.gd" id="1_mark"]
+[ext_resource type="Texture2D" path="res://assets/ui/charge_target.png" id="2_icon"]
+
+[resource]
+script = ExtResource("1_mark")
+texture = ExtResource("2_icon")
+size = Vector2(18, 18)

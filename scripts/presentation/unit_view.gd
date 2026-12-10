@@ -29,9 +29,8 @@ const BAR_GAP := 6.0
 const CHARM_LINE := 14.0
 const CHARM_FONT_SIZE := 12
 const CHARM_COLOR := Color(0.98, 0.45, 0.72)
-## Crossed swords above the committed charge target. Dark underlay keeps the gold readable on armour.
-const CHARGE_MARK := Color(0.96, 0.78, 0.42)
-const CHARGE_MARK_SHADE := Color(0.16, 0.09, 0.03, 0.95)
+## Symbol shown over a charge target. The texture is the artwork; this view only decides when it is shown.
+const CHARGE_MARK := preload("res://data/presentation/charge_target_mark.tres")
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
@@ -66,6 +65,12 @@ var _drawn_poison_token := 0
 ## Last painted Charm tenth. -1 means the indicator is hidden.
 var _drawn_charm_tenths := -1
 var _charge_marked := false
+## Target id latched when this charge began. No target until the next commitment
+## if she switches while the same run is still underway.
+var _charge_mark_id := BattleUnit.NO_TARGET
+var _charge_mark_wait := false
+## True once this commitment has reached the stationary lance preparation.
+var _charge_mark_shown := false
 var _charm_paint_requests := 0
 var _sprite: UnitBattleSprite
 
@@ -337,30 +342,51 @@ func shows_charge_mark() -> bool:
 		var other := child as UnitView
 		if other == null or other == self:
 			continue
-		var attacker := other._unit
-		if attacker == null or attacker.charge_hold <= 0.0:
-			continue
-		if attacker.charge_target == _unit.id:
+		if other.charge_mark_target() == _unit.id:
 			return true
 	return false
 
 
-## Crossed swords above the health bar, clear of the bar and the Charm line.
+## The id this view is marking, or NO_TARGET. The mark appears when the
+## stationary lance preparation begins, then stays until that commitment ends.
+func charge_mark_target() -> int:
+	if _unit == null or not _unit.alive or not _charge_committed():
+		_charge_mark_id = BattleUnit.NO_TARGET
+		_charge_mark_wait = false
+		_charge_mark_shown = false
+		return BattleUnit.NO_TARGET
+	if _charge_mark_wait:
+		return BattleUnit.NO_TARGET
+	if _charge_mark_id == BattleUnit.NO_TARGET:
+		_charge_mark_id = _unit.charge_target
+	elif _unit.charge_target != _charge_mark_id:
+		_charge_mark_id = BattleUnit.NO_TARGET
+		_charge_mark_wait = true
+		_charge_mark_shown = false
+		return BattleUnit.NO_TARGET
+	if _unit.charge_hold > 0.0:
+		_charge_mark_shown = true
+	if not _charge_mark_shown:
+		return BattleUnit.NO_TARGET
+	return _charge_mark_id
+
+
+func _charge_committed() -> bool:
+	return _unit.charge_moving or _unit.charge_closing or _unit.charge_hold > 0.0 or _unit.charge_trot_left > 0.0
+
+
+## The configured symbol, centered above the health bar and the Charm line.
 func _paint_charge_mark(canvas: CanvasItem, crown: float) -> void:
 	var marked := shows_charge_mark()
 	_charge_marked = marked
 	if not marked:
 		return
+	var art := CHARGE_MARK as ChargeTargetMark
+	if art == null or art.texture == null:
+		return
 	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
 	var origin := Vector2(0.0, bar_top - CHARM_LINE - 16.0)
-	var down_left := origin + Vector2(-6.5, 6.5)
-	var up_right := origin + Vector2(6.5, -6.5)
-	var up_left := origin + Vector2(-6.5, -6.5)
-	var down_right := origin + Vector2(6.5, 6.5)
-	canvas.draw_line(down_left, up_right, CHARGE_MARK_SHADE, 4.5, true)
-	canvas.draw_line(up_left, down_right, CHARGE_MARK_SHADE, 4.5, true)
-	canvas.draw_line(down_left, up_right, CHARGE_MARK, 2.2, true)
-	canvas.draw_line(up_left, down_right, CHARGE_MARK, 2.2, true)
+	canvas.draw_texture_rect(art.texture, Rect2(origin - art.size * 0.5, art.size), false)
 
 
 func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:

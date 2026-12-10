@@ -7653,23 +7653,103 @@ func _test_warden_presentation() -> void:
 	handoff_rider.position += Vector2(4.8, 0.0)
 	handoff_sprite.sync(handoff_rider, 0.1)
 	var resumed_trot := handoff_sprite.animation == &"walk" and handoff_sprite.frame == 10 and is_equal_approx(handoff_sprite.speed_scale, 48.0 / trot_ref)
-	var mark_knight := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(420.0, 240.0))
-	var mark_view := UnitView.new()
-	root.add_child(mark_view)
-	mark_view.setup(mark_knight)
-	mark_view.set_process(false)
-	handoff_rider.charge_target = mark_knight.id
-	handoff_rider.charge_hold = 0.15
-	var marked := mark_view.shows_charge_mark()
-	handoff_rider.charge_hold = 0.0
-	var mark_cleared := not mark_view.shows_charge_mark()
 	_check(
-		"the trot finishes before the charge, and the target is marked only while she stands",
-		kept_trot and held_pose and joined_charge and resumed_trot and marked and mark_cleared,
-		"kept %s planted %s joined %s resumed %s mark %s cleared %s frame %d" % [kept_trot, held_pose, joined_charge, resumed_trot, marked, mark_cleared, handoff_sprite.frame]
+		"the trot finishes before the charge",
+		kept_trot and held_pose and joined_charge and resumed_trot,
+		"kept %s planted %s joined %s resumed %s frame %d" % [kept_trot, held_pose, joined_charge, resumed_trot, handoff_sprite.frame]
+	)
+	var mark_art := load("res://data/presentation/charge_target_mark.tres") as ChargeTargetMark
+	var mark_knight := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(420.0, 240.0))
+	var mark_other := shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 240.0))
+	var mark_view := UnitView.new()
+	var other_view := UnitView.new()
+	root.add_child(mark_view)
+	root.add_child(other_view)
+	mark_view.setup(mark_knight)
+	other_view.setup(mark_other)
+	mark_view.set_process(false)
+	other_view.set_process(false)
+	handoff_rider.charge_target = mark_knight.id
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_trot_left = 20.0
+	var during_trot := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_trot_left = -1.0
+	handoff_rider.charge_hold = 0.3
+	var during_prep := mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.0
+	handoff_rider.charge_pace = 240.0
+	var during_run := mark_view.shows_charge_mark()
+	handoff_rider.charge_closing = true
+	var during_lance := mark_view.shows_charge_mark()
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_closing = false
+	var after_hit := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_trot_left = 12.0
+	var again_trot := not mark_view.shows_charge_mark()
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_trot_left = -1.0
+	handoff_rider.charge_hold = 0.0
+	handoff_rider.charge_closing = false
+	var after_cancel := not mark_view.shows_charge_mark()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_hold = 0.2
+	var prep_shown := mark_view.shows_charge_mark()
+	mark_knight.alive = false
+	var prep_death := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	mark_knight.alive = true
+	handoff_rider.charge_hold = 0.0
+	handoff_rider.charge_moving = false
+	handoff_view.charge_mark_target()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_closing = true
+	var run_without_prep := not mark_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.2
+	var run_shown := mark_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.0
+	mark_knight.alive = false
+	var run_death := not mark_view.shows_charge_mark()
+	mark_knight.alive = true
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_closing = false
+	handoff_view.charge_mark_target()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_hold = 0.2
+	var before_death := mark_view.shows_charge_mark()
+	handoff_rider.alive = false
+	var warden_death := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.alive = true
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_hold = 0.0
+	handoff_view.charge_mark_target()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_target = mark_knight.id
+	handoff_rider.charge_hold = 0.2
+	var first_target := mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_target = mark_other.id
+	var switched := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.2
+	var switch_stays := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_hold = 0.0
+	handoff_view.charge_mark_target()
+	handoff_rider.charge_moving = true
+	handoff_rider.charge_target = mark_other.id
+	var next_trot := not other_view.shows_charge_mark() and not mark_view.shows_charge_mark()
+	handoff_rider.charge_hold = 0.2
+	var next_charge := other_view.shows_charge_mark() and not mark_view.shows_charge_mark()
+	handoff_rider.charge_moving = false
+	handoff_rider.charge_hold = 0.0
+	handoff_rider.charge_target = BattleUnit.NO_TARGET
+	var mark_idle := not mark_view.shows_charge_mark() and not other_view.shows_charge_mark()
+	_check(
+		"the charge mark appears with the stationary preparation and leaves when that commitment ends",
+		mark_art != null and mark_art.texture != null and is_equal_approx(mark_art.size.x, 18.0) and during_trot and during_prep and during_run and during_lance and after_hit and again_trot and after_cancel and prep_shown and prep_death and run_without_prep and run_shown and run_death and before_death and warden_death and first_target and switched and switch_stays and next_trot and next_charge and mark_idle,
+		"trot %s prep %s run %s lance %s hit %s again %s cancel %s dead %s bare %s warden %s switch %s next %s" % [during_trot, during_prep, during_run, during_lance, after_hit, again_trot, after_cancel, prep_death, run_without_prep, warden_death, switched, next_charge]
 	)
 	handoff_view.queue_free()
 	mark_view.queue_free()
+	other_view.queue_free()
 	view.play_death()
 	var fall_started := sprite.animation == &"death" and sprite.frame == 0
 	sprite.play_hit()
