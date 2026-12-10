@@ -11,6 +11,13 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
 @export var power: int = 0
 ## Added only to an opening charge. 0 means this ability has no charge hit.
 @export var charge_power: int = 0
+## How far a landed charge pushes the target, in logical pixels, along the
+## charger's facing. 0 does not shove. The slide itself is shared; this is the distance.
+@export var charge_knockback: float = 0.0
+## Seconds after a charge connects before this unit can start another. The
+## timer begins on impact, not when the run starts. 0 does not lock the next charge.
+## Each ability carries its own duration. Ordinary attacks do not use it.
+@export var charge_cooldown: float = 0.0
 @export var kind: Kind = Kind.MELEE
 ## Set only for a Fire Bomb. Melee and ranged abilities leave this empty.
 @export var fire_bomb: FireBombProfile

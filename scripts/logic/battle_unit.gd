@@ -31,6 +31,16 @@ var defense: int
 var ability_power: int
 ## Added to the opening charge only. Copied from the ability. 0 has no charge hit.
 var charge_power: int
+## Logical pixels a landed charge pushes its target before size and armour.
+## Copied from the ability. 0 does not shove.
+var charge_knockback: float = 0.0
+## Copied from the definition. Medium and unarmoured take a knockback in full.
+var size_class: UnitData.SizeClass = UnitData.SizeClass.MEDIUM
+var armour_class: UnitData.ArmourClass = UnitData.ArmourClass.UNARMOURED
+## Seconds a connecting charge locks out the next one. Copied from the ability. 0 does not lock.
+var charge_cooldown: float = 0.0
+## Seconds left before another charge may start. Counts down from impact. Ordinary attacks ignore it.
+var charge_cooldown_remaining: float = 0.0
 var ability_kind: AbilityData.Kind = AbilityData.Kind.MELEE
 var fire_bomb: FireBombProfile
 var move_speed: float
@@ -219,6 +229,8 @@ func _init(
 	preferred_distance = maxf(0.0, unit_data.preferred_distance)
 	if is_finite(unit_data.body_radius) and unit_data.body_radius > 0.0:
 		radius = unit_data.body_radius
+	size_class = unit_data.size_class
+	armour_class = unit_data.armour_class
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 	poison_immune = unit_data.poison_immune
 	charm_immune = unit_data.charm_immune
@@ -231,6 +243,8 @@ func _init(
 		base_cooldown = ability.cooldown
 		ability_power = ability.power
 		charge_power = maxi(0, ability.charge_power)
+		charge_knockback = maxf(0.0, ability.charge_knockback)
+		charge_cooldown = maxf(0.0, ability.charge_cooldown)
 		ability_kind = ability.kind
 		fire_bomb = ability.fire_bomb
 		projectile_speed = maxf(0.0, ability.projectile_speed)

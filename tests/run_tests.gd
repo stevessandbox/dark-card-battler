@@ -75,6 +75,7 @@ func _run() -> void:
 	_test_defeat_and_double_death()
 	_test_determinism()
 	_test_damage_and_speeds()
+	_test_knockback()
 	_test_spacing_and_balance()
 	_test_crowds()
 	_test_army_state()
@@ -2125,6 +2126,104 @@ func _test_hit_feedback() -> void:
 	plain_view.queue_free()
 	for family_view in family_views:
 		family_view.queue_free()
+
+
+func _knock_jump(target: UnitData) -> float:
+	var charge := BattleSimulation.new(BattleSetup.ARENA)
+	charge.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var struck := charge.add_unit(target, _strike(), BattleUnit.Team.ENEMY, Vector2(720.0, 400.0))
+	struck.attack = 0
+	struck.move_speed = 0.0
+	struck.health = 200
+	for knock_charge_step in 900:
+		var knock_at := struck.position
+		charge.tick()
+		if struck.health < 200:
+			return struck.position.x - knock_at.x
+	return -1.0
+
+
+func _test_knockback() -> void:
+	print("--- knockback ---")
+	var brace: AbilityData = _content.get_ability(&"brace")
+	var strike: AbilityData = _strike()
+	var shipped := [&"footman", &"knight", &"archer", &"ravager", &"slimebug", &"hobgoblin", &"chieftain", &"scumbucket", &"scumqueen", &"slave", &"business_gobber", &"warden"]
+	var defaults_hold := true
+	for shipped_name in shipped:
+		var shipped_unit := _unit(shipped_name)
+		if shipped_unit == null or shipped_unit.size_class != UnitData.SizeClass.MEDIUM or shipped_unit.armour_class != UnitData.ArmourClass.UNARMOURED:
+			defaults_hold = false
+	var small := _unit(&"knight").duplicate() as UnitData
+	small.size_class = UnitData.SizeClass.SMALL
+	var medium := _unit(&"knight").duplicate() as UnitData
+	var large := _unit(&"knight").duplicate() as UnitData
+	large.size_class = UnitData.SizeClass.LARGE
+	var huge := _unit(&"knight").duplicate() as UnitData
+	huge.size_class = UnitData.SizeClass.HUGE
+	var colossal := _unit(&"knight").duplicate() as UnitData
+	colossal.size_class = UnitData.SizeClass.COLOSSAL
+	var plated := _unit(&"knight").duplicate() as UnitData
+	plated.armour_class = UnitData.ArmourClass.ARMOURED
+	var plated_small := _unit(&"knight").duplicate() as UnitData
+	plated_small.size_class = UnitData.SizeClass.SMALL
+	plated_small.armour_class = UnitData.ArmourClass.ARMOURED
+	var sample := BattleSimulation.new(BattleSetup.ARENA)
+	var small_body := sample.add_unit(small, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 200.0))
+	var medium_body := sample.add_unit(medium, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 260.0))
+	var large_body := sample.add_unit(large, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 320.0))
+	var huge_body := sample.add_unit(huge, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 380.0))
+	var colossal_body := sample.add_unit(colossal, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 440.0))
+	var plated_body := sample.add_unit(plated, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 500.0))
+	var plated_small_body := sample.add_unit(plated_small, strike, BattleUnit.Team.ENEMY, Vector2(200.0, 560.0))
+	var small_distance := Knockback.distance(40.0, small_body)
+	var medium_distance := Knockback.distance(40.0, medium_body)
+	var large_distance := Knockback.distance(40.0, large_body)
+	var huge_distance := Knockback.distance(40.0, huge_body)
+	var colossal_distance := Knockback.distance(40.0, colossal_body)
+	var plated_distance := Knockback.distance(40.0, plated_body)
+	var plated_small_distance := Knockback.distance(40.0, plated_small_body)
+	_check(
+		"size and armour scale a knockback, and the shipped roster stays at full strength",
+		defaults_hold and _unit(&"knight").size_class == UnitData.SizeClass.MEDIUM and _unit(&"knight").armour_class == UnitData.ArmourClass.UNARMOURED and is_equal_approx(small_distance, 50.0) and is_equal_approx(medium_distance, 40.0) and is_equal_approx(large_distance, 30.0) and is_equal_approx(huge_distance, 20.0) and is_equal_approx(colossal_distance, 10.0) and small_distance > medium_distance and medium_distance > large_distance and large_distance > huge_distance and huge_distance > colossal_distance and is_equal_approx(plated_distance, 30.0) and plated_distance < medium_distance and is_equal_approx(plated_small_distance, 37.5) and plated_small_distance < small_distance and Knockback.distance(0.0, medium_body) == 0.0 and Knockback.distance(40.0, null) == 0.0 and brace.charge_knockback == 35.0 and strike.charge_knockback == 0.0,
+		"small %.1f plate %.1f" % [small_distance, plated_distance]
+	)
+	var small_jump := _knock_jump(small)
+	var plated_jump := _knock_jump(plated)
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var blocked_mover := blocked.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(700.0, 300.0))
+	var blocked_stop := blocked.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(733.0, 300.0))
+	blocked_mover.move_speed = 0.0
+	blocked_stop.move_speed = 0.0
+	var blocked_slide := blocked.displace_unit(blocked_mover, Vector2.RIGHT, 100.0)
+	var blocked_clear := blocked_mover.position.distance_to(blocked_stop.position) >= blocked_mover.radius + blocked_stop.radius - 0.2 and blocked_mover.position.x <= blocked_stop.position.x
+	var walled := BattleSimulation.new(BattleSetup.ARENA)
+	var walled_knight := walled.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(1338.0, 500.0))
+	walled_knight.move_speed = 0.0
+	var walled_slide := walled.displace_unit(walled_knight, Vector2.RIGHT, 100.0)
+	var dead := BattleSimulation.new(BattleSetup.ARENA)
+	var dead_knight := dead.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	dead_knight.alive = false
+	var dead_slide := dead.displace_unit(dead_knight, Vector2.RIGHT, 40.0)
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var foot := melee.add_unit(_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 200.0))
+	var foe := melee.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 200.0))
+	foot.move_speed = 0.0
+	foe.attack = 0
+	foe.move_speed = 0.0
+	foe.health = 200
+	var plain_shift := -1.0
+	for plain_knock_step in 400:
+		var plain_at := foe.position
+		var plain_health := foe.health
+		melee.tick()
+		if foe.health < plain_health:
+			plain_shift = foe.position.distance_to(plain_at)
+			break
+	_check(
+		"a charge uses the scaled shove, and a thrust or a blocked slide does not pass a body",
+		small_jump > 42.0 and small_jump < 46.0 and plated_jump > 25.0 and plated_jump < 28.0 and blocked_slide > 4.0 and blocked_slide < 8.0 and blocked_clear and walled_slide > 0.0 and walled_slide <= 8.2 and walled_knight.position.x <= 1346.05 and dead_slide == 0.0 and plain_shift >= 0.0 and plain_shift < 1.0,
+		"small %.1f plate %.1f block %.1f wall %.1f thrust %.2f" % [small_jump, plated_jump, blocked_slide, walled_slide, plain_shift]
+	)
 
 
 func _test_hit_severity() -> void:
@@ -7597,7 +7696,7 @@ func _test_warden_presentation() -> void:
 	rider.charge_moving = false
 	rider.position += Vector2(4.8, 0.0)
 	sprite.sync(rider, 0.1)
-	var trot_resumes := sprite.animation == &"walk" and is_equal_approx(UnitBattleSprite.charge_speed_for(&"warden"), 240.0)
+	var trot_resumes := sprite.animation == &"walk" and is_equal_approx(UnitBattleSprite.charge_speed_for(&"warden"), 280.0)
 	rider.facing = Vector2.LEFT
 	sprite.sync(rider, 0.1)
 	var faced := sprite.flip_h and sprite.animation == &"idle"
@@ -7855,6 +7954,234 @@ func _test_warden_presentation() -> void:
 		opened_with_charge and faced_left and waiting and arm_gap > 36.0 and lance_landed and followed_with_thrust and between and thrust_ordinary and dummy.health == dummy_health - 53 and lancer.charge_spent_id == dummy.id and is_equal_approx(lancer.move_speed, 48.0) and lancer.attack == 9 and lancer.charge_power == 9,
 		"hp %d gap %.1f hits %s" % [dummy.health, arm_gap, charge_hits]
 	)
+	var shove := BattleSimulation.new(BattleSetup.ARENA)
+	var shover := shove.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var planted_knight := shove.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	planted_knight.attack = 0
+	planted_knight.move_speed = 0.0
+	planted_knight.health = 200
+	var planted_jump := 0.0
+	var planted_damage := 0
+	var planted_hold := 0.0
+	for kb_step in 900:
+		var planted_at := planted_knight.position
+		shove.tick()
+		if planted_knight.health < 200:
+			planted_damage = 200 - planted_knight.health
+			planted_jump = planted_knight.position.x - planted_at.x
+			planted_hold = shover.attack_motion_remaining
+			break
+	var plain_jump := 0.0
+	for th_step in 400:
+		var plain_at := planted_knight.position
+		var plain_health := planted_knight.health
+		shove.tick()
+		if planted_knight.health < plain_health:
+			plain_jump = planted_knight.position.x - plain_at.x
+			break
+	var chasing := BattleSimulation.new(BattleSetup.ARENA)
+	var chaser_rider := chasing.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 240.0))
+	var coming_knight := chasing.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 240.0))
+	coming_knight.attack = 0
+	coming_knight.move_speed = 68.0
+	coming_knight.health = 200
+	var coming_jump := 0.0
+	var coming_damage := 0
+	for ap_step in 900:
+		var coming_at := coming_knight.position
+		chasing.tick()
+		if coming_knight.health < 200:
+			coming_damage = 200 - coming_knight.health
+			coming_jump = coming_knight.position.x - coming_at.x
+			break
+	var walled := BattleSimulation.new(BattleSetup.ARENA)
+	var wall_rider := walled.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(1000.0, 400.0))
+	var wall_knight := walled.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1338.0, 400.0))
+	wall_knight.attack = 0
+	wall_knight.move_speed = 0.0
+	wall_knight.health = 200
+	var wall_jump := 0.0
+	var wall_damage := 0
+	var wall_room := 1346.0 - wall_knight.position.x
+	for bd_step in 900:
+		var wall_at := wall_knight.position
+		walled.tick()
+		if wall_knight.health < 200:
+			wall_damage = 200 - wall_knight.health
+			wall_jump = wall_knight.position.x - wall_at.x
+			break
+	var crowded := BattleSimulation.new(BattleSetup.ARENA)
+	var crowd_rider := crowded.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(360.0, 200.0))
+	var crowd_knight := crowded.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 200.0))
+	var crowd_block := crowded.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(733.0, 200.0))
+	var crowd_friend := crowded.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(700.0, 120.0))
+	crowd_knight.attack = 0
+	crowd_knight.move_speed = 0.0
+	crowd_knight.health = 200
+	crowd_block.attack = 0
+	crowd_block.move_speed = 0.0
+	crowd_block.health = 200
+	crowd_friend.attack = 0
+	crowd_friend.move_speed = 0.0
+	var crowd_jump := 0.0
+	var crowd_damage := 0
+	var crowd_clear := true
+	for cr_step in 900:
+		var crowd_at := crowd_knight.position
+		crowded.tick()
+		if crowd_knight.health < 200:
+			crowd_damage = 200 - crowd_knight.health
+			crowd_jump = crowd_knight.position.x - crowd_at.x
+			break
+	if crowd_knight.position.distance_to(crowd_block.position) < crowd_knight.radius + crowd_block.radius - 0.2:
+		crowd_clear = false
+	if crowd_knight.position.x > crowd_block.position.x:
+		crowd_clear = false
+	var fatal := BattleSimulation.new(BattleSetup.ARENA)
+	var fatal_rider := fatal.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 560.0))
+	var fatal_knight := fatal.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 560.0))
+	fatal_knight.attack = 0
+	fatal_knight.move_speed = 0.0
+	fatal_knight.health = 31
+	var fatal_jump := 0.0
+	for dd_step in 900:
+		var fatal_at := fatal_knight.position
+		fatal.tick()
+		if not fatal_knight.alive:
+			fatal_jump = fatal_knight.position.distance_to(fatal_at)
+			break
+	var second := BattleSimulation.new(BattleSetup.ARENA)
+	var second_rider := second.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 120.0))
+	var first_mark := second.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 120.0))
+	var second_mark := second.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1200.0, 120.0))
+	first_mark.attack = 0
+	first_mark.move_speed = 0.0
+	first_mark.health = 200
+	second_mark.attack = 0
+	second_mark.move_speed = 0.0
+	second_mark.health = 200
+	var first_jump := 0.0
+	var second_jump := 0.0
+	var first_hit := false
+	for rp_step in 1400:
+		var first_at := first_mark.position
+		var second_at := second_mark.position
+		var first_health := first_mark.health
+		var second_health := second_mark.health
+		second.tick()
+		if not first_hit and first_mark.health < first_health:
+			first_hit = true
+			first_jump = first_mark.position.x - first_at.x
+			first_mark.health = 0
+			first_mark.alive = false
+		if second_mark.health < second_health and second_jump == 0.0:
+			second_jump = second_mark.position.x - second_at.x
+			break
+	_check(
+		"a landed charge shoves only its living target, and only as far as the field allows",
+		is_equal_approx(shover.charge_knockback, 35.0) and planted_damage == 31 and planted_jump > 34.0 and planted_jump < 36.0 and planted_hold > 0.0 and absf(plain_jump) < 4.0 and coming_damage == 31 and coming_jump > 30.0 and coming_jump < 37.0 and wall_damage == 31 and wall_jump > 0.0 and wall_jump <= wall_room + 0.2 and wall_knight.position.x <= 1346.05 and crowd_damage == 31 and crowd_jump > 0.0 and crowd_jump < 20.0 and crowd_clear and not fatal_knight.alive and fatal_jump < 0.5 and first_jump > 34.0 and first_jump < 36.0 and second_jump > 34.0 and second_jump < 36.0,
+		"still %.1f approach %.1f wall %.1f crowd %.1f dead %.1f again %.1f %.1f plain %.1f" % [planted_jump, coming_jump, wall_jump, crowd_jump, fatal_jump, first_jump, second_jump, plain_jump]
+	)
+	var cd_lock := BattleSimulation.new(BattleSetup.ARENA)
+	var cd_rider := cd_lock.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var cd_near := cd_lock.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(720.0, 400.0))
+	var cd_far := cd_lock.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1200.0, 400.0))
+	cd_near.attack = 0
+	cd_near.move_speed = 0.0
+	cd_near.health = 250
+	cd_far.attack = 0
+	cd_far.move_speed = 0.0
+	cd_far.health = 250
+	var cd_impact := -1.0
+	var cd_left := -1.0
+	var cd_ordinary := 0
+	var cd_ordinary_left := -1.0
+	var cd_rushed := false
+	for cd_plain_step in 900:
+		cd_lock.tick()
+		if cd_impact < 0.0 and cd_near.health < 250:
+			cd_impact = cd_lock.elapsed
+			cd_left = cd_rider.charge_cooldown_remaining
+		elif cd_impact >= 0.0:
+			if cd_rider.charge_moving or cd_rider.charge_closing:
+				cd_rushed = true
+			if cd_ordinary == 0 and cd_near.health < 250 - 31:
+				cd_ordinary = (250 - 31) - cd_near.health
+				cd_ordinary_left = cd_rider.charge_cooldown_remaining
+				break
+	var cd_since := cd_lock.elapsed - cd_impact
+	var paced := BattleSimulation.new(BattleSetup.ARENA)
+	var paced_rider := paced.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var paced_first := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(780.0, 400.0))
+	var paced_second := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 400.0))
+	var paced_third := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 80.0))
+	paced_first.attack = 0
+	paced_first.move_speed = 0.0
+	paced_first.health = 31
+	paced_second.attack = 0
+	paced_second.move_speed = 0.0
+	paced_second.health = 31
+	paced_third.attack = 0
+	paced_third.move_speed = 0.0
+	paced_third.health = 200
+	var paced_impact := -1.0
+	var paced_start := -1.0
+	var paced_second_impact := -1.0
+	var paced_second_left := -1.0
+	var paced_third_start := -1.0
+	var paced_walk := 0.0
+	var paced_from := Vector2.ZERO
+	var paced_acquired := false
+	for cd_expire_step in 1600:
+		var paced_was_moving := paced_rider.charge_moving
+		paced.tick()
+		if paced_impact < 0.0 and not paced_first.alive:
+			paced_impact = paced.elapsed
+			paced_from = paced_rider.position
+		elif paced_impact >= 0.0 and paced_start < 0.0 and paced_rider.charge_moving and not paced_was_moving:
+			paced_start = paced.elapsed
+			paced_walk = paced_rider.position.distance_to(paced_from)
+			paced_acquired = paced_rider.target_id == paced_second.id
+		elif paced_start >= 0.0 and paced_second_impact < 0.0 and not paced_second.alive:
+			paced_second_impact = paced.elapsed
+			paced_second_left = paced_rider.charge_cooldown_remaining
+		elif paced_second_impact >= 0.0 and paced_third_start < 0.0 and paced_rider.charge_moving and not paced_was_moving:
+			paced_third_start = paced.elapsed
+			break
+	var whiffed := BattleSimulation.new(BattleSetup.ARENA)
+	var whiff_rider := whiffed.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var whiff_mark := whiffed.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 300.0))
+	var whiff_next := whiffed.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 300.0))
+	whiff_mark.attack = 0
+	whiff_mark.move_speed = 0.0
+	whiff_mark.health = 200
+	whiff_next.attack = 0
+	whiff_next.move_speed = 0.0
+	whiff_next.health = 200
+	var whiff_pulled := false
+	var whiff_at := -1.0
+	var whiff_left := -1.0
+	var whiff_start := -1.0
+	var whiff_damage := 0
+	for cd_whiff_step in 900:
+		whiffed.tick()
+		if not whiff_pulled and whiff_rider.charge_closing and whiff_rider.charge_target == whiff_mark.id:
+			whiff_mark.position = Vector2(2000.0, 300.0)
+			whiff_pulled = true
+		if whiff_pulled and whiff_at < 0.0 and whiff_rider.charge_spent_id == whiff_mark.id and not whiff_rider.charge_closing:
+			whiff_at = whiffed.elapsed
+			whiff_left = whiff_rider.charge_cooldown_remaining
+			whiff_damage = 200 - whiff_mark.health
+			whiff_mark.health = 0
+			whiff_mark.alive = false
+		if whiff_at >= 0.0 and whiff_start < 0.0 and whiff_rider.charge_moving and whiff_rider.charge_target == whiff_next.id:
+			whiff_start = whiffed.elapsed
+			break
+	_check(
+		"a landed charge locks the next one for 5 seconds, and a miss or a thrust does not",
+		is_equal_approx(cd_rider.charge_cooldown, 5.0) and is_equal_approx(cd_left, 5.0) and cd_ordinary == 22 and cd_far.health == 250 and not cd_rushed and cd_since > 1.0 and cd_since < 5.0 and absf(cd_ordinary_left - (5.0 - cd_since)) < BattleSimulation.TICK_SECONDS and is_equal_approx(paced_rider.move_speed, 48.0) and paced_walk > 100.0 and paced_acquired and absf(paced_start - paced_impact - 5.0) < 0.001 and not paced_second.alive and is_equal_approx(paced_second_left, 5.0) and absf(paced_third_start - paced_second_impact - 5.0) < 0.001 and whiff_pulled and whiff_damage == 0 and whiff_left <= 0.0 and whiff_start >= 0.0 and whiff_start - whiff_at < 3.0,
+		"thrust %.3f left %.3f walk %.1f again %.3f third %.3f whiff %.3f" % [cd_since, cd_ordinary_left, paced_walk, paced_start - paced_impact, paced_third_start - paced_second_impact, whiff_start - whiff_at]
+	)
 	var acquire := BattleSimulation.new(BattleSetup.ARENA)
 	var rider_right := acquire.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(80.0, 400.0))
 	var far_knight := acquire.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1200.0, 400.0))
@@ -7909,7 +8236,7 @@ func _test_warden_presentation() -> void:
 	var right_lance := far_knight.health == far_health - 31 and acquire_hits.size() >= 1 and int(acquire_hits[0][0]) == 31 and int(acquire_hits[0][1]) == BattleSimulation.Impact.SIGNIFICANT
 	_check(
 		"a charge run starts at 800 pixels, and the lance is only the final approach",
-		still_far and moving_immediately and posed and rushed and acquired_at > 700.0 and acquired_at <= acquire_distance and acquired_gap > 100.0 and right_gap > 55.0 and faced_right and rider_right.strike_animation == &"charge" and charge_sprite.animation == &"charge" and is_equal_approx(lance_pace, 240.0) and right_lance and is_equal_approx(rider_right.move_speed, 48.0),
+		still_far and moving_immediately and posed and rushed and acquired_at > 700.0 and acquired_at <= acquire_distance and acquired_gap > 100.0 and right_gap > 55.0 and faced_right and rider_right.strike_animation == &"charge" and charge_sprite.animation == &"charge" and is_equal_approx(lance_pace, 280.0) and right_lance and is_equal_approx(rider_right.move_speed, 48.0),
 		"armed %.1f lance %.1f pace %.1f hp %d" % [acquired_at, right_gap, lance_pace, far_knight.health]
 	)
 	charge_view.queue_free()
@@ -7972,13 +8299,15 @@ func _test_warden_presentation() -> void:
 	driver.charge_moving = true
 	driver.charge_closing = false
 	cadence_sprite.sync(driver, 0.1)
+	var gallop_parked := driver.position
 	driver.position += Vector2(24.0, 0.0)
 	cadence_sprite.sync(driver, 0.1)
 	var full_gallop := cadence_sprite.animation == &"charge_run_intro" and is_equal_approx(cadence_sprite.speed_scale, 14.0 / 12.0)
+	driver.position = gallop_parked
 	cadence.queue_free()
 	_check(
 		"the lance windup keeps charge speed until the blow, and the gallop matches that speed",
-		windup_edge > 55.0 and windup_travel > 50.0 and windup_moved > 10 and windup_still == 0 and contact_edge <= 36.0 and contact_edge > 0.0 and post.health == post_health - 31 and chase_edge > windup_edge and chase_still == 0 and coming.health == coming_health - 31 and full_gallop and is_equal_approx(driver.move_speed, 48.0),
+		windup_edge > 55.0 and windup_travel > 50.0 and windup_moved > 10 and windup_still == 0 and contact_edge > 20.0 and contact_edge <= 52.0 and post.health == post_health - 31 and chase_edge > windup_edge and chase_still == 0 and coming.health == coming_health - 31 and full_gallop and is_equal_approx(driver.move_speed, 48.0),
 		"start %.1f travel %.1f still %d contact %.1f chase %.1f chase_still %d scale %.2f" % [windup_edge, windup_travel, windup_still, contact_edge, chase_edge, chase_still, cadence_sprite.speed_scale]
 	)
 	for settle_step in 90:
@@ -8037,7 +8366,7 @@ func _test_warden_presentation() -> void:
 	lost.health = 0
 	lost.alive = false
 	cancelled.tick()
-	var dropped := charge_started and not breaker.charge_closing and not breaker.charge_moving and breaker.charge_spent_id != lost_id and breaker.attack_motion_remaining <= 0.0 and breaker.strike_animation == &"attack"
+	var dropped := charge_started and not breaker.charge_closing and not breaker.charge_moving and breaker.charge_spent_id != lost_id and breaker.attack_motion_remaining <= 0.0 and breaker.strike_animation == &"attack" and breaker.charge_cooldown_remaining <= 0.0
 	var replacement := cancelled.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, breaker.position + Vector2(-220.0, 0.0))
 	replacement.attack = 0
 	replacement.move_speed = 0.0

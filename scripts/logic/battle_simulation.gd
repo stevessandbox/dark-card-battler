@@ -1008,6 +1008,24 @@ func _arm_charge_settle(unit: BattleUnit) -> void:
 	unit.charge_settle_left = maxf(0.0, hold - edge)
 
 
+## A charge that connected cannot be started again until this ability's own
+## lock expires. A miss, a cancel, and an ordinary thrust leave it alone.
+func _arm_charge_cooldown(unit: BattleUnit) -> void:
+	if unit == null or unit.charge_cooldown <= 0.0:
+		return
+	unit.charge_cooldown_remaining = unit.charge_cooldown
+
+
+## Counts the charge lock down with the battle tick. A remainder smaller than
+## half a tick is spent, so five seconds does not pick up an extra frame.
+func _tick_charge_cooldown(unit: BattleUnit, dt: float) -> void:
+	if unit.charge_cooldown_remaining <= 0.0:
+		return
+	unit.charge_cooldown_remaining = maxf(0.0, unit.charge_cooldown_remaining - dt)
+	if unit.charge_cooldown_remaining < dt * 0.5:
+		unit.charge_cooldown_remaining = 0.0
+
+
 func _ease_out_to_weapon_reach(unit: BattleUnit, direction: Vector2, edge_distance: float, hold: float, dt: float) -> void:
 	if unit.charge_settle_left <= 0.0 or unit.charge_closing:
 		return
@@ -1211,7 +1229,7 @@ func _note_charge_stride(unit: BattleUnit, before: Vector2) -> void:
 ## A committed run ignores later fluctuations around that radius.
 ## The lance begins on the final approach, timed to the speed she is actually moving.
 func _maybe_start_charge(unit: BattleUnit, target_id: int, target_position: Vector2, edge_distance: float) -> void:
-	if unit.charge_closing or unit.cooldown_remaining > 0.0 or target_id < 0:
+	if unit.charge_closing or unit.cooldown_remaining > 0.0 or unit.charge_cooldown_remaining > 0.0 or target_id < 0:
 		return
 	if unit.data == null or UnitBattleSprite.clip_seconds(unit.data.id, &"charge") <= 0.0:
 		return
@@ -1350,6 +1368,8 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 	if strike.target_id == BattleUnit.OBJECTIVE_TARGET:
 		if _objective_alive():
 			_damage_objective(attacker)
+			if strike.charge:
+				_arm_charge_cooldown(attacker)
 		return
 	if strike.target_id < 0 or strike.target_id >= units.size():
 		return
@@ -1367,6 +1387,14 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 		amount += attacker.charge_power
 		impact = Impact.SIGNIFICANT
 	inflict_damage(target, amount, attacker.id, impact)
+	if strike.charge and target.alive and attacker.charge_knockback > 0.0:
+		var shove := attacker.facing
+		if shove.length_squared() < 0.0001:
+			shove = target.position - attacker.position
+		if displace_unit(target, shove, Knockback.distance(attacker.charge_knockback, target)) > 0.0:
+			_arm_charge_settle(attacker)
+	if strike.charge:
+		_arm_charge_cooldown(attacker)
 	if amount <= 0 or not target.alive or attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
 		return
 	if charm_proc(tick_count, attacker.id, target.id, attacker.charm_chance):
@@ -1896,6 +1924,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
+	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	_note_approach(unit)
@@ -2784,6 +2813,59 @@ class PendingEnemyReserve extends RefCounted:
 	var spent := false
 
 
+## Slides a living unit along a direction and stops at the first body or the
+## battlefield edge. Returns the distance actually moved. Dead units stay put.
+## Other effects supply the distance; this does not choose one.
+func displace_unit(unit: BattleUnit, direction: Vector2, distance: float) -> float:
+	if unit == null or not unit.alive or distance <= 0.0 or direction.length_squared() < 0.0001:
+		return 0.0
+	var dir := direction.normalized()
+	var room := _slide_limit(unit, dir, distance)
+	if room <= 0.05:
+		return 0.0
+	var before := unit.position
+	_relocate(unit, unit.position + dir * room)
+	return unit.position.distance_to(before)
+
+
+func _slide_limit(unit: BattleUnit, dir: Vector2, distance: float) -> float:
+	var limit := distance
+	var min_x := arena.position.x + unit.radius
+	var max_x := arena.end.x - unit.radius
+	var min_y := arena.position.y + unit.radius
+	var max_y := arena.end.y - unit.radius
+	if dir.x > 0.0001:
+		limit = minf(limit, maxf(0.0, (max_x - unit.position.x) / dir.x))
+	elif dir.x < -0.0001:
+		limit = minf(limit, maxf(0.0, (min_x - unit.position.x) / dir.x))
+	if dir.y > 0.0001:
+		limit = minf(limit, maxf(0.0, (max_y - unit.position.y) / dir.y))
+	elif dir.y < -0.0001:
+		limit = minf(limit, maxf(0.0, (min_y - unit.position.y) / dir.y))
+	var reach := 0.0
+	for other in units:
+		if other == null or other == unit or not other.alive:
+			continue
+		reach = unit.radius + other.radius
+		limit = minf(limit, _slide_room(unit.position, dir, reach, other.position))
+	return maxf(0.0, limit)
+
+
+## How far a point can travel along dir before it comes within radius of centre.
+## A body already touching, and a body behind the traveller, do not shorten the slide.
+func _slide_room(start: Vector2, dir: Vector2, radius: float, centre: Vector2) -> float:
+	var offset := centre - start
+	var along := offset.dot(dir)
+	var gap_sq := offset.length_squared()
+	var radius_sq := radius * radius
+	if gap_sq <= radius_sq:
+		return 0.0 if along > 0.0 else INF
+	var disc := along * along - (gap_sq - radius_sq)
+	if disc <= 0.0 or along <= 0.0:
+		return INF
+	return maxf(0.0, along - sqrt(disc))
+
+
 func _clamp_to_arena(point: Vector2, radius: float) -> Vector2:
 	return Vector2(
 		clampf(point.x, arena.position.x + radius, arena.end.x - radius),
@@ -2935,6 +3017,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
+	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	_note_approach(unit)

@@ -27,6 +27,15 @@ extends GameDefinition
 ## Logical body radius in pixels. Spacing, reach and battlefield edges use it.
 ## It is not a sprite size. 14 is the size every current unit already fights at.
 @export var body_radius: float = 14.0
+## How much plate this body wears. Armoured soldiers give up less ground.
+## Unarmoured is the default, so a unit that has not been classified still
+## takes a knockback at full strength.
+enum ArmourClass { UNARMOURED, ARMOURED }
+@export var armour_class: ArmourClass = ArmourClass.UNARMOURED
+## How large a body is for displacement. Medium is the default, and it takes
+## a knockback at full strength. This is not body_radius and not a classification tag.
+enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
+@export var size_class: SizeClass = SizeClass.MEDIUM
 ## Chance, from 0 to 1, that this soldier avoids a direct hit. Area effects
 ## ignore it. 0 never rolls, so a unit without evasion fights as before.
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
