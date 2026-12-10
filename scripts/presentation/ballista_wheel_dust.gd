@@ -2,9 +2,10 @@ class_name BallistaWheelDust
 extends Node2D
 ## Short puffs under the Ballista's wheels while it is walking.
 ##
-## The source sheet is one cloud that grows and breaks up. Each puff plays
-## that whole sheet once, small, then finishes even if the engine stops.
-## A stationary engine, including one that is firing, does not start another.
+## The source sheet is one cloud that grows and breaks up. Both wheels share
+## one playback clock, so a pair starts on the same frame and stays there.
+## The pair finishes even if the engine stops. A stationary engine, including
+## one that is firing, does not start another.
 
 
 const SHEET_PATH := "res://assets/units/solace_human/ballista/source/ballista_wheel_dust_original.png"
@@ -17,12 +18,17 @@ const FRAME_CENTER := Vector2(128.0, 128.0)
 ## centred at x=159. The puff sits three pixels above that ink. The far tire
 ## is unchanged and still meets the ground around x=200, row 225.
 const WHEELS: Array[Vector2] = [Vector2(159.0, 229.0), Vector2(200.0, 225.0)]
-## The near puff is centred on the contact, so the enlarged tire covers it.
-## Shift that puff toward the open side of the tire. The far puff stays put.
-const NEAR_EMERGE := Vector2(-30.0, 0.0)
+## The near tire covers a puff centred on the contact. This puff is shifted
+## toward the open side and forward of that contact, and drawn larger, so the
+## cloud spreads out from under the tire. The wheel stays in front of it.
+## The far puff keeps the shared scale and its own contact.
+const NEAR_EMERGE := Vector2(-13.0, 9.0)
+const NEAR_PUFF_SCALE := 0.26
 
 var _spawned := 0
-var _cooldowns: Array[float] = [0.35, 1.2]
+## One clock for both wheels. The first pair waits the old near-wheel delay.
+var _cooldown := 0.35
+var _elapsed := 0.0
 var _puffs: Array[AnimatedSprite2D] = []
 static var _shared: SpriteFrames
 
@@ -41,18 +47,21 @@ func follow(unit: BattleUnit, body: UnitBattleSprite, delta: float) -> void:
 		return
 	if body.animation != &"walk" or not body.is_playing() or body.is_striking():
 		return
+	_cooldown -= delta
+	if _cooldown > 0.0:
+		return
+	_cooldown = INTERVAL
+	_elapsed = 0.0
 	for index in WHEELS.size():
-		_cooldowns[index] -= delta
-		if _cooldowns[index] > 0.0:
-			continue
-		_cooldowns[index] = INTERVAL
 		var pixel := WHEELS[index]
+		var puff_scale := PUFF_SCALE
 		if index == 0:
 			pixel += NEAR_EMERGE
-		_spawn(body, pixel)
+			puff_scale = NEAR_PUFF_SCALE
+		_spawn(body, pixel, puff_scale)
 
 
-func _spawn(body: UnitBattleSprite, pixel: Vector2) -> void:
+func _spawn(body: UnitBattleSprite, pixel: Vector2, puff_scale: float) -> void:
 	var puff := AnimatedSprite2D.new()
 	puff.name = "Puff"
 	puff.centered = true
@@ -62,9 +71,9 @@ func _spawn(body: UnitBattleSprite, pixel: Vector2) -> void:
 	# The parent sits one step behind the machine. A second negative index
 	# would put the puff behind the opaque battlefield fill.
 	puff.z_index = 0
-	puff.scale = Vector2(PUFF_SCALE, PUFF_SCALE)
+	puff.scale = Vector2(puff_scale, puff_scale)
 	puff.position = wheel_point(body, pixel)
-	puff.set_meta("elapsed", 0.0)
+	puff.frame = 0
 	add_child(puff)
 	_puffs.append(puff)
 	_spawned += 1
@@ -72,21 +81,21 @@ func _spawn(body: UnitBattleSprite, pixel: Vector2) -> void:
 
 
 func _advance(delta: float) -> void:
-	var spent: Array[AnimatedSprite2D] = []
+	if _puffs.is_empty():
+		return
+	_elapsed += maxf(delta, 0.0)
+	var index := int(floor(_elapsed * PLAYBACK_FPS))
+	if index >= shared_frames().get_frame_count(&"puff"):
+		for puff in _puffs:
+			if is_instance_valid(puff):
+				puff.queue_free()
+		_puffs.clear()
+		return
 	for puff in _puffs:
 		if not is_instance_valid(puff):
 			continue
-		var elapsed := float(puff.get_meta("elapsed")) + maxf(delta, 0.0)
-		puff.set_meta("elapsed", elapsed)
-		var index := int(floor(elapsed * PLAYBACK_FPS))
-		if index >= shared_frames().get_frame_count(&"puff"):
-			spent.append(puff)
-			continue
 		puff.frame = index
 		_seat(puff)
-	for puff in spent:
-		_puffs.erase(puff)
-		puff.queue_free()
 
 
 func _seat(puff: AnimatedSprite2D) -> void:

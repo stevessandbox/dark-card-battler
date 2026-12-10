@@ -8435,7 +8435,7 @@ func _test_ballista_combat_bolt() -> void:
 			impacts_match = false
 		var dust_found := false
 		for dust_index in field.ballista_dust_count():
-			if is_equal_approx(field.ballista_dust_scale(dust_index), 0.5) and field.ballista_dust_playing(dust_index) and field.ballista_dust_anchor(dust_index).distance_to(shot.position) <= 0.01:
+			if is_equal_approx(field.ballista_dust_scale(dust_index), 0.383) and field.ballista_dust_playing(dust_index) and field.ballista_dust_anchor(dust_index).distance_to(shot.position) <= 0.01:
 				dust_found = true
 		if not dust_found:
 			impacts_match = false
@@ -8576,15 +8576,16 @@ func _test_ballista_battle() -> void:
 	var attached: BallistaWheelDust = walker_view.get_node("WheelDust")
 	walker_body.play(&"walk")
 	attached.follow(walker, walker_body, 0.4)
-	var first_puff: Node2D = attached.get_child(0) as Node2D
+	var near_puff := attached.get_child(0) as AnimatedSprite2D
+	var far_puff := attached.get_child(1) as AnimatedSprite2D
 	var near_contact: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0])
 	var near_emerged: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0] + BallistaWheelDust.NEAR_EMERGE)
-	var puff_layer := _canvas_layer(first_puff)
-	var rolling: bool = attached.spawned_count() == 1 and first_puff != null and first_puff.position.is_equal_approx(near_emerged) and not first_puff.position.is_equal_approx(near_contact) and near_contact.x > 0.0 and first_puff.z_index == 0 and attached.z_index < 0 and puff_layer == 0 and is_equal_approx(first_puff.scale.x, BallistaWheelDust.PUFF_SCALE)
-	attached.follow(walker, walker_body, 0.9)
-	var far_puff: Node2D = attached.get_child(1) as Node2D
 	var far_wheel: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[1])
-	var both_wheels: bool = attached.spawned_count() == 2 and far_puff != null and far_puff.position.is_equal_approx(far_wheel)
+	var puff_layer := _canvas_layer(near_puff)
+	var rolling: bool = attached.spawned_count() == 2 and near_puff != null and far_puff != null and near_puff.position.is_equal_approx(near_emerged) and not near_puff.position.is_equal_approx(near_contact) and far_puff.position.is_equal_approx(far_wheel) and near_contact.x > 0.0 and near_puff.z_index == 0 and attached.z_index < 0 and puff_layer == 0 and is_equal_approx(near_puff.scale.x, BallistaWheelDust.NEAR_PUFF_SCALE) and is_equal_approx(far_puff.scale.x, BallistaWheelDust.PUFF_SCALE) and near_puff.frame == 0 and far_puff.frame == 0
+	attached.follow(walker, walker_body, 0.9)
+	var shared_frame := int(floor(0.9 * BallistaWheelDust.PLAYBACK_FPS))
+	var both_wheels: bool = attached.spawned_count() == 2 and near_puff.frame == shared_frame and far_puff.frame == shared_frame
 	walker_body.play(&"attack")
 	attached.follow(walker, walker_body, 3.0)
 	var planted_quiet: bool = attached.spawned_count() == 2 and attached.puff_count() == 0
@@ -8668,7 +8669,7 @@ func _test_ballista_battle() -> void:
 		if str(child.name) == "ImpactDust" and not child.is_queued_for_deletion():
 			orphans += 1
 	var stayed: bool = layer.dust_count() == 0 and layer.remnant_count() == 2 and layer.lodged_count() == 2
-	var remnant_ground: Vector2 = layer.projection.project(second.position + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(0.5)
+	var remnant_ground: Vector2 = layer.projection.project(second.position + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(0.425)
 	var remnant_planted: bool = stayed and layer.remnant_position(1).is_equal_approx(remnant_ground)
 	layer.clear()
 	var wiped: bool = layer.remnant_count() == 0 and layer.lodged_count() == 0 and layer.dust_count() == 0
@@ -8737,12 +8738,14 @@ func _test_ballista_impact_field() -> void:
 	var frames := dust.sprite_frames
 	var first := frames.get_frame_texture(&"impact", 0) as AtlasTexture
 	var last := frames.get_frame_texture(&"impact", BallistaImpactDust.FRAME_COUNT - 1) as AtlasTexture
-	var breakup := frames.get_frame_texture(&"impact", BallistaImpactDust.REPEAT_AT) as AtlasTexture
+	var buildup := frames.get_frame_texture(&"impact", 4) as AtlasTexture
+	var mature := frames.get_frame_texture(&"impact", 5) as AtlasTexture
+	var breakup := frames.get_frame_texture(&"impact", BallistaImpactDust.BREAKUP_AT) as AtlasTexture
 	var menu := FileAccess.get_file_as_string("res://scenes/main_menu/main_menu.tscn")
 	var game := FileAccess.get_file_as_string("res://scenes/game/game.tscn")
 	_check(
-		"the impact preview skips the repeated billow and keeps the final debris",
-		frames.get_frame_count(&"impact") == BallistaImpactDust.FRAME_COUNT and BallistaImpactDust.FRAME_COUNT == 19 and not frames.get_animation_loop(&"impact") and is_equal_approx(frames.get_animation_speed(&"impact"), 18.0) and first.region == Rect2(256, 0, 256, 256) and breakup.region == Rect2(256, 768, 256, 256) and last.region == Rect2(768, 1024, 256, 256) and field.playback_frame() == 0 and is_equal_approx(field.preview_scale, 1.0) and field.anchor == Vector2(640, 400) and is_equal_approx(field.anchor_shift(1.0).y, -98.0) and is_zero_approx(field.anchor_shift(1.0).x) and not menu.contains("ballista_impact") and not game.contains("ballista_impact")
+		"the impact preview skips the repeated cloud and keeps the final debris",
+		frames.get_frame_count(&"impact") == BallistaImpactDust.FRAME_COUNT and BallistaImpactDust.FRAME_COUNT == 15 and BallistaImpactDust.PLAYBACK_CELLS.size() == BallistaImpactDust.FRAME_COUNT and not frames.get_animation_loop(&"impact") and is_equal_approx(frames.get_animation_speed(&"impact"), 18.0) and first.region == Rect2(256, 0, 256, 256) and buildup.region == Rect2(0, 256, 256, 256) and mature.region == Rect2(0, 512, 256, 256) and breakup.region == Rect2(256, 768, 256, 256) and last.region == Rect2(768, 1024, 256, 256) and field.playback_frame() == 0 and is_equal_approx(field.preview_scale, 1.0) and field.anchor == Vector2(640, 400) and is_equal_approx(field.anchor_shift(1.0).y, -98.0) and is_zero_approx(field.anchor_shift(1.0).x) and not menu.contains("ballista_impact") and not game.contains("ballista_impact")
 	)
 	_key(field, KEY_SPACE)
 	var followed := true

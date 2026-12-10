@@ -1,22 +1,22 @@
 class_name BallistaImpactDust
 extends AnimatedSprite2D
 ## One-shot Ballista impact dust. The sheet's first cell is the glitched
-## export and the last cell is empty. Playback keeps the opening burst and
-## skips the repeated billow. The clip ends with its last frame. A separate
-## remnant keeps the ground rocks. Every frame uses the same ground pixel.
+## export and the last cell is empty. Playback keeps the opening burst, skips
+## the repeated full cloud and the repeated billow, then plays the breakup
+## through its last frame. A separate remnant keeps the ground rocks. Every
+## frame uses the same ground pixel.
 
 
 const SHEET_PATH := "res://assets/units/solace_human/ballista/source/ballista_impact_original.png"
 const FRAME_SIZE := 256
 const COLUMNS := 5
 ## Sheet cell 0 is the unusable first export. Cell 24 is empty.
-const FIRST_CELL := 1
-## Sheet cells 12–15 repeat the opening burst, so playback skips them.
-const SKIPPED_PLAYBACK := 4
-## First playback index that jumps ahead to the breakup.
-const REPEAT_AT := 11
-const SOURCE_FRAME_COUNT := 23
-const FRAME_COUNT := SOURCE_FRAME_COUNT - SKIPPED_PLAYBACK
+## Cells 6–9 repeat the full cloud. Cells 12–15 repeat the opening burst.
+## 15 frames at 18 fps is 0.833 seconds.
+const PLAYBACK_CELLS: Array[int] = [1, 2, 3, 4, 5, 10, 11, 16, 17, 18, 19, 20, 21, 22, 23]
+const FRAME_COUNT := 15
+## First playback index of the breakup.
+const BREAKUP_AT := 7
 const PLAYBACK_FPS := 18.0
 ## Texture pixel that sits on the ground for every frame. The frame centre is (128, 128).
 const SOURCE_ANCHOR := Vector2(128, 226)
@@ -120,11 +120,8 @@ static func _anchor_shift(point: Vector2, sprite_scale: float) -> Vector2:
 
 
 ## Sheet rectangle for a 0-based playback frame. Frame 0 is sheet cell 1.
-## The eleventh playback frame jumps from sheet cell 11 to cell 16.
 static func frame_region(playback_index: int) -> Rect2:
-	var cell := FIRST_CELL + playback_index
-	if playback_index >= REPEAT_AT:
-		cell += SKIPPED_PLAYBACK
+	var cell := PLAYBACK_CELLS[playback_index]
 	var column := cell % COLUMNS
 	var row := int(float(cell) / float(COLUMNS))
 	return Rect2(column * FRAME_SIZE, row * FRAME_SIZE, FRAME_SIZE, FRAME_SIZE)

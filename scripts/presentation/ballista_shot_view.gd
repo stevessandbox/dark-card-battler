@@ -6,7 +6,8 @@ extends Node2D
 ## where the shot resolved. It does not move soldiers or apply damage.
 
 
-const DUST_SCALE := 0.5
+const CLOUD_SCALE := 0.383
+const REMNANT_SCALE := 0.425
 const CLIP_SHADER := "res://scripts/presentation/ballista_ground_clip.gdshader"
 ## Same mouth measured for the development preview. File 6's groove ends here.
 const MUZZLE_PIXEL := Vector2(213.0, 99.0)
@@ -136,7 +137,7 @@ func resolve(shot: Projectile) -> void:
 	dust.z_index = 3
 	dust.anchor = shot.position
 	dust.anchor_height = 0.0
-	dust.preview_scale = DUST_SCALE
+	dust.preview_scale = CLOUD_SCALE
 	dust.projection = projection
 	add_child(dust)
 	dust.start()
@@ -263,8 +264,8 @@ func _leave_remnant(impact: Vector2) -> void:
 	atlas.atlas = load(BallistaImpactDust.SHEET_PATH)
 	atlas.region = BallistaImpactDust.REMNANT_REGION
 	sprite.texture = atlas
-	sprite.scale = Vector2(DUST_SCALE, DUST_SCALE)
-	sprite.position = projection.project(impact + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(DUST_SCALE)
+	sprite.scale = Vector2(REMNANT_SCALE, REMNANT_SCALE)
+	sprite.position = projection.project(impact + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(REMNANT_SCALE)
 	host.add_child(sprite)
 
 

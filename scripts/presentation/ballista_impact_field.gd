@@ -3,7 +3,7 @@ extends Control
 ##
 ## Open scenes/dev/ballista_impact_field.tscn and run the current scene. It is
 ## not on the main menu. The sheet's first cell is the glitched export and the
-## last cell is empty, so this plays the 23 painted frames between them.
+## last cell is empty. Playback uses the shortened cloud in BallistaImpactDust.
 ## Space replays. R restores the marker, the scale, and a cleared effect.
 ## + and - change scale. Arrows move the ground anchor.
 
