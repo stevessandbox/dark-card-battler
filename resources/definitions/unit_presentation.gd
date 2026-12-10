@@ -41,14 +41,22 @@ extends Resource
 @export_group("")
 ## Logical pixels covered by one full walk cycle.
 @export var stride_length: float = 48.0
-## Speed of a committed charge, in logical pixels per second. Separate from the
-## catalog move speed. 0 uses the gallop clip's own cadence when that clip exists.
+## Speed of a committed charge as the rider reaches the target, in logical
+## pixels per second. Separate from the catalog move speed. 0 uses the gallop
+## clip's own cadence when that clip exists.
 @export var charge_speed: float = 0.0
-## Playback rate of the charge gallop and the lance that follows it, in frames
-## per second. 0 keeps the gallop locked to travel speed and plays the lance at
-## its authored frame rate. A set rate is shared by the intro, the loop, and
-## the strike, and the strike's contact time follows it.
+## Speed at the moment the gallop leaves the stationary lance intro. The pace
+## rises from here to charge_speed across the gap left to the target. 0 keeps
+## the whole run at charge_speed.
+@export var charge_launch_speed: float = 0.0
+## Playback rate of the stationary lance intro and of the gallop as it launches,
+## in frames per second. 0 keeps the gallop locked to travel speed and plays the
+## lance at its authored frame rate.
 @export var charge_animation_fps: float = 0.0
+## Playback rate of the gallop and the lance as the rider reaches the target.
+## The cadence rises from charge_animation_fps across the same gap as the pace.
+## 0 keeps the launch rate for the whole run. The intro stays at the launch rate.
+@export var charge_impact_animation_fps: float = 0.0
 ## Centre distance at which this unit commits to a charge. 0 never starts one.
 ## Leaving this circle does not cancel a charge that has already begun.
 ## The lance still lands at weapon reach.

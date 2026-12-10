@@ -348,7 +348,8 @@ func shows_charge_mark() -> bool:
 
 
 ## The id this view is marking, or NO_TARGET. The mark appears when the
-## stationary lance preparation begins, then stays until that commitment ends.
+## stationary lance preparation begins. Starting the gallop does not clear it.
+## It leaves when the lance lands, the charge is cancelled, or the target is gone.
 func charge_mark_target() -> int:
 	if _unit == null or not _unit.alive or not _charge_committed():
 		_charge_mark_id = BattleUnit.NO_TARGET

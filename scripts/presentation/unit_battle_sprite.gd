@@ -9,6 +9,7 @@ extends AnimatedSprite2D
 const PRESENTATION_ROOT := "res://data/presentation"
 
 static var _frames_by_unit: Dictionary = {}
+static var _presentation_by_unit: Dictionary = {}
 
 var presentation: UnitPresentation
 var _shadow: Node2D
@@ -46,11 +47,16 @@ var _charge_pose := false
 ## Holds the last charge drawing while she is planted, so idle does not cut in
 ## before the recovery step.
 var _charge_recover := 0.0
+## Strike playback captured while the gallop was still climbing. The run clears
+## its pace on impact, and the frames after the blow keep this rate.
+var _charge_strike_rate := -1.0
 var _release_sent := false
 ## Walk or gallop, kept so a speed change does not flicker between the two.
 var _gait := &"walk"
 ## Attack or charge, whichever swing is on screen.
 var _strike_clip := &"attack"
+## Pace sampled for the gallop sheet. The intro ignores it and stays at the launch rate.
+var _shown_charge_pace := 0.0
 
 ## A backward creep slower than this stays idle, so a standing soldier does not hop.
 const RETREAT_START_SPEED := 1.5
@@ -62,10 +68,15 @@ const RETREAT_MIN_PLAYBACK := 1.0
 static func presentation_for(unit_id: StringName) -> UnitPresentation:
 	if unit_id == &"":
 		return null
+	if _presentation_by_unit.has(unit_id):
+		return _presentation_by_unit[unit_id]
 	var path := "%s/%s.tres" % [PRESENTATION_ROOT, String(unit_id)]
 	if not ResourceLoader.exists(path):
 		return null
-	return load(path) as UnitPresentation
+	var source := load(path) as UnitPresentation
+	if source != null:
+		_presentation_by_unit[unit_id] = source
+	return source
 
 
 static func create_for(unit: BattleUnit) -> UnitBattleSprite:
@@ -113,6 +124,20 @@ static func clip_contact_seconds(unit_id: StringName, clip_name: StringName) -> 
 	if clip_name == &"charge" and source.charge_animation_fps > 0.0:
 		rate = source.charge_animation_fps
 	return float(index) / rate
+
+
+## Drawings from the start of a clip to its contact frame.
+## Negative when that clip is missing or does not name a contact frame.
+## This is a frame count, so a charge whose playback speeds up still hits
+## the same drawing.
+static func clip_contact_frames(unit_id: StringName, clip_name: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return -1.0
+	var clip := source.clip(clip_name)
+	if clip == null or clip.fps <= 0.0 or clip.contact_frame <= clip.first_frame:
+		return -1.0
+	return float(mini(clip.contact_frame, clip.last_frame) - clip.first_frame)
 
 
 ## Planted swings use attack. The charge clip is chosen by the simulation, not by a step.
@@ -170,7 +195,7 @@ static func walk_stride_for(unit_id: StringName) -> float:
 	return source.stride_length
 
 
-## Authored charge speed, or the gallop clip's own cadence when none is set.
+## Authored charge speed at impact, or the gallop clip's own cadence when none is set.
 static func charge_speed_for(unit_id: StringName) -> float:
 	var source := presentation_for(unit_id)
 	if source == null:
@@ -183,6 +208,14 @@ static func charge_speed_for(unit_id: StringName) -> float:
 	var frames := maxi(1, clip.last_frame - clip.first_frame + 1)
 	var stride := clip.stride_length if clip.stride_length > 0.0 else source.stride_length
 	return stride * clip.fps / float(frames)
+
+
+## Speed at the first gallop step. 0 when the whole run uses charge_speed_for.
+static func charge_launch_speed_for(unit_id: StringName) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return 0.0
+	return source.charge_launch_speed
 
 
 func reference_speed() -> float:
@@ -236,8 +269,11 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	# The trot finishes, then the charge intro plays while she stands.
 	_charge_pose = unit.charge_hold > 0.0
 	_charge_run = unit.charge_moving and unit.charge_trot_left <= 0.0 and unit.charge_hold <= 0.0
+	_shown_charge_pace = unit.charge_pace
 	_apply_facing(unit.facing)
 	_poll_release()
+	if _attacking and _strike_clip == &"charge":
+		_apply_charge_strike_rate(unit.charge_pace)
 	if _attacking or _invoking or _hitting or _dying:
 		return
 	if _sync_scumbucket_hop(unit):
@@ -322,10 +358,13 @@ func play_strike(clip_name: StringName = &"attack") -> void:
 	_release_sent = false
 	_strike_clip = clip_name
 	speed_scale = 1.0
+	_charge_strike_rate = -1.0
 	if clip_name == &"charge":
-		var charge_rate := _charge_playback_scale(&"charge")
+		var charge_rate := _charge_playback_scale(&"charge", _shown_charge_pace, false)
 		if charge_rate >= 0.0:
 			speed_scale = charge_rate
+			if _shown_charge_pace > 0.0:
+				_charge_strike_rate = charge_rate
 		_align_charge_strike_to_gallop()
 	_play_clip(clip_name)
 	_poll_release()
@@ -483,7 +522,8 @@ func _play_charge_run(speed: float) -> bool:
 	elif not _is_playing_clip(&"charge_run"):
 		_gait = &"charge_run"
 		play(&"charge_run")
-	var locked := _charge_playback_scale(&"charge_run")
+	var on_intro := animation == &"charge_run_intro"
+	var locked := _charge_playback_scale(&"charge_run", _shown_charge_pace, on_intro)
 	if locked >= 0.0:
 		speed_scale = locked
 	else:
@@ -519,13 +559,39 @@ func _align_charge_strike_to_gallop() -> void:
 
 ## Frames per second of the charge clips divided into the authored clip rate.
 ## Negative when this presentation keeps the travel-locked gallop.
-func _charge_playback_scale(clip_name: StringName) -> float:
+## The intro stays on the launch rate. The loop and the lance follow the pace.
+func _charge_playback_scale(clip_name: StringName, pace: float, intro: bool) -> float:
 	if presentation == null or presentation.charge_animation_fps <= 0.0:
 		return -1.0
 	var clip := presentation.clip(clip_name)
 	if clip == null or clip.fps <= 0.0:
 		return -1.0
-	return presentation.charge_animation_fps / clip.fps
+	var rate := presentation.charge_animation_fps
+	if not intro:
+		rate = _charge_frames_per_second(pace)
+	return rate / clip.fps
+
+
+func _charge_frames_per_second(pace: float) -> float:
+	var floor_rate := presentation.charge_animation_fps
+	var ceil_rate := presentation.charge_impact_animation_fps
+	var launch := presentation.charge_launch_speed
+	var top := presentation.charge_speed
+	if ceil_rate <= floor_rate or top <= launch or launch <= 0.0:
+		return floor_rate
+	var blend := clampf((pace - launch) / (top - launch), 0.0, 1.0)
+	return lerpf(floor_rate, ceil_rate, blend)
+
+
+## Keeps the lance on the gallop's cadence after the run clears its pace.
+func _apply_charge_strike_rate(pace: float) -> void:
+	var rate := _charge_playback_scale(&"charge", pace, false)
+	if pace > 0.0 and rate >= 0.0:
+		_charge_strike_rate = rate
+	elif _charge_strike_rate >= 0.0:
+		rate = _charge_strike_rate
+	if rate >= 0.0:
+		speed_scale = rate
 
 
 ## Ordinary movement uses the walk cycle. The Warden's walk cycle is her trot.
@@ -578,7 +644,7 @@ func _play_stationary_intro() -> void:
 		_charge_intro_started = true
 		_gait = &"charge_run"
 		_play_clip(&"charge_run")
-	var locked := _charge_playback_scale(&"charge_run")
+	var locked := _charge_playback_scale(&"charge_run", 0.0, true)
 	if locked >= 0.0:
 		speed_scale = locked
 

@@ -113,9 +113,6 @@ const TOXIC_POOL_INTERVAL := 1.0
 const PLACEHOLDER_CONTACT_RATIO := 0.5
 ## A step that stops on the reach circle can land a fraction of a pixel outside it.
 const REACH_EPSILON := 0.05
-## Seconds to ease from catalog speed up to the charge speed. It starts on the
-## launch frame, once the lance is down and the horse is no longer standing.
-const CHARGE_RAMP_SECONDS := 0.25
 ## Edge gap she is aimed at when the lance connects. Inside weapon reach, so the
 ## hit lands. She is not held on this line: the last step arrives with the blow.
 const CHARGE_IMPACT_EDGE := 8.0
@@ -1124,20 +1121,25 @@ func _begin_attack_hold(unit: BattleUnit) -> void:
 	unit.attack_motion_remaining = seconds
 
 
-## Eases a committed run-up toward the authored charge speed. The lance freezes it.
-func _advance_charge_pace(unit: BattleUnit, dt: float) -> void:
-	if not unit.charge_moving or unit.charge_closing:
+## Raises the gallop from its launch speed to its top speed across the gap that
+## was left when the horse first moved. A nearer target climbs faster. The lance
+## keeps climbing, so the blow is the fastest step of the run.
+func _advance_charge_pace(unit: BattleUnit, edge: float) -> void:
+	if not unit.charge_moving:
 		return
 	if unit.charge_trot_left > 0.0 or unit.charge_hold > 0.0:
 		return
 	var top := _charge_top_speed(unit)
-	if unit.charge_pace <= 0.0:
-		unit.charge_pace = unit.move_speed
-	if top <= unit.move_speed:
-		unit.charge_pace = unit.move_speed
-		return
-	var rate := (top - unit.move_speed) / CHARGE_RAMP_SECONDS
-	unit.charge_pace = minf(top, unit.charge_pace + rate * dt)
+	var launch := _charge_launch_speed(unit)
+	if launch > top:
+		launch = top
+	if unit.charge_span <= 0.0:
+		unit.charge_span = maxf(edge - CHARGE_IMPACT_EDGE, 1.0)
+	var remaining := edge - CHARGE_IMPACT_EDGE
+	var progress := 0.0
+	if remaining < unit.charge_span:
+		progress = clampf(1.0 - remaining / unit.charge_span, 0.0, 1.0)
+	unit.charge_pace = lerpf(launch, top, progress)
 
 
 ## How fast the target is closing along the line between them. A planted
@@ -1175,9 +1177,20 @@ func _charge_top_speed(unit: BattleUnit) -> float:
 	return authored
 
 
+func _charge_launch_speed(unit: BattleUnit) -> float:
+	var top := _charge_top_speed(unit)
+	if unit.data == null:
+		return top
+	var authored := UnitBattleSprite.charge_launch_speed_for(unit.data.id)
+	if authored <= 0.0:
+		return top
+	return minf(authored, top)
+
+
 func _release_charge_run(unit: BattleUnit) -> void:
 	unit.charge_moving = false
 	unit.charge_pace = 0.0
+	unit.charge_span = 0.0
 	unit.charge_armed = false
 	unit.charge_closing = false
 	unit.charge_trot_left = -1.0
@@ -1185,10 +1198,11 @@ func _release_charge_run(unit: BattleUnit) -> void:
 
 
 ## The committed run finishes the trot, then holds still while the charge intro
-## lowers the lance. The ramp starts on the launch frame. A stride that has
+## lowers the lance. The gallop starts on the launch frame. A stride that has
 ## just begun, or just ended, does not play another full cycle.
 func _begin_charge_anticipation(unit: BattleUnit) -> void:
 	unit.charge_pace = 0.0
+	unit.charge_span = 0.0
 	unit.charge_hold = 0.0
 	unit.charge_trot_left = 0.0
 	var windup := 0.0
@@ -1213,7 +1227,7 @@ func _tick_charge_anticipation(unit: BattleUnit, dt: float) -> void:
 		return
 	unit.charge_hold = maxf(0.0, unit.charge_hold - dt)
 	if unit.charge_hold <= 0.0:
-		unit.charge_pace = unit.move_speed
+		unit.charge_pace = 0.0
 
 
 func _note_charge_stride(unit: BattleUnit, before: Vector2) -> void:
@@ -1256,17 +1270,15 @@ func _maybe_start_charge(unit: BattleUnit, target_id: int, target_position: Vect
 		unit.charge_armed = true
 	if unit.charge_trot_left > 0.0 or unit.charge_hold > 0.0:
 		return
-	var contact := UnitBattleSprite.clip_contact_seconds(unit.data.id, &"charge")
-	if contact < 0.0:
+	var contact_frames := UnitBattleSprite.clip_contact_frames(unit.data.id, &"charge")
+	if contact_frames < 0.0:
 		return
-	var pace := _travel_speed(unit)
-	var relative := pace + _charge_target_closing(unit, target_id, target_position)
-	# The commit tick moves her, and the strike subtracts time after that move.
-	# Counting every one of those moves keeps the last step on the contact tick
-	# instead of parking her a tick early.
-	var contact_ticks := maxi(1, int(round(contact / TICK_SECONDS)))
-	var arm := CHARGE_IMPACT_EDGE + relative * float(contact_ticks) * TICK_SECONDS
-	if edge_distance > arm:
+	var closing := _charge_target_closing(unit, target_id, target_position)
+	var forecast := _charge_arrival(unit, edge_distance, closing)
+	# Start the lance when the frames still to play match the contact drawing.
+	# The same forecast is how long that approach takes, so damage and the
+	# drawing land together while the pace is still climbing.
+	if forecast.x > contact_frames:
 		return
 	unit.charge_closing = true
 	unit.strike_animation = &"charge"
@@ -1276,9 +1288,56 @@ func _maybe_start_charge(unit: BattleUnit, target_id: int, target_position: Vect
 	strike.attacker_id = unit.id
 	strike.target_id = target_id
 	strike.charge = true
-	strike.remaining = contact
+	strike.remaining = maxf(forecast.y, TICK_SECONDS)
 	_melee_strikes.append(strike)
 	_begin_attack_hold(unit)
+
+
+## Frames still to play, and seconds still to run, before the impact line.
+## x is frames, y is seconds. Both follow the pace and the cadence climbing
+## together across charge_span. A target walking in shortens both.
+func _charge_arrival(unit: BattleUnit, edge: float, closing: float) -> Vector2:
+	var remaining := maxf(edge - CHARGE_IMPACT_EDGE, 0.0)
+	var launch := _charge_launch_speed(unit)
+	var top := _charge_top_speed(unit)
+	var pace := unit.charge_pace if unit.charge_pace > 0.0 else launch
+	pace = clampf(pace, minf(launch, top), maxf(launch, top))
+	var relative := maxf(pace + maxf(closing, 0.0), 1.0)
+	var fps := _charge_playback_rate(unit, pace)
+	if remaining <= 0.0:
+		return Vector2(0.0, 0.0)
+	var span := unit.charge_span if unit.charge_span > 0.0 else remaining
+	var gain := top - launch
+	if gain <= 1.0 or remaining >= span - 0.01:
+		return Vector2(remaining / relative * fps, remaining / relative)
+	var fps_launch := _charge_playback_rate(unit, launch)
+	var fps_top := _charge_playback_rate(unit, top)
+	var fps_gain := fps_top - fps_launch
+	var approach := top + maxf(closing, 0.0)
+	var ratio := approach / relative
+	if ratio <= 1.0:
+		return Vector2(0.0, 0.0)
+	var seconds := span / gain * log(ratio)
+	var level := fps_launch - fps_gain * (launch + maxf(closing, 0.0)) / gain
+	var frames := remaining * fps_gain / gain + span * level / gain * log(ratio)
+	return Vector2(maxf(frames, 0.0), maxf(seconds, 0.0))
+
+
+## Gallop frames per second at this pace. The intro rate is the floor.
+func _charge_playback_rate(unit: BattleUnit, pace: float) -> float:
+	if unit.data == null:
+		return 1.0
+	var source := UnitBattleSprite.presentation_for(unit.data.id)
+	if source == null or source.charge_animation_fps <= 0.0:
+		return 1.0
+	var floor_rate := source.charge_animation_fps
+	var ceil_rate := source.charge_impact_animation_fps
+	var launch := source.charge_launch_speed
+	var top := source.charge_speed
+	if ceil_rate <= floor_rate or top <= launch or launch <= 0.0:
+		return floor_rate
+	var blend := clampf((pace - launch) / (top - launch), 0.0, 1.0)
+	return lerpf(floor_rate, ceil_rate, blend)
 
 
 ## Queues one melee strike, or throws a fire bomb, and plants the attacker
@@ -1985,7 +2044,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	# whole attack clip, including a swing that starts before the hold gap.
 	# A charge is the exception: she keeps riding until the lance arrives.
 	_tick_charge_anticipation(unit, dt)
-	_advance_charge_pace(unit, dt)
+	_advance_charge_pace(unit, edge_distance)
 	_maybe_start_charge(unit, unit.target_id, target_position, edge_distance)
 	var hold := _hold_edge(unit)
 	if unit.leader_id != BattleUnit.NO_TARGET and _slave_holds_ground(unit):
@@ -3138,7 +3197,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		_relocate(unit, unit.position + direction * gap)
 		edge_distance = hold
 	_tick_charge_anticipation(unit, dt)
-	_advance_charge_pace(unit, dt)
+	_advance_charge_pace(unit, edge_distance)
 	_maybe_start_charge(unit, target_id, target_position, edge_distance)
 	if unit.charge_closing and edge_distance <= 0.0:
 		return

@@ -110,6 +110,10 @@ var charge_armed := false
 var charge_moving := false
 ## Current run-up speed. Catalog move_speed is left unchanged.
 var charge_pace := 0.0
+## Edge gap from the gallop's first step to the impact line. 0 until that step.
+## The pace rises across this gap, so a short charge and a long one both arrive
+## near top speed.
+var charge_span := 0.0
 ## Pixels of the current trot still to play after the charge is committed.
 ## Negative when she is not finishing a cycle.
 var charge_trot_left := -1.0
