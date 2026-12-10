@@ -24,6 +24,7 @@ signal formation_clicked(unit_id: StringName)
 signal roster_clicked(unit_id: StringName)
 
 const UNIT_VIEW_SCENE: PackedScene = preload("res://scenes/battle/unit_view.tscn")
+const _BallistaShots = preload("res://scripts/presentation/ballista_shot_view.gd")
 
 const GROUND_COLOR := Color(0.17, 0.22, 0.17)
 const BORDER_COLOR := Color(0.32, 0.4, 0.32)
@@ -67,6 +68,7 @@ const TRIAL_IMPACT := Vector2(760.0, 385.0)
 @onready var _camera: Camera2D = %BattlefieldCamera
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
+var _ballista_shots
 var _blood_rain: BloodRainView
 var _toxic_pools: ToxicPoolView
 var _panning := false
@@ -140,6 +142,12 @@ func _ready() -> void:
 	# paints over bodies without climbing above the rest of the screen.
 	_hazards.z_index = 1
 	_stage.add_child(_hazards)
+	_ballista_shots = _BallistaShots.new()
+	_ballista_shots.name = "BallistaShots"
+	# Above the soldiers and the hazard marks, still on the stage the camera frames.
+	_ballista_shots.z_index = 2
+	_ballista_shots.projection = projection
+	_stage.add_child(_ballista_shots)
 	_blood_rain = BloodRainView.new()
 	_blood_rain.name = "BloodRain"
 	_blood_rain.view = self
@@ -476,6 +484,7 @@ func _process(delta: float) -> void:
 	if _development_grid:
 		_refresh_development_range()
 	advance_battle(delta)
+	_present_ballista_shots(delta)
 
 
 ## Feeds the pre-fight delay, then the simulation. Reinforcements are refused
@@ -910,6 +919,8 @@ func _connect_simulation() -> void:
 	_simulation.objective_destroyed.connect(_on_objective_destroyed)
 	_simulation.projectile_launched.connect(_on_projectile_changed)
 	_simulation.projectile_resolved.connect(_on_projectile_changed)
+	_simulation.projectile_launched.connect(_on_ballista_launched)
+	_simulation.projectile_resolved.connect(_on_ballista_resolved)
 
 
 ## The campaign encounter being fought, or null when this battle is not part of
@@ -1112,6 +1123,8 @@ func _clear_views() -> void:
 	for view in _views:
 		view.queue_free()
 	_views.clear()
+	if _ballista_shots != null:
+		_ballista_shots.clear()
 
 
 func _clear_scenery() -> void:
@@ -1494,6 +1507,118 @@ func _on_projectile_changed(_projectile_id: int, _first: int, _second = null) ->
 	_refresh_hazards()
 
 
+func tracks_ballista_projectile(projectile_id: int) -> bool:
+	return _ballista_shots != null and _ballista_shots.tracks(projectile_id)
+
+
+func ballista_flight_count() -> int:
+	if _ballista_shots == null:
+		return 0
+	return _ballista_shots.flight_count()
+
+
+func ballista_flight_centre(index: int) -> Vector2:
+	return _ballista_shots.flight_centre(index)
+
+
+func ballista_flight_rotation(index: int) -> float:
+	return _ballista_shots.flight_rotation(index)
+
+
+func ballista_flight_scale(index: int) -> float:
+	return _ballista_shots.flight_scale(index)
+
+
+func ballista_flight_anchor(index: int) -> Vector2:
+	return _ballista_shots.flight_anchor(index)
+
+
+func ballista_lodged_count() -> int:
+	if _ballista_shots == null:
+		return 0
+	return _ballista_shots.lodged_count()
+
+
+func ballista_lodged_position(index: int) -> Vector2:
+	return _ballista_shots.lodged_position(index)
+
+
+func ballista_lodged_rotation(index: int) -> float:
+	return _ballista_shots.lodged_rotation(index)
+
+
+func ballista_lodged_scale(index: int) -> float:
+	return _ballista_shots.lodged_scale(index)
+
+
+func ballista_lodged_ground_y(index: int) -> float:
+	return _ballista_shots.lodged_ground_y(index)
+
+
+func ballista_dust_count() -> int:
+	if _ballista_shots == null:
+		return 0
+	return _ballista_shots.dust_count()
+
+
+func ballista_dust_scale(index: int) -> float:
+	return _ballista_shots.dust_scale(index)
+
+
+func ballista_dust_anchor(index: int) -> Vector2:
+	return _ballista_shots.dust_anchor(index)
+
+
+func ballista_dust_playing(index: int) -> bool:
+	return _ballista_shots.dust_playing(index)
+
+
+func present_ballista_shots(delta: float) -> void:
+	_present_ballista_shots(delta)
+
+
+func _present_ballista_shots(delta: float) -> void:
+	if _ballista_shots == null or _simulation == null:
+		return
+	_ballista_shots.projection = projection
+	_ballista_shots.present(_simulation.projectiles, delta)
+
+
+func _on_ballista_launched(projectile_id: int, source_id: int, _target_id: int) -> void:
+	if _ballista_shots == null or _simulation == null:
+		return
+	var source := _simulation.get_unit(source_id)
+	if source == null or source.data == null or source.data.id != &"ballista":
+		return
+	var shot := _projectile_by_id(projectile_id)
+	if shot == null:
+		return
+	_ballista_shots.projection = projection
+	var muzzle := Vector2.INF
+	if source_id >= 0 and source_id < _views.size() and is_instance_valid(_views[source_id]):
+		muzzle = _BallistaShots.muzzle_on(_views[source_id])
+	_ballista_shots.launch(shot, muzzle)
+
+
+func _on_ballista_resolved(projectile_id: int, _target_id: int, _hit = null) -> void:
+	if _ballista_shots == null or _simulation == null:
+		return
+	if not _ballista_shots.tracks(projectile_id):
+		return
+	var shot := _projectile_by_id(projectile_id)
+	if shot == null:
+		return
+	_ballista_shots.projection = projection
+	_ballista_shots.resolve(shot)
+
+
+func _projectile_by_id(projectile_id: int) -> Projectile:
+	for shot in _simulation.projectiles:
+		if shot.id == projectile_id:
+			return shot
+	return null
+
+
 func _on_objective_changed(_objective_id: StringName, _amount: int, _health: int) -> void:
 	queue_redraw()
 
@@ -1652,6 +1777,8 @@ class HazardCanvas extends Node2D:
 			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
 				ground.draw_circle(self, bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
 		for shot in simulation.projectiles:
+			if battle.tracks_ballista_projectile(shot.id):
+				continue
 			if shot.impact == Projectile.Impact.GROUND and shot.arrived and shot.impact_elapsed >= 0.0 and simulation.elapsed - shot.impact_elapsed < 0.4:
 				var splatter := Color(0.45, 0.62, 0.16, 0.55)
 				ground.draw_circle(self, shot.position, 14.0, splatter)

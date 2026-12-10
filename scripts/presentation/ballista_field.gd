@@ -148,8 +148,8 @@ func _lab_problem() -> String:
 		return "attack frame 5 is still shown"
 	if not frames.get_animation_loop(&"idle") or not frames.get_animation_loop(&"walk") or frames.get_animation_loop(&"attack") or frames.get_animation_loop(&"hit") or frames.get_animation_loop(&"death"):
 		return "loop flags"
-	if sprite.presentation.clip(&"attack").release_frame != 0:
-		return "release frame is set"
+	if sprite.presentation.clip(&"attack").release_frame != 5:
+		return "release frame"
 	if not sprite.presentation.death_holds_frame or not is_equal_approx(sprite.position.y, -101.0 * 0.72):
 		return "feet are not planted"
 	if not frames.get_frame_texture(&"idle", 0).resource_path.ends_with("solace_ballista_idle_01.png") or not frames.get_frame_texture(&"death", 8).resource_path.ends_with("solace_ballista_death_09.png"):

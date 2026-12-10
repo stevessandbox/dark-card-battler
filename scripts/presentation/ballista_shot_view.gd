@@ -1,0 +1,273 @@
+extends Node2D
+## Ballista bolts for a fight that is already running.
+##
+## The simulation owns the shot. This node only poses the existing artwork on
+## that shot's position and progress, then leaves the lodged bolt and dust
+## where the shot resolved. It does not move soldiers or apply damage.
+
+
+const DUST_SCALE := 0.5
+const CLIP_SHADER := "res://scripts/presentation/ballista_ground_clip.gdshader"
+## Same mouth measured for the development preview. File 6's groove ends here.
+const MUZZLE_PIXEL := Vector2(213.0, 99.0)
+const FRAME_CENTER := Vector2(128.0, 128.0)
+const TAIL_LOCAL := Vector2(-BallistaBolt.VISIBLE_HALF_LENGTH, 0.0)
+
+var projection: BattlefieldProjection
+var _flights: Array[Dictionary] = []
+var _lodged: Array[Sprite2D] = []
+var _dust: Array[BallistaImpactDust] = []
+
+
+static func muzzle_on(view: Node2D) -> Vector2:
+	if view == null or not is_instance_valid(view):
+		return Vector2.INF
+	var body := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body == null:
+		return Vector2.INF
+	var pixel := MUZZLE_PIXEL - FRAME_CENTER
+	if body.flip_h:
+		pixel.x = -pixel.x
+	return view.position + body.position + pixel * body.scale
+
+
+## Centre, rotation, and the body point that rides the simulation track.
+## `muzzle` is the live sprite mouth at release. An unusable muzzle leaves the
+## tail on the simulation's own launch point.
+static func pose(shot: Projectile, ground: BattlefieldProjection, muzzle: Vector2) -> Dictionary:
+	var origin := track_point(shot, ground, 0.0)
+	var correction := Vector2.ZERO
+	if muzzle.is_finite():
+		correction = muzzle - origin
+	var along := clampf(shot.progress, 0.0, 1.0)
+	var anchor: Vector2 = track_point(shot, ground, along) + correction * (1.0 - along)
+	var facing := track_angle(shot, ground, along, correction)
+	var scale := shot.visual_scale
+	var local: Vector2 = TAIL_LOCAL.lerp(BallistaBolt.ENTRY_LOCAL, along)
+	var centre: Vector2 = anchor - BallistaBolt.world_offset(facing, scale, local)
+	return {
+		"centre": centre,
+		"rotation": facing,
+		"anchor": anchor,
+		"scale": scale,
+	}
+
+
+static func track_point(shot: Projectile, ground: BattlefieldProjection, along: float) -> Vector2:
+	var t := clampf(along, 0.0, 1.0)
+	var logical := shot.origin.lerp(shot.aim, t)
+	var height := shot.launch_height * (1.0 - t) + 4.0 * shot.arc_height * t * (1.0 - t)
+	return ground.project(logical, height)
+
+
+static func track_angle(shot: Projectile, ground: BattlefieldProjection, along: float, correction: Vector2) -> float:
+	var span := maxf(shot.origin.distance_to(shot.aim), 1.0)
+	var fraction := minf(16.0, maxf(span * 0.05, 1.0)) / span
+	var t := clampf(along, 0.0, 1.0)
+	var forward := t + fraction <= 1.0
+	var other := t + fraction if forward else t - fraction
+	var here: Vector2 = track_point(shot, ground, t) + correction * (1.0 - t)
+	var there: Vector2 = track_point(shot, ground, other) + correction * (1.0 - other)
+	var delta := (there - here) if forward else (here - there)
+	if delta.length_squared() <= 0.0001:
+		return 0.0
+	return atan2(delta.y, delta.x)
+
+
+func clear() -> void:
+	for record in _flights:
+		var node: Node = record["node"]
+		if is_instance_valid(node):
+			node.queue_free()
+	for lodged in _lodged:
+		if is_instance_valid(lodged):
+			lodged.queue_free()
+	for dust in _dust:
+		if is_instance_valid(dust):
+			dust.queue_free()
+	_flights.clear()
+	_lodged.clear()
+	_dust.clear()
+
+
+func tracks(projectile_id: int) -> bool:
+	return not _record(projectile_id).is_empty()
+
+
+func launch(shot: Projectile, muzzle: Vector2) -> void:
+	if shot == null or tracks(shot.id):
+		return
+	var bolt := BallistaBolt.new()
+	bolt.name = "BallistaBolt"
+	bolt.z_index = 1
+	add_child(bolt)
+	var record := {"id": shot.id, "node": bolt, "muzzle": muzzle}
+	_flights.append(record)
+	_pose(record, shot)
+
+
+func resolve(shot: Projectile) -> void:
+	if shot == null:
+		return
+	var record := _record(shot.id)
+	if record.is_empty():
+		return
+	_pose(record, shot)
+	var bolt: BallistaBolt = record["node"]
+	var lodged := Sprite2D.new()
+	lodged.name = "LodgedBolt"
+	lodged.centered = true
+	lodged.texture = load(BallistaBolt.TEXTURE_PATH)
+	lodged.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	var scale := shot.visual_scale
+	lodged.scale = Vector2(scale, scale)
+	lodged.position = bolt.position
+	lodged.rotation = bolt.rotation
+	lodged.z_index = 0
+	lodged.material = _clip_for(shot.position)
+	add_child(lodged)
+	_lodged.append(lodged)
+	var dust := BallistaImpactDust.new()
+	dust.name = "ImpactDust"
+	dust.z_index = 2
+	dust.anchor = shot.position
+	dust.anchor_height = 0.0
+	dust.preview_scale = DUST_SCALE
+	dust.projection = projection
+	add_child(dust)
+	dust.start()
+	_dust.append(dust)
+	_drop(shot.id)
+	bolt.queue_free()
+
+
+func present(shots: Array, delta: float) -> void:
+	var index := 0
+	while index < _flights.size():
+		var record: Dictionary = _flights[index]
+		var shot := _shot(shots, int(record["id"]))
+		if shot != null and shot.active:
+			_pose(record, shot)
+			index += 1
+		elif shot != null:
+			resolve(shot)
+		else:
+			var node: Node = record["node"]
+			if is_instance_valid(node):
+				node.queue_free()
+			_flights.remove_at(index)
+	var spent: Array[BallistaImpactDust] = []
+	for dust in _dust:
+		if not is_instance_valid(dust):
+			continue
+		dust.advance(delta)
+		if not dust.playing():
+			spent.append(dust)
+	for dust in spent:
+		_dust.erase(dust)
+		dust.queue_free()
+
+
+func flight_count() -> int:
+	return _flights.size()
+
+
+func flight_centre(index: int) -> Vector2:
+	return _flight_node(index).position
+
+
+func flight_rotation(index: int) -> float:
+	return _flight_node(index).rotation
+
+
+func flight_scale(index: int) -> float:
+	return _flight_node(index).visual_scale
+
+
+func flight_anchor(index: int) -> Vector2:
+	return _flight_node(index).get_meta("anchor", Vector2.ZERO)
+
+
+func lodged_count() -> int:
+	return _lodged.size()
+
+
+func lodged_position(index: int) -> Vector2:
+	return _lodged[index].position
+
+
+func lodged_rotation(index: int) -> float:
+	return _lodged[index].rotation
+
+
+func lodged_scale(index: int) -> float:
+	return _lodged[index].scale.x
+
+
+func lodged_ground_y(index: int) -> float:
+	var material := _lodged[index].material as ShaderMaterial
+	if material == null:
+		return 0.0
+	return float(material.get_shader_parameter("ground_y"))
+
+
+func dust_count() -> int:
+	return _dust.size()
+
+
+func dust_scale(index: int) -> float:
+	return _dust[index].preview_scale
+
+
+func dust_anchor(index: int) -> Vector2:
+	return _dust[index].anchor
+
+
+func dust_playing(index: int) -> bool:
+	return _dust[index].playing()
+
+
+func _pose(record: Dictionary, shot: Projectile) -> void:
+	var bolt: BallistaBolt = record["node"]
+	var placed: Dictionary = pose(shot, projection, record["muzzle"])
+	bolt.position = placed["centre"]
+	bolt.rotation = placed["rotation"]
+	bolt.set_visual_scale(placed["scale"])
+	bolt.visible = true
+	bolt.set_meta("anchor", placed["anchor"])
+
+
+func _clip_for(impact: Vector2) -> ShaderMaterial:
+	var material := ShaderMaterial.new()
+	material.shader = load(CLIP_SHADER)
+	var ground_y := 0.0
+	if projection != null:
+		ground_y = projection.project(impact, 0.0).y
+	material.set_shader_parameter("ground_y", ground_y)
+	return material
+
+
+func _drop(projectile_id: int) -> void:
+	for index in _flights.size():
+		if int(_flights[index]["id"]) == projectile_id:
+			_flights.remove_at(index)
+			return
+
+
+func _record(projectile_id: int) -> Dictionary:
+	for record in _flights:
+		if int(record["id"]) == projectile_id:
+			return record
+	return {}
+
+
+func _flight_node(index: int) -> BallistaBolt:
+	return _flights[index]["node"]
+
+
+func _shot(shots: Array, projectile_id: int) -> Projectile:
+	for item in shots:
+		var shot := item as Projectile
+		if shot != null and shot.id == projectile_id:
+			return shot
+	return null

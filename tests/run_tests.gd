@@ -108,6 +108,8 @@ func _run() -> void:
 	_test_ballista_presentation()
 	_test_ballista_resources()
 	_test_ballista_splash()
+	_test_ballista_release()
+	await _test_ballista_combat_bolt()
 	_test_ballista_impact_field()
 	_test_ballista_projectile_field()
 	await _test_warden_presentation()
@@ -8251,6 +8253,243 @@ func _test_ballista_splash() -> void:
 	)
 
 
+func _test_ballista_release() -> void:
+	print("--- ballista release ---")
+	var data := _unit(&"ballista")
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var profile: ProjectileProfile = ability.projectile_profile
+	var attack := UnitBattleSprite.presentation_for(&"ballista").clip(&"attack")
+	var queen_attack := UnitBattleSprite.presentation_for(&"scumqueen").clip(&"attack")
+	var queen_profile: ProjectileProfile = _content.get_ability(&"scumqueen_throw").projectile_profile
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var wait := 4.0 / 11.0
+	var clip_span := 9.0 / 11.0
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(sim)
+	var engine := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var foe := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 400.0), sim)
+	var planted := engine.position
+	var armed_at := -1.0
+	var released_at := -1.0
+	var steps := 0
+	while steps < 48:
+		sim.tick()
+		steps += 1
+		if armed_at < 0.0 and engine.attack_motion_remaining > 0.0:
+			armed_at = sim.elapsed
+			planted = engine.position
+		if armed_at >= 0.0:
+			engine.cooldown_remaining = 0.0
+		if released_at < 0.0 and not sim.projectiles.is_empty():
+			released_at = sim.elapsed
+	var held := engine.attack_motion_remaining > 0.0 and engine.position.is_equal_approx(planted) and foe.position == Vector2(700.0, 400.0)
+	_check(
+		"the bolt is released at 4/11 seconds and the Ballista stays planted through the attack",
+		attack != null and attack.release_frame == 5 and is_equal_approx(attack.fps, 11.0) and attack.skips_frame(5) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(float(profile.release_frame - 1) / profile.release_fps, wait) and is_equal_approx(engine.attack_cooldown, 4.0) and engine.attack_cooldown > clip_span and armed_at >= 0.0 and released_at >= 0.0 and absf(released_at - armed_at - wait) < BattleSimulation.TICK_SECONDS and sim.projectiles.size() == 1 and held
+	)
+	sim.release_armed_throw(engine.id)
+	sim.tick()
+	_check(
+		"the simulation timer releases one bolt, and a second release does not fire again",
+		sim.projectiles.size() == 1 and engine.position.is_equal_approx(planted) and is_equal_approx(engine.attack_cooldown, 4.0)
+	)
+
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(shown)
+	var pictured := shown.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(220.0, 360.0))
+	pictured.move_speed = 0.0
+	var marked := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(620.0, 360.0), shown)
+	shown._launch_ranged(pictured, marked.id)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(pictured)
+	view.set_process(false)
+	var releases: Array[int] = [0]
+	view.attack_released.connect(func() -> void: releases[0] += 1)
+	view.attack_released.connect(func() -> void: shown.release_armed_throw(pictured.id))
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	var frames := sprite.sprite_frames
+	var lead := 0.0
+	for index in 4:
+		lead += frames.get_frame_duration(&"attack", index)
+	view.play_attack()
+	sprite.frame = 3
+	sprite.sync(pictured, 0.0)
+	var before_frame := shown.projectiles.is_empty() and releases[0] == 0 and frames.get_frame_texture(&"attack", 3).resource_path.ends_with("solace_ballista_attack_04.png")
+	sprite.frame = 4
+	sprite.sync(pictured, 0.0)
+	var on_frame := shown.projectiles.size() == 1 and releases[0] == 1 and frames.get_frame_texture(&"attack", 4).resource_path.ends_with("solace_ballista_attack_06.png") and is_equal_approx(frames.get_frame_duration(&"attack", 4), 2.0)
+	sprite.sync(pictured, 0.0)
+	_tick_for(shown, 2.0)
+	_check(
+		"the skipped frame still releases on the attack signal at 4/11 seconds, and only once",
+		is_equal_approx(lead / attack.fps, wait) and before_frame and on_frame and releases[0] == 1 and shown.projectiles.size() == 1 and pictured.position == Vector2(220.0, 360.0) and is_equal_approx(pictured.attack_cooldown, 4.0)
+	)
+	view.queue_free()
+
+	var archers := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(archers)
+	var archer := archers.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 280.0))
+	archer.move_speed = 0.0
+	var archer_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(460.0, 280.0), archers)
+	var launched: bool = archers._launch_ranged(archer, archer_target.id)
+	archers.release_armed_throw(archer.id)
+	_check(
+		"archer and scumqueen release timing is unchanged",
+		launched and archers.projectiles.size() == 1 and shoot.projectile_profile == null and queen_attack.release_frame == 13 and is_equal_approx(queen_attack.fps, 11.0) and queen_profile.release_frame == 13 and is_equal_approx(queen_profile.release_fps, 11.0) and is_equal_approx(float(queen_profile.release_frame - 1) / queen_profile.release_fps, 12.0 / 11.0)
+	)
+
+
+func _test_ballista_combat_bolt() -> void:
+	print("--- ballista combat bolt ---")
+	var Shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var engine_a := sim.add_unit(_unit(&"ballista"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var foe_a := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 300.0), sim)
+	var engine_b := sim.add_unit(_unit(&"ballista"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 520.0))
+	var foe_b := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(700.0, 560.0), sim)
+	var spare := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(40.0, 420.0), sim)
+	engine_a.move_speed = 0.0
+	engine_b.move_speed = 0.0
+	field.begin_simulation(sim)
+	field._start_delay_remaining = 10000.0
+	var launched := false
+	for _step in 50:
+		sim.tick()
+		if sim.projectiles.size() == 2:
+			launched = true
+			break
+	var units_root: Node = field.get_node("%Units")
+	var flight_count: int = int(field.ballista_flight_count())
+	var tails_on_muzzles: bool = launched and flight_count == 2
+	var muzzle_by_id := {}
+	for shot in sim.projectiles:
+		var body := units_root.get_child(shot.source_id).get_node("UnitSprite") as UnitBattleSprite
+		var pixel := Vector2(213.0, 99.0) - Vector2(128.0, 128.0)
+		if body.flip_h:
+			pixel.x = -pixel.x
+		var mouth: Vector2 = body.get_parent().position + body.position + pixel * body.scale
+		muzzle_by_id[shot.id] = mouth
+		if not is_zero_approx(shot.progress) or not is_equal_approx(shot.visual_scale, BallistaBolt.DEFAULT_SCALE):
+			tails_on_muzzles = false
+	for index in flight_count:
+		var shot: Projectile = sim.projectiles[index]
+		var tail: Vector2 = field.ballista_flight_centre(index) + BallistaBolt.world_offset(field.ballista_flight_rotation(index), field.ballista_flight_scale(index), Vector2(-BallistaBolt.VISIBLE_HALF_LENGTH, 0.0))
+		if tail.distance_to(muzzle_by_id[shot.id]) > 0.05:
+			tails_on_muzzles = false
+	_check(
+		"each Ballista shot gets one bolt and its tail sits on the live muzzle",
+		tails_on_muzzles and is_equal_approx(ability.cooldown, 4.0) and is_equal_approx(ability.projectile_profile.splash_radius, 125.0) and spare.alive and foe_a.alive and foe_b.alive
+	)
+	for _step in 20:
+		sim.tick()
+	field.present_ballista_shots(0.0)
+	var follows: bool = int(field.ballista_flight_count()) == 2
+	for index in 2:
+		var shot: Projectile = sim.projectiles[index]
+		var origin: Vector2 = Shots.track_point(shot, field.projection, 0.0)
+		var correction: Vector2 = muzzle_by_id[shot.id] - origin
+		var expected: Vector2 = field.projection.project(shot.position, shot.visual_elevation()) + correction * (1.0 - shot.progress)
+		if shot.progress <= 0.05 or shot.progress >= 0.9 or field.ballista_flight_anchor(index).distance_to(expected) > 0.05:
+			follows = false
+	var held_centre: Vector2 = field.ballista_flight_centre(0)
+	var held_zoom: float = float(field.view_zoom())
+	field.set_view_zoom(held_zoom * 1.2)
+	field.pan_view(Vector2(30.0, -20.0))
+	await process_frame
+	var generic: Array[Vector2] = field.projectile_positions()
+	_check(
+		"the bolt follows the simulation shot and stays with the camera",
+		follows and generic.is_empty() and field.ballista_flight_centre(0).distance_to(held_centre) <= 0.01 and not is_equal_approx(field.view_zoom(), held_zoom)
+	)
+	sim.inflict_damage(engine_a, engine_a.health)
+	var settled := false
+	for _step in 120:
+		sim.tick()
+		var flying := false
+		for shot in sim.projectiles:
+			if shot.active:
+				flying = true
+		if not flying and sim.projectiles.size() == 2:
+			settled = true
+			break
+	var impacts_match: bool = settled and not engine_a.alive and engine_b.alive and int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 2 and int(field.ballista_dust_count()) == 2
+	var seen := [false, false]
+	for index in 2:
+		var shot: Projectile = sim.projectiles[index]
+		var impact: Vector2 = field.projection.project(shot.aim, 0.0)
+		var correction: Vector2 = muzzle_by_id[shot.id] - Shots.track_point(shot, field.projection, 0.0)
+		var arrival: float = float(Shots.track_angle(shot, field.projection, 1.0, correction))
+		var matched := false
+		for lodged_index in 2:
+			var entry: Vector2 = field.ballista_lodged_position(lodged_index) + BallistaBolt.world_offset(field.ballista_lodged_rotation(lodged_index), field.ballista_lodged_scale(lodged_index), BallistaBolt.ENTRY_LOCAL)
+			if entry.distance_to(impact) > 0.05:
+				continue
+			matched = absf(field.ballista_lodged_rotation(lodged_index) - arrival) <= 0.0001 and is_equal_approx(field.ballista_lodged_scale(lodged_index), BallistaBolt.DEFAULT_SCALE) and is_equal_approx(field.ballista_lodged_ground_y(lodged_index), impact.y) and absf(field.ballista_lodged_ground_y(lodged_index) - field.projection.project(shot.aim, 24.0).y) > 1.0
+			seen[lodged_index] = true
+		if not matched:
+			impacts_match = false
+		var dust_found := false
+		for dust_index in field.ballista_dust_count():
+			if is_equal_approx(field.ballista_dust_scale(dust_index), 0.5) and field.ballista_dust_playing(dust_index) and field.ballista_dust_anchor(dust_index).distance_to(shot.position) <= 0.01:
+				dust_found = true
+		if not dust_found:
+			impacts_match = false
+	if not seen[0] or not seen[1]:
+		impacts_match = false
+	_check(
+		"each impact lodges on the arrival tangent, plays dust, and clips at the combat ground",
+		impacts_match and sim.result == BattleSimulation.Result.ONGOING
+	)
+	field.present_ballista_shots(2.0)
+	_check(
+		"finished dust is removed and the lodged bolts stay",
+		field.ballista_dust_count() == 0 and field.ballista_lodged_count() == 2 and field.ballista_flight_count() == 0
+	)
+
+	var archers := BattleSimulation.new(BattleSetup.ARENA)
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var archer := archers.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 280.0))
+	archer.move_speed = 0.0
+	var archer_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(420.0, 280.0), archers)
+	field.begin_simulation(archers)
+	field._start_delay_remaining = 10000.0
+	var arrow: bool = archers._launch_ranged(archer, archer_target.id)
+	await process_frame
+	var arrow_points: Array[Vector2] = field.projectile_positions()
+	var arrow_visual := Vector2.ZERO
+	var arrow_drawn := archers.projectiles.size() == 1 and arrow_points.size() == 1
+	if arrow_drawn:
+		arrow_visual = field.projection.project(archers.projectiles[0].position)
+		arrow_drawn = arrow_points[0].distance_to(arrow_visual) <= 0.01
+	var arrow_plain: bool = int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0
+	var queen_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var throw_ability: AbilityData = _content.get_ability(&"scumqueen_throw")
+	var queen := queen_sim.add_unit(_unit(&"scumqueen"), throw_ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 300.0))
+	queen.move_speed = 0.0
+	_quiet_slaves(queen_sim)
+	var queen_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(380.0, 300.0), queen_sim)
+	field.begin_simulation(queen_sim)
+	field._start_delay_remaining = 10000.0
+	var glob: bool = queen_sim._launch_ranged(queen, queen_target.id)
+	queen_sim.release_armed_throw(queen.id)
+	await process_frame
+	var glob_points: Array[Vector2] = field.projectile_positions()
+	var glob_drawn := queen_sim.projectiles.size() == 1 and glob_points.size() == 1
+	if glob_drawn:
+		glob_drawn = glob_points[0].distance_to(field.projection.project(queen_sim.projectiles[0].position)) <= 0.01
+	_check(
+		"archer and scumqueen projectile presentation is unchanged",
+		arrow and glob and arrow_drawn and arrow_plain and int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0 and glob_drawn and throw_ability.projectile_profile.release_frame == 13 and shoot.projectile_profile == null,
+		"arrow %s drawn %s plain %s glob %s drawn %s flights %s lodged %s" % [arrow, arrow_drawn, arrow_plain, glob, glob_drawn, field.ballista_flight_count(), field.ballista_lodged_count()]
+	)
+	field.queue_free()
+	await process_frame
+
+
 func _test_ballista_presentation() -> void:
 	print("--- ballista presentation ---")
 	var sheet := load("res://data/presentation/ballista.tres") as UnitPresentation
@@ -8265,7 +8504,7 @@ func _test_ballista_presentation() -> void:
 			listed = true
 	_check(
 		"the Ballista presentation is five numbered clips and matches its unit",
-		listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 0 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
+		listed and sheet.unit_id == &"ballista" and idle.last_frame == 9 and walk.last_frame == 12 and attack.last_frame == 9 and hit.last_frame == 9 and death.last_frame == 9 and idle.loop and walk.loop and not attack.loop and not hit.loop and not death.loop and is_equal_approx(idle.fps, 8.0) and is_equal_approx(walk.fps, 8.0) and is_equal_approx(attack.fps, 11.0) and is_equal_approx(hit.fps, 14.0) and is_equal_approx(death.fps, 12.0) and attack.release_frame == 5 and attack.contact_frame == 0 and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.72) and is_equal_approx(sheet.ground_offset, 101.0) and idle.file_prefix == "solace_ballista_idle" and walk.file_prefix == "solace_ballista_walk"
 	)
 	var data := UnitData.new()
 	data.id = &"ballista"
@@ -8282,7 +8521,7 @@ func _test_ballista_presentation() -> void:
 	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
 	var planted := is_equal_approx(sprite.position.y, -101.0 * 0.72)
 	view.play_attack()
-	var firing := sprite.animation == &"attack" and sprite.frame == 0 and sprite.presentation.clip(&"attack").release_frame == 0
+	var firing := sprite.animation == &"attack" and sprite.frame == 0 and sprite.presentation.clip(&"attack").release_frame == 5
 	sprite.emit_signal("animation_finished")
 	view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
 	var reacting := sprite.animation == &"hit" and sprite.frame == 0

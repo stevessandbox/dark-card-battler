@@ -33,6 +33,7 @@ last_frame = 9
 skipped_frames = PackedInt32Array(5)
 fps = 11.0
 loop = false
+release_frame = 5
 
 [sub_resource type="Resource" id="clip_hit"]
 script = ExtResource("2_clip")
