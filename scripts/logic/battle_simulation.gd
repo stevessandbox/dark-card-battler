@@ -971,10 +971,16 @@ func launch_fire_bomb(from: Vector2, target: Vector2, profile: FireBombProfile) 
 	return bomb
 
 
-func _attack_reach(unit: BattleUnit) -> float:
+## Weapon reach used by the strike test. A fire bomb throws to its cast range.
+## Every other weapon uses attack_range. Preferred distance is not part of this.
+func attack_reach(unit: BattleUnit) -> float:
 	if unit.ability_kind == AbilityData.Kind.FIRE_BOMB and unit.fire_bomb != null:
 		return unit.fire_bomb.cast_range
 	return unit.attack_range
+
+
+func _attack_reach(unit: BattleUnit) -> float:
+	return attack_reach(unit)
 
 
 func _throw_fire_bomb(unit: BattleUnit, target_position: Vector2) -> bool:

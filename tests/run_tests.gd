@@ -103,6 +103,7 @@ func _run() -> void:
 	await _test_battlefield_projection()
 	_test_battlefield_measure()
 	_test_battlefield_grid()
+	_test_battlefield_range()
 	await _test_knight_presentation()
 	_test_ballista_presentation()
 	await _test_warden_presentation()
@@ -7982,6 +7983,66 @@ func _test_battlefield_grid() -> void:
 	_check(
 		"building the grid leaves the soldier where combat put him",
 		soldier.position == placed and is_equal_approx(soldier.attack_range, reach) and is_equal_approx(reach, 18.0)
+	)
+
+
+func _test_battlefield_range() -> void:
+	print("--- battlefield range ---")
+	var simulation := BattleSimulation.new(BattleSetup.ARENA)
+	var friend := simulation.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 300.0))
+	var foe := simulation.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 300.0))
+	var archer := simulation.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 500.0))
+	var bomber := simulation.add_unit(_unit(&"footman"), _content.get_ability(&"fire_bomb"), BattleUnit.Team.ENEMY, Vector2(700.0, 300.0))
+	var picked := BattlefieldRange.pick(simulation.units, friend.position)
+	var changed := BattlefieldRange.pick(simulation.units, foe.position)
+	var missed := BattlefieldRange.pick(simulation.units, friend.position + Vector2(friend.radius + 2.0, 0.0))
+	var cleared := BattlefieldRange.pick(simulation.units, Vector2.ZERO)
+	var edge := BattlefieldRange.pick(simulation.units, friend.position + Vector2(friend.radius - 0.5, 0.0))
+	friend.alive = false
+	var dead := BattlefieldRange.pick(simulation.units, friend.position)
+	friend.alive = true
+	_check(
+		"a click selects either side, switches, and empty ground clears it",
+		picked == friend.id and friend.team == BattleUnit.Team.FRIENDLY and changed == foe.id and foe.team == BattleUnit.Team.ENEMY and missed == -1 and cleared == -1 and edge == friend.id and dead == -1
+	)
+	var melee_ring := BattlefieldRange.ring_radius(friend, simulation.attack_reach(friend))
+	var archer_ring := BattlefieldRange.ring_radius(archer, simulation.attack_reach(archer))
+	var bomb_ring := BattlefieldRange.ring_radius(bomber, simulation.attack_reach(bomber))
+	_check(
+		"the ring is the body plus the strike reach, not the preferred distance",
+		is_equal_approx(simulation.attack_reach(friend), friend.attack_range) and is_equal_approx(melee_ring, friend.radius + friend.attack_range) and is_equal_approx(simulation.attack_reach(archer), 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(archer_ring, archer.radius + 250.0) and not is_equal_approx(archer_ring, archer.radius + archer.preferred_distance)
+	)
+	_check(
+		"a fire bomb ring uses cast range",
+		bomber.ability_kind == AbilityData.Kind.FIRE_BOMB and is_equal_approx(bomber.fire_bomb.cast_range, 180.0) and is_equal_approx(simulation.attack_reach(bomber), bomber.fire_bomb.cast_range) and is_equal_approx(bomb_ring, bomber.radius + 180.0) and is_equal_approx(bomber.attack_range, 18.0) and not is_equal_approx(bomb_ring, bomber.radius + bomber.attack_range)
+	)
+	var ground := BattlefieldProjection.new()
+	var moved := archer.position + Vector2(30.0, -12.0)
+	archer.position = moved
+	var outline := BattlefieldRange.ring_points(archer.position, archer_ring, ground)
+	var ahead := ground.project(moved + Vector2(archer_ring, 0.0))
+	var quarter := int(BattlefieldRange.SEGMENTS / 4)
+	var leaned := ground.project(moved + Vector2(cos(TAU * 0.25), sin(TAU * 0.25)) * archer_ring)
+	_check(
+		"the ring follows the soldier and is drawn through the projection",
+		outline.size() == BattlefieldRange.SEGMENTS and outline[0].distance_to(ahead) <= 0.001 and outline[quarter].distance_to(leaned) <= 0.001 and absf(outline[quarter].x - ground.project(moved).x) > 1.0 and not ground.preserves_circles()
+	)
+	var marker := BattlefieldRange.new()
+	var hidden := not marker.visible
+	marker.visible = true
+	var enabled := marker.visible
+	marker.visible = false
+	var closed := not marker.visible
+	marker.free()
+	var health := friend.health
+	var reach := friend.attack_range
+	var hold := archer.preferred_distance
+	var parked := friend.position
+	var measured := BattlefieldRange.ring_radius(friend, simulation.attack_reach(friend))
+	BattlefieldRange.pick(simulation.units, friend.position)
+	_check(
+		"the indicator starts hidden and reading it does not touch the fight",
+		hidden and enabled and closed and friend.health == health and is_equal_approx(friend.attack_range, reach) and is_equal_approx(archer.preferred_distance, hold) and friend.position == parked and is_equal_approx(measured, friend.radius + friend.attack_range)
 	)
 
 

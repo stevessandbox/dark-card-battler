@@ -123,8 +123,12 @@ var _presentation: EnvironmentPresentation
 var _atmosphere: AtmosphereCanvas
 var _scenery: Array[Node] = []
 var _grid: BattlefieldGrid
+var _range: BattlefieldRange
 ## G shows the measurement grid. Development scenes turn this on. The campaign does not.
 var _development_grid := false
+## R shows the selected soldier's strike ring. Off until a development scene asks.
+var _range_enabled := false
+var _selected_id := -1
 
 
 func _ready() -> void:
@@ -157,6 +161,13 @@ func _ready() -> void:
 	_grid.z_index = 0
 	_stage.add_child(_grid)
 	_stage.move_child(_grid, _units_root.get_index())
+	_range = BattlefieldRange.new()
+	_range.name = "BattlefieldRange"
+	_range.view = self
+	_range.visible = false
+	_range.z_index = 0
+	_stage.add_child(_range)
+	_stage.move_child(_range, _units_root.get_index())
 	get_viewport().size_changed.connect(_update_layout)
 	_update_layout()
 	reset_view()
@@ -462,6 +473,8 @@ func _handle_camera_input(event: InputEvent) -> bool:
 
 
 func _process(delta: float) -> void:
+	if _development_grid:
+		_refresh_development_range()
 	advance_battle(delta)
 
 
@@ -843,9 +856,11 @@ func begin_trial(trial_id: StringName) -> void:
 	_encounter = null
 	_start_delay_remaining = START_DELAY
 	_simulation = simulation
+	_selected_id = -1
 	_connect_simulation()
 	_attach_views_from(0)
 	_apply_environment_choice()
+	_refresh_development_range()
 	queue_redraw()
 	_refresh_hazards()
 
@@ -870,9 +885,11 @@ func begin_simulation(simulation: BattleSimulation) -> void:
 	_encounter = null
 	_start_delay_remaining = START_DELAY
 	_simulation = simulation
+	_selected_id = -1
 	_connect_simulation()
 	_attach_views_from(0)
 	_apply_environment_choice()
+	_refresh_development_range()
 	queue_redraw()
 	_refresh_hazards()
 
@@ -924,7 +941,7 @@ func get_encounter() -> MapNodeData:
 	return current
 
 
-## Lets G show the measurement grid. The campaign battle never calls this.
+## Lets G show the grid and R show a selected strike ring. The campaign never calls this.
 func enable_development_grid() -> void:
 	_development_grid = true
 
@@ -940,6 +957,48 @@ func set_grid_visible(shown: bool) -> void:
 	_grid.queue_redraw()
 
 
+func range_indicator_visible() -> bool:
+	return _range != null and _range.visible
+
+
+func set_range_indicator_enabled(shown: bool) -> void:
+	_range_enabled = shown
+	_refresh_development_range()
+
+
+func development_selected_id() -> int:
+	var unit := development_selected_unit()
+	return unit.id if unit != null else -1
+
+
+func development_selected_unit() -> BattleUnit:
+	if _simulation == null or _selected_id < 0:
+		return null
+	var unit := _simulation.get_unit(_selected_id)
+	if unit == null or not unit.alive:
+		return null
+	return unit
+
+
+func _refresh_development_range() -> void:
+	if _range == null:
+		return
+	if _selected_id >= 0 and development_selected_unit() == null:
+		_selected_id = -1
+	var show := _development_grid and _range_enabled and _selected_id >= 0
+	_range.visible = show
+	if show:
+		_range.queue_redraw()
+
+
+func _select_development_unit(logical: Vector2) -> void:
+	if _simulation == null:
+		_selected_id = -1
+	else:
+		_selected_id = BattlefieldRange.pick(_simulation.units, logical)
+	_refresh_development_range()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _development_grid and event is InputEventKey:
 		var key := event as InputEventKey
@@ -947,9 +1006,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_grid_visible(not grid_visible())
 			get_viewport().set_input_as_handled()
 			return
+		if key.pressed and not key.echo and key.keycode == KEY_R:
+			set_range_indicator_enabled(not _range_enabled)
+			get_viewport().set_input_as_handled()
+			return
 	if _handle_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
+	if _development_grid and _started and event is InputEventMouseButton:
+		var click := event as InputEventMouseButton
+		if click.pressed and click.button_index == MOUSE_BUTTON_LEFT and not _pointer_over_ui():
+			_select_development_unit(logical_from_screen(click.position, get_viewport_rect().size))
+			get_viewport().set_input_as_handled()
+			return
 	if _started or _roster_drag != &"" or not event is InputEventMouseButton:
 		return
 	var mouse := event as InputEventMouseButton
