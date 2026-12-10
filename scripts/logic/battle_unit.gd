@@ -127,6 +127,17 @@ var charge_blocked := false
 var charge_closing := false
 ## Target that already took this soldier's charge. She will not charge them again.
 var charge_spent_id: int = NO_TARGET
+## Units already moved aside by this charge. One shove per body, then left alone.
+var charge_path_ids: Dictionary = {}
+## A displacement reaction in progress. Movement waits until it finishes.
+## The distance is asked for up front; each tick slides only as far as bodies
+## and the battlefield still allow, and a block ends the reaction there.
+var shove_active := false
+var shove_direction := Vector2.ZERO
+var shove_distance := 0.0
+var shove_elapsed := 0.0
+## How far this reaction has actually slid. A block leaves this short of shove_distance.
+var shove_moved := 0.0
 ## Pixels of one post-charge step back to weapon reach. It is not refilled when
 ## the enemy walks closer, and it is cleared once that step is finished.
 var charge_settle_left := 0.0

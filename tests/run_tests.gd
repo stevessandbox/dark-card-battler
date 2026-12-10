@@ -76,6 +76,7 @@ func _run() -> void:
 	_test_determinism()
 	_test_damage_and_speeds()
 	_test_knockback()
+	_test_charge_path()
 	_test_spacing_and_balance()
 	_test_crowds()
 	_test_army_state()
@@ -2245,6 +2246,349 @@ func _test_knockback() -> void:
 		small_jump > 42.0 and small_jump < 46.0 and plated_jump > 25.0 and plated_jump < 28.0 and blocked_slide > 4.0 and blocked_slide < 8.0 and blocked_clear and walled_slide > 0.0 and walled_slide <= 8.2 and walled_knight.position.x <= 1346.05 and dead_slide == 0.0 and plain_shift >= 0.0 and plain_shift < 1.0,
 		"small %.1f plate %.1f block %.1f wall %.1f thrust %.2f" % [small_jump, plated_jump, blocked_slide, walled_slide, plain_shift]
 	)
+
+
+func _test_charge_path() -> void:
+	print("--- charge path ---")
+	var enemy_run := _path_run([&"footman"], [BattleUnit.Team.ENEMY], [Vector2(520.0, 400.0)])
+	var enemy_body: Dictionary = enemy_run["bodies"][0]
+	_check(
+		"an enemy in the charge path is shoved aside once, and takes no damage",
+		enemy_body["health"] == 400 and absf(float(enemy_body["big"]) - 26.25) < 0.6 and int(enemy_body["steps"]) >= 8 and float(enemy_body["peak"]) < 12.0 and float(enemy_body["later"]) <= 3.6 and int(enemy_run["hits"]) == 1 and enemy_run["worst"] > -1.0,
+		"big %.2f steps %d peak %.2f later %.2f hp %d worst %.2f" % [enemy_body["big"], enemy_body["steps"], enemy_body["peak"], enemy_body["later"], enemy_body["health"], enemy_run["worst"]]
+	)
+	var friendly_run := _path_run([&"footman"], [BattleUnit.Team.FRIENDLY], [Vector2(520.0, 400.0)])
+	var friendly_body: Dictionary = friendly_run["bodies"][0]
+	_check(
+		"a friendly in the charge path is shoved aside once, and takes no damage",
+		friendly_body["health"] == 400 and absf(float(friendly_body["big"]) - 26.25) < 0.6 and int(friendly_body["steps"]) >= 8 and float(friendly_body["peak"]) < 12.0 and float(friendly_body["later"]) <= 3.6 and friendly_run["worst"] > -1.0,
+		"big %.2f steps %d peak %.2f later %.2f hp %d worst %.2f" % [friendly_body["big"], friendly_body["steps"], friendly_body["peak"], friendly_body["later"], friendly_body["health"], friendly_run["worst"]]
+	)
+	var small := _unit(&"footman").duplicate() as UnitData
+	small.size_class = UnitData.SizeClass.SMALL
+	small.armour_class = UnitData.ArmourClass.UNARMOURED
+	var plated := _unit(&"footman").duplicate() as UnitData
+	plated.size_class = UnitData.SizeClass.MEDIUM
+	plated.armour_class = UnitData.ArmourClass.ARMOURED
+	var heavy := _unit(&"footman").duplicate() as UnitData
+	heavy.size_class = UnitData.SizeClass.LARGE
+	heavy.armour_class = UnitData.ArmourClass.ARMOURED
+	var mixed := _path_run_data([small, plated, heavy], [BattleUnit.Team.ENEMY, BattleUnit.Team.FRIENDLY, BattleUnit.Team.ENEMY], [Vector2(460.0, 400.0), Vector2(680.0, 400.0), Vector2(900.0, 400.0)])
+	var small_body: Dictionary = mixed["bodies"][0]
+	var plated_body: Dictionary = mixed["bodies"][1]
+	var heavy_body: Dictionary = mixed["bodies"][2]
+	_check(
+		"bodies along the charge take one shove scaled by size and armour",
+		absf(float(small_body["big"]) - 43.75) < 0.6 and absf(float(plated_body["big"]) - 26.25) < 0.6 and absf(float(heavy_body["big"]) - 19.6875) < 0.6 and float(small_body["big"]) > float(plated_body["big"]) and float(plated_body["big"]) > float(heavy_body["big"]) and int(small_body["steps"]) >= 8 and int(plated_body["steps"]) >= 8 and int(heavy_body["steps"]) >= 8 and float(small_body["later"]) <= 3.6 and float(plated_body["later"]) <= 3.6 and float(heavy_body["later"]) <= 3.6 and int(small_body["health"]) == 400 and int(plated_body["health"]) == 400 and int(heavy_body["health"]) == 400 and mixed["worst"] > -1.0,
+		"small %.2f plate %.2f heavy %.2f later %.2f %.2f %.2f" % [small_body["big"], plated_body["big"], heavy_body["big"], small_body["later"], plated_body["later"], heavy_body["later"]]
+	)
+	var crowd := BattleSimulation.new(BattleSetup.ARENA)
+	var crowd_rider := crowd.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(160.0, 400.0))
+	var crowd_mark := crowd.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	var crowd_middle := crowd.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	var crowd_high := crowd.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 360.0))
+	var crowd_low := crowd.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 440.0))
+	for crowd_body in [crowd_mark, crowd_middle, crowd_high, crowd_low]:
+		crowd_body.attack = 0
+		crowd_body.move_speed = 0.0
+		crowd_body.health = 400
+	crowd_rider.target_id = crowd_mark.id
+	var crowd_start := crowd_middle.position
+	var crowd_big := 0.0
+	var crowd_worst := INF
+	var crowd_seen := false
+	var crowd_after := 0
+	for crowd_step in 700:
+		var crowd_at := crowd_middle.position
+		crowd.tick()
+		var crowd_delta := crowd_middle.position.distance_to(crowd_at)
+		crowd_big = maxf(crowd_big, crowd_delta)
+		crowd_worst = minf(crowd_worst, _path_gap(crowd))
+		if crowd_seen:
+			crowd_after += 1
+			if crowd_after > 40:
+				break
+		elif crowd_delta > 4.0:
+			crowd_seen = true
+	_check(
+		"a crowded path shove stops on the neighbouring bodies",
+		crowd_middle.shove_moved > 8.0 and crowd_middle.shove_moved < 16.0 and crowd_big < 8.0 and crowd_middle.health == 400 and crowd_middle.position.distance_to(crowd_high.position) >= 27.5 and crowd_middle.position.distance_to(crowd_low.position) >= 27.5 and crowd_worst > -1.0 and crowd_middle.position.distance_to(crowd_start) < 30.0,
+		"shove %.2f peak %.2f moved %.2f worst %.2f" % [crowd_middle.shove_moved, crowd_big, crowd_middle.position.distance_to(crowd_start), crowd_worst]
+	)
+	var walled := _path_run([&"footman"], [BattleUnit.Team.ENEMY], [Vector2(520.0, 30.0)], Vector2(160.0, 30.0), Vector2(1100.0, 30.0))
+	var walled_body: Dictionary = walled["bodies"][0]
+	var walled_unit: BattleUnit = walled_body["unit"]
+	_check(
+		"a path shove near the battlefield edge uses the open side",
+		walled_unit.position.y > 30.0 and walled_unit.position.y >= BattleSetup.ARENA.position.y + walled_unit.radius - 0.05 and absf(float(walled_body["big"]) - 26.25) < 0.6 and int(walled_body["steps"]) >= 8 and int(walled_body["health"]) == 400 and walled["worst"] > -1.0,
+		"big %.2f y %.1f worst %.2f" % [walled_body["big"], walled_unit.position.y, walled["worst"]]
+	)
+	var struck := _path_run([&"footman"], [BattleUnit.Team.ENEMY], [Vector2(520.0, 400.0)])
+	var struck_body: Dictionary = struck["bodies"][0]
+	_check(
+		"the lance target keeps its own hit and knockback",
+		int(struck["primary_damage"]) == 31 and float(struck["primary_jump"]) > 18.0 and float(struck["primary_jump"]) < 22.0 and int(struck_body["health"]) == 400 and absf(float(struck_body["big"]) - 26.25) < 0.6 and int(struck_body["steps"]) >= 8,
+		"damage %d jump %.2f path %.2f" % [struck["primary_damage"], struck["primary_jump"], struck_body["big"]]
+	)
+	var thrust := BattleSimulation.new(BattleSetup.ARENA)
+	var thrust_rider := thrust.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var thrust_mark := thrust.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(270.0, 400.0))
+	var thrust_bystander := thrust.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	thrust_mark.attack = 0
+	thrust_mark.move_speed = 0.0
+	thrust_mark.health = 400
+	thrust_bystander.attack = 0
+	thrust_bystander.move_speed = 0.0
+	thrust_bystander.health = 400
+	thrust_rider.target_id = thrust_mark.id
+	var thrust_at := thrust_bystander.position
+	for thrust_step in 180:
+		thrust.tick()
+	_check(
+		"an ordinary thrust does not shove units off the charge path",
+		thrust_bystander.position.distance_to(thrust_at) < 1.5 and thrust_bystander.health == 400 and thrust_rider.charge_path_ids.is_empty() and thrust_mark.health < 400,
+		"moved %.2f hp %d path %d" % [thrust_bystander.position.distance_to(thrust_at), thrust_bystander.health, thrust_rider.charge_path_ids.size()]
+	)
+	_test_displacement_motion()
+
+
+func _plant(sim: BattleSimulation, id: StringName, team: BattleUnit.Team, at: Vector2) -> BattleUnit:
+	var body := sim.add_unit(_unit(id), _strike(), team, at)
+	body.attack = 0
+	body.move_speed = 0.0
+	body.health = 400
+	return body
+
+
+func _test_displacement_motion() -> void:
+	var slide := BattleSimulation.new(BattleSetup.ARENA)
+	var mover := slide.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	_plant(slide, &"footman", BattleUnit.Team.FRIENDLY, Vector2(1200.0, 700.0))
+	mover.attack = 0
+	mover.move_speed = 0.0
+	mover.health = 400
+	var hurt_box := {"n": 0}
+	slide.unit_damaged.connect(func(_unit_id: int, _amount: int, _attacker_id: int, _impact: int) -> void:
+		hurt_box["n"] = int(hurt_box["n"]) + 1
+	)
+	var started := slide.begin_displacement(mover, Vector2.DOWN, 35.0)
+	var refused := slide.begin_displacement(mover, Vector2.UP, 80.0)
+	var slices: Array[float] = []
+	var inside := true
+	for _slide_tick in 40:
+		var before := mover.shove_moved
+		slide.tick()
+		slices.append(mover.shove_moved - before)
+		if mover.position.y < BattleSetup.ARENA.position.y + mover.radius - 0.05 or mover.position.y > BattleSetup.ARENA.end.y - mover.radius + 0.05:
+			inside = false
+		if not mover.shove_active:
+			break
+	var opening := float(slices[0]) if slices.size() > 0 else 0.0
+	var closing := float(slices[slices.size() - 1]) if slices.size() > 0 else 0.0
+	var peak := 0.0
+	for slice in slices:
+		peak = maxf(peak, float(slice))
+	_check(
+		"a displacement slides across several ticks and eases out to its distance",
+		started and not refused and not mover.shove_active and slices.size() >= 10 and slices.size() <= 20 and opening > closing and opening > 2.0 and peak < 14.0 and absf(mover.shove_moved - 35.0) < 0.15 and mover.health == 400 and int(hurt_box["n"]) == 0 and inside and mover.shove_direction.y > 0.0,
+		"steps %d open %.2f close %.2f moved %.2f" % [slices.size(), opening, closing, mover.shove_moved]
+	)
+	var wall := BattleSimulation.new(BattleSetup.ARENA)
+	var boxed := wall.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 30.0))
+	_plant(wall, &"footman", BattleUnit.Team.FRIENDLY, Vector2(1200.0, 700.0))
+	boxed.attack = 0
+	boxed.move_speed = 0.0
+	boxed.health = 400
+	var wall_room := 30.0 - (BattleSetup.ARENA.position.y + boxed.radius)
+	wall.begin_displacement(boxed, Vector2.UP, 80.0)
+	var wall_inside := true
+	var wall_ticks := 0
+	for _wall_tick in 40:
+		wall.tick()
+		wall_ticks += 1
+		if boxed.position.y < BattleSetup.ARENA.position.y + boxed.radius - 0.05:
+			wall_inside = false
+		if not boxed.shove_active:
+			break
+	_check(
+		"a displacement stops at the battlefield edge while it is still moving",
+		wall_inside and wall_ticks >= 2 and wall_ticks < 10 and is_equal_approx(boxed.shove_moved, wall_room) and boxed.position.y >= BattleSetup.ARENA.position.y + boxed.radius - 0.05 and boxed.health == 400,
+		"ticks %d moved %.2f room %.2f y %.2f" % [wall_ticks, boxed.shove_moved, wall_room, boxed.position.y]
+	)
+	var crowd_slide := BattleSimulation.new(BattleSetup.ARENA)
+	_plant(crowd_slide, &"footman", BattleUnit.Team.FRIENDLY, Vector2(1200.0, 700.0))
+	var pushed := crowd_slide.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var neighbour := crowd_slide.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 360.0))
+	pushed.attack = 0
+	pushed.move_speed = 0.0
+	pushed.health = 400
+	neighbour.attack = 0
+	neighbour.move_speed = 0.0
+	neighbour.health = 400
+	neighbour.attack_motion_remaining = 10.0
+	var neighbour_room := 40.0 - pushed.radius - neighbour.radius
+	crowd_slide.begin_displacement(pushed, Vector2.UP, 40.0)
+	var crowd_gap := INF
+	for _crowd_tick in 40:
+		crowd_slide.tick()
+		crowd_gap = minf(crowd_gap, pushed.position.distance_to(neighbour.position) - pushed.radius - neighbour.radius)
+		if not pushed.shove_active:
+			break
+	_check(
+		"a displacement stops against another body instead of passing through it",
+		pushed.shove_moved > 8.0 and pushed.shove_moved < 20.0 and crowd_gap > -0.5 and pushed.health == 400 and neighbour.health == 400 and not neighbour.shove_active and not pushed.shove_active,
+		"moved %.2f room %.2f gap %.2f" % [pushed.shove_moved, neighbour_room, crowd_gap]
+	)
+	var resume := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := resume.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var mark := resume.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	walker.attack = 0
+	walker.move_speed = 48.0
+	walker.health = 400
+	mark.attack = 0
+	mark.move_speed = 0.0
+	mark.health = 400
+	walker.target_id = mark.id
+	resume.begin_displacement(walker, Vector2.DOWN, 24.0)
+	var held_x := true
+	for _hold_tick in 40:
+		var x_at := walker.position.x
+		resume.tick()
+		if absf(walker.position.x - x_at) > 0.5:
+			held_x = false
+		if not walker.shove_active:
+			break
+	var rested := walker.position
+	for _walk_tick in 20:
+		resume.tick()
+	_check(
+		"a unit holds still along its walk, then moves again after the displacement",
+		held_x and absf(walker.shove_moved - 24.0) < 0.15 and not walker.shove_active and walker.position.x > rested.x + 5.0 and walker.health == 400,
+		"held %s shove %.2f walked %.2f" % [held_x, walker.shove_moved, walker.position.x - rested.x]
+	)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(mover)
+	view.play_shove_reaction(Vector2.DOWN)
+	var sprite := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	_check(
+		"a shove reaction adds no damage number, and a unit without a hit clip does not invent one",
+		sprite == null and view.shown_damage().is_empty()
+	)
+	var knight_view := UnitView.new()
+	root.add_child(knight_view)
+	knight_view.setup(mark)
+	knight_view.play_shove_reaction(Vector2.LEFT)
+	var knight_sprite := knight_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"a shove reaction plays the knight hit clip without a damage number",
+		knight_sprite.animation == &"hit" and knight_sprite.frame == 0 and knight_sprite.is_hit_reacting() and knight_view.shown_damage().is_empty() and mark.health == 400
+	)
+	var impact := BattleSimulation.new(BattleSetup.ARENA)
+	var impact_rider := impact.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(160.0, 400.0))
+	var impact_mark := impact.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
+	var gobber := impact.add_unit(_unit(&"business_gobber"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	impact_mark.attack = 0
+	impact_mark.move_speed = 0.0
+	impact_mark.health = 400
+	gobber.attack = 0
+	gobber.move_speed = 0.0
+	gobber.health = 400
+	impact_rider.target_id = impact_mark.id
+	var gobber_view := UnitView.new()
+	root.add_child(gobber_view)
+	gobber_view.setup(gobber)
+	var gobber_sprite := gobber_view.get_node("UnitSprite") as UnitBattleSprite
+	gobber_sprite.play_strike(&"attack")
+	var seen := {"n": 0, "moved": -1.0, "frame": -1}
+	impact.unit_shoved.connect(func(unit_id: int, direction: Vector2) -> void:
+		if unit_id != gobber.id:
+			return
+		seen["n"] = int(seen["n"]) + 1
+		seen["moved"] = gobber.shove_moved
+		gobber_view.play_shove_reaction(direction)
+		seen["frame"] = gobber_sprite.frame
+	)
+	for _impact_tick in 900:
+		impact.tick()
+		if int(seen["n"]) > 0:
+			break
+	var slid := gobber.shove_moved
+	gobber.position += Vector2(12.0, 0.0)
+	gobber_sprite.sync(gobber, BattleSimulation.TICK_SECONDS)
+	var held_frame := gobber_sprite.frame
+	for _again in 8:
+		impact.tick()
+	_check(
+		"the shove starts her impact drawing before she slides, and the hit clip is not restarted",
+		int(seen["n"]) == 1 and is_zero_approx(float(seen["moved"])) and int(seen["frame"]) == 3 and slid > 0.0 and gobber_sprite.animation == &"hit" and gobber_sprite.is_hit_reacting() and gobber_sprite.frame == held_frame and gobber_view.shown_damage().is_empty() and gobber.health == 400,
+		"n %d at %.2f frame %d slid %.2f anim %s" % [seen["n"], seen["moved"], seen["frame"], slid, gobber_sprite.animation]
+	)
+
+
+func _path_run(ids: Array, teams: Array, points: Array, origin: Vector2 = Vector2(160.0, 400.0), mark_at: Vector2 = Vector2(1100.0, 400.0)) -> Dictionary:
+	var datas: Array[UnitData] = []
+	for id in ids:
+		datas.append(_unit(id))
+	return _path_run_data(datas, teams, points, origin, mark_at)
+
+
+func _path_run_data(datas: Array, teams: Array, points: Array, origin: Vector2 = Vector2(160.0, 400.0), mark_at: Vector2 = Vector2(1100.0, 400.0)) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var rider := sim.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, origin)
+	var mark := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, mark_at)
+	mark.attack = 0
+	mark.move_speed = 0.0
+	mark.health = 400
+	var bodies: Array = []
+	for index in datas.size():
+		var body := sim.add_unit(datas[index], _strike(), teams[index], points[index])
+		body.attack = 0
+		body.move_speed = 0.0
+		body.health = 400
+		bodies.append({"unit": body, "big": 0.0, "later": 0.0, "steps": 0, "peak": 0.0, "shoving": false, "health": 400})
+	rider.target_id = mark.id
+	var worst := INF
+	var primary_damage := 0
+	var primary_jump := -1.0
+	var mark_health := mark.health
+	for _step in 900:
+		var mark_at_tick := mark.position
+		var places: Array[Vector2] = []
+		for entry in bodies:
+			places.append((entry["unit"] as BattleUnit).position)
+		sim.tick()
+		worst = minf(worst, _path_gap(sim))
+		if primary_jump < 0.0 and mark.health < mark_health:
+			primary_damage = mark_health - mark.health
+			primary_jump = mark.position.x - mark_at_tick.x
+		for index in bodies.size():
+			var entry: Dictionary = bodies[index]
+			var body: BattleUnit = entry["unit"]
+			var delta := body.position.distance_to(places[index])
+			entry["big"] = body.shove_moved
+			if body.shove_active:
+				entry["shoving"] = true
+				entry["steps"] = int(entry["steps"]) + 1
+				entry["peak"] = maxf(float(entry["peak"]), delta)
+			elif bool(entry["shoving"]):
+				entry["later"] = maxf(float(entry["later"]), delta)
+			entry["health"] = body.health
+	if worst == INF:
+		worst = -1.0
+	return {"bodies": bodies, "worst": worst, "hits": 1 if primary_damage == 31 else 0, "primary_damage": primary_damage, "primary_jump": primary_jump}
+
+
+func _path_gap(sim: BattleSimulation) -> float:
+	var worst := INF
+	for left in sim.units:
+		if not left.alive:
+			continue
+		for right in sim.units:
+			if right == left or not right.alive or right.id <= left.id:
+				continue
+			worst = minf(worst, left.position.distance_to(right.position) - left.radius - right.radius)
+	return 0.0 if worst == INF else worst
 
 
 func _test_hit_severity() -> void:

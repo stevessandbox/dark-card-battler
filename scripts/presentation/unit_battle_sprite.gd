@@ -388,6 +388,25 @@ func play_hit() -> void:
 	_play_clip(&"hit")
 
 
+## The hit clip, already on the drawing that reads as the blow.
+## An active hit is left where it is, so a later tick cannot restart it.
+## Walk, attack, and a charge recovery do not get to play first.
+func play_impact() -> void:
+	if _hitting:
+		return
+	play_hit()
+	if not _hitting or animation != &"hit":
+		return
+	var clip := presentation.clip(&"hit")
+	if clip == null or clip.impact_frame <= clip.first_frame:
+		return
+	var index := mini(clip.impact_frame, clip.last_frame) - clip.first_frame
+	if index <= 0 or index >= sprite_frames.get_frame_count(&"hit"):
+		return
+	frame = index
+	frame_progress = 0.0
+
+
 ## Visual offset only. The planted feet stay on the same line, and the shadow is a sibling.
 func set_visual_jolt(offset: Vector2) -> void:
 	_jolt = offset

@@ -873,6 +873,7 @@ func _connect_simulation() -> void:
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_invoked.connect(_on_unit_invoked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
+	_simulation.unit_shoved.connect(_on_unit_shoved)
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
 	_simulation.enemy_wave_arrived.connect(_on_enemy_wave_arrived)
@@ -1295,6 +1296,12 @@ func _on_unit_attacked(attacker_id: int, target_id: int) -> void:
 	_views[attacker_id].begin_melee_lunge(target.position, target.radius)
 	var away := target.position - attacker.position
 	_views[target_id].set_recoil_direction(away.normalized())
+
+
+func _on_unit_shoved(unit_id: int, direction: Vector2) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	_views[unit_id].play_shove_reaction(direction)
 
 
 func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = BattleSimulation.Impact.ORDINARY) -> void:

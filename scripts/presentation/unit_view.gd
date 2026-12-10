@@ -190,6 +190,15 @@ func play_bribery() -> void:
 	effect.restart()
 
 
+## The body's hit clip, with no damage number. A unit without that clip only slides.
+func play_shove_reaction(direction: Vector2) -> void:
+	if direction.length_squared() > 0.0001:
+		_recoil_direction = direction
+	if _unit == null or _unit.health <= 0 or _sprite == null:
+		return
+	_sprite.play_impact()
+
+
 func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
 	# An active hit clip owns the body. Another blow only adds its number.
 	# A killing blow leaves the body for the death clip.

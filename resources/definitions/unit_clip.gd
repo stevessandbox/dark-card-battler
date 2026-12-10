@@ -22,6 +22,9 @@ extends Resource
 @export var release_frame: int = 0
 ## 1-based frame where a melee swing connects. Zero means this clip has no melee contact.
 @export var contact_frame: int = 0
+## 1-based file of the drawing that reads as the blow. Zero plays this clip from
+## the start. A shove seeks here; damage still plays the clip from the start.
+@export var impact_frame: int = 0
 ## Logical pixels one cycle of this clip travels. Zero uses the presentation stride.
 @export var stride_length: float = 0.0
 ## When set, frames are cells of one sheet named file_prefix.png in the clip folder.

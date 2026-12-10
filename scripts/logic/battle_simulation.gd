@@ -27,6 +27,8 @@ signal projectile_launched(projectile_id: int, source_id: int, target_id: int)
 signal projectile_resolved(projectile_id: int, target_id: int, hit: bool)
 ## Fired when a signature cast begins. The effect itself waits for the clip's release frame.
 signal unit_invoked(unit_id: int)
+## A displacement reaction started. No damage is implied. Direction is the slide.
+signal unit_shoved(unit_id: int, direction: Vector2)
 ## Fired when Blood Rain becomes active. The bonus is applied in the same tick.
 signal blood_rain_started(rain_id: int, caster_id: int)
 
@@ -37,6 +39,9 @@ enum Impact { ORDINARY, SIGNIFICANT }
 
 ## Simulation step. Fixed so results never depend on the frame rate.
 const TICK_SECONDS := 1.0 / 60.0
+## How long a displacement reaction takes when nothing blocks it.
+## The distance eases out: a fast opening, then a settle.
+const SHOVE_SECONDS := 0.28
 ## How long a Charm lasts when the caller does not pass a duration.
 const CHARM_DURATION := 10.0
 ## If the game stalls, drop the backlog instead of running a huge catch-up burst.
@@ -1195,6 +1200,7 @@ func _release_charge_run(unit: BattleUnit) -> void:
 	unit.charge_closing = false
 	unit.charge_trot_left = -1.0
 	unit.charge_hold = 0.0
+	unit.charge_path_ids.clear()
 
 
 ## The committed run finishes the trot, then holds still while the charge intro
@@ -1205,6 +1211,7 @@ func _begin_charge_anticipation(unit: BattleUnit) -> void:
 	unit.charge_span = 0.0
 	unit.charge_hold = 0.0
 	unit.charge_trot_left = 0.0
+	unit.charge_path_ids.clear()
 	var windup := 0.0
 	if unit.data != null:
 		windup = UnitBattleSprite.charge_windup_seconds(unit.data.id)
@@ -1986,6 +1993,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
+	if unit.shove_active:
+		_advance_shove(unit, dt)
+		return
 	_note_approach(unit)
 	_refresh_slime_slow(unit, dt)
 	# Flee is the existing defensive reaction. It still starts on the same
@@ -2092,7 +2102,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 				return
 			step = minf(step, room)
 	var stand := target_position - direction * (unit.radius + target_radius + ride_limit)
-	_relocate(unit, unit.position + _steer_past_friendly(unit, stand, direction * step))
+	var moved := _ride_charge(unit, direction, step) if _gallop_active(unit) else _steer_past_friendly(unit, stand, direction * step)
+	_relocate(unit, unit.position + moved)
 	unit.move_step_requested = step
 	unit.edge_distance_before_move = edge_distance
 
@@ -2872,6 +2883,124 @@ class PendingEnemyReserve extends RefCounted:
 	var spent := false
 
 
+## True while the horse is actually galloping. The trot finish and the
+## stationary lance intro are still a commitment, but they do not sweep a path.
+func _gallop_active(unit: BattleUnit) -> bool:
+	return unit.charge_pace > 0.0 and unit.charge_hold <= 0.0 and unit.charge_trot_left <= 0.0 and (unit.charge_moving or unit.charge_closing)
+
+
+## Pushes bodies out of this gallop step, once each. A body the shove cannot
+## clear is slid along instead of entered. The primary target is left for the
+## lance. The shove deals no damage.
+func _ride_charge(unit: BattleUnit, direction: Vector2, step: float) -> Vector2:
+	if step <= 0.0 or direction.length_squared() < 0.0001:
+		return Vector2.ZERO
+	_displace_charge_path(unit, direction.normalized(), step)
+	return _limit_charge_step(unit, direction.normalized(), step)
+
+
+func _displace_charge_path(unit: BattleUnit, direction: Vector2, step: float) -> void:
+	if unit.charge_knockback <= 0.0:
+		return
+	var caught: Array[BattleUnit] = []
+	for other in units:
+		if other == null or other == unit or not other.alive or other.id == unit.charge_target:
+			continue
+		if unit.charge_path_ids.has(other.id):
+			continue
+		var offset := other.position - unit.position
+		var along := offset.dot(direction)
+		if along < 0.0:
+			continue
+		if along > step + unit.radius + other.radius:
+			continue
+		var lateral := offset - direction * along
+		if lateral.length() > unit.radius + other.radius:
+			continue
+		caught.append(other)
+	for other in caught:
+		unit.charge_path_ids[other.id] = true
+		begin_displacement(other, _charge_path_side(unit, other, direction), Knockback.distance(unit.charge_knockback, other))
+
+
+## Further to the side they already stand on, unless the other side has room
+## and this one does not. An exact centre line uses one perpendicular.
+func _charge_path_side(unit: BattleUnit, other: BattleUnit, direction: Vector2) -> Vector2:
+	var offset := other.position - unit.position
+	var along := offset.dot(direction)
+	var lateral := offset - direction * along
+	var preferred := direction.orthogonal()
+	if lateral.length_squared() > 0.25:
+		preferred = lateral.normalized()
+	var base := Knockback.distance(unit.charge_knockback, other)
+	if _slide_limit(other, -preferred, base) > _slide_limit(other, preferred, base) + 0.5:
+		return -preferred
+	return preferred
+
+
+## Keeps this gallop step out of any living body except the lance's target.
+## The step slides along a body that the shove could not fully clear.
+func _limit_charge_step(unit: BattleUnit, direction: Vector2, step: float) -> Vector2:
+	var result := direction * step
+	for _pass in 2:
+		for other in units:
+			if other == null or other == unit or not other.alive or other.id == unit.charge_target:
+				continue
+			var clear := unit.radius + other.radius
+			if (unit.position + result).distance_to(other.position) >= clear:
+				continue
+			var radial := unit.position - other.position
+			if radial.length_squared() < 0.0001:
+				radial = direction.orthogonal()
+			radial = radial.normalized()
+			var tangent := radial.orthogonal()
+			if tangent.dot(direction) < 0.0:
+				tangent = -tangent
+			result = tangent * step
+	return result
+
+
+## Share of a displacement reaction covered by time t in 0..1.
+## Most of the distance is in the opening, then the body settles.
+static func shove_fraction(t: float) -> float:
+	var remain := 1.0 - clampf(t, 0.0, 1.0)
+	return 1.0 - remain * remain * remain
+
+
+## Starts a collision-aware slide. An active reaction is left alone.
+## The whole distance is not applied here; each tick spends the next slice.
+func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float) -> bool:
+	if unit == null or not unit.alive or distance <= 0.0 or direction.length_squared() < 0.0001:
+		return false
+	if unit.shove_active:
+		return false
+	unit.shove_active = true
+	unit.shove_direction = direction.normalized()
+	unit.shove_distance = distance
+	unit.shove_elapsed = 0.0
+	unit.shove_moved = 0.0
+	unit_shoved.emit(unit.id, unit.shove_direction)
+	return true
+
+
+func _advance_shove(unit: BattleUnit, dt: float) -> void:
+	if not unit.alive:
+		unit.shove_active = false
+		return
+	var before := shove_fraction(unit.shove_elapsed / SHOVE_SECONDS)
+	unit.shove_elapsed += dt
+	var after := shove_fraction(minf(unit.shove_elapsed, SHOVE_SECONDS) / SHOVE_SECONDS)
+	var slice := unit.shove_distance * maxf(0.0, after - before)
+	if slice > 0.0:
+		var moved := displace_unit(unit, unit.shove_direction, slice)
+		unit.shove_moved += moved
+		if moved + 0.05 < slice:
+			unit.shove_active = false
+			return
+	if unit.shove_elapsed >= SHOVE_SECONDS - 0.0001:
+		unit.shove_active = false
+
+
 ## Slides a living unit along a direction and stops at the first body or the
 ## battlefield edge. Returns the distance actually moved. Dead units stay put.
 ## Other effects supply the distance; this does not choose one.
@@ -3079,6 +3208,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
+	if unit.shove_active:
+		_advance_shove(unit, dt)
+		return
 	_note_approach(unit)
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
@@ -3362,8 +3494,13 @@ func _move_toward(unit: BattleUnit, destination: Vector2, dt: float, speed_scale
 	if distance <= 0.01:
 		return
 	var step := minf(_travel_speed(unit) * maxf(speed_scale, 0.0) * clampf(pace, 0.0, 1.0) * dt, distance)
-	var straight := delta / distance * step
-	_relocate(unit, unit.position + _steer_past_friendly(unit, destination, straight))
+	var heading := delta / distance
+	var straight := heading * step
+	if _gallop_active(unit):
+		straight = _ride_charge(unit, heading, step)
+	else:
+		straight = _steer_past_friendly(unit, destination, straight)
+	_relocate(unit, unit.position + straight)
 	unit.move_step_requested = step
 
 
