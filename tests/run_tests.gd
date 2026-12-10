@@ -140,6 +140,7 @@ func _run() -> void:
 	await _test_development_trials()
 	await _test_defined_trial_session()
 	await _test_ranged_combat()
+	_test_ranged_weapon_choice()
 	_test_ranged_attack_hold()
 	_test_battlefield_bounds()
 	_test_strategic_turn()
@@ -12026,6 +12027,9 @@ func _test_scumbucket_hop() -> void:
 		gap_before - gap_after > 0.4 and gap_before - gap_after < 1.2
 	)
 	var aim_at := bucket.position
+	# The wall tick leaves the old foe clamped onto Scumbucket, inside throw range.
+	# Park that foe outside the throw so this check still follows the assigned target.
+	foe.position = bucket.position + Vector2(-500.0, 0.0)
 	var other := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(bucket.position.x, 720.0))
 	other.move_speed = 0.0
 	other.attack = 0
@@ -15170,6 +15174,194 @@ func _on_battlefield(point: Vector2, body_radius: float) -> bool:
 		and point.x <= arena.end.x - body_radius + 0.05 \
 		and point.y >= arena.position.y + body_radius - 0.05 \
 		and point.y <= arena.end.y - body_radius + 0.05
+
+
+func _park_ranged(unit_id: StringName, ability_id: StringName, at: Vector2, grouped: bool) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var data: UnitData = _unit(unit_id).duplicate()
+	data.move_speed = 0.0
+	var shooter := sim.add_unit(data, _content.get_ability(ability_id), BattleUnit.Team.FRIENDLY, at)
+	var group: FormationGroup = null
+	if grouped:
+		group = sim.add_group(_formation(&"line"), Vector2.RIGHT, [shooter.id], EngagementDoctrine.Kind.DISCIPLINED)
+	return {"sim": sim, "shooter": shooter, "group": group}
+
+
+func _anchor_shift(unit_id: StringName, ability_id: StringName, at: Vector2, enemy_at: Vector2, seconds: float) -> float:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := sim.add_unit(_unit(unit_id), _content.get_ability(ability_id), BattleUnit.Team.FRIENDLY, at)
+	shooter.cooldown_remaining = 30.0
+	var group := sim.add_group(_formation(&"line"), Vector2.RIGHT, [shooter.id], EngagementDoctrine.Kind.DISCIPLINED)
+	_still_goblin(sim, enemy_at)
+	var before := group.anchor.x
+	_tick_for(sim, seconds)
+	return group.anchor.x - before
+
+
+func _still_goblin(sim: BattleSimulation, at: Vector2) -> BattleUnit:
+	var data: UnitData = _unit(&"slimebug").duplicate()
+	data.move_speed = 0.0
+	return sim.add_unit(data, _strike(), BattleUnit.Team.ENEMY, at)
+
+
+func _test_ranged_weapon_choice() -> void:
+	print("--- ranged weapon choice ---")
+	var behind := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), true)
+	var behind_sim: BattleSimulation = behind["sim"]
+	var behind_archer: BattleUnit = behind["shooter"]
+	var behind_far := _still_goblin(behind_sim, Vector2(800.0, 400.0))
+	var behind_near := _still_goblin(behind_sim, Vector2(280.0, 400.0))
+	behind_archer.target_id = behind_far.id
+	behind_sim.tick()
+	_check(
+		"an archer whose target leaves range takes the enemy already in reach behind them",
+		behind_archer.target_id == behind_near.id and behind_far.alive
+	)
+
+	var aside := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), true)
+	var aside_sim: BattleSimulation = aside["sim"]
+	var aside_archer: BattleUnit = aside["shooter"]
+	var aside_far := _still_goblin(aside_sim, Vector2(900.0, 400.0))
+	var aside_flank := _still_goblin(aside_sim, Vector2(520.0, 600.0))
+	aside_archer.target_id = aside_far.id
+	aside_sim.tick()
+	_check(
+		"an in-range enemy outside the lane is eligible",
+		aside_archer.target_id == aside_flank.id
+	)
+
+	var kept := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), true)
+	var kept_sim: BattleSimulation = kept["sim"]
+	var kept_archer: BattleUnit = kept["shooter"]
+	var kept_mark := _still_goblin(kept_sim, Vector2(620.0, 400.0))
+	_still_goblin(kept_sim, Vector2(470.0, 400.0))
+	kept_archer.target_id = kept_mark.id
+	_tick_for(kept_sim, 2.0)
+	_check(
+		"an archer keeps a target that is still in range when a closer enemy approaches",
+		kept_archer.target_id == kept_mark.id
+	)
+
+	var open := BattleSimulation.new(BattleSetup.ARENA)
+	var open_data: UnitData = _unit(&"archer").duplicate()
+	open_data.move_speed = 75.0
+	var open_archer := open.add_unit(open_data, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var open_group := open.add_group(_formation(&"line"), Vector2.RIGHT, [open_archer.id], EngagementDoctrine.Kind.DISCIPLINED)
+	var open_enemy := _still_goblin(open, Vector2(1100.0, 400.0))
+	var open_anchor := open_group.anchor.x
+	_tick_for(open, 1.0)
+	var open_slot := open_archer.position.distance_to(open_group.slot_position(open_archer.home_offset))
+	_check(
+		"with nobody in range the archer keeps the far target and the formation still closes",
+		open_archer.target_id == open_enemy.id and open.projectiles.is_empty() and open_group.anchor.x > open_anchor + 40.0 and open_slot < 36.0
+	)
+
+	var engine := _park_ranged(&"ballista", &"ballista_shot", Vector2(300.0, 400.0), true)
+	var engine_sim: BattleSimulation = engine["sim"]
+	var engine_unit: BattleUnit = engine["shooter"]
+	var engine_far := _still_goblin(engine_sim, Vector2(1400.0, 400.0))
+	var engine_near := _still_goblin(engine_sim, Vector2(150.0, 400.0))
+	engine_unit.target_id = engine_far.id
+	engine_sim.tick()
+	var engine_kept := _park_ranged(&"ballista", &"ballista_shot", Vector2(300.0, 400.0), true)
+	var engine_kept_sim: BattleSimulation = engine_kept["sim"]
+	var engine_kept_unit: BattleUnit = engine_kept["shooter"]
+	var engine_mark := _still_goblin(engine_kept_sim, Vector2(700.0, 400.0))
+	var engine_closer := _still_goblin(engine_kept_sim, Vector2(420.0, 400.0))
+	engine_kept_unit.target_id = engine_mark.id
+	engine_kept_unit.cooldown_remaining = 30.0
+	engine_kept_sim.tick()
+	var crowded := _park_ranged(&"ballista", &"ballista_shot", Vector2(400.0, 400.0), true)
+	var crowded_sim: BattleSimulation = crowded["sim"]
+	var crowded_engine: BattleUnit = crowded["shooter"]
+	var crowded_far := _still_goblin(crowded_sim, Vector2(642.0, 400.0))
+	var crowded_near := _still_goblin(crowded_sim, Vector2(627.0, 400.0))
+	var crowded_mate := crowded_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(100.0, 400.0))
+	crowded_mate.move_speed = 0.0
+	crowded_mate.target_id = crowded_near.id
+	crowded_engine.target_id = crowded_far.id
+	crowded_engine.cooldown_remaining = 30.0
+	crowded_sim.tick()
+	_check(
+		"a Ballista switches to a meaningfully closer enemy inside weapon reach",
+		engine_unit.target_id == engine_near.id and engine_kept_unit.target_id == engine_closer.id and crowded_engine.target_id == crowded_far.id
+	)
+
+	var fallen := _park_ranged(&"ballista", &"ballista_shot", Vector2(400.0, 400.0), true)
+	var fallen_sim: BattleSimulation = fallen["sim"]
+	var fallen_engine: BattleUnit = fallen["shooter"]
+	var fallen_mark := _still_goblin(fallen_sim, Vector2(700.0, 400.0))
+	var fallen_flank := _still_goblin(fallen_sim, Vector2(520.0, 600.0))
+	_still_goblin(fallen_sim, Vector2(1400.0, 400.0))
+	fallen_engine.target_id = fallen_mark.id
+	fallen_engine.cooldown_remaining = 30.0
+	fallen_engine.attack_motion_remaining = 0.5
+	_kill(fallen_sim, fallen_mark)
+	fallen_sim.tick()
+	var waited := fallen_engine.target_id != fallen_flank.id and fallen_engine.attack_motion_remaining > 0.0
+	fallen_engine.attack_motion_remaining = 0.0
+	fallen_sim.tick()
+	_check(
+		"a Ballista takes an in-range enemy on the tick its target dies",
+		waited and fallen_engine.target_id == fallen_flank.id
+	)
+
+	var loose := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), false)
+	var loose_sim: BattleSimulation = loose["sim"]
+	var loose_archer: BattleUnit = loose["shooter"]
+	var loose_far := _still_goblin(loose_sim, Vector2(800.0, 400.0))
+	var loose_near := _still_goblin(loose_sim, Vector2(280.0, 400.0))
+	loose_archer.target_id = loose_far.id
+	loose_sim.tick()
+	_check(
+		"an ungrouped archer also takes the enemy already in reach",
+		loose_archer.target_id == loose_near.id and loose_archer.group_id == BattleUnit.NO_GROUP
+	)
+
+	var ordered := _park_ranged(&"archer", &"shoot", Vector2(200.0, 400.0), true)
+	var ordered_sim: BattleSimulation = ordered["sim"]
+	var ordered_archer: BattleUnit = ordered["shooter"]
+	BattleSetup.attach_objective(ordered_sim, _objective_data(100, Vector2(1000.0, 400.0)))
+	_still_goblin(ordered_sim, Vector2(450.0, 400.0))
+	ordered_sim.tick()
+	var wagon := Vector2(400.0, 385.0)
+	var guard := BattleSimulation.new(BattleSetup.ARENA)
+	BattleSetup.attach_objective(guard, _protect_data(80, wagon, 30.0))
+	var raider := _still_goblin(guard, wagon + Vector2(40.0, 0.0))
+	var guard_archer := guard.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var guard_group := guard.add_group(_formation(&"line"), Vector2.RIGHT, [guard_archer.id], EngagementDoctrine.Kind.DISCIPLINED)
+	guard.tick()
+	var siege_order := _park_ranged(&"ballista", &"ballista_shot", Vector2(200.0, 400.0), true)
+	var siege_order_sim: BattleSimulation = siege_order["sim"]
+	var siege_order_unit: BattleUnit = siege_order["shooter"]
+	BattleSetup.attach_objective(siege_order_sim, _objective_data(100, Vector2(1000.0, 400.0)))
+	_still_goblin(siege_order_sim, Vector2(450.0, 400.0))
+	siege_order_sim.tick()
+	_check(
+		"a destroy objective and a protect order are not replaced by the weapon-reach search",
+		ordered_archer.target_id == BattleUnit.OBJECTIVE_TARGET and raider.target_id == BattleUnit.OBJECTIVE_TARGET and guard_group.strategic_defend and guard_group.strategic_point == wagon and siege_order_unit.target_id == BattleUnit.OBJECTIVE_TARGET
+	)
+
+	var held_anchor := _anchor_shift(&"ballista", &"ballista_shot", Vector2(220.0, 400.0), Vector2(662.0, 400.0), 1.0)
+	var closing_anchor := _anchor_shift(&"ballista", &"ballista_shot", Vector2(200.0, 400.0), Vector2(1142.0, 400.0), 1.0)
+	var reach_stop := _anchor_shift(&"ballista", &"ballista_shot", Vector2(200.0, 400.0), Vector2(1052.0, 400.0), 1.0)
+	var retreat_anchor := _anchor_shift(&"ballista", &"ballista_shot", Vector2(500.0, 400.0), Vector2(622.0, 400.0), 1.0)
+	var archer_close := _anchor_shift(&"archer", &"shoot", Vector2(200.0, 400.0), Vector2(448.0, 400.0), 1.0)
+	var bucket_close := _anchor_shift(&"scumbucket", &"sludge", Vector2(200.0, 400.0), Vector2(418.0, 400.0), 1.0)
+	var queen_close := _anchor_shift(&"scumqueen", &"scumqueen_throw", Vector2(200.0, 400.0), Vector2(456.0, 400.0), 1.0)
+	_check(
+		"a Ballista holds while an enemy is inside weapon reach and advances only beyond it",
+		absf(held_anchor) < 1.0 and closing_anchor > 30.0 and closing_anchor < 50.0 and reach_stop > 6.0 and reach_stop < 14.0
+	)
+	_check(
+		"a Ballista still retreats inside its preferred-distance band",
+		retreat_anchor < -25.0
+	)
+	_check(
+		"archers, Scumbucket, and Scumqueen still close to their preferred distance",
+		archer_close > 20.0 and bucket_close > 20.0 and queen_close > 20.0,
+		"archer %.1f bucket %.1f queen %.1f" % [archer_close, bucket_close, queen_close]
+	)
 
 
 func _ranged_field(archer_speed: float, enemy_speed: float, archer_at: Vector2, enemy_at: Vector2, doctrine: int, count: int) -> BattleSimulation:

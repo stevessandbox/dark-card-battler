@@ -2028,6 +2028,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	# Flee is the existing defensive reaction. It still starts on the same
 	# health tick and replaces a planted attack. Anything else waits the clip out.
 	var panicking := _tick_flee(unit, dt)
+	var lost_target := false
 	if panicking:
 		unit.attack_motion_remaining = 0.0
 		_cancel_melee_strikes(unit.id)
@@ -2036,6 +2037,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	else:
 		# A dead target is dropped at once. The swing still finishes, and the
 		# next choice waits until that commitment ends.
+		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
 		if unit.invoking or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
 			return
@@ -2059,6 +2061,17 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 			return
 	elif unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
+	elif _is_ranged(unit):
+		var ranged_choice := _ranged_weapon_choice(unit, lost_target)
+		if ranged_choice != BattleUnit.NO_TARGET:
+			if unit.target_id != ranged_choice:
+				_retarget(unit, ranged_choice)
+				unit.stuck_time = 0.0
+				unit.sidestep_remaining = 0.0
+		elif not _has_valid_target(unit):
+			_retarget(unit, _find_nearest_enemy(unit))
+			unit.stuck_time = 0.0
+			unit.sidestep_remaining = 0.0
 	elif not _has_valid_target(unit):
 		_retarget(unit, _find_nearest_enemy(unit))
 		unit.stuck_time = 0.0
@@ -3352,12 +3365,14 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.sidestep_remaining = 0.0
 	_refresh_slime_slow(unit, dt)
 	var panicking := _tick_flee(unit, dt)
+	var lost_target := false
 	if panicking:
 		unit.attack_motion_remaining = 0.0
 		_cancel_melee_strikes(unit.id)
 		_release_charge_run(unit)
 		unit.cancel_invocation()
 	else:
+		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
 		if unit.invoking or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
 			return
@@ -3389,13 +3404,22 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		target_id = unit.target_id
 		defending = target_id != BattleUnit.OBJECTIVE_TARGET
 	else:
+		var ranged_choice := BattleUnit.NO_TARGET
+		if _is_ranged(unit):
+			ranged_choice = _ranged_weapon_choice(unit, lost_target)
 		var personal := _personal_threat(unit, group)
 		var proposal := BattleUnit.NO_TARGET
 		var local_contact := false
+		if ranged_choice != BattleUnit.NO_TARGET:
+			# In-range choice, including a siege engine leaving a farther shot.
+			# An empty result falls through to the lane search below.
+			proposal = ranged_choice
+			_empty_search_tick.erase(unit.id)
 		# A legal target, and a search that already found nobody, is kept until
 		# this soldier's reassessment slot. A dead target and a nearer threat
-		# inside the threat radius still search on this tick.
-		if not _hold_grouped_target(unit, group, personal):
+		# inside the threat radius still search on this tick. Ranged soldiers
+		# have already taken a weapon-reach target above, when one exists.
+		elif not _hold_grouped_target(unit, group, personal):
 			if may_chase:
 				proposal = _grouped_target(unit, group)
 				if flexible and proposal == BattleUnit.NO_TARGET:
@@ -4095,7 +4119,16 @@ func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
 		if step.length_squared() > 0.0001:
 			group.anchor += step
 		return
-	if on_station or not group.strategic_active or separation <= preferred + RANGED_HOLD_BAND:
+	# A siege engine holds once it can already fire, and closes only to weapon
+	# reach. An objective march and a protect order keep the preferred-distance
+	# rule. Other ranged blocks are unchanged.
+	var stopping := preferred
+	var hold_limit := preferred + RANGED_HOLD_BAND
+	var siege_reach := _living_siege_reach(group)
+	if siege_reach >= 0.0 and not group.strategic_objective and not group.strategic_defend:
+		stopping = siege_reach
+		hold_limit = siege_reach
+	if on_station or not group.strategic_active or separation <= hold_limit:
 		return
 	if _approach_stays_on_wall(group):
 		# Facing can sit parallel to a wall the line is already touching.
@@ -4105,7 +4138,7 @@ func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
 		return
 	var step := speed * dt
 	if separation < INF:
-		step = minf(step, maxf(0.0, separation - preferred))
+		step = minf(step, maxf(0.0, separation - stopping))
 	group.anchor += group.facing * step
 
 
@@ -4231,6 +4264,92 @@ func _nearest_hostile_point(group: FormationGroup) -> Vector2:
 				best = distance_sq
 				point = other.position
 	return point
+
+
+## Siege engines take the nearest hostile already inside weapon reach, including
+## when their current target can still be shot. Other ranged soldiers keep a
+## living target that is still in reach. A dead or missing target searches that
+## same in-range set before the caller falls back to its lane. Nobody in reach
+## keeps a living target so the soldier can still face them.
+func _ranged_weapon_choice(unit: BattleUnit, lost_target: bool = false) -> int:
+	if not _is_ranged(unit):
+		return BattleUnit.NO_TARGET
+	var living := _is_living_hostile_target(unit, unit.target_id)
+	if _is_siege(unit):
+		var nearest := _nearest_in_weapon_reach(unit)
+		if nearest != BattleUnit.NO_TARGET:
+			return nearest
+		if living:
+			return unit.target_id
+		return BattleUnit.NO_TARGET
+	# A soldier who has not acquired anyone yet keeps the lane search. A target
+	# that just died, or an id that no longer resolves, looks in weapon reach first.
+	if not living:
+		if lost_target:
+			return _nearest_in_weapon_reach(unit)
+		return BattleUnit.NO_TARGET
+	if _hostile_in_weapon_reach(unit, unit.target_id):
+		return unit.target_id
+	var alternate := _nearest_in_weapon_reach(unit)
+	if alternate != BattleUnit.NO_TARGET:
+		return alternate
+	return unit.target_id
+
+
+func _lost_hostile_target(unit: BattleUnit) -> bool:
+	var target_id := unit.target_id
+	if target_id == BattleUnit.NO_TARGET or target_id == BattleUnit.OBJECTIVE_TARGET:
+		return false
+	if target_id < 0 or target_id >= units.size():
+		return true
+	var other := units[target_id]
+	return not other.alive or other.team == unit.team
+
+
+func _is_siege(unit: BattleUnit) -> bool:
+	return unit.data != null and unit.data.classification_ids.has(&"siege")
+
+
+## Weapon reach of a living siege member. Negative when this block has none.
+func _living_siege_reach(group: FormationGroup) -> float:
+	var reach := -1.0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member.alive and _is_siege(member):
+			reach = maxf(reach, _attack_reach(member))
+	return reach
+
+
+func _is_living_hostile_target(unit: BattleUnit, target_id: int) -> bool:
+	if target_id < 0 or target_id >= units.size():
+		return false
+	var other := units[target_id]
+	return other.alive and other.team != unit.team
+
+
+func _hostile_in_weapon_reach(unit: BattleUnit, target_id: int) -> bool:
+	if target_id < 0 or target_id >= units.size():
+		return false
+	var other := units[target_id]
+	if not other.alive or other.team == unit.team:
+		return false
+	return _gap_between(unit, other) <= _attack_reach(unit)
+
+
+func _nearest_in_weapon_reach(unit: BattleUnit) -> int:
+	var reach := _attack_reach(unit)
+	var best_id := BattleUnit.NO_TARGET
+	var best_gap := INF
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var gap := _gap_between(unit, other)
+		if gap > reach:
+			continue
+		if _prefers_engagement(unit, other.id, gap, best_id, best_gap):
+			best_gap = gap
+			best_id = other.id
+	return best_id
 
 
 ## Shoot while in weapon range, and step toward the preferred distance without
