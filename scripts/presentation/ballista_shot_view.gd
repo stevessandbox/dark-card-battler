@@ -17,6 +17,9 @@ var projection: BattlefieldProjection
 var _flights: Array[Dictionary] = []
 var _lodged: Array[Sprite2D] = []
 var _dust: Array[BallistaImpactDust] = []
+## Ground scatter for each impact. It lives on the stage, under the soldiers,
+## and outlives the impact cloud. Restart and teardown remove it.
+var _remnants: Node2D
 
 
 static func muzzle_on(view: Node2D) -> Vector2:
@@ -85,6 +88,7 @@ func clear() -> void:
 	for dust in _dust:
 		if is_instance_valid(dust):
 			dust.queue_free()
+	_drop_remnants()
 	_flights.clear()
 	_lodged.clear()
 	_dust.clear()
@@ -137,6 +141,7 @@ func resolve(shot: Projectile) -> void:
 	add_child(dust)
 	dust.start()
 	_dust.append(dust)
+	_leave_remnant(shot.position)
 	_drop(shot.id)
 	bolt.queue_free()
 
@@ -225,6 +230,62 @@ func dust_anchor(index: int) -> Vector2:
 
 func dust_playing(index: int) -> bool:
 	return _dust[index].playing()
+
+
+func remnant_count() -> int:
+	if _remnants == null or not is_instance_valid(_remnants):
+		return 0
+	var count := 0
+	for child in _remnants.get_children():
+		if is_instance_valid(child) and not child.is_queued_for_deletion():
+			count += 1
+	return count
+
+
+func remnant_position(index: int) -> Vector2:
+	return _remnants.get_child(index).position
+
+
+func _exit_tree() -> void:
+	_drop_remnants()
+
+
+func _leave_remnant(impact: Vector2) -> void:
+	var host := _remnant_host()
+	if host == null or projection == null:
+		return
+	var sprite := Sprite2D.new()
+	sprite.name = "ImpactRemnant"
+	sprite.centered = true
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.z_index = 0
+	var atlas := AtlasTexture.new()
+	atlas.atlas = load(BallistaImpactDust.SHEET_PATH)
+	atlas.region = BallistaImpactDust.REMNANT_REGION
+	sprite.texture = atlas
+	sprite.scale = Vector2(DUST_SCALE, DUST_SCALE)
+	sprite.position = projection.project(impact + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(DUST_SCALE)
+	host.add_child(sprite)
+
+
+func _remnant_host() -> Node2D:
+	if _remnants != null and is_instance_valid(_remnants):
+		return _remnants
+	var stage := get_parent()
+	if stage == null:
+		return null
+	_remnants = Node2D.new()
+	_remnants.name = "ImpactRemnants"
+	# Same layer as the pools: after the battlefield fill, before soldiers.
+	_remnants.z_index = 0
+	stage.add_child(_remnants)
+	return _remnants
+
+
+func _drop_remnants() -> void:
+	if _remnants != null and is_instance_valid(_remnants):
+		_remnants.queue_free()
+	_remnants = null
 
 
 func _pose(record: Dictionary, shot: Projectile) -> void:

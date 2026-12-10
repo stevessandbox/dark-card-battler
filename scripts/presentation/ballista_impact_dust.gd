@@ -1,9 +1,9 @@
 class_name BallistaImpactDust
 extends AnimatedSprite2D
 ## One-shot Ballista impact dust. The sheet's first cell is the glitched
-## export and the last cell is empty. Playback keeps the opening burst, skips
-## the repeated billow, and holds the final rocks. Every frame uses the same
-## ground pixel, so the sheet's baseline does not jump.
+## export and the last cell is empty. Playback keeps the opening burst and
+## skips the repeated billow. The clip ends with its last frame. A separate
+## remnant keeps the ground rocks. Every frame uses the same ground pixel.
 
 
 const SHEET_PATH := "res://assets/units/solace_human/ballista/source/ballista_impact_original.png"
@@ -18,14 +18,14 @@ const REPEAT_AT := 11
 const SOURCE_FRAME_COUNT := 23
 const FRAME_COUNT := SOURCE_FRAME_COUNT - SKIPPED_PLAYBACK
 const PLAYBACK_FPS := 18.0
-## The debris frame stays up after its normal slot so the rocks can be read.
-const FINAL_HOLD := 0.45
-## The last cell is a thin scatter. Half scale plus nearest filtering leaves
-## only a few pixels, so that frame is drawn at full cell size on the same
-## ground pixel. Earlier frames keep the caller's scale.
-const FINAL_DRAW_SCALE := 1.0
 ## Texture pixel that sits on the ground for every frame. The frame centre is (128, 128).
 const SOURCE_ANCHOR := Vector2(128, 226)
+## Presentation-only drop. The combat impact and the lodged bolt stay put.
+const VISUAL_DROP := Vector2(0.0, 7.0)
+## Sheet cell 21's ground rocks. Its upper wisps stay in the cloud animation.
+## The crop starts 160 pixels into the cell, so the ground pixel is local (128, 66).
+const REMNANT_REGION := Rect2(256, 1184, 256, 96)
+const REMNANT_ANCHOR := Vector2(128, 66)
 const DEFAULT_SCALE := 1.0
 
 var anchor := Vector2.ZERO
@@ -61,7 +61,7 @@ func advance(delta: float) -> void:
 	if not _playing:
 		return
 	_elapsed += maxf(delta, 0.0)
-	var duration := FRAME_COUNT / PLAYBACK_FPS + FINAL_HOLD
+	var duration := FRAME_COUNT / PLAYBACK_FPS
 	if _elapsed >= duration:
 		_playing = false
 		_elapsed = duration
@@ -85,7 +85,7 @@ func playback_frame() -> int:
 
 
 func playback_progress() -> float:
-	var duration := FRAME_COUNT / PLAYBACK_FPS + FINAL_HOLD
+	var duration := FRAME_COUNT / PLAYBACK_FPS
 	if duration <= 0.0:
 		return 0.0
 	return clampf(_elapsed / duration, 0.0, 1.0)
@@ -95,23 +95,23 @@ func playing() -> bool:
 	return _playing
 
 
-func drawn_scale() -> float:
-	if visible and frame == FRAME_COUNT - 1:
-		return maxf(preview_scale, FINAL_DRAW_SCALE)
-	return preview_scale
-
-
 func apply_pose() -> void:
 	if projection == null:
 		return
-	var drawn := drawn_scale()
-	scale = Vector2(drawn, drawn)
-	position = projection.project(anchor, anchor_height) + anchor_shift(drawn)
+	scale = Vector2(preview_scale, preview_scale)
+	position = projection.project(anchor + VISUAL_DROP, anchor_height) + anchor_shift(preview_scale)
 
 
 ## Local shift that puts SOURCE_ANCHOR on the sprite origin at the given scale.
 static func anchor_shift(sprite_scale: float) -> Vector2:
 	return _anchor_shift(SOURCE_ANCHOR, sprite_scale)
+
+
+## Puts REMNANT_ANCHOR on the sprite origin for a centred crop of REMNANT_REGION.
+static func remnant_shift(sprite_scale: float) -> Vector2:
+	var centre := REMNANT_REGION.size * 0.5
+	var delta := REMNANT_ANCHOR - centre
+	return Vector2(-delta.x * sprite_scale, -delta.y * sprite_scale)
 
 
 static func _anchor_shift(point: Vector2, sprite_scale: float) -> Vector2:

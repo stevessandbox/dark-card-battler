@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 9 December 2026 (updated with linked Slave death, moving-unit avoidance, Scumqueen footprint investigation, world-space scaling and fog-of-war direction)*
+*Last consolidated: 11 December 2026 (updated with Ballista combat/presentation integration and current visual follow-ups)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,360 checks, 0 failed (after linked Slave death and moving-unit avoidance improvements; subsequent Scumqueen footprint adjustment is pending).
+-   **Latest reported test result:** 1,532 checks, 0 failed (after Ballista wheel-art and presentation updates; the latest near-wheel dust and persistent impact-remnant visual task is in progress).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -1240,17 +1240,49 @@ scale independently while preserving a consistent ground anchor.
       winding/stabilising work.
 - [x] Use the final frame of the Ballista death animation as its static
       battlefield wreck; no separate wreck illustration is required.
-- [ ] Integrate the Ballista artwork and animations into Godot.
+- [x] Integrate the Ballista artwork and animations into Godot through
+      the shared unit-presentation pipeline. The Ballista has idle, walk,
+      attack, hit and death clips; the death clip's final frame is used as
+      the static wreck state.
+- [x] Configure the Ballista's projectile release through the ranged
+      projectile system. The firing animation releases on its configured
+      event/frame, independently of projectile travel and impact.
+- [x] Add the Ballista projectile profile and combat integration:
+      720 logical px/s projectile speed, 56px arc height, 800px attack
+      range, 250px preferred distance, 4s cooldown, and a 125px splash
+      radius. These are current working values, not necessarily final
+      balance.
+- [x] Implement primary-target damage and reduced splash damage to
+      eligible nearby enemies, preserving friendly protection and the
+      existing combat damage pipeline.
+- [x] Integrate the lodged bolt and transient impact-cloud presentation.
+      The bolt remains independently of the transient dust animation.
+- [x] Add wheel-dust emitters for both wheels, triggered during movement
+      rather than while the Ballista is stationary and firing.
+- [x] Enlarge the foreground/near wheel by 18% and lower it by 4 source
+      pixels across all 48 frames in idle, walk, attack, hit and death.
+      Update the Ballista presentation ground offset to 105 and the near-
+      wheel dust anchor to match the revised artwork. The rear wheel,
+      chassis and crew remain unchanged.
+- [ ] Fix near-wheel dust visibility in the actual battle scene. The
+      far-wheel puff is visible, but the near-wheel puff is still obscured
+      by the foreground tire. Adjust its presentation/depth and spread so
+      dust visibly emerges around the tire without making it appear to
+      float over the wheel. Keep the far-wheel effect working.
+- [ ] Add persistent impact remnants around each lodged Ballista bolt.
+      Keep the current impact cloud transient, then leave a small static
+      scatter of dirt/rocks around the bolt's ground-entry point. Remnants
+      should remain for the rest of that battle, be independently created
+      for each impact, sit on the ground layer beneath units, and clear
+      on battle restart/teardown. Verify at normal gameplay zoom.
+- [ ] On a Ballista hit, combine the target's hit reaction with separate
+      knockback/displacement. The proposed direction is heavy directional
+      knockback on the direct-hit target and lighter directional knockback
+      on splash victims, with displacement reduced by unit size/armour.
+      Exact values and implementation remain undecided; do not implement
+      until the current visual follow-ups are complete.
 - [ ] Clean up the small stray white line in the Ballista idle sheet
       during sprite processing if it remains visible.
-- [ ] Configure the Ballista's release frame/event through the shared
-      ranged-projectile system; spawn its projectile independently from
-      the firing animation.
-- [ ] On a Ballista hit, combine the target's hit reaction with a separate
-      knockback/displacement effect; tune displacement by unit size and
-      resistance rather than baking movement into the hit animation.
-- [ ] After the Ballista death animation, hold/use its final frame as the
-      static wreck state.
 
 
 -   [ ] Add a reusable bloodstain presentation system that can be

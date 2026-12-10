@@ -8577,11 +8577,14 @@ func _test_ballista_battle() -> void:
 	walker_body.play(&"walk")
 	attached.follow(walker, walker_body, 0.4)
 	var first_puff: Node2D = attached.get_child(0) as Node2D
-	var near_wheel: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0])
+	var near_contact: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0])
+	var near_emerged: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0] + BallistaWheelDust.NEAR_EMERGE)
 	var puff_layer := _canvas_layer(first_puff)
-	var rolling: bool = attached.spawned_count() == 1 and first_puff != null and first_puff.position.is_equal_approx(near_wheel) and near_wheel.x > 0.0 and first_puff.z_index == 0 and attached.z_index < 0 and puff_layer == 0 and is_equal_approx(first_puff.scale.x, BallistaWheelDust.PUFF_SCALE)
+	var rolling: bool = attached.spawned_count() == 1 and first_puff != null and first_puff.position.is_equal_approx(near_emerged) and not first_puff.position.is_equal_approx(near_contact) and near_contact.x > 0.0 and first_puff.z_index == 0 and attached.z_index < 0 and puff_layer == 0 and is_equal_approx(first_puff.scale.x, BallistaWheelDust.PUFF_SCALE)
 	attached.follow(walker, walker_body, 0.9)
-	var both_wheels: bool = attached.spawned_count() == 2
+	var far_puff: Node2D = attached.get_child(1) as Node2D
+	var far_wheel: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[1])
+	var both_wheels: bool = attached.spawned_count() == 2 and far_puff != null and far_puff.position.is_equal_approx(far_wheel)
 	walker_body.play(&"attack")
 	attached.follow(walker, walker_body, 3.0)
 	var planted_quiet: bool = attached.spawned_count() == 2 and attached.puff_count() == 0
@@ -8643,8 +8646,8 @@ func _test_ballista_battle() -> void:
 		var impact_dust: BallistaImpactDust = layer.get_node("ImpactDust")
 		if impact_dust.playback_frame() == BallistaImpactDust.FRAME_COUNT:
 			on_last += 1.0 / 60.0
-			var planted: Vector2 = layer.projection.project(impact_dust.anchor) + BallistaImpactDust.anchor_shift(impact_dust.drawn_scale())
-			if not impact_dust.position.is_equal_approx(planted) or not is_equal_approx(impact_dust.scale.x, BallistaImpactDust.FINAL_DRAW_SCALE):
+			var planted: Vector2 = layer.projection.project(impact_dust.anchor + BallistaImpactDust.VISUAL_DROP, impact_dust.anchor_height) + BallistaImpactDust.anchor_shift(impact_dust.preview_scale)
+			if not impact_dust.position.is_equal_approx(planted) or not is_equal_approx(impact_dust.scale.x, impact_dust.preview_scale):
 				grounded = false
 	var second := Projectile.new()
 	second.id = 2
@@ -8658,15 +8661,20 @@ func _test_ballista_battle() -> void:
 	second.active = false
 	layer.launch(second, Vector2.INF)
 	layer.resolve(second)
-	var again: bool = layer.dust_count() == 1 and layer.lodged_count() == 2
+	var again: bool = layer.dust_count() == 1 and layer.lodged_count() == 2 and layer.remnant_count() == 2
 	layer.present([], 3.0)
 	var orphans := 0
 	for child in layer.get_children():
 		if str(child.name) == "ImpactDust" and not child.is_queued_for_deletion():
 			orphans += 1
+	var stayed: bool = layer.dust_count() == 0 and layer.remnant_count() == 2 and layer.lodged_count() == 2
+	var remnant_ground: Vector2 = layer.projection.project(second.position + BallistaImpactDust.VISUAL_DROP, 0.0) + BallistaImpactDust.remnant_shift(0.5)
+	var remnant_planted: bool = stayed and layer.remnant_position(1).is_equal_approx(remnant_ground)
+	layer.clear()
+	var wiped: bool = layer.remnant_count() == 0 and layer.lodged_count() == 0 and layer.dust_count() == 0
 	_check(
-		"impact debris stays for its hold, then clears, and a second impact is independent",
-		early and grounded and on_last >= BallistaImpactDust.FINAL_HOLD and layer.dust_count() == 0 and again and layer.lodged_count() == 2 and orphans == 0,
+		"the impact cloud ends with its animation and each impact keeps its own ground debris",
+		early and grounded and on_last > 0.0 and on_last < 0.2 and again and orphans == 0 and remnant_planted and wiped,
 		"held %.3f" % on_last
 	)
 	layer.free()
@@ -8743,24 +8751,24 @@ func _test_ballista_impact_field() -> void:
 			followed = false
 		field.advance(1.0 / BallistaImpactDust.PLAYBACK_FPS)
 	var finished: bool = field.playback_frame() == BallistaImpactDust.FRAME_COUNT and dust.visible and field.playing()
-	field.advance(BallistaImpactDust.FINAL_HOLD * 0.5)
-	var held: bool = field.playback_frame() == BallistaImpactDust.FRAME_COUNT and dust.visible and dust.position.is_equal_approx(field.projection.project(field.anchor) + BallistaImpactDust.anchor_shift(field.preview_scale))
-	field.advance(BallistaImpactDust.FINAL_HOLD * 0.5 + 1.0 / BallistaImpactDust.PLAYBACK_FPS + 0.02)
+	field.advance(0.5 / BallistaImpactDust.PLAYBACK_FPS)
+	var held: bool = field.playback_frame() == BallistaImpactDust.FRAME_COUNT and dust.visible and field.playing() and is_equal_approx(dust.scale.x, field.preview_scale) and dust.position.is_equal_approx(field.projection.project(field.anchor + BallistaImpactDust.VISUAL_DROP) + BallistaImpactDust.anchor_shift(field.preview_scale))
+	field.advance(1.0 / BallistaImpactDust.PLAYBACK_FPS)
 	var cleared: bool = field.playback_frame() == 0 and not dust.visible and not field.playing() and is_equal_approx(field.playback_progress(), 1.0)
 	_key(field, KEY_SPACE)
 	var replayed: bool = field.playback_frame() == 1 and dust.visible and is_equal_approx(field.playback_progress(), 0.0)
 	_check(
-		"space plays the shortened impact, holds the debris, and replays",
+		"space plays the shortened impact, ends with the clip, and replays",
 		followed and finished and held and cleared and replayed
 	)
 	for _step in 5:
 		_key(field, KEY_MINUS)
-	var reduced: Vector2 = field.projection.project(field.anchor) + field.anchor_shift(0.5)
+	var reduced: Vector2 = field.projection.project(field.anchor + BallistaImpactDust.VISUAL_DROP) + field.anchor_shift(0.5)
 	var scaled := is_equal_approx(field.preview_scale, 0.5) and is_equal_approx(dust.scale.x, 0.5) and dust.position.is_equal_approx(reduced)
 	_key(field, KEY_RIGHT)
 	_key(field, KEY_DOWN)
 	var moved_anchor: bool = field.anchor.is_equal_approx(Vector2(640.0 + BattlefieldMeasure.PIXELS_PER_TILE, 400.0 + BattlefieldMeasure.PIXELS_PER_TILE))
-	var planted: Vector2 = field.projection.project(field.anchor) + field.anchor_shift(field.preview_scale)
+	var planted: Vector2 = field.projection.project(field.anchor + BallistaImpactDust.VISUAL_DROP) + field.anchor_shift(field.preview_scale)
 	var tracked := dust.position.is_equal_approx(planted) and camera.position.is_equal_approx(field.projection.project(field.anchor)) and is_equal_approx(camera.zoom.x, 1.0)
 	_key(field, KEY_R)
 	var restored: bool = field.playback_frame() == 0 and not dust.visible and is_equal_approx(field.preview_scale, 1.0) and field.anchor == Vector2(640, 400) and is_equal_approx(field.playback_progress(), 0.0)
@@ -8830,8 +8838,8 @@ func _test_ballista_projectile_field() -> void:
 	var buried_angle: float = field.embedded_rotation(0)
 	var buried_scale: float = field.embedded_scale(0)
 	var buried_entry: Vector2 = buried_at + BallistaBolt.world_offset(buried_angle, buried_scale, BallistaBolt.ENTRY_LOCAL)
-	var lodged: bool = field.embedded_count() == 1 and field.impact_playing() and field.embedded_visible(0) and field.embedded_clipped(0) and is_equal_approx(buried_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(buried_angle, bolt.rotation) and buried_at.is_equal_approx(bolt.position) and buried_entry.distance_to(impact_at) < 1.0 and is_equal_approx(field.impact_scale(), 0.5) and field.impact_position(0).is_equal_approx(impact_at + BallistaImpactDust.anchor_shift(0.5)) and is_equal_approx(field.impact_height(), 24.0)
-	field.advance_impacts(BallistaImpactDust.FRAME_COUNT / BallistaImpactDust.PLAYBACK_FPS + BallistaImpactDust.FINAL_HOLD + 0.02)
+	var lodged: bool = field.embedded_count() == 1 and field.impact_playing() and field.embedded_visible(0) and field.embedded_clipped(0) and is_equal_approx(buried_scale, BallistaBolt.DEFAULT_SCALE) and is_equal_approx(buried_angle, bolt.rotation) and buried_at.is_equal_approx(bolt.position) and buried_entry.distance_to(impact_at) < 1.0 and is_equal_approx(field.impact_scale(), 0.5) and field.impact_position(0).is_equal_approx(field.projection.project(field.target_point() + BallistaImpactDust.VISUAL_DROP, field.impact_height()) + BallistaImpactDust.anchor_shift(0.5)) and is_equal_approx(field.impact_height(), 24.0)
+	field.advance_impacts(BallistaImpactDust.FRAME_COUNT / BallistaImpactDust.PLAYBACK_FPS + 0.02)
 	var settled: bool = lodged and field.embedded_count() == 1 and field.embedded_visible(0) and not field.impact_playing()
 	body.frame = body.sprite_frames.get_frame_count(&"attack") - 1
 	body.emit_signal("animation_finished")

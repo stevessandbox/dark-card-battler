@@ -17,6 +17,9 @@ const FRAME_CENTER := Vector2(128.0, 128.0)
 ## centred at x=159. The puff sits three pixels above that ink. The far tire
 ## is unchanged and still meets the ground around x=200, row 225.
 const WHEELS: Array[Vector2] = [Vector2(159.0, 229.0), Vector2(200.0, 225.0)]
+## The near puff is centred on the contact, so the enlarged tire covers it.
+## Shift that puff toward the open side of the tire. The far puff stays put.
+const NEAR_EMERGE := Vector2(-30.0, 0.0)
 
 var _spawned := 0
 var _cooldowns: Array[float] = [0.35, 1.2]
@@ -43,7 +46,10 @@ func follow(unit: BattleUnit, body: UnitBattleSprite, delta: float) -> void:
 		if _cooldowns[index] > 0.0:
 			continue
 		_cooldowns[index] = INTERVAL
-		_spawn(body, WHEELS[index])
+		var pixel := WHEELS[index]
+		if index == 0:
+			pixel += NEAR_EMERGE
+		_spawn(body, pixel)
 
 
 func _spawn(body: UnitBattleSprite, pixel: Vector2) -> void:
