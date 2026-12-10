@@ -30,6 +30,7 @@ folder = "attack"
 file_prefix = "solace_ballista_attack"
 first_frame = 1
 last_frame = 9
+skipped_frames = PackedInt32Array(5)
 fps = 11.0
 loop = false
 

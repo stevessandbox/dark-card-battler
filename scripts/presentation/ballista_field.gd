@@ -142,8 +142,10 @@ func _lab_problem() -> String:
 	if sprite == null or sprite.presentation == null:
 		return "missing sprite"
 	var frames := sprite.sprite_frames
-	if frames.get_frame_count(&"idle") != 9 or frames.get_frame_count(&"walk") != 12 or frames.get_frame_count(&"attack") != 9 or frames.get_frame_count(&"hit") != 9 or frames.get_frame_count(&"death") != 9:
+	if frames.get_frame_count(&"idle") != 9 or frames.get_frame_count(&"walk") != 12 or frames.get_frame_count(&"attack") != 8 or frames.get_frame_count(&"hit") != 9 or frames.get_frame_count(&"death") != 9:
 		return "missing frames"
+	if not frames.get_frame_texture(&"attack", 3).resource_path.ends_with("solace_ballista_attack_04.png") or not frames.get_frame_texture(&"attack", 4).resource_path.ends_with("solace_ballista_attack_06.png") or not is_equal_approx(frames.get_frame_duration(&"attack", 4), 2.0):
+		return "attack frame 5 is still shown"
 	if not frames.get_animation_loop(&"idle") or not frames.get_animation_loop(&"walk") or frames.get_animation_loop(&"attack") or frames.get_animation_loop(&"hit") or frames.get_animation_loop(&"death"):
 		return "loop flags"
 	if sprite.presentation.clip(&"attack").release_frame != 0:

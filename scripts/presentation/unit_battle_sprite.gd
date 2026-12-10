@@ -795,13 +795,23 @@ static func _shared_frames(source: UnitPresentation) -> SpriteFrames:
 		var split := entry.loop_from_frame > entry.first_frame and entry.loop_from_frame <= entry.last_frame
 		if not split:
 			var textures: Array[Texture2D] = []
+			var durations: Array[float] = []
+			var held := 0.0
 			for index in range(entry.first_frame, entry.last_frame + 1):
+				if entry.skips_frame(index):
+					held += 1.0
+					continue
 				var texture := _load_frame(source, entry, index)
-				if texture != null:
-					textures.append(texture)
+				if texture == null:
+					continue
+				textures.append(texture)
+				durations.append(1.0 + held)
+				held = 0.0
+			if held > 0.0 and not durations.is_empty():
+				durations[durations.size() - 1] += held
 			if textures.is_empty():
 				continue
-			_add(built, entry.animation, textures, entry.fps, entry.loop)
+			_add(built, entry.animation, textures, entry.fps, entry.loop, durations)
 			continue
 		var intro: Array[Texture2D] = []
 		for intro_index in range(entry.first_frame, entry.loop_from_frame):
@@ -844,14 +854,17 @@ static func _intro_base(animation_name: StringName) -> StringName:
 	return StringName(text.trim_suffix("_intro"))
 
 
-static func _add(frames: SpriteFrames, animation_name: StringName, textures: Array[Texture2D], fps: float, looping: bool) -> void:
+static func _add(frames: SpriteFrames, animation_name: StringName, textures: Array[Texture2D], fps: float, looping: bool, durations: Array[float] = []) -> void:
 	if frames.has_animation(animation_name):
 		return
 	frames.add_animation(animation_name)
 	frames.set_animation_speed(animation_name, fps)
 	frames.set_animation_loop(animation_name, looping)
-	for texture in textures:
-		frames.add_frame(animation_name, texture)
+	for index in textures.size():
+		var duration := 1.0
+		if index < durations.size():
+			duration = durations[index]
+		frames.add_frame(animation_name, textures[index], duration)
 
 
 static func _load_frame(source: UnitPresentation, entry: UnitClip, index: int) -> Texture2D:

@@ -12,6 +12,9 @@ extends Resource
 @export var file_prefix: String = ""
 @export var first_frame: int = 1
 @export var last_frame: int = 1
+## 1-based file numbers left out of playback. The file stays on disk. Its time
+## is added to the next frame that is shown, so the clip keeps the same length.
+@export var skipped_frames: PackedInt32Array = PackedInt32Array()
 @export var fps: float = 8.0
 @export var loop: bool = false
 ## 1-based file index where a repeating section starts. Zero keeps the whole clip
@@ -36,3 +39,7 @@ extends Resource
 ## Full res path of the sheet. Empty uses frame_root/folder/file_prefix.png.
 ## Set this when the sheet stays outside the animation folder.
 @export var sheet_path: String = ""
+
+
+func skips_frame(index: int) -> bool:
+	return skipped_frames.has(index)
