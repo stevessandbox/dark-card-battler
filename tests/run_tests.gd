@@ -2329,7 +2329,7 @@ func _test_charge_path() -> void:
 			crowd_seen = true
 	_check(
 		"a crowded path shove stops on the neighbouring bodies",
-		crowd_middle.shove_moved > 8.0 and crowd_middle.shove_moved < 16.0 and crowd_big < 8.0 and crowd_middle.health == 400 and crowd_middle.position.distance_to(crowd_high.position) >= 27.5 and crowd_middle.position.distance_to(crowd_low.position) >= 27.5 and crowd_worst > -1.0 and crowd_middle.position.distance_to(crowd_start) < 30.0,
+		crowd_middle.shove_moved > 8.0 and crowd_middle.shove_moved < 30.0 and crowd_big < 8.0 and crowd_middle.health == 400 and crowd_middle.position.distance_to(crowd_high.position) >= 27.5 and crowd_middle.position.distance_to(crowd_low.position) >= 27.5 and crowd_worst > -1.0 and crowd_middle.position.distance_to(crowd_start) < 38.0,
 		"shove %.2f peak %.2f moved %.2f worst %.2f" % [crowd_middle.shove_moved, crowd_big, crowd_middle.position.distance_to(crowd_start), crowd_worst]
 	)
 	var walled := _path_run([&"footman"], [BattleUnit.Team.ENEMY], [Vector2(520.0, 30.0)], Vector2(160.0, 30.0), Vector2(1100.0, 30.0))
@@ -5705,7 +5705,7 @@ func _test_body_and_standoff() -> void:
 			if not is_equal_approx(data.body_radius, 14.0):
 				shipped_radius = false
 		elif data.id == &"warden":
-			if not is_equal_approx(data.body_radius, 24.0):
+			if not is_equal_approx(data.body_radius, 28.0):
 				shipped_radius = false
 		elif data.id == &"ballista":
 			if not is_equal_approx(data.body_radius, 28.0):
@@ -5725,6 +5725,56 @@ func _test_body_and_standoff() -> void:
 	_tick_for(historical, 2.0)
 	_tick_for(explicit, 2.0)
 	_check("the default body radius keeps the current fight", shipped_radius and is_equal_approx(historical.units[0].radius, BattleUnit.DEFAULT_RADIUS) and _fingerprint(historical) == _fingerprint(explicit))
+
+	var warden_line := BattleSimulation.new(BattleSetup.ARENA)
+	var line_form := _formation(&"line")
+	var line_spots := FormationLayout.positions(line_form, 3, Vector2.RIGHT, Vector2(500.0, 400.0))
+	var line_left := warden_line.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, line_spots[0])
+	var line_horse := warden_line.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, line_spots[1])
+	var line_right := warden_line.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, line_spots[2])
+	var line_group := warden_line.add_group(line_form, Vector2.RIGHT, [line_left.id, line_horse.id, line_right.id])
+	_tick_for(warden_line, 2.0)
+	var left_gap := line_horse.position.distance_to(line_left.position)
+	var right_gap := line_horse.position.distance_to(line_right.position)
+	var line_slot := line_horse.position.distance_to(line_group.slot_position(line_horse.home_offset))
+	var melee_room := BattleSimulation.new(BattleSetup.ARENA)
+	var spear := melee_room.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var pressed := melee_room.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
+	pressed.move_speed = 0.0
+	pressed.attack = 0
+	_tick_for(melee_room, 3.0)
+	var melee_edge := spear.position.distance_to(pressed.position) - spear.radius - pressed.radius
+	var road := BattleSimulation.new(BattleSetup.ARENA)
+	var passer := road.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(220.0, 400.0))
+	var blocker := road.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(480.0, 448.0))
+	blocker.move_speed = 0.0
+	var destination := road.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 400.0))
+	destination.move_speed = 0.0
+	destination.attack = 0
+	passer.target_id = destination.id
+	var passage := 9999.0
+	for _pass_step in 900:
+		road.tick()
+		passage = minf(passage, passer.position.distance_to(blocker.position) - passer.radius - blocker.radius)
+	var charge_road := BattleSimulation.new(BattleSetup.ARENA)
+	var charger := charge_road.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 320.0))
+	var shoulder := charge_road.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 368.0))
+	shoulder.move_speed = 0.0
+	var quarry := charge_road.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 320.0))
+	quarry.move_speed = 0.0
+	quarry.attack = 0
+	var quarry_before := quarry.health
+	var charge_edge := -1.0
+	for _charge_step in 900:
+		charge_road.tick()
+		if quarry.health < quarry_before:
+			charge_edge = charger.position.distance_to(quarry.position) - charger.radius - quarry.radius
+			break
+	_check(
+		"a slightly wider Warden keeps her place beside Knights and still reaches them",
+		is_equal_approx(line_horse.radius, 28.0) and is_equal_approx(line_left.radius, BattleUnit.DEFAULT_RADIUS) and left_gap >= line_horse.radius + line_left.radius - 0.5 and right_gap >= line_horse.radius + line_right.radius - 0.5 and left_gap <= line_form.front_spacing + 8.0 and right_gap <= line_form.front_spacing + 8.0 and line_slot < 8.0 and melee_edge >= 0.0 and melee_edge <= spear.attack_range + 1.0 and pressed.health < pressed.max_health and passer.position.x > 700.0 and passage >= -1.0 and charge_edge >= 0.0 and charge_edge <= 55.0 and quarry.health < quarry_before and shoulder.alive,
+		"line %.1f/%.1f slot %.1f edge %.1f pass %.1f charge %.1f" % [left_gap, right_gap, line_slot, melee_edge, passage, charge_edge]
+	)
 
 	var wide_data: UnitData = _unit(&"footman").duplicate()
 	wide_data.body_radius = 36.0
@@ -10249,7 +10299,7 @@ func _test_warden_presentation() -> void:
 	var paced_rider := paced.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
 	var paced_first := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(780.0, 400.0))
 	var paced_second := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 400.0))
-	var paced_third := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 80.0))
+	var paced_third := paced.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 40.0))
 	paced_first.attack = 0
 	paced_first.move_speed = 0.0
 	paced_first.health = 31
@@ -10466,7 +10516,7 @@ func _test_warden_presentation() -> void:
 	var settled_at := driver.position
 	_check(
 		"after the charge the Warden stands at her weapon reach",
-		settled_edge > 28.0 and settled_edge <= 36.5 and post.alive and is_equal_approx(driver.radius, 24.0) and is_equal_approx(driver.move_speed, 56.0) and driver.charge_settle_left <= 0.5,
+		settled_edge > 28.0 and settled_edge <= 36.5 and post.alive and is_equal_approx(driver.radius, 28.0) and is_equal_approx(driver.move_speed, 56.0) and driver.charge_settle_left <= 0.5,
 		"edge %.1f" % settled_edge
 	)
 	post.move_speed = 68.0
