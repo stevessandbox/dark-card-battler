@@ -27,10 +27,13 @@ const BAR_SIZE := Vector2(24.0, 4.0)
 const BAR_GAP := 6.0
 ## One text line above the health bar. The damage number uses it only while Charm shows.
 const CHARM_LINE := 14.0
+## Space between the Charm line and the bottom of the charge symbol.
+## 7px keeps that 18px symbol on its existing centre.
+const OVERHEAD_GAP := 7.0
 const CHARM_FONT_SIZE := 12
 const CHARM_COLOR := Color(0.98, 0.45, 0.72)
-## Symbol shown over a charge target. The texture is the artwork; this view only decides when it is shown.
-const CHARGE_MARK := preload("res://data/presentation/charge_target_mark.tres")
+## The charge target used to draw a small gold symbol. The animated victim
+## indicator now uses the same commitment, so the gold symbol is not painted.
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
@@ -96,6 +99,20 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	add_child(_floater)
 	_place_floater()
 	queue_redraw()
+
+
+func battle_unit_id() -> int:
+	if _unit == null:
+		return BattleUnit.NO_TARGET
+	return _unit.id
+
+
+func body_crown() -> float:
+	if _sprite != null and _sprite.presentation != null:
+		return _sprite.visual_crown()
+	if _unit != null:
+		return _unit.radius
+	return BattleUnit.DEFAULT_RADIUS
 
 
 func unit_facing() -> Vector2:
@@ -392,18 +409,17 @@ func _charge_committed() -> bool:
 	return _unit.charge_moving or _unit.charge_closing or _unit.charge_hold > 0.0 or _unit.charge_trot_left > 0.0
 
 
-## The configured symbol, centered above the health bar and the Charm line.
-func _paint_charge_mark(canvas: CanvasItem, crown: float) -> void:
-	var marked := shows_charge_mark()
-	_charge_marked = marked
-	if not marked:
-		return
-	var art := CHARGE_MARK as ChargeTargetMark
-	if art == null or art.texture == null:
-		return
+## Centre of a symbol whose bottom clears the health bar and the Charm line.
+## The charge symbol's 18px size lands on the centre it has always used.
+static func overhead_mark_center(crown: float, mark_height: float) -> Vector2:
 	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
-	var origin := Vector2(0.0, bar_top - CHARM_LINE - 16.0)
-	canvas.draw_texture_rect(art.texture, Rect2(origin - art.size * 0.5, art.size), false)
+	return Vector2(0.0, bar_top - CHARM_LINE - OVERHEAD_GAP - mark_height * 0.5)
+
+
+## Records whether this body is the committed charge target. The picture is the
+## victim indicator on the status node, in the same overhead slot.
+func _paint_charge_mark(_canvas: CanvasItem, _crown: float) -> void:
+	_charge_marked = shows_charge_mark()
 
 
 func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:

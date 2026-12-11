@@ -25,7 +25,7 @@ func _ready() -> void:
 		if problem.is_empty():
 			problem = await _playback_problem()
 		if problem.is_empty():
-			print("chieftain death lab: 17 frames at 12 fps, corpse held")
+			print("chieftain death lab: 25 frames at 12 fps, corpse held")
 			get_tree().quit(0)
 		else:
 			push_error("chieftain death lab: %s" % problem)
@@ -132,7 +132,8 @@ func _refresh_status() -> void:
 		facing = "left"
 	var frame_text := sprite.animation
 	if sprite.animation == &"death":
-		frame_text = "death %d / 17" % [sprite.frame + 1]
+		var death_count := sprite.sprite_frames.get_frame_count(&"death") if sprite.sprite_frames != null else 0
+		frame_text = "death %d / %d" % [sprite.frame + 1, death_count]
 	var zoom_text := "battle size"
 	if _zoom > 1.5:
 		zoom_text = "closer"
@@ -156,8 +157,8 @@ func _lab_problem() -> String:
 	var sprite := _sprite()
 	if sprite == null or sprite.sprite_frames == null or sprite.presentation == null:
 		return "the Chieftain sprite did not load"
-	if sprite.sprite_frames.get_frame_count(&"death") != 17:
-		return "death is not 17 frames"
+	if sprite.sprite_frames.get_frame_count(&"death") != 25:
+		return "death is not 25 frames"
 	if not is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 12.0):
 		return "death is not 12 fps"
 	if sprite.sprite_frames.get_animation_loop(&"death"):
@@ -167,13 +168,13 @@ func _lab_problem() -> String:
 	if not is_equal_approx(sprite.presentation.visual_scale, 0.5):
 		return "presentation scale is not the battle scale"
 	var first := sprite.sprite_frames.get_frame_texture(&"death", 0)
-	var last := sprite.sprite_frames.get_frame_texture(&"death", 16)
+	var last := sprite.sprite_frames.get_frame_texture(&"death", 24)
 	if first == null or last == null:
 		return "death frames are missing"
 	if not first.resource_path.ends_with("goblin_chieftain_death_01.png"):
 		return "death does not start on frame 1"
-	if not last.resource_path.ends_with("goblin_chieftain_death_17.png"):
-		return "death does not end on frame 17"
+	if not last.resource_path.ends_with("goblin_chieftain_death_25.png"):
+		return "death does not end on frame 25"
 	return ""
 
 
@@ -182,20 +183,20 @@ func _playback_problem() -> String:
 	begin_death()
 	if sprite.animation != &"death" or sprite.frame != 0:
 		return "death did not start on the first frame"
-	# The clip is 17 frames at 12 fps, about 1.42s. The shared fade is 0.7s.
+	# The clip is 25 frames at 12 fps, about 2.08s. The shared fade is 0.7s.
 	# Waiting past both shows that the corpse is still the last frame.
-	await get_tree().create_timer(1.8).timeout
+	await get_tree().create_timer(2.4).timeout
 	if not corpse_visible():
 		return "the corpse was hidden"
-	if sprite.animation != &"death" or sprite.frame != 16:
-		return "death did not hold frame 17"
+	if sprite.animation != &"death" or sprite.frame != 24:
+		return "death did not hold frame 25"
 	if not is_equal_approx(sprite.modulate.a, 1.0):
 		return "the corpse faded"
 	if not is_equal_approx(sprite.scale.x, 0.5):
 		return "the body scale changed during death"
 	await get_tree().create_timer(0.4).timeout
-	if not corpse_visible() or sprite.animation != &"death" or sprite.frame != 16:
-		return "the corpse left frame 17"
+	if not corpse_visible() or sprite.animation != &"death" or sprite.frame != 24:
+		return "the corpse left frame 25"
 	if not is_equal_approx(sprite.modulate.a, 1.0):
 		return "the corpse faded after the clip"
 	_restart()

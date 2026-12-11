@@ -50,7 +50,7 @@ animation = &"death"
 folder = "death"
 file_prefix = "goblin_chieftain_death"
 first_frame = 1
-last_frame = 17
+last_frame = 25
 fps = 12.0
 loop = false
 

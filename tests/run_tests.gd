@@ -134,6 +134,7 @@ func _run() -> void:
 	_test_hobgoblin()
 	_test_business_gobber()
 	_test_blood_rain()
+	_test_victim_indicator()
 	_test_slimebug_flee()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
@@ -13019,6 +13020,160 @@ func _test_business_gobber() -> void:
 	knight_view.queue_free()
 
 
+func _test_victim_indicator() -> void:
+	print("--- victim indicator ---")
+	var frames := VictimIndicator.frames()
+	var first := frames.get_frame_texture(&"entrance", 0) as AtlasTexture
+	var last := frames.get_frame_texture(&"entrance", VictimIndicator.FRAME_COUNT - 1) as AtlasTexture
+	var sheet_end := Vector2(VictimIndicator.COLUMNS - 1, VictimIndicator.FRAME_COUNT / float(VictimIndicator.COLUMNS) - 1.0) * VictimIndicator.FRAME_SIZE
+	var regions_ok := frames.get_frame_count(&"entrance") == VictimIndicator.FRAME_COUNT and not frames.get_animation_loop(&"entrance") and is_equal_approx(frames.get_animation_speed(&"entrance"), VictimIndicator.PLAYBACK_FPS)
+	regions_ok = regions_ok and first != null and last != null and first.region == Rect2(0, 0, VictimIndicator.FRAME_SIZE, VictimIndicator.FRAME_SIZE) and last.region == Rect2(sheet_end, Vector2(VictimIndicator.FRAME_SIZE, VictimIndicator.FRAME_SIZE))
+	for cell in VictimIndicator.FRAME_COUNT:
+		if frames.get_frame_texture(&"entrance", cell) == null:
+			regions_ok = false
+	_check("the victim indicator sheet is 25 frames in row-major order", regions_ok)
+	var settled := last.get_image() if last != null else null
+	var clear := 0
+	var solid := 0
+	var margin := false
+	if settled != null:
+		for y in range(0, settled.get_height(), 8):
+			for x in range(0, settled.get_width(), 8):
+				var pixel := settled.get_pixel(x, y)
+				if pixel.a < 0.02:
+					clear += 1
+				elif pixel.a > 0.98:
+					solid += 1
+		var edge := settled.get_width() - 3
+		margin = settled.get_pixel(2, 2).a < 0.02 and settled.get_pixel(edge, 2).a < 0.02 and settled.get_pixel(2, edge).a < 0.02 and settled.get_pixel(edge, edge).a < 0.02
+	_check(
+		"the victim indicator's empty margin is transparent",
+		clear > 40 and solid > 40 and margin
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var warden := sim.add_unit(_unit(&"warden"), _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0))
+	var soldier := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 480.0))
+	var enemy := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(640.0, 400.0))
+	var other := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	var host := Node2D.new()
+	root.add_child(host)
+	var views: Array[UnitView] = []
+	for unit in sim.units:
+		var view := UnitView.new()
+		host.add_child(view)
+		view.setup(unit)
+		views.append(view)
+	var indicators := VictimIndicatorView.new()
+	host.add_child(indicators)
+	indicators.present(views, 0.0)
+	warden.target_id = enemy.id
+	soldier.target_id = enemy.id
+	indicators.present(views, 0.0)
+	_check("an ordinary attack target does not show the victim indicator", indicators.mark_count() == 0 and not views[enemy.id].shows_charge_mark())
+	warden.charge_target = enemy.id
+	warden.charge_moving = true
+	warden.charge_trot_left = 20.0
+	indicators.present(views, 0.0)
+	var during_trot := indicators.mark_count() == 0 and not views[enemy.id].shows_charge_mark()
+	warden.charge_trot_left = -1.0
+	warden.charge_hold = 0.3
+	indicators.present(views, 0.0)
+	var mark := indicators.mark_for(enemy.id)
+	var crown := views[enemy.id].body_crown()
+	var bar_top := -crown - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
+	var cell_height := float(VictimIndicator.FRAME_SIZE) * VictimIndicator.DISPLAY_SCALE
+	var cell_bottom := 0.0
+	if mark != null:
+		cell_bottom = mark.position.y + cell_height * 0.5
+	var legacy_symbol_y := bar_top - UnitView.CHARM_LINE - 16.0
+	var status := views[enemy.id].get_node_or_null("Status")
+	_check(
+		"the lance preparation shows one indicator on frame 1, lowered toward the health bar",
+		during_trot and indicators.mark_count() == 1 and views[enemy.id].shows_charge_mark() and not views[other.id].shows_charge_mark() and mark != null and status != null and mark.get_parent() == status and indicators.frame_of(enemy.id) == 0 and is_equal_approx(mark.scale.x, VictimIndicator.DISPLAY_SCALE * VictimIndicator.PULSE_START) and is_equal_approx(mark.scale.y, mark.scale.x) and mark.position.distance_to(VictimIndicator.local_position(crown)) < 0.01 and cell_bottom < bar_top and is_equal_approx(cell_bottom, bar_top - UnitView.CHARM_LINE - UnitView.OVERHEAD_GAP + VictimIndicator.DROP) and is_equal_approx(UnitView.overhead_mark_center(crown, 18.0).y, legacy_symbol_y)
+	)
+	warden.charge_hold = 0.0
+	warden.charge_pace = 240.0
+	var step := 1.0 / VictimIndicator.PLAYBACK_FPS
+	indicators.present(views, step)
+	var through_run := indicators.mark_count() == 1 and views[enemy.id].shows_charge_mark() and indicators.frame_of(enemy.id) == 1 and indicators.in_loop(enemy.id)
+	indicators.present(views, step * 23.0)
+	var on_last := indicators.frame_of(enemy.id) == VictimIndicator.FRAME_COUNT - 1
+	indicators.present(views, step)
+	var wrapped := indicators.frame_of(enemy.id) == 1 and indicators.mark_count() == 1
+	var frozen := indicators.frame_of(enemy.id)
+	indicators.present(views, 0.0)
+	var paused := indicators.frame_of(enemy.id) == frozen
+	var replayed_entrance := false
+	var clock := 0.0
+	for _beat in 60:
+		clock += step
+		if VictimIndicator.shown_frame(clock) == 0:
+			replayed_entrance = true
+	_check(
+		"the charge keeps the indicator through the run, looping frames 2 to 25, and a pause holds the frame",
+		through_run and on_last and wrapped and paused and not replayed_entrance and is_equal_approx(mark.scale.x, VictimIndicator.DISPLAY_SCALE)
+	)
+	var before := mark.global_position
+	var shift := Vector2(160.0, -40.0)
+	var previous := enemy.position
+	enemy.position += shift
+	views[enemy.id]._process(0.0)
+	var expected := views[enemy.id].projection.project(enemy.position) - views[enemy.id].projection.project(previous)
+	var after := mark.global_position
+	_check(
+		"the victim indicator follows the charge target",
+		is_equal_approx(after.x - before.x, expected.x) and is_equal_approx(after.y - before.y, expected.y)
+	)
+	warden.charge_target = other.id
+	indicators.present(views, 0.0)
+	var switched := indicators.mark_count() == 0 and not views[enemy.id].shows_charge_mark() and not views[other.id].shows_charge_mark()
+	warden.charge_hold = 0.2
+	indicators.present(views, 0.0)
+	var switch_stays := indicators.mark_count() == 0
+	warden.charge_moving = false
+	warden.charge_hold = 0.0
+	warden.charge_closing = false
+	indicators.present(views, 0.0)
+	warden.charge_moving = true
+	warden.charge_target = other.id
+	warden.charge_hold = 0.2
+	indicators.present(views, 0.0)
+	_check(
+		"switching the charge target hides the mark until the next commitment, which starts on frame 1",
+		switched and switch_stays and indicators.mark_for(enemy.id) == null and indicators.mark_count() == 1 and indicators.frame_of(other.id) == 0 and views[other.id].shows_charge_mark()
+	)
+	warden.charge_moving = false
+	warden.charge_hold = 0.0
+	indicators.present(views, 0.0)
+	_check("ending the charge removes the indicator", indicators.mark_count() == 0 and not views[other.id].shows_charge_mark())
+	warden.charge_moving = true
+	warden.charge_target = enemy.id
+	warden.charge_hold = 0.2
+	indicators.present(views, 0.0)
+	var pulse_mark := indicators.mark_for(enemy.id)
+	var pulse_start := pulse_mark.scale.x if pulse_mark != null else 0.0
+	indicators.present(views, VictimIndicator.PULSE_RISE)
+	var pulse_peak := pulse_mark.scale.x if pulse_mark != null else 0.0
+	indicators.present(views, 0.0)
+	var pulse_held := pulse_mark.scale.x if pulse_mark != null else -1.0
+	indicators.present(views, VictimIndicator.PULSE_SECONDS - VictimIndicator.PULSE_RISE)
+	var pulse_settled := pulse_mark.scale.x if pulse_mark != null else 0.0
+	var curve := is_equal_approx(VictimIndicator.pulse_ratio(0.0), VictimIndicator.PULSE_START) and is_equal_approx(VictimIndicator.pulse_ratio(VictimIndicator.PULSE_RISE), VictimIndicator.PULSE_PEAK) and is_equal_approx(VictimIndicator.pulse_ratio(VictimIndicator.PULSE_SECONDS), 1.0) and is_equal_approx(VictimIndicator.pulse_ratio(1.0), 1.0) and VictimIndicator.PULSE_SECONDS >= 0.3 and VictimIndicator.PULSE_SECONDS <= 0.4
+	_check(
+		"the acquisition pulse opens once from 75 percent to 120 and settles, and a pause holds it",
+		curve and pulse_mark != null and is_equal_approx(pulse_start, VictimIndicator.DISPLAY_SCALE * VictimIndicator.PULSE_START) and is_equal_approx(pulse_peak, VictimIndicator.DISPLAY_SCALE * VictimIndicator.PULSE_PEAK) and is_equal_approx(pulse_held, pulse_peak) and is_equal_approx(pulse_settled, VictimIndicator.DISPLAY_SCALE) and indicators.frame_of(enemy.id) != 0
+	)
+	enemy.alive = false
+	indicators.present(views, 0.0)
+	_check("a dead charge target loses the indicator", indicators.mark_count() == 0 and not views[enemy.id].shows_charge_mark())
+	indicators.queue_free()
+	host.queue_free()
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	_check("the battlefield owns one victim-indicator presenter", field.get_node_or_null("Stage/VictimIndicators") is VictimIndicatorView)
+	field.queue_free()
+
+
 func _test_blood_rain() -> void:
 	print("--- blood rain ---")
 	var ability: AbilityData = _content.get_ability(&"blood_rain")
@@ -13034,7 +13189,7 @@ func _test_blood_rain() -> void:
 	)
 	_check(
 		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 17 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
 	)
 	var hold_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var fallen := hold_sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))

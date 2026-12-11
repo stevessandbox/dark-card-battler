@@ -71,6 +71,7 @@ var _hazards: HazardCanvas
 var _ballista_shots
 var _blood_rain: BloodRainView
 var _toxic_pools: ToxicPoolView
+var _victim_indicators: VictimIndicatorView
 var _panning := false
 ## Logical ground to view space. Identity settings match the simulation's pixels.
 var projection := BattlefieldProjection.new()
@@ -162,6 +163,9 @@ func _ready() -> void:
 	_toxic_pools.z_index = 0
 	_stage.add_child(_toxic_pools)
 	_stage.move_child(_toxic_pools, 0)
+	_victim_indicators = VictimIndicatorView.new()
+	_victim_indicators.name = "VictimIndicators"
+	_stage.add_child(_victim_indicators)
 	_grid = BattlefieldGrid.new()
 	_grid.name = "BattlefieldGrid"
 	_grid.view = self
@@ -496,6 +500,7 @@ func advance_battle(delta: float) -> void:
 	if _start_delay_remaining > 0.0:
 		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
 		_refresh_hazards()
+		_present_victim_indicators(delta)
 		return
 	_simulation.advance(delta)
 	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty() or not _simulation.projectiles.is_empty():
@@ -506,6 +511,16 @@ func advance_battle(delta: float) -> void:
 		_blood_rain.queue_redraw()
 	if _toxic_pools != null:
 		_toxic_pools.present(_simulation.effects, projection)
+	_present_victim_indicators(delta)
+
+
+func _present_victim_indicators(delta: float) -> void:
+	if _victim_indicators == null or _simulation == null:
+		return
+	var indicator_delta := delta
+	if _simulation.paused:
+		indicator_delta = 0.0
+	_victim_indicators.present(_views, indicator_delta)
 
 
 func is_preparing() -> bool:
@@ -1134,6 +1149,8 @@ func _type_at(local_position: Vector2) -> StringName:
 
 
 func _clear_views() -> void:
+	if _victim_indicators != null:
+		_victim_indicators.clear()
 	for view in _views:
 		view.queue_free()
 	_views.clear()

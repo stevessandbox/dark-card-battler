@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://drdpkqnc1ck8"
-path="res://.godot/imported/warden_gallop_original.png-ea722204edc9b25955112430251b3747.ctex"
+uid="uid://csx56puiae3f7"
+path="res://.godot/imported/goblin_chieftain_death_20.png-ca2501e3aa20d8fe84b9d8ca94b5d0a5.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/units/solace_human/warden/source/warden_gallop_original.png"
-dest_files=["res://.godot/imported/warden_gallop_original.png-ea722204edc9b25955112430251b3747.ctex"]
+source_file="res://assets/units/goblin/chieftain/animations/death/goblin_chieftain_death_20.png"
+dest_files=["res://.godot/imported/goblin_chieftain_death_20.png-ca2501e3aa20d8fe84b9d8ca94b5d0a5.ctex"]
 
 [params]
 
