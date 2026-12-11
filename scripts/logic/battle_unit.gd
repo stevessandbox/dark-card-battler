@@ -136,6 +136,9 @@ var shove_active := false
 var shove_direction := Vector2.ZERO
 var shove_distance := 0.0
 var shove_elapsed := 0.0
+## How long this slide takes. Knockback uses the shared duration. Firing recoil
+## can take longer so a siege weapon settles instead of twitching.
+var shove_seconds := 0.0
 ## How far this reaction has actually slid. A block leaves this short of shove_distance.
 var shove_moved := 0.0
 ## Pixels of one post-charge step back to weapon reach. It is not refilled when

@@ -24,12 +24,20 @@ const WHEELS: Array[Vector2] = [Vector2(159.0, 229.0), Vector2(200.0, 225.0)]
 ## The far puff keeps the shared scale and its own contact.
 const NEAR_EMERGE := Vector2(-13.0, 9.0)
 const NEAR_PUFF_SCALE := 0.26
+## Firing recoil kicks a short cloud back from each contact. Faster than the
+## walk puff, so the burst is already breaking up while the engine is still sliding.
+const RECOIL_FPS := 32.0
+const RECOIL_SPREAD := 7.0
 
 var _spawned := 0
 ## One clock for both wheels. The first pair waits the old near-wheel delay.
 var _cooldown := 0.35
 var _elapsed := 0.0
 var _puffs: Array[AnimatedSprite2D] = []
+var _recoil_spawned := 0
+var _recoil_elapsed := 0.0
+var _recoil_latched := false
+var _recoil_puffs: Array[AnimatedSprite2D] = []
 static var _shared: SpriteFrames
 
 
@@ -41,10 +49,20 @@ func spawned_count() -> int:
 	return _spawned
 
 
+func recoil_count() -> int:
+	return _recoil_puffs.size()
+
+
+func recoil_spawned_count() -> int:
+	return _recoil_spawned
+
+
 func follow(unit: BattleUnit, body: UnitBattleSprite, delta: float) -> void:
 	_advance(delta)
+	_advance_recoil(delta)
 	if unit == null or body == null or not unit.alive:
 		return
+	_watch_recoil(unit, body)
 	if body.animation != &"walk" or not body.is_playing() or body.is_striking():
 		return
 	_cooldown -= delta
@@ -78,6 +96,81 @@ func _spawn(body: UnitBattleSprite, pixel: Vector2, puff_scale: float) -> void:
 	_puffs.append(puff)
 	_spawned += 1
 	_seat(puff)
+
+
+## One pair per shot, on the rising edge of the firing slide. A knock that
+## cancels the attack is not a firing recoil, and a later tick of the same
+## slide does not throw another pair.
+func _watch_recoil(unit: BattleUnit, body: UnitBattleSprite) -> void:
+	if not unit.shove_active:
+		_recoil_latched = false
+		return
+	if _recoil_latched or not body.is_striking():
+		return
+	_recoil_latched = true
+	_recoil_elapsed = 0.0
+	for puff in _recoil_puffs:
+		if is_instance_valid(puff):
+			puff.queue_free()
+	_recoil_puffs.clear()
+	var back := recoil_shift(unit.shove_direction, _projection())
+	for index in WHEELS.size():
+		var puff_scale := PUFF_SCALE
+		if index == 0:
+			puff_scale = NEAR_PUFF_SCALE
+		_spawn_recoil(body, WHEELS[index], puff_scale, back, index)
+
+
+func _spawn_recoil(body: UnitBattleSprite, pixel: Vector2, puff_scale: float, back: Vector2, index: int) -> void:
+	var puff := AnimatedSprite2D.new()
+	puff.name = "RecoilNear" if index == 0 else "RecoilFar"
+	puff.centered = true
+	puff.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	puff.sprite_frames = shared_frames()
+	puff.animation = &"puff"
+	puff.z_index = 0
+	puff.scale = Vector2(puff_scale, puff_scale)
+	puff.position = wheel_point(body, pixel) + back
+	puff.frame = 0
+	add_child(puff)
+	_recoil_puffs.append(puff)
+	_recoil_spawned += 1
+	_seat(puff)
+
+
+func _advance_recoil(delta: float) -> void:
+	if _recoil_puffs.is_empty():
+		return
+	_recoil_elapsed += maxf(delta, 0.0)
+	var index := int(floor(_recoil_elapsed * RECOIL_FPS))
+	if index >= shared_frames().get_frame_count(&"puff"):
+		for puff in _recoil_puffs:
+			if is_instance_valid(puff):
+				puff.queue_free()
+		_recoil_puffs.clear()
+		return
+	for puff in _recoil_puffs:
+		if not is_instance_valid(puff):
+			continue
+		puff.frame = index
+		_seat(puff)
+
+
+func _projection() -> BattlefieldProjection:
+	var host := get_parent() as UnitView
+	if host == null:
+		return null
+	return host.projection
+
+
+## View-space step backward along the firing slide. Zero when there is no direction.
+static func recoil_shift(direction: Vector2, projection: BattlefieldProjection) -> Vector2:
+	if direction.length_squared() < 0.0001:
+		return Vector2.ZERO
+	var step := direction.normalized() * RECOIL_SPREAD
+	if projection == null:
+		return step
+	return projection.project(step) - projection.project(Vector2.ZERO)
 
 
 func _advance(delta: float) -> void:

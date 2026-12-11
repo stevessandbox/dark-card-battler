@@ -8077,7 +8077,7 @@ func _test_ballista_resources() -> void:
 	var clip_seconds := 9.0 / 11.0
 	_check(
 		"the Ballista, its shot, and its bolt load as a ranged siege unit",
-		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 720.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25) and is_equal_approx(profile.knockback, 50.0) and is_equal_approx(profile.splash_knockback, 14.0) and is_equal_approx(profile.recoil, 5.0)
+		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 720.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25) and is_equal_approx(profile.knockback, 50.0) and is_equal_approx(profile.splash_knockback, 14.0) and is_equal_approx(profile.recoil, 9.0) and is_equal_approx(profile.recoil_seconds, 0.5) and profile.recoil_seconds > BattleSimulation.SHOVE_SECONDS
 	)
 	_check(
 		"the Ballista can be spawned for a fight and is not recruitable",
@@ -8144,6 +8144,10 @@ func _test_bolt_knockback() -> void:
 	_check(
 		"a bolt shoves the aimed soldier along its flight and the splash soldier less",
 		shot != null and shot.hit and mark.alive and absf(direct_slide.x - direct_expect) < 0.6 and absf(direct_slide.y) < 0.6 and absf(splash_slide.x - splash_expect) < 0.6 and absf(splash_slide.y) < 0.6 and direct_expect > splash_expect + 20.0 and mark.health == mark_health - direct_loss and splash.health == splash_health - splash_loss and friend.position.is_equal_approx(friend_at) and friend.health == friend_health
+	)
+	_check(
+		"knockback still settles on the shared shove duration",
+		is_equal_approx(BattleSimulation.SHOVE_SECONDS, 0.28) and is_equal_approx(mark.shove_seconds, BattleSimulation.SHOVE_SECONDS) and absf(mark.shove_elapsed - BattleSimulation.SHOVE_SECONDS) < BattleSimulation.TICK_SECONDS and is_equal_approx(splash.shove_seconds, BattleSimulation.SHOVE_SECONDS)
 	)
 
 	var heavy := BattleSimulation.new(BattleSetup.ARENA)
@@ -8214,16 +8218,23 @@ func _test_bolt_knockback() -> void:
 	var anchor_x := siege_group.anchor.x
 	var siege_health := siege.health
 	var windup_held := true
+	var recoil_reactions: Array[int] = []
+	kick.unit_shoved.connect(func(unit_id: int, _direction: Vector2) -> void:
+		recoil_reactions.append(unit_id)
+	)
 	var guard := 0
 	while kick.projectiles.is_empty() and guard < 180:
 		kick.tick()
 		guard += 1
 		if kick.projectiles.is_empty() and siege.position.distance_to(planted) > 0.05:
 			windup_held = false
-	var kicked_back := planted.x - siege.position.x
+	var opened := planted.x - siege.position.x
+	var still_firing := siege.attack_motion_remaining > 0.0
+	_finish_shove(kick, siege)
+	var settled := planted.x - siege.position.x
 	_check(
 		"the Ballista kicks back when the bolt is released",
-		windup_held and kick.projectiles.size() == 1 and is_equal_approx(kicked_back, profile.recoil) and is_equal_approx(siege.position.y, planted.y) and siege.health == siege_health and is_equal_approx(siege_group.anchor.x, anchor_x)
+		windup_held and kick.projectiles.size() == 1 and opened > 0.2 and opened < profile.recoil * 0.5 and absf(settled - profile.recoil) < 0.2 and is_equal_approx(siege.position.y, planted.y) and still_firing and is_equal_approx(siege.shove_seconds, profile.recoil_seconds) and absf(siege.shove_elapsed - profile.recoil_seconds) < BattleSimulation.TICK_SECONDS and not recoil_reactions.has(siege.id) and siege.health == siege_health and is_equal_approx(siege_group.anchor.x, anchor_x)
 	)
 	while siege.attack_motion_remaining > 0.0 and guard < 400:
 		kick.tick()
@@ -8497,8 +8508,12 @@ func _test_ballista_release() -> void:
 	var planted := engine.position
 	var armed_at := -1.0
 	var released_at := -1.0
+	var recoil_reactions: Array[int] = []
+	sim.unit_shoved.connect(func(unit_id: int, _direction: Vector2) -> void:
+		recoil_reactions.append(unit_id)
+	)
 	var steps := 0
-	while steps < 48:
+	while steps < 80 and sim.projectiles.is_empty():
 		sim.tick()
 		steps += 1
 		if armed_at < 0.0 and engine.attack_motion_remaining > 0.0:
@@ -8506,24 +8521,36 @@ func _test_ballista_release() -> void:
 			planted = engine.position
 		if armed_at >= 0.0:
 			engine.cooldown_remaining = 0.0
-		if released_at < 0.0 and not sim.projectiles.is_empty():
+		if not sim.projectiles.is_empty():
 			released_at = sim.elapsed
-	var kick_vec := planted - engine.position
 	var flight := Vector2.RIGHT
 	if not sim.projectiles.is_empty():
 		flight = sim.projectiles[0].direction
-	var kicked := is_equal_approx(kick_vec.length(), profile.recoil) and kick_vec.dot(flight) > profile.recoil - 0.2
-	var held := engine.attack_motion_remaining > 0.0 and kicked and foe.position == Vector2(700.0, 400.0)
+	var release_kick := (planted - engine.position).dot(flight)
+	var release_motion := engine.attack_motion_remaining
+	var span := engine.shove_seconds
+	var eased := engine.shove_active and is_equal_approx(span, profile.recoil_seconds) and release_kick > profile.recoil * (engine.shove_elapsed / span) and release_kick < profile.recoil * 0.5 and absf(release_kick - profile.recoil * BattleSimulation.shove_fraction(engine.shove_elapsed / span)) < 0.35
+	var previous := release_kick
+	var slide_guard := 0
+	while engine.shove_active and slide_guard < 50:
+		sim.tick()
+		slide_guard += 1
+		var travelled := (planted - engine.position).dot(flight)
+		var expect := profile.recoil * BattleSimulation.shove_fraction(minf(engine.shove_elapsed, span) / span)
+		if travelled + 0.05 < previous or absf(travelled - expect) > 0.35:
+			eased = false
+		previous = travelled
+	var held := release_motion > 0.0 and eased and absf(previous - profile.recoil) < 0.35 and absf(engine.shove_elapsed - profile.recoil_seconds) < BattleSimulation.TICK_SECONDS and not recoil_reactions.has(engine.id) and foe.position == Vector2(700.0, 400.0)
 	_check(
 		"the bolt is released at 4/11 seconds and the Ballista kicks back without walking",
 		attack != null and attack.release_frame == 5 and is_equal_approx(attack.fps, 11.0) and attack.skips_frame(5) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(float(profile.release_frame - 1) / profile.release_fps, wait) and is_equal_approx(engine.attack_cooldown, 4.0) and engine.attack_cooldown > clip_span and armed_at >= 0.0 and released_at >= 0.0 and absf(released_at - armed_at - wait) < BattleSimulation.TICK_SECONDS and sim.projectiles.size() == 1 and held,
-		"armed %.3f released %.3f pos %s planted %s motion %.3f foe %s shots %d" % [armed_at, released_at, engine.position, planted, engine.attack_motion_remaining, foe.position, sim.projectiles.size()]
+		"armed %.3f released %.3f kick %.2f pos %s planted %s motion %.3f foe %s shots %d" % [armed_at, released_at, previous, engine.position, planted, engine.attack_motion_remaining, foe.position, sim.projectiles.size()]
 	)
 	sim.release_armed_throw(engine.id)
 	sim.tick()
 	_check(
 		"the simulation timer releases one bolt, and a second release does not fire again",
-		sim.projectiles.size() == 1 and is_equal_approx((planted - engine.position).length(), profile.recoil) and is_equal_approx(engine.attack_cooldown, 4.0),
+		sim.projectiles.size() == 1 and absf((planted - engine.position).length() - profile.recoil) < 0.2 and is_equal_approx(engine.attack_cooldown, 4.0),
 		"pos %s planted %s cd %.3f shots %d" % [engine.position, planted, engine.attack_cooldown, sim.projectiles.size()]
 	)
 
@@ -8537,6 +8564,10 @@ func _test_ballista_release() -> void:
 	root.add_child(view)
 	view.setup(pictured)
 	view.set_process(false)
+	var firing_reactions: Array[int] = []
+	shown.unit_shoved.connect(func(unit_id: int, _direction: Vector2) -> void:
+		firing_reactions.append(unit_id)
+	)
 	var releases: Array[int] = [0]
 	view.attack_released.connect(func() -> void: releases[0] += 1)
 	view.attack_released.connect(func() -> void: shown.release_armed_throw(pictured.id))
@@ -8553,10 +8584,12 @@ func _test_ballista_release() -> void:
 	sprite.sync(pictured, 0.0)
 	var on_frame := shown.projectiles.size() == 1 and releases[0] == 1 and frames.get_frame_texture(&"attack", 4).resource_path.ends_with("solace_ballista_attack_06.png") and is_equal_approx(frames.get_frame_duration(&"attack", 4), 2.0)
 	sprite.sync(pictured, 0.0)
+	var unmoved := pictured.position.distance_to(Vector2(220.0, 360.0)) < 0.05 and pictured.shove_active and is_equal_approx(pictured.shove_distance, profile.recoil)
+	var still_attacking := sprite.animation == &"attack" and sprite.is_striking() and not sprite.is_hit_reacting()
 	_tick_for(shown, 2.0)
 	_check(
 		"the skipped frame still releases on the attack signal at 4/11 seconds, and only once",
-		is_equal_approx(lead / attack.fps, wait) and before_frame and on_frame and releases[0] == 1 and shown.projectiles.size() == 1 and is_equal_approx(pictured.position.x, 220.0 - profile.recoil) and is_equal_approx(pictured.position.y, 360.0) and is_equal_approx(pictured.attack_cooldown, 4.0)
+		is_equal_approx(lead / attack.fps, wait) and before_frame and on_frame and releases[0] == 1 and shown.projectiles.size() == 1 and unmoved and still_attacking and not firing_reactions.has(pictured.id) and absf(pictured.position.x - (220.0 - profile.recoil)) < 0.2 and is_equal_approx(pictured.position.y, 360.0) and is_equal_approx(pictured.attack_cooldown, 4.0)
 	)
 	view.queue_free()
 
@@ -8829,6 +8862,47 @@ func _test_ballista_battle() -> void:
 		"wheel dust puffs while the Ballista walks and stops when it fires",
 		rolling and both_wheels and planted_quiet and foot_dust == null and dust.spawned_count() == 0,
 		"spawned %d left %d" % [attached.spawned_count(), attached.puff_count()]
+	)
+	walker_body.play_strike(&"attack")
+	walker.shove_active = true
+	walker.shove_direction = Vector2.LEFT
+	walker.shove_distance = 9.0
+	walker.shove_seconds = 0.5
+	var walks_at_rest := attached.spawned_count()
+	attached.follow(walker, walker_body, 0.0)
+	attached.follow(walker, walker_body, 0.0)
+	var shift := BallistaWheelDust.recoil_shift(Vector2.LEFT, walker_view.projection)
+	var near_kick: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[0]) + shift
+	var far_kick: Vector2 = BallistaWheelDust.wheel_point(walker_body, BallistaWheelDust.WHEELS[1]) + shift
+	var near_recoil := attached.get_node_or_null("RecoilNear") as AnimatedSprite2D
+	var far_recoil := attached.get_node_or_null("RecoilFar") as AnimatedSprite2D
+	var kicked: bool = walker_body.is_striking() and attached.recoil_spawned_count() == 2 and attached.recoil_count() == 2 and attached.spawned_count() == walks_at_rest and near_recoil != null and far_recoil != null and near_recoil.position.is_equal_approx(near_kick) and far_recoil.position.is_equal_approx(far_kick) and shift.x < 0.0 and near_recoil.frame == 0 and far_recoil.frame == 0 and near_recoil.z_index == 0 and is_equal_approx(near_recoil.scale.x, BallistaWheelDust.NEAR_PUFF_SCALE) and is_equal_approx(far_recoil.scale.x, BallistaWheelDust.PUFF_SCALE) and near_recoil.sprite_frames == far_recoil.sprite_frames
+	var opening := false
+	var spent := false
+	if near_recoil != null and far_recoil != null:
+		attached.follow(walker, walker_body, 1.0 / BallistaWheelDust.RECOIL_FPS)
+		opening = near_recoil.frame == 1 and far_recoil.frame == 1 and attached.recoil_spawned_count() == 2
+		attached.follow(walker, walker_body, 1.0)
+		spent = attached.recoil_count() == 0 and attached.recoil_spawned_count() == 2
+	walker.shove_active = false
+	attached.follow(walker, walker_body, 0.0)
+	walker.shove_active = true
+	attached.follow(walker, walker_body, 0.0)
+	var second_shot := attached.recoil_spawned_count() == 4 and attached.recoil_count() == 2 and attached.spawned_count() == walks_at_rest
+	walker.shove_active = false
+	walker_body.cancel_strike()
+	walker_body.play(&"walk")
+	attached.follow(walker, walker_body, 1.0)
+	var rolled_again := attached.spawned_count() == walks_at_rest + 2
+	walker_view.play_attack()
+	walker.shove_active = true
+	walker.shove_direction = Vector2.RIGHT
+	attached.follow(walker, walker_body, 0.0)
+	var from_a_roll := attached.recoil_spawned_count() == 6 and attached.spawned_count() == walks_at_rest + 2 and attached.puff_count() > 0
+	_check(
+		"firing recoil throws one dust pair back from the wheels and does not start the walk puffs",
+		kicked and opening and spent and second_shot and rolled_again and from_a_roll,
+		"recoil %d walk %d" % [attached.recoil_spawned_count(), attached.spawned_count()]
 	)
 	dust.free()
 	var battle = load("res://scenes/battle/battle_view.tscn").instantiate()

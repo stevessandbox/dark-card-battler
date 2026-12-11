@@ -1840,7 +1840,12 @@ func _release_throw(armed: ArmedThrow) -> void:
 			destination = target.position
 	var shot := launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
 	if armed.profile != null and armed.profile.recoil > 0.0:
-		displace_unit(unit, -shot.direction, armed.profile.recoil)
+		# Same slide as knockback, on the firer's own duration. No signal, so the
+		# firing clip is not cancelled. Formation walks back after the slide.
+		var recoil_time := armed.profile.recoil_seconds
+		if recoil_time <= 0.0:
+			recoil_time = SHOVE_SECONDS
+		begin_displacement(unit, -shot.direction, armed.profile.recoil, false, recoil_time)
 
 
 func _apply_effects() -> void:
@@ -3149,7 +3154,9 @@ static func shove_fraction(t: float) -> float:
 
 ## Starts a collision-aware slide. An active reaction is left alone.
 ## The whole distance is not applied here; each tick spends the next slice.
-func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float) -> bool:
+## Firing recoil passes announce false so the attack clip keeps playing, and
+## passes its own duration so knockback stays on SHOVE_SECONDS.
+func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float, announce: bool = true, seconds: float = SHOVE_SECONDS) -> bool:
 	if unit == null or not unit.alive or distance <= 0.0 or direction.length_squared() < 0.0001:
 		return false
 	if unit.shove_active:
@@ -3159,7 +3166,9 @@ func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float) -
 	unit.shove_distance = distance
 	unit.shove_elapsed = 0.0
 	unit.shove_moved = 0.0
-	unit_shoved.emit(unit.id, unit.shove_direction)
+	unit.shove_seconds = SHOVE_SECONDS if seconds <= 0.0 else seconds
+	if announce:
+		unit_shoved.emit(unit.id, unit.shove_direction)
 	return true
 
 
@@ -3167,9 +3176,10 @@ func _advance_shove(unit: BattleUnit, dt: float) -> void:
 	if not unit.alive:
 		unit.shove_active = false
 		return
-	var before := shove_fraction(unit.shove_elapsed / SHOVE_SECONDS)
+	var span := unit.shove_seconds if unit.shove_seconds > 0.0 else SHOVE_SECONDS
+	var before := shove_fraction(unit.shove_elapsed / span)
 	unit.shove_elapsed += dt
-	var after := shove_fraction(minf(unit.shove_elapsed, SHOVE_SECONDS) / SHOVE_SECONDS)
+	var after := shove_fraction(minf(unit.shove_elapsed, span) / span)
 	var slice := unit.shove_distance * maxf(0.0, after - before)
 	if slice > 0.0:
 		var moved := displace_unit(unit, unit.shove_direction, slice)
@@ -3177,7 +3187,7 @@ func _advance_shove(unit: BattleUnit, dt: float) -> void:
 		if moved + 0.05 < slice:
 			unit.shove_active = false
 			return
-	if unit.shove_elapsed >= SHOVE_SECONDS - 0.0001:
+	if unit.shove_elapsed >= span - 0.0001:
 		unit.shove_active = false
 
 

@@ -47,6 +47,9 @@ enum Impact { UNIT, GROUND }
 ## Fixed backward slide of the firer at release. Not scaled by size or armour.
 ## Zero leaves the firer planted.
 @export var recoil: float = 0.0
+## How long that slide takes. Knockback keeps the shared shove duration.
+## Zero uses that shared duration. The opening is quick, then the body settles.
+@export var recoil_seconds: float = 0.5
 ## 1-based attack frame that releases the shot. Zero releases immediately.
 @export var release_frame: int = 0
 @export var release_fps: float = 11.0
