@@ -13027,14 +13027,29 @@ func _test_blood_rain() -> void:
 	var invocation := UnitBattleSprite.presentation_for(&"chieftain")
 	var cast: UnitClip = invocation.clip(&"invocation") if invocation != null else null
 	var gait: UnitClip = invocation.clip(&"walk") if invocation != null else null
+	var death_clip: UnitClip = invocation.clip(&"death") if invocation != null else null
 	_check(
 		"Blood Rain is a 160px goblin aura on a 30 second cooldown",
 		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 160.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
 	)
 	_check(
 		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0)
+		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 17 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
 	)
+	var hold_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var fallen := hold_sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var hold_view := UnitView.new()
+	root.add_child(hold_view)
+	hold_view.setup(fallen)
+	hold_view.play_death()
+	for _fade in 8:
+		hold_view._process(0.1)
+	var hold_sprite := hold_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"the Chieftain death stays opaque through the shared fade and keeps the corpse",
+		hold_view.visible and hold_sprite != null and hold_sprite.animation == &"death" and is_equal_approx(hold_sprite.modulate.a, 1.0) and is_equal_approx(hold_sprite.scale.x, 0.5)
+	)
+	hold_view.queue_free()
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var chief := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))

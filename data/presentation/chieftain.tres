@@ -78,4 +78,5 @@ shadow_color = Color(0, 0, 0, 0.34)
 stride_length = 70.0
 stop_speed = 8.0
 hit_animation_threshold = 12
+death_holds_frame = true
 clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death"), SubResource("clip_invocation")])
