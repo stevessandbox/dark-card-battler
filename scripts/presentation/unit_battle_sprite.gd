@@ -557,9 +557,15 @@ func _play_charge_run(speed: float) -> bool:
 ## six gallop poses in front of the contact drawing. Frame 7 stays that
 ## contact drawing. The shared frames are left alone.
 func _align_charge_strike_to_gallop() -> void:
-	if animation != &"charge_run" or sprite_frames == null:
+	if animation != &"charge_run" or sprite_frames == null or presentation == null:
 		return
 	if not sprite_frames.has_animation(&"charge_run") or not sprite_frames.has_animation(&"charge"):
+		return
+	# The splice continues a gallop into a strike that names a later contact
+	# drawing. A clip with no contact frame, such as the motion-test impact,
+	# plays its own frames from the start. The live Warden strike still names one.
+	var strike := presentation.clip(&"charge")
+	if strike == null or strike.contact_frame <= strike.first_frame:
 		return
 	var loop_count := sprite_frames.get_frame_count(&"charge_run")
 	if loop_count <= 0 or sprite_frames.get_frame_count(&"charge") < 7:

@@ -1198,6 +1198,16 @@ func _charge_launch_speed(unit: BattleUnit) -> float:
 	return minf(authored, top)
 
 
+## Frames left when this charge strike was armed, the seconds it was armed
+## with, and the seconds still left. x is negative when no charge strike is open.
+func open_charge_forecast(attacker_id: int) -> Vector3:
+	for strike in _melee_strikes:
+		if strike.attacker_id != attacker_id or not strike.charge or strike.resolved:
+			continue
+		return Vector3(strike.forecast_frames, strike.armed_seconds, strike.remaining)
+	return Vector3(-1.0, -1.0, -1.0)
+
+
 func _release_charge_run(unit: BattleUnit) -> void:
 	unit.charge_moving = false
 	unit.charge_pace = 0.0
@@ -1302,6 +1312,10 @@ func _maybe_start_charge(unit: BattleUnit, target_id: int, target_position: Vect
 	strike.target_id = target_id
 	strike.charge = true
 	strike.remaining = maxf(forecast.y, TICK_SECONDS)
+	# The seconds already decide when damage lands. These two values only let a
+	# presentation read the forecast that armed this strike. Combat does not.
+	strike.forecast_frames = forecast.x
+	strike.armed_seconds = strike.remaining
 	_melee_strikes.append(strike)
 	_begin_attack_hold(unit)
 
@@ -5103,6 +5117,10 @@ class MeleeStrike:
 	var remaining := 0.0
 	var resolved := false
 	var charge := false
+	## Contact frames and seconds at the moment the strike was armed.
+	## Damage still waits on remaining. Nothing in combat reads these.
+	var forecast_frames := 0.0
+	var armed_seconds := 0.0
 
 
 class ArmedThrow:
