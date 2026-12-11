@@ -112,6 +112,7 @@ func _run() -> void:
 	_test_missed_aim_splash_knockback()
 	_test_ballista_release()
 	await _test_ballista_combat_bolt()
+	_test_aoe_telegraph()
 	_test_ballista_battle()
 	_test_ballista_impact_field()
 	_test_ballista_projectile_field()
@@ -8754,6 +8755,143 @@ func _test_ballista_combat_bolt() -> void:
 	)
 	field.queue_free()
 	await process_frame
+
+
+func _test_aoe_telegraph() -> void:
+	print("--- aoe telegraph ---")
+	var Shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var shots = Shots.new()
+	root.add_child(shots)
+	var ground := BattlefieldProjection.new()
+	shots.projection = ground
+	var aim := Vector2(640.0, 360.0)
+	var shot := Projectile.new()
+	shot.id = 7
+	shot.origin = Vector2(180.0, 360.0)
+	shot.aim = aim
+	shot.position = shot.origin
+	shot.active = true
+	shot.splash_radius = 125.0
+	shot.visual_scale = 0.4
+	shot.progress = 0.2
+	shots.launch(shot, Vector2.INF)
+	var placed: Vector2 = ground.project(aim, 0.0)
+	var edge: Vector2 = ground.project(aim + Vector2(shot.splash_radius, 0.0), 0.0)
+	var shown: bool = shots.telegraph_count() == 1 and shots.telegraph_position(shot.id).is_equal_approx(placed) and shots.telegraph_edge(shot.id).is_equal_approx(edge)
+	shot.position = shot.origin.lerp(aim, 0.65)
+	shot.progress = 0.65
+	shots.present([shot], 0.016)
+	var held: bool = shots.telegraph_count() == 1 and shots.telegraph_position(shot.id).is_equal_approx(placed)
+	var plain := Projectile.new()
+	plain.id = 8
+	plain.origin = shot.origin
+	plain.aim = aim + Vector2(0.0, 80.0)
+	plain.position = plain.origin
+	plain.active = true
+	plain.splash_radius = 0.0
+	plain.visual_scale = 0.4
+	shots.launch(plain, Vector2.INF)
+	var no_splash: bool = shots.telegraph_count() == 1
+	shot.active = false
+	shot.arrived = true
+	shots.present([shot, plain], 0.0)
+	var landed: bool = shots.telegraph_count() == 1 and shots.flight_count() == 1 and shots.dust_count() == 1
+	shots.present([plain], AoeTelegraph.FADE_OUT_SECONDS)
+	var cleared: bool = landed and shots.telegraph_count() == 0 and shots.flight_count() == 1
+	shots.present([plain], 0.016)
+	plain.active = false
+	plain.arrived = false
+	shots.present([plain], 0.016)
+	var missed: bool = shots.telegraph_count() == 0 and shots.flight_count() == 0
+	var again := Projectile.new()
+	again.id = 9
+	again.origin = shot.origin
+	again.aim = aim
+	again.position = again.origin
+	again.active = true
+	again.splash_radius = 125.0
+	again.visual_scale = 0.4
+	shots.launch(again, Vector2.INF)
+	shots.present([], 0.016)
+	var cancelled: bool = shots.telegraph_count() == 0 and shots.flight_count() == 0
+	shots.launch(again, Vector2.INF)
+	shots.clear()
+	var restarted: bool = shots.telegraph_count() == 0 and shots.flight_count() == 0
+	shots.launch(again, Vector2.INF)
+	var mark := root.get_node_or_null("AoeTelegraph")
+	shots.free()
+	var torn: bool = mark != null and mark.is_queued_for_deletion()
+	_check(
+		"a splash shot keeps its landing mark on the committed aim until the shot ends",
+		shown and held and no_splash and cleared and missed and cancelled and restarted and torn,
+		"shown %s held %s splash %s cleared %s missed %s cancelled %s restarted %s torn %s" % [shown, held, no_splash, cleared, missed, cancelled, restarted, torn]
+	)
+	var fade = Shots.new()
+	root.add_child(fade)
+	fade.projection = ground
+	var flying := Projectile.new()
+	flying.id = 11
+	flying.origin = Vector2(100.0, 200.0)
+	flying.aim = Vector2(500.0, 200.0)
+	flying.position = flying.origin
+	flying.active = true
+	flying.splash_radius = 125.0
+	flying.visual_scale = 0.4
+	flying.travel_duration = 1.0
+	flying.progress = 0.0
+	fade.launch(flying, Vector2.INF)
+	var fade_aim: Vector2 = fade.telegraph_position(flying.id)
+	var opened: bool = is_zero_approx(fade.telegraph_alpha(flying.id))
+	fade.present([flying], 0.1)
+	var rising: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA * 0.5)
+	fade.present([flying], 0.1)
+	var full: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA) and fade.telegraph_position(flying.id).is_equal_approx(fade_aim)
+	fade.present([flying], 0.3)
+	var steady: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA)
+	flying.progress = 0.9
+	fade.present([flying], 0.0)
+	var before_out: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA)
+	flying.progress = 1.0
+	flying.active = false
+	flying.arrived = true
+	fade.present([flying], 0.0)
+	var at_impact: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA) and fade.telegraph_count() == 1 and fade.dust_count() == 1
+	fade.present([], AoeTelegraph.FADE_OUT_SECONDS * 0.5)
+	var leaving: bool = is_equal_approx(fade.telegraph_alpha(flying.id), AoeTelegraph.INK_ALPHA * 0.5) and fade.telegraph_count() == 1
+	fade.present([], AoeTelegraph.FADE_OUT_SECONDS * 0.5)
+	var removed: bool = fade.telegraph_count() == 0
+	var brief = Shots.new()
+	root.add_child(brief)
+	brief.projection = ground
+	var hop := Projectile.new()
+	hop.id = 12
+	hop.origin = flying.origin
+	hop.aim = flying.aim
+	hop.position = hop.origin
+	hop.active = true
+	hop.splash_radius = 125.0
+	hop.visual_scale = 0.4
+	hop.travel_duration = 0.2
+	hop.progress = 0.0
+	brief.launch(hop, Vector2.INF)
+	var short_open: bool = is_zero_approx(brief.telegraph_alpha(hop.id))
+	hop.progress = 0.95
+	brief.present([hop], 0.2)
+	var short_peak: bool = is_equal_approx(brief.telegraph_alpha(hop.id), AoeTelegraph.INK_ALPHA)
+	hop.progress = 1.0
+	hop.active = false
+	hop.arrived = true
+	brief.present([hop], 0.0)
+	var short_clear: bool = is_equal_approx(brief.telegraph_alpha(hop.id), AoeTelegraph.INK_ALPHA) and brief.dust_count() == 1
+	brief.present([], AoeTelegraph.FADE_OUT_SECONDS)
+	var short_gone: bool = brief.telegraph_count() == 0
+	fade.free()
+	brief.free()
+	_check(
+		"the landing mark stays at full ink until impact, then fades out over the impact",
+		opened and rising and full and steady and before_out and at_impact and leaving and removed and short_open and short_peak and short_clear and short_gone,
+		"open %s rise %s full %s hold %s edge %s impact %s leave %s gone %s short %s %s %s %s" % [opened, rising, full, steady, before_out, at_impact, leaving, removed, short_open, short_peak, short_clear, short_gone]
+	)
 
 
 func _test_ballista_battle() -> void:

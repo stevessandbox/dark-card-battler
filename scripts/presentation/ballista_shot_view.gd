@@ -21,6 +21,9 @@ var _dust: Array[BallistaImpactDust] = []
 ## Ground scatter for each impact. It lives on the stage, under the soldiers,
 ## and outlives the impact cloud. Restart and teardown remove it.
 var _remnants: Node2D
+## Splash mark for each bolt still in the air. It sits on the stage, under
+## the soldiers and the bolt, and leaves when that shot resolves.
+var _telegraph: AoeTelegraph
 
 
 static func muzzle_on(view: Node2D) -> Vector2:
@@ -90,6 +93,7 @@ func clear() -> void:
 		if is_instance_valid(dust):
 			dust.queue_free()
 	_drop_remnants()
+	_drop_telegraph()
 	_flights.clear()
 	_lodged.clear()
 	_dust.clear()
@@ -109,6 +113,7 @@ func launch(shot: Projectile, muzzle: Vector2) -> void:
 	var record := {"id": shot.id, "node": bolt, "muzzle": muzzle}
 	_flights.append(record)
 	_pose(record, shot)
+	_show_landing(shot)
 
 
 func resolve(shot: Projectile) -> void:
@@ -143,6 +148,10 @@ func resolve(shot: Projectile) -> void:
 	dust.start()
 	_dust.append(dust)
 	_leave_remnant(shot.position)
+	if shot.arrived:
+		_fade_landing(shot.id)
+	else:
+		_hide_landing(shot.id)
 	_drop(shot.id)
 	bolt.queue_free()
 
@@ -154,6 +163,7 @@ func present(shots: Array, delta: float) -> void:
 		var shot := _shot(shots, int(record["id"]))
 		if shot != null and shot.active:
 			_pose(record, shot)
+			_show_landing(shot, delta)
 			index += 1
 		elif shot != null:
 			resolve(shot)
@@ -161,6 +171,7 @@ func present(shots: Array, delta: float) -> void:
 			var node: Node = record["node"]
 			if is_instance_valid(node):
 				node.queue_free()
+			_hide_landing(int(record["id"]))
 			_flights.remove_at(index)
 	var spent: Array[BallistaImpactDust] = []
 	for dust in _dust:
@@ -172,6 +183,8 @@ func present(shots: Array, delta: float) -> void:
 	for dust in spent:
 		_dust.erase(dust)
 		dust.queue_free()
+	if _telegraph != null and is_instance_valid(_telegraph):
+		_telegraph.advance(delta)
 
 
 func flight_count() -> int:
@@ -233,6 +246,30 @@ func dust_playing(index: int) -> bool:
 	return _dust[index].playing()
 
 
+func telegraph_count() -> int:
+	if _telegraph == null or not is_instance_valid(_telegraph):
+		return 0
+	return _telegraph.zone_count()
+
+
+func telegraph_position(zone_id: int) -> Vector2:
+	if _telegraph == null or not is_instance_valid(_telegraph):
+		return Vector2.INF
+	return _telegraph.marker_position(zone_id)
+
+
+func telegraph_edge(zone_id: int) -> Vector2:
+	if _telegraph == null or not is_instance_valid(_telegraph):
+		return Vector2.INF
+	return _telegraph.marker_edge(zone_id)
+
+
+func telegraph_alpha(zone_id: int) -> float:
+	if _telegraph == null or not is_instance_valid(_telegraph):
+		return -1.0
+	return _telegraph.marker_alpha(zone_id)
+
+
 func remnant_count() -> int:
 	if _remnants == null or not is_instance_valid(_remnants):
 		return 0
@@ -249,6 +286,7 @@ func remnant_position(index: int) -> Vector2:
 
 func _exit_tree() -> void:
 	_drop_remnants()
+	_drop_telegraph()
 
 
 func _leave_remnant(impact: Vector2) -> void:
@@ -281,6 +319,48 @@ func _remnant_host() -> Node2D:
 	_remnants.z_index = 0
 	stage.add_child(_remnants)
 	return _remnants
+
+
+func _show_landing(shot: Projectile, delta: float = 0.0) -> void:
+	if shot == null or shot.splash_radius <= 0.0 or projection == null:
+		return
+	var mark := _landing_host()
+	if mark == null:
+		return
+	mark.projection = projection
+	mark.show_zone(shot.id, shot.aim, shot.splash_radius, delta)
+
+
+func _fade_landing(projectile_id: int) -> void:
+	if _telegraph != null and is_instance_valid(_telegraph):
+		_telegraph.begin_fade(projectile_id)
+
+
+func _hide_landing(projectile_id: int) -> void:
+	if _telegraph != null and is_instance_valid(_telegraph):
+		_telegraph.hide_zone(projectile_id)
+
+
+func _landing_host() -> AoeTelegraph:
+	if _telegraph != null and is_instance_valid(_telegraph):
+		return _telegraph
+	var host := get_parent()
+	if host == null:
+		return null
+	_telegraph = AoeTelegraph.new()
+	_telegraph.name = "AoeTelegraph"
+	_telegraph.projection = projection
+	# Under the soldiers. The bolt node itself stays above them.
+	_telegraph.z_index = 0
+	host.add_child(_telegraph)
+	return _telegraph
+
+
+func _drop_telegraph() -> void:
+	if _telegraph != null and is_instance_valid(_telegraph):
+		_telegraph.clear()
+		_telegraph.queue_free()
+	_telegraph = null
 
 
 func _drop_remnants() -> void:
