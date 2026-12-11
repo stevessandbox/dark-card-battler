@@ -1561,6 +1561,8 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.remaining_lifetime = travel.length() / maxf(pace, 1.0) + TICK_SECONDS
 	shot.splash_radius = 0.0 if profile == null else maxf(profile.splash_radius, 0.0)
 	shot.splash_scale = 0.0 if profile == null else maxf(profile.splash_scale, 0.0)
+	shot.knockback = 0.0 if profile == null else maxf(profile.knockback, 0.0)
+	shot.splash_knockback = 0.0 if profile == null else maxf(profile.splash_knockback, 0.0)
 	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)
@@ -1585,19 +1587,32 @@ func _resolve_projectile(shot: Projectile) -> void:
 		return
 	var landed := false
 	if shot.arrived and result == Result.ONGOING:
+		var direct_hit := false
 		var target := get_unit(shot.target_id)
 		if target != null and target.alive and target.team != shot.team:
 			if target.position.distance_to(shot.aim) <= target.radius + PROJECTILE_HIT_SLOP:
 				var attacker := get_unit(shot.source_id)
 				if not _direct_hit_evaded(attacker, target):
+					direct_hit = true
 					landed = true
 					shot.hit = true
 					inflict_damage(target, shot.damage, shot.source_id)
 					if target.alive:
 						_try_poison_hit(shot, target)
+						_shove_from_shot(target, shot, shot.knockback)
 		_apply_splash(shot)
+		if not direct_hit:
+			_splash_knockback_missed_target(shot)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
+
+
+## Slides a living body along the shot. Size and armour scale the base.
+## A dead body, a zero base, and a shove already in progress stay put.
+func _shove_from_shot(unit: BattleUnit, shot: Projectile, base: float) -> void:
+	if unit == null or not unit.alive or shot == null or base <= 0.0:
+		return
+	begin_displacement(unit, shot.direction, Knockback.distance(base, unit))
 
 
 ## Other living enemies around a unit impact. The aimed soldier is not hit again.
@@ -1616,6 +1631,20 @@ func _apply_splash(shot: Projectile) -> void:
 			continue
 		var scale := _incoming_damage_scale(unit) * shot.splash_scale
 		inflict_damage(unit, calculate_damage(attacker, unit, scale), shot.source_id)
+		_shove_from_shot(unit, shot, shot.splash_knockback)
+
+
+## A missed aim can still be inside the splash. That soldier takes the splash
+## slide only. Splash damage stays with the other bodies, so a miss is not a hit.
+func _splash_knockback_missed_target(shot: Projectile) -> void:
+	if shot.splash_radius <= 0.0 or shot.splash_knockback <= 0.0:
+		return
+	var target := get_unit(shot.target_id)
+	if target == null or not target.alive or target.team == shot.team:
+		return
+	if target.position.distance_to(shot.position) > shot.splash_radius:
+		return
+	_shove_from_shot(target, shot, shot.splash_knockback)
 
 
 func _resolve_ground_impact(shot: Projectile) -> void:
@@ -1809,7 +1838,9 @@ func _release_throw(armed: ArmedThrow) -> void:
 		var target := units[armed.target_id]
 		if target.alive and target.team != armed.team:
 			destination = target.position
-	launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
+	var shot := launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
+	if armed.profile != null and armed.profile.recoil > 0.0:
+		displace_unit(unit, -shot.direction, armed.profile.recoil)
 
 
 func _apply_effects() -> void:

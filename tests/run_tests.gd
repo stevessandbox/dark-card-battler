@@ -108,6 +108,8 @@ func _run() -> void:
 	_test_ballista_presentation()
 	_test_ballista_resources()
 	_test_ballista_splash()
+	_test_bolt_knockback()
+	_test_missed_aim_splash_knockback()
 	_test_ballista_release()
 	await _test_ballista_combat_bolt()
 	_test_ballista_battle()
@@ -8075,7 +8077,7 @@ func _test_ballista_resources() -> void:
 	var clip_seconds := 9.0 / 11.0
 	_check(
 		"the Ballista, its shot, and its bolt load as a ranged siege unit",
-		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 720.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25)
+		data != null and data.display_name == "Ballista" and data.max_health == 120 and data.attack == 16 and data.defense == 3 and is_equal_approx(data.move_speed, 40.0) and data.move_speed < _unit(&"warden").move_speed and is_equal_approx(data.body_radius, 28.0) and is_equal_approx(data.attack_range, 800.0) and is_equal_approx(data.preferred_distance, 250.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.HUGE and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"ballista_shot"] and data.signature_ability == null and data.family_id == &"human_ranged" and data.classification_ids == [&"siege"] and data.combat_role == &"ranged" and data.classification_errors(_content).is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 4.0) and ability.cooldown > clip_seconds and ability.projectile_speed == 0.0 and ability.projectile_profile == profile and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and is_equal_approx(profile.speed, 720.0) and is_equal_approx(profile.travel_duration, 0.0) and is_equal_approx(profile.arc_height, 56.0) and is_equal_approx(profile.launch_height, 94.0) and is_equal_approx(profile.launch_forward, 61.0) and is_equal_approx(profile.spin_speed, 0.0) and is_equal_approx(profile.visual_scale, 0.4) and profile.impact == ProjectileProfile.Impact.UNIT and profile.impact_damage == 0 and is_equal_approx(profile.impact_radius, 0.0) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(profile.splash_radius, 125.0) and is_equal_approx(profile.splash_scale, 0.25) and is_equal_approx(profile.knockback, 50.0) and is_equal_approx(profile.splash_knockback, 14.0) and is_equal_approx(profile.recoil, 5.0)
 	)
 	_check(
 		"the Ballista can be spawned for a fight and is not recruitable",
@@ -8096,6 +8098,228 @@ func _land_shot(sim: BattleSimulation) -> Projectile:
 		sim.tick()
 		guard += 1
 	return shot
+
+
+func _finish_shove(sim: BattleSimulation, unit: BattleUnit) -> void:
+	var guard := 0
+	while unit.alive and unit.shove_active and guard < 40:
+		sim.tick()
+		guard += 1
+
+
+func _resistant(sim: BattleSimulation, at: Vector2, size: int, armour: int) -> BattleUnit:
+	var body := _still_soldier(&"footman", BattleUnit.Team.ENEMY, at, sim)
+	body.size_class = size
+	body.armour_class = armour
+	return body
+
+
+func _test_bolt_knockback() -> void:
+	print("--- bolt knockback ---")
+	var data := _unit(&"ballista")
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var profile: ProjectileProfile = ability.projectile_profile
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var engine := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	engine.move_speed = 0.0
+	var mark := _resistant(sim, Vector2(700.0, 400.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var splash := _resistant(sim, Vector2(700.0, 480.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var friend := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(640.0, 400.0), sim)
+	var mark_at := mark.position
+	var splash_at := splash.position
+	var friend_at := friend.position
+	var mark_health := mark.health
+	var splash_health := splash.health
+	var friend_health := friend.health
+	var direct_loss: int = BattleSimulation.calculate_damage(engine, mark)
+	var splash_loss: int = BattleSimulation.calculate_damage(engine, splash, profile.splash_scale)
+	sim._launch_ranged(engine, mark.id)
+	var shot := _land_shot(sim)
+	_finish_shove(sim, mark)
+	_finish_shove(sim, splash)
+	var direct_slide := mark.position - mark_at
+	var splash_slide := splash.position - splash_at
+	var direct_expect := Knockback.distance(profile.knockback, mark)
+	var splash_expect := Knockback.distance(profile.splash_knockback, splash)
+	_check(
+		"a bolt shoves the aimed soldier along its flight and the splash soldier less",
+		shot != null and shot.hit and mark.alive and absf(direct_slide.x - direct_expect) < 0.6 and absf(direct_slide.y) < 0.6 and absf(splash_slide.x - splash_expect) < 0.6 and absf(splash_slide.y) < 0.6 and direct_expect > splash_expect + 20.0 and mark.health == mark_health - direct_loss and splash.health == splash_health - splash_loss and friend.position.is_equal_approx(friend_at) and friend.health == friend_health
+	)
+
+	var heavy := BattleSimulation.new(BattleSetup.ARENA)
+	var heavy_gun := heavy.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	heavy_gun.move_speed = 0.0
+	var plated := _resistant(heavy, Vector2(700.0, 300.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.ARMOURED)
+	heavy._launch_ranged(heavy_gun, plated.id)
+	_land_shot(heavy)
+	_finish_shove(heavy, plated)
+	var giant_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var giant_gun := giant_sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	giant_gun.move_speed = 0.0
+	var giant := _resistant(giant_sim, Vector2(700.0, 300.0), UnitData.SizeClass.HUGE, UnitData.ArmourClass.UNARMOURED)
+	giant_sim._launch_ranged(giant_gun, giant.id)
+	_land_shot(giant_sim)
+	_finish_shove(giant_sim, giant)
+	_check(
+		"armour and a larger body take less of the bolt's knockback",
+		plated.position.x - 700.0 < direct_expect - 5.0 and giant.position.x - 700.0 < direct_expect - 5.0 and absf(plated.position.x - 700.0 - Knockback.distance(profile.knockback, plated)) < 0.6 and absf(giant.position.x - 700.0 - Knockback.distance(profile.knockback, giant)) < 0.6,
+		"plated %.2f giant %.2f full %.2f" % [plated.position.x - 700.0, giant.position.x - 700.0, direct_expect]
+	)
+
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var blocked_gun := blocked.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 240.0))
+	blocked_gun.move_speed = 0.0
+	var front := _resistant(blocked, Vector2(700.0, 240.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var wall := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, front.position + Vector2(front.radius + 14.0 + 8.0, 0.0), blocked)
+	var front_at := front.position
+	var wall_at := wall.position
+	var wall_health := wall.health
+	blocked._launch_ranged(blocked_gun, front.id)
+	_land_shot(blocked)
+	_finish_shove(blocked, front)
+	var short_slide := front.position.x - front_at.x
+	var doomed := BattleSimulation.new(BattleSetup.ARENA)
+	var doomed_gun := doomed.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 160.0))
+	doomed_gun.move_speed = 0.0
+	var corpse := _resistant(doomed, Vector2(700.0, 160.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	corpse.health = 1
+	var corpse_at := corpse.position
+	doomed._launch_ranged(doomed_gun, corpse.id)
+	_land_shot(doomed)
+	_finish_shove(doomed, corpse)
+	_check(
+		"a body in the way shortens the knockback and a killing blow does not move the corpse",
+		short_slide > 1.0 and short_slide < direct_expect - 10.0 and wall.position.x - wall_at.x < 15.0 and wall.health == wall_health and not corpse.alive and corpse.position.is_equal_approx(corpse_at),
+		"slide %.2f wall %s corpse %s alive %s" % [short_slide, wall.position, corpse.position, corpse.alive]
+	)
+
+	var bows := BattleSimulation.new(BattleSetup.ARENA)
+	var archer := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	archer.move_speed = 0.0
+	var quarry := _still_soldier(&"slimebug", BattleUnit.Team.ENEMY, Vector2(500.0, 200.0), bows)
+	var quarry_at := quarry.position
+	bows._launch_ranged(archer, quarry.id)
+	var arrow := _land_shot(bows)
+	_check(
+		"an archer's shot does not knock its target back",
+		arrow != null and arrow.hit and is_zero_approx(arrow.knockback) and is_zero_approx(arrow.splash_knockback) and quarry.position.is_equal_approx(quarry_at)
+	)
+
+	var kick := BattleSimulation.new(BattleSetup.ARENA)
+	var siege := kick.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(320.0, 400.0))
+	siege.move_speed = 0.0
+	var siege_group := kick.add_group(_formation(&"line"), Vector2.RIGHT, [siege.id], EngagementDoctrine.Kind.DISCIPLINED)
+	_resistant(kick, Vector2(780.0, 400.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var planted := siege.position
+	var anchor_x := siege_group.anchor.x
+	var siege_health := siege.health
+	var windup_held := true
+	var guard := 0
+	while kick.projectiles.is_empty() and guard < 180:
+		kick.tick()
+		guard += 1
+		if kick.projectiles.is_empty() and siege.position.distance_to(planted) > 0.05:
+			windup_held = false
+	var kicked_back := planted.x - siege.position.x
+	_check(
+		"the Ballista kicks back when the bolt is released",
+		windup_held and kick.projectiles.size() == 1 and is_equal_approx(kicked_back, profile.recoil) and is_equal_approx(siege.position.y, planted.y) and siege.health == siege_health and is_equal_approx(siege_group.anchor.x, anchor_x)
+	)
+	while siege.attack_motion_remaining > 0.0 and guard < 400:
+		kick.tick()
+		guard += 1
+	var leash := kick._slot_leash(siege, siege_group)
+	var after_clip := siege.position.distance_to(siege_group.slot_position(siege.home_offset)) <= leash + 0.5
+	siege.cooldown_remaining = 0.0
+	siege.attack_motion_remaining = 0.0
+	var shots_before := kick.projectiles.size()
+	while kick.projectiles.size() == shots_before and guard < 700:
+		kick.tick()
+		guard += 1
+	var after_second := siege.position.distance_to(siege_group.slot_position(siege.home_offset)) <= leash + 0.5
+	_check(
+		"recoil stays inside the slot leash across a second shot",
+		after_clip and after_second and kick.projectiles.size() == shots_before + 1
+	)
+
+
+func _loose_bolt(sim: BattleSimulation) -> Projectile:
+	var guard := 0
+	while sim.projectiles.is_empty() and guard < 180:
+		sim.tick()
+		guard += 1
+	if sim.projectiles.is_empty():
+		return null
+	return sim.projectiles[sim.projectiles.size() - 1]
+
+
+func _test_missed_aim_splash_knockback() -> void:
+	print("--- missed aim splash knockback ---")
+	var data := _unit(&"ballista")
+	var ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var profile: ProjectileProfile = ability.projectile_profile
+	var direct_base := profile.knockback
+	var splash_base := profile.splash_knockback
+
+	var hit := BattleSimulation.new(BattleSetup.ARENA)
+	var hit_gun := hit.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	hit_gun.move_speed = 0.0
+	var struck := _resistant(hit, Vector2(700.0, 400.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var struck_health := struck.health
+	var struck_loss: int = BattleSimulation.calculate_damage(hit_gun, struck)
+	hit._launch_ranged(hit_gun, struck.id)
+	_land_shot(hit)
+	_finish_shove(hit, struck)
+	_check(
+		"a direct hit knocks the aimed soldier back once and does not add the splash slide",
+		hit.projectiles[0].hit and struck.alive and struck.health == struck_health - struck_loss and is_equal_approx(struck.shove_distance, Knockback.distance(direct_base, struck)) and absf(struck.position.x - 700.0 - struck.shove_distance) < 0.6 and absf(struck.position.y - 400.0) < 0.6
+	)
+
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	var missed_gun := missed.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 320.0))
+	missed_gun.move_speed = 0.0
+	var slipped := _resistant(missed, Vector2(700.0, 320.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var bystander := _resistant(missed, Vector2(700.0, 400.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var friend := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, Vector2(700.0, 250.0), missed)
+	var slipped_health := slipped.health
+	var bystander_health := bystander.health
+	var friend_health := friend.health
+	var friend_at := friend.position
+	var bystander_loss: int = BattleSimulation.calculate_damage(missed_gun, bystander, profile.splash_scale)
+	missed._launch_ranged(missed_gun, slipped.id)
+	var flying := _loose_bolt(missed)
+	slipped.position = flying.aim + Vector2(70.0, 0.0)
+	var slipped_at := slipped.position
+	var missed_guard := 0
+	while flying.active and missed_guard < 400:
+		missed.tick()
+		missed_guard += 1
+	_finish_shove(missed, slipped)
+	_finish_shove(missed, bystander)
+	var splash_slide := Knockback.distance(splash_base, slipped)
+	_check(
+		"a missed target inside the splash is shoved by the splash distance only",
+		flying != null and not flying.hit and slipped.alive and slipped.health == slipped_health and is_equal_approx(slipped.shove_distance, splash_slide) and absf(slipped.position.x - slipped_at.x - splash_slide) < 0.6 and bystander.health == bystander_health - bystander_loss and is_equal_approx(bystander.shove_distance, Knockback.distance(splash_base, bystander)) and friend.health == friend_health and friend.position.is_equal_approx(friend_at)
+	)
+
+	var wide := BattleSimulation.new(BattleSetup.ARENA)
+	var wide_gun := wide.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 180.0))
+	wide_gun.move_speed = 0.0
+	var escaped := _resistant(wide, Vector2(700.0, 180.0), UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED)
+	var escaped_health := escaped.health
+	wide._launch_ranged(wide_gun, escaped.id)
+	var wide_shot := _loose_bolt(wide)
+	escaped.position = wide_shot.aim + Vector2(180.0, 0.0)
+	var escaped_at := escaped.position
+	var wide_guard := 0
+	while wide_shot.active and wide_guard < 400:
+		wide.tick()
+		wide_guard += 1
+	_finish_shove(wide, escaped)
+	_check(
+		"a missed target outside the splash is not knocked back",
+		wide_shot != null and not wide_shot.hit and escaped.alive and escaped.health == escaped_health and not escaped.shove_active and is_zero_approx(escaped.shove_distance) and escaped.position.is_equal_approx(escaped_at)
+	)
 
 
 func _test_ballista_splash() -> void:
@@ -8140,7 +8364,7 @@ func _test_ballista_splash() -> void:
 	var raw := engine.attack - near.defense
 	_check(
 		"a bolt deals full damage to the aimed soldier and a quarter to each other enemy",
-		shot != null and shot.arrived and shot.hit and is_equal_approx(shot.speed, 720.0) and is_equal_approx(shot.arc_height, 56.0) and is_equal_approx(shot.travel_duration * shot.speed, shot.origin.distance_to(shot.aim) + profile.launch_forward) and is_equal_approx(shot.splash_radius, 125.0) and is_equal_approx(shot.splash_scale, 0.25) and shot.position.distance_to(aim) < 1.0 and full == 14 and primary.health == primary_before - full and quarter == roundi(float(raw) * 0.25) and quarter == 4 and near.health == near_before - quarter and edge.position.distance_to(aim) <= 125.0 and edge.health == edge_before - quarter and outside.position.distance_to(aim) > 125.0 and outside.health == outside_before and friend.health == friend_before and alongside.team == BattleUnit.Team.FRIENDLY and alongside.health == alongside_before and turned.team == BattleUnit.Team.ENEMY and turned.health == turned_before - quarter and shielded_amount == roundi(float(raw) * phalanx_scale) and shielded_amount == 3 and shielded.health == shielded_before - shielded_amount and roundi(0.25) == 0 and minimum == BattleSimulation.MIN_DAMAGE and frail.health == frail_before - minimum and primary.health == primary_before - full
+		shot != null and shot.arrived and shot.hit and is_equal_approx(shot.speed, 720.0) and is_equal_approx(shot.arc_height, 56.0) and is_equal_approx(shot.travel_duration * shot.speed, shot.origin.distance_to(shot.aim) + profile.launch_forward) and is_equal_approx(shot.splash_radius, 125.0) and is_equal_approx(shot.splash_scale, 0.25) and shot.position.distance_to(aim) < 1.0 and full == 14 and primary.health == primary_before - full and quarter == roundi(float(raw) * 0.25) and quarter == 4 and near.health == near_before - quarter and edge.position.x >= aim.x + 124.0 and edge.health == edge_before - quarter and outside.position.distance_to(aim) > 125.0 and outside.health == outside_before and friend.health == friend_before and alongside.team == BattleUnit.Team.FRIENDLY and alongside.health == alongside_before and turned.team == BattleUnit.Team.ENEMY and turned.health == turned_before - quarter and shielded_amount == roundi(float(raw) * phalanx_scale) and shielded_amount == 3 and shielded.health == shielded_before - shielded_amount and roundi(0.25) == 0 and minimum == BattleSimulation.MIN_DAMAGE and frail.health == frail_before - minimum and primary.health == primary_before - full
 	)
 
 	var evaded := BattleSimulation.new(BattleSetup.ARENA)
@@ -8284,16 +8508,23 @@ func _test_ballista_release() -> void:
 			engine.cooldown_remaining = 0.0
 		if released_at < 0.0 and not sim.projectiles.is_empty():
 			released_at = sim.elapsed
-	var held := engine.attack_motion_remaining > 0.0 and engine.position.is_equal_approx(planted) and foe.position == Vector2(700.0, 400.0)
+	var kick_vec := planted - engine.position
+	var flight := Vector2.RIGHT
+	if not sim.projectiles.is_empty():
+		flight = sim.projectiles[0].direction
+	var kicked := is_equal_approx(kick_vec.length(), profile.recoil) and kick_vec.dot(flight) > profile.recoil - 0.2
+	var held := engine.attack_motion_remaining > 0.0 and kicked and foe.position == Vector2(700.0, 400.0)
 	_check(
-		"the bolt is released at 4/11 seconds and the Ballista stays planted through the attack",
-		attack != null and attack.release_frame == 5 and is_equal_approx(attack.fps, 11.0) and attack.skips_frame(5) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(float(profile.release_frame - 1) / profile.release_fps, wait) and is_equal_approx(engine.attack_cooldown, 4.0) and engine.attack_cooldown > clip_span and armed_at >= 0.0 and released_at >= 0.0 and absf(released_at - armed_at - wait) < BattleSimulation.TICK_SECONDS and sim.projectiles.size() == 1 and held
+		"the bolt is released at 4/11 seconds and the Ballista kicks back without walking",
+		attack != null and attack.release_frame == 5 and is_equal_approx(attack.fps, 11.0) and attack.skips_frame(5) and profile.release_frame == 5 and is_equal_approx(profile.release_fps, 11.0) and is_equal_approx(float(profile.release_frame - 1) / profile.release_fps, wait) and is_equal_approx(engine.attack_cooldown, 4.0) and engine.attack_cooldown > clip_span and armed_at >= 0.0 and released_at >= 0.0 and absf(released_at - armed_at - wait) < BattleSimulation.TICK_SECONDS and sim.projectiles.size() == 1 and held,
+		"armed %.3f released %.3f pos %s planted %s motion %.3f foe %s shots %d" % [armed_at, released_at, engine.position, planted, engine.attack_motion_remaining, foe.position, sim.projectiles.size()]
 	)
 	sim.release_armed_throw(engine.id)
 	sim.tick()
 	_check(
 		"the simulation timer releases one bolt, and a second release does not fire again",
-		sim.projectiles.size() == 1 and engine.position.is_equal_approx(planted) and is_equal_approx(engine.attack_cooldown, 4.0)
+		sim.projectiles.size() == 1 and is_equal_approx((planted - engine.position).length(), profile.recoil) and is_equal_approx(engine.attack_cooldown, 4.0),
+		"pos %s planted %s cd %.3f shots %d" % [engine.position, planted, engine.attack_cooldown, sim.projectiles.size()]
 	)
 
 	var shown := BattleSimulation.new(BattleSetup.ARENA)
@@ -8325,7 +8556,7 @@ func _test_ballista_release() -> void:
 	_tick_for(shown, 2.0)
 	_check(
 		"the skipped frame still releases on the attack signal at 4/11 seconds, and only once",
-		is_equal_approx(lead / attack.fps, wait) and before_frame and on_frame and releases[0] == 1 and shown.projectiles.size() == 1 and pictured.position == Vector2(220.0, 360.0) and is_equal_approx(pictured.attack_cooldown, 4.0)
+		is_equal_approx(lead / attack.fps, wait) and before_frame and on_frame and releases[0] == 1 and shown.projectiles.size() == 1 and is_equal_approx(pictured.position.x, 220.0 - profile.recoil) and is_equal_approx(pictured.position.y, 360.0) and is_equal_approx(pictured.attack_cooldown, 4.0)
 	)
 	view.queue_free()
 

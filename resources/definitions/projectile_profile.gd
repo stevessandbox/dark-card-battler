@@ -38,6 +38,15 @@ enum Impact { UNIT, GROUND }
 ## Share of that enemy's own hit. Defence and Phalanx are included, then this
 ## scale. Zero means no splash.
 @export var splash_scale: float = 0.0
+## Base slide for the aimed soldier, before size and armour. Zero does not shove.
+## Medium and unarmoured travel this far. The aimed soldier is not shoved again
+## by the splash distance.
+@export var knockback: float = 0.0
+## Base slide for every other enemy in the splash. Zero does not shove them.
+@export var splash_knockback: float = 0.0
+## Fixed backward slide of the firer at release. Not scaled by size or armour.
+## Zero leaves the firer planted.
+@export var recoil: float = 0.0
 ## 1-based attack frame that releases the shot. Zero releases immediately.
 @export var release_frame: int = 0
 @export var release_fps: float = 11.0

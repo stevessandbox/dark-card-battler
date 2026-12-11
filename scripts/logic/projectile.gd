@@ -35,6 +35,9 @@ var impact_lifetime := 0.0
 ## Copied from the profile. Zero on either one means this shot has no splash.
 var splash_radius := 0.0
 var splash_scale := 0.0
+## Base slides copied from the profile. Zero does not move anyone.
+var knockback := 0.0
+var splash_knockback := 0.0
 var flight_time := 0.0
 ## Simulation time when an arc landed. Negative until then.
 var impact_elapsed := -1.0
