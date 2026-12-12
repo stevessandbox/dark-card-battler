@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://drlk3sbtuha1m"]
+
+[ext_resource type="Script" path="res://scripts/presentation/chieftain_field_launch.gd" id="1_script"]
+
+[node name="ChieftainField" type="Node" unique_id=615383933]
+script = ExtResource("1_script")

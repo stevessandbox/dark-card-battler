@@ -18,8 +18,9 @@ const SCALE := 0.1
 const STEP := 12.0
 ## Opaque pixels reach about this far below the cell centre.
 const CONTENT_BELOW := 80.0
-## Clearance between that opaque bottom and the top of the health bar.
-const ROW_GAP := 4.0
+## Space from the top of the soldier to the opaque bottom of the row.
+## Tall enough to clear the head and the health bar without sitting on either.
+const HEAD_CLEARANCE := 32.0
 
 var _by_id: Dictionary = {}
 
@@ -35,10 +36,10 @@ static func frame_region(frame: int) -> Rect2:
 	return Rect2(column * CELL, row * CELL, CELL, CELL)
 
 
-## Cell centre for the row. The opaque bottom sits just above the health bar.
+## Cell centre for the row. The soldier's crown is the top of the body.
+## The row hangs above that point, on the unit, not on the health bar.
 static func row_center_y(crown: float) -> float:
-	var bar_top := -crown - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
-	return bar_top - ROW_GAP - CONTENT_BELOW * SCALE
+	return -crown - HEAD_CLEARANCE - CONTENT_BELOW * SCALE
 
 
 func sync(unit: BattleUnit, delta: float, crown: float) -> void:

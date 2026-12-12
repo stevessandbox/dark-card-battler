@@ -171,10 +171,6 @@ func play_invocation() -> void:
 		_sprite.play_invocation()
 
 
-func shows_blood_drop() -> bool:
-	return _unit != null and _unit.alive and _unit.attack_speed_bonus > 0.0 and _death_progress < 0.0
-
-
 ## The old poison squiggle stays off. Stack icons are sprites, not this mark.
 func shows_poison_mark() -> bool:
 	return false
@@ -391,7 +387,6 @@ func _draw() -> void:
 		_paint_charm(self, radius, alpha)
 
 	_paint_panic(self, radius)
-	_paint_blood_drop(self, radius)
 	_paint_charge_mark(self, radius)
 
 
@@ -404,7 +399,6 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 		_paint_bar(canvas, crown, alpha)
 		_paint_charm(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
-	_paint_blood_drop(canvas, crown)
 	_paint_charge_mark(canvas, crown)
 
 
@@ -463,27 +457,6 @@ static func overhead_mark_center(crown: float, mark_height: float) -> Vector2:
 ## victim indicator on the status node, in the same overhead slot.
 func _paint_charge_mark(_canvas: CanvasItem, _crown: float) -> void:
 	_charge_marked = shows_charge_mark()
-
-
-func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:
-	if not shows_blood_drop():
-		return
-	var anchor := Vector2(14.0, -crown - 14.0)
-	if _sprite != null:
-		var half := 18.0
-		if _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation(&"idle") and _sprite.sprite_frames.get_frame_count(&"idle") > 0:
-			var texture := _sprite.sprite_frames.get_frame_texture(&"idle", 0)
-			if texture != null:
-				half = texture.get_height() * 0.5 * _sprite.scale.y
-		anchor = _sprite.position + Vector2(16.0, -half - 6.0)
-	var drop := Color(0.72, 0.06, 0.08, 0.92)
-	canvas.draw_colored_polygon(PackedVector2Array([
-		anchor + Vector2(0.0, -5.0),
-		anchor + Vector2(4.2, 2.2),
-		anchor + Vector2(0.0, 5.2),
-		anchor + Vector2(-4.2, 2.2),
-	]), drop)
-	canvas.draw_circle(anchor + Vector2(0.0, 2.4), 3.1, drop)
 
 
 func _paint_panic(canvas: CanvasItem, crown: float) -> void:

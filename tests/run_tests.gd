@@ -12516,14 +12516,14 @@ func _test_poison() -> void:
 	var bare := not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
 	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
 	await _paint_unit(view)
-	var shown := pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token and not view.shows_blood_drop()
+	var shown := pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
 	var mark_token := pictured.poison_token
 	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
 	await _paint_unit(view)
 	var redrawn := pictured.poison_token == mark_token + 1 and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
 	pictured.attack_speed_bonus = 0.2
 	await _paint_unit(view)
-	var both_marks := not view.shows_poison_mark() and view.shows_blood_drop()
+	var both_marks := not view.shows_poison_mark() and is_equal_approx(pictured.attack_speed_bonus, 0.2)
 	_tick_for(picture_sim, 4.0)
 	await _paint_unit(view)
 	var expired := not pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
@@ -12980,11 +12980,11 @@ func _test_status_icons() -> void:
 	var crown := view.body_crown()
 	var bar_top := -crown - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
 	var visual_bottom := places[0].y + icons.CONTENT_BELOW * icons.SCALE
-	var above_bar := places[0].y < bar_top and is_equal_approx(bar_top - visual_bottom, icons.ROW_GAP) and is_equal_approx(places[0].y, icons.row_center_y(crown))
+	var overhead := places[0].y < -crown and is_equal_approx(visual_bottom, -crown - icons.HEAD_CLEARANCE) and is_equal_approx(places[0].y, icons.row_center_y(crown)) and visual_bottom < bar_top - 12.0
 	soldier.attack_speed_bonus = 0.2
 	soldier.charm_remaining = 4.0
 	view._process(0.0)
-	var markers := view.shows_blood_drop() and view.shows_charm() and view.charm_caption() == "♥ 4.0s" and not view.shows_poison_mark() and view.get_node_or_null("Status") != null and view.status_icon_count() == 3
+	var markers := view.shows_charm() and view.charm_caption() == "♥ 4.0s" and not view.shows_poison_mark() and view.get_node_or_null("Status") != null and view.status_icon_count() == 3
 	var sprite: Node2D = view.get_node("UnitSprite")
 	var icon_node: Node2D = view.get_node("StatusIcons").get_child(0)
 	var icon_global := icon_node.global_position
@@ -13054,14 +13054,51 @@ func _test_status_icons() -> void:
 	var formation_death := not lead.alive and lead_view.status_icon_count() == 0 and mate.alive and mate_view.status_icon_count() == 0
 	lead_view.queue_free()
 	mate_view.queue_free()
+
+	var sizes := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(sizes)
+	var shaman := sizes.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var hob := sizes.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(480.0, 400.0))
+	shaman.move_speed = 0.0
+	hob.move_speed = 0.0
+	shaman.attack = 0
+	hob.attack = 0
+	_quiet_slaves(sizes)
+	shaman.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	hob.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	var shaman_view: UnitView = scene.instantiate()
+	var hob_view: UnitView = scene.instantiate()
+	root.add_child(shaman_view)
+	root.add_child(hob_view)
+	shaman_view.set_process(false)
+	hob_view.set_process(false)
+	shaman_view.setup(shaman)
+	hob_view.setup(hob)
+	shaman_view._process(0.0)
+	hob_view._process(0.0)
+	var shaman_crown := shaman_view.body_crown()
+	var hob_crown := hob_view.body_crown()
+	var shaman_row: float = shaman_view.status_icon_positions()[0].y
+	var hob_row: float = hob_view.status_icon_positions()[0].y
+	var sized := shaman_crown > hob_crown + 8.0 and shaman_row < hob_row and is_equal_approx(shaman_row, icons.row_center_y(shaman_crown)) and is_equal_approx(hob_row, icons.row_center_y(hob_crown)) and shaman_view.status_icon_count() == 1 and hob_view.status_icon_kinds() == [poisoning]
+	shaman.position += Vector2(36.0, 0.0)
+	hob.position += Vector2(0.0, 28.0)
+	var shaman_at := shaman_view.position
+	var hob_at := hob_view.position
+	shaman_view._process(0.0)
+	hob_view._process(0.0)
+	sized = sized and shaman_view.position.distance_to(shaman_at) > 20.0 and hob_view.position.distance_to(hob_at) > 20.0 and is_equal_approx(shaman_view.status_icon_positions()[0].y, shaman_row) and is_equal_approx(hob_view.status_icon_positions()[0].y, hob_row)
+	shaman_view.queue_free()
+	hob_view.queue_free()
 	_check("one Burning stack shows one flame", bare and one_flame)
 	_check("several Burning stacks show one flame each", two_flames)
 	_check("several Poisoning stacks show one droplet each", three_drops)
-	_check("Burning and Poisoning share one centred row", mixed and centred and above_bar)
+	_check("Burning and Poisoning share one centred row above the soldier", mixed and centred and overhead)
 	_check("a stack's icon appears with it and leaves when that stack ends", dropped_one and dropped_rest)
 	_check("the icons follow a moving formation and leave when that soldier dies", formation_icons and formation_death and followed and cleared)
+	_check("the overhead row follows a tall Shaman and a shorter Hobgoblin", sized)
 	_check("flames and droplets play the 21-frame sheets at 12 fps", advanced and looped and planted)
-	_check("health, Charm and the blood drop stay up, and the old poison squiggle stays off", markers)
+	_check("health and Charm stay up, and the old poison squiggle stays off", markers)
 
 
 func _test_toxic_pool() -> void:
@@ -14499,15 +14536,15 @@ func _test_blood_rain() -> void:
 	root.add_child(view)
 	view.setup(goblin)
 	view.set_process(false)
-	var hidden: bool = not view.shows_blood_drop()
+	var outside_bonus := is_equal_approx(goblin.attack_speed_bonus, 0.0)
 	goblin.position = planted + Vector2(40.0, 0.0)
 	sim.tick()
-	var shown: bool = view.shows_blood_drop()
+	var inside_bonus := is_equal_approx(goblin.attack_speed_bonus, 0.2)
 	goblin.position = planted + Vector2(260.0, 40.0)
 	sim.tick()
-	var dropped: bool = not view.shows_blood_drop()
+	var left_bonus := is_equal_approx(goblin.attack_speed_bonus, 0.0)
 	view.queue_free()
-	_check("the blood drop is shown only while that Goblin is inside the rain", hidden and shown and dropped)
+	_check("the attack-speed bonus still follows the rain", outside_bonus and inside_bonus and left_bonus)
 
 	shaman.position = planted + Vector2(-80.0, 0.0)
 	sim.tick()
@@ -16351,9 +16388,27 @@ func _test_defined_trial_session() -> void:
 			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.ENEMY:
 				shaman_foes += 1
 	var rain_layer: Node2D = shaman_view.get_node_or_null("Stage/BloodRain")
+	var shaman_drawn := 0
+	var hob_drawn := 0
+	var drawn_scales := true
+	var shaman_units: Node = shaman_view.get_node("%Units")
+	for child in shaman_units.get_children():
+		var sprite := child.get_node_or_null("UnitSprite") as UnitBattleSprite
+		if sprite == null or sprite.presentation == null:
+			continue
+		if sprite.presentation.unit_id == &"shaman":
+			shaman_drawn += 1
+			if not is_equal_approx(sprite.presentation.visual_scale, 0.55) or not is_equal_approx(sprite.scale.x, 0.55):
+				drawn_scales = false
+		elif sprite.presentation.unit_id == &"hobgoblin":
+			hob_drawn += 1
+			if not is_equal_approx(sprite.presentation.visual_scale, 0.414) or not is_equal_approx(sprite.scale.x, 0.414):
+				drawn_scales = false
+	var field_scene := load("res://scenes/dev/shaman_field.tscn") as PackedScene
+	var death_scene := load("res://scenes/dev/shaman_death_test.tscn") as PackedScene
 	_check(
 		"the shaman field trial launches through the battle view and stays out of the campaign",
-		shaman_game.name == "Game" and shaman_view.running_trial() == &"shaman_field" and shamans == 1 and shaman_ready and shaman_hobs == 4 and shaman_bugs == 3 and shaman_knights == 3 and shaman_foes == 2 and not shaman_game.get_node("%Roster").visible and _gm().development_trial == &"shaman_field" and _gm().session.army.get_owned(&"shaman") == 0 and _gm().session.campaign.get_current_node() == null and rain_layer != null and rain_layer.z_index == 0 and rain_layer.z_index < UnitView.Z_ALIVE
+		shaman_game.name == "Game" and shaman_view.running_trial() == &"shaman_field" and shamans == 1 and shaman_ready and shaman_hobs == 4 and shaman_bugs == 3 and shaman_knights == 3 and shaman_foes == 2 and not shaman_game.get_node("%Roster").visible and _gm().development_trial == &"shaman_field" and _gm().session.army.get_owned(&"shaman") == 0 and _gm().session.campaign.get_current_node() == null and rain_layer != null and rain_layer.z_index == 0 and rain_layer.z_index < UnitView.Z_ALIVE and field_scene != null and death_scene != null and not FileAccess.file_exists("res://scenes/dev/chieftain_field.tscn") and not FileAccess.file_exists("res://scenes/dev/chieftain_death_test.tscn") and shaman_drawn == 1 and hob_drawn == 4 and drawn_scales
 	)
 
 	_gm().start_new_game()

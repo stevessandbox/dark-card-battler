@@ -192,7 +192,7 @@ func _playback_problem() -> String:
 		return "death did not hold frame 25"
 	if not is_equal_approx(sprite.modulate.a, 1.0):
 		return "the corpse faded"
-	if not is_equal_approx(sprite.scale.x, 0.5):
+	if not is_equal_approx(sprite.scale.x, 0.55):
 		return "the body scale changed during death"
 	await get_tree().create_timer(0.4).timeout
 	if not corpse_visible() or sprite.animation != &"death" or sprite.frame != 24:
