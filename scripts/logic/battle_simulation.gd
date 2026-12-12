@@ -783,6 +783,31 @@ static func _charm_roll(tick: int, attacker_id: int, target_id: int) -> int:
 	return posmod(mixed, 1000)
 
 
+## True when a bolt's Burning or Poisoning chance succeeds. The mix is not the
+## Goblin poison roll, so the two chances stay independent. A chance of 0 never
+## applies and a chance of 1 always does. Direct damage does not use this.
+static func status_proc(tick: int, attacker_id: int, target_id: int, shot_id: int, chance: float) -> bool:
+	if chance <= 0.0:
+		return false
+	if chance >= 1.0:
+		return true
+	var span := 1000
+	var threshold := clampi(roundi(chance * float(span)), 0, span)
+	if threshold <= 0:
+		return false
+	if threshold >= span:
+		return true
+	return _status_roll(tick, attacker_id, target_id, shot_id) < threshold
+
+
+static func _status_roll(tick: int, attacker_id: int, target_id: int, shot_id: int) -> int:
+	var mixed := (tick + 1) * 2654435761
+	mixed = (mixed ^ (attacker_id + 1) * 2246822519) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 3266489917) & 0x7fffffff
+	mixed = (mixed ^ (shot_id + 1) * 668265263) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
 static func _poison_roll(tick: int, attacker_id: int, target_id: int) -> int:
 	var mixed := (tick + 1) * 374761393
 	mixed = (mixed ^ (attacker_id + 1) * 1442695041) & 0x7fffffff
@@ -922,6 +947,50 @@ func _try_poison_hit(shot: Projectile, target: BattleUnit) -> void:
 	apply_poison(target, shot.poison_damage, shot.poison_duration, shot.poison_interval)
 
 
+## One new Burning or Poisoning stack when this bolt's own chance succeeds.
+## Goblin poison is unchanged and is applied separately.
+func _try_status_hit(shot: Projectile, target: BattleUnit) -> void:
+	if target == null or not target.alive or shot.status_kind == BattleUnit.StatusStack.Kind.NONE:
+		return
+	if shot.status_chance <= 0.0 or shot.status_damage <= 0 or shot.status_duration <= 0.0:
+		return
+	if not status_proc(tick_count, shot.source_id, target.id, shot.id, shot.status_chance):
+		return
+	target.add_status_stack(shot.status_kind, shot.status_damage, shot.status_duration, shot.status_interval, shot.status_slow)
+
+
+func _advance_status_stacks(unit: BattleUnit, dt: float) -> void:
+	var index := unit.status_stacks.size() - 1
+	while index >= 0:
+		if not unit.alive:
+			unit.clear_status_stacks()
+			return
+		var stack := unit.status_stacks[index] as BattleUnit.StatusStack
+		if stack == null:
+			unit.status_stacks.remove_at(index)
+			index -= 1
+			continue
+		if stack.kind == BattleUnit.StatusStack.Kind.POISONING and unit.poison_immune:
+			unit.status_stacks.remove_at(index)
+			index -= 1
+			continue
+		stack.since += dt
+		stack.remaining = maxf(0.0, stack.remaining - dt)
+		if stack.remaining <= 0.0000001:
+			stack.remaining = 0.0
+		var pulse := stack.since + 0.0000001 >= stack.interval
+		if pulse:
+			stack.since = 0.0
+		if pulse and unit.alive:
+			inflict_damage(unit, stack.damage, BattleUnit.NO_TARGET)
+		if not unit.alive:
+			unit.clear_status_stacks()
+			return
+		if stack.remaining <= 0.0:
+			unit.status_stacks.remove_at(index)
+		index -= 1
+
+
 ## Ordinary unless the caller asked for significant, or the attacker is Colossal.
 ## Future abilities can pass Impact.SIGNIFICANT without a new reaction path.
 func resolve_impact(attacker_id: int, requested: int = Impact.ORDINARY) -> int:
@@ -952,6 +1021,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
 		unit.clear_poison()
+		unit.clear_status_stacks()
 		_spill_toxic_pool(unit)
 		_alive_counts[unit.team] -= 1
 		_forget_target(unit.id)
@@ -1607,6 +1677,12 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.body_collision = profile.body_collision
 	if profile != null:
 		shot.ammo_id = profile.ammo_id
+		shot.status_kind = profile.status_kind
+		shot.status_chance = clampf(profile.status_chance, 0.0, 1.0)
+		shot.status_damage = maxi(profile.status_damage, 0)
+		shot.status_duration = maxf(profile.status_duration, 0.0)
+		shot.status_interval = profile.status_interval if profile.status_interval > 0.0 else 1.0
+		shot.status_slow = maxf(profile.status_slow, 0.0)
 		shot.sprite_sheet = profile.sprite_sheet
 		shot.sprite_sheet_columns = maxi(profile.sprite_sheet_columns, 0)
 		shot.sprite_sheet_rows = maxi(profile.sprite_sheet_rows, 0)
@@ -1730,6 +1806,7 @@ func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
 			inflict_damage(unit, amount, shot.source_id)
 			if unit.alive:
 				_try_poison_hit(shot, unit)
+				_try_status_hit(shot, unit)
 				_shove_from_shot(unit, shot, shot.knockback)
 	projectile_resolved.emit(shot.id, shot.struck_id, landed)
 	_check_result()
@@ -1754,6 +1831,7 @@ func _resolve_projectile(shot: Projectile) -> void:
 					inflict_damage(target, shot.damage, shot.source_id)
 					if target.alive:
 						_try_poison_hit(shot, target)
+						_try_status_hit(shot, target)
 						_shove_from_shot(target, shot, shot.knockback)
 		_apply_splash(shot)
 		if not direct_hit:
@@ -2220,6 +2298,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_update_grouped_unit(unit, dt)
 		return
 	_advance_poison(unit, dt)
+	_advance_status_stacks(unit, dt)
 	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
@@ -3562,6 +3641,7 @@ func _update_groups(dt: float) -> void:
 
 func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_poison(unit, dt)
+	_advance_status_stacks(unit, dt)
 	_advance_charm(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
@@ -3735,8 +3815,8 @@ func _travel_speed(unit: BattleUnit) -> float:
 	elif (unit.charge_moving or unit.charge_closing) and unit.charge_pace > 0.0:
 		speed = unit.charge_pace
 	if unit.slime_slow_remaining > 0.0:
-		return speed * SLIME_SLOW_SCALE
-	return speed
+		speed *= SLIME_SLOW_SCALE
+	return speed * (1.0 - unit.status_slow())
 
 
 func _refresh_slime_slow(unit: BattleUnit, dt: float) -> void:

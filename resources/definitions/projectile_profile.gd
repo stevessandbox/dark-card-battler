@@ -77,6 +77,15 @@ enum Impact { UNIT, GROUND }
 @export var impact_band_high: float = 0.0
 ## Empty for an ordinary shot. A special bolt names itself, such as "fire".
 @export var ammo_id: StringName = &""
+## None, Burning, or Poisoning. A hit rolls status_chance and, on a success, adds one stack.
+## 0 is none. Direct damage does not wait on this roll.
+@export_enum("None", "Burning", "Poisoning") var status_kind: int = 0
+@export_range(0.0, 1.0, 0.01) var status_chance: float = 0.0
+@export var status_damage: int = 0
+@export var status_duration: float = 0.0
+@export var status_interval: float = 1.0
+## Fraction of movement removed while this Poisoning stack lasts. Burning leaves this at 0.
+@export var status_slow: float = 0.0
 ## Sheet for a later animated bolt. The flight view still draws sprite_path.
 ## Columns and rows are the grid of that sheet. Zero means there is no sheet.
 @export_file("*.png") var sprite_sheet: String = ""

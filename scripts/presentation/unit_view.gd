@@ -167,9 +167,9 @@ func shows_blood_drop() -> bool:
 	return _unit != null and _unit.alive and _unit.attack_speed_bonus > 0.0 and _death_progress < 0.0
 
 
-## True while this living soldier is poisoned. Immune soldiers never show it.
+## The old poison squiggle is gone. Stack droplets are a later presentation.
 func shows_poison_mark() -> bool:
-	return _unit != null and _unit.alive and not _unit.poison_immune and _unit.poison_remaining > 0.0 and _death_progress < 0.0
+	return false
 
 
 ## The poison token last painted. Tests use it to confirm a redraw.
@@ -347,7 +347,6 @@ func _draw() -> void:
 
 	_paint_panic(self, radius)
 	_paint_blood_drop(self, radius)
-	_paint_poison_mark(self, radius)
 	_paint_charge_mark(self, radius)
 
 
@@ -361,7 +360,6 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 		_paint_charm(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
 	_paint_blood_drop(canvas, crown)
-	_paint_poison_mark(canvas, crown)
 	_paint_charge_mark(canvas, crown)
 
 
@@ -441,31 +439,6 @@ func _paint_blood_drop(canvas: CanvasItem, crown: float) -> void:
 		anchor + Vector2(-4.2, 2.2),
 	]), drop)
 	canvas.draw_circle(anchor + Vector2(0.0, 2.4), 3.1, drop)
-
-
-## Placeholder poison mark: a green-black wriggle with a few nodes, drawn on
-## the opposite side of the health bar from the Blood Rain drop. Replace this
-## painter with dedicated artwork later; callers should keep using it.
-func _paint_poison_mark(canvas: CanvasItem, crown: float) -> void:
-	if not shows_poison_mark():
-		return
-	var anchor := Vector2(-14.0, -crown - 14.0)
-	if _sprite != null:
-		var half := 18.0
-		if _sprite.sprite_frames != null and _sprite.sprite_frames.has_animation(&"idle") and _sprite.sprite_frames.get_frame_count(&"idle") > 0:
-			var texture := _sprite.sprite_frames.get_frame_texture(&"idle", 0)
-			if texture != null:
-				half = texture.get_height() * 0.5 * _sprite.scale.y
-		anchor = _sprite.position + Vector2(-16.0, -half - 6.0)
-	var points := PackedVector2Array()
-	for step in 9:
-		var along := float(step) / 8.0
-		points.append(anchor + Vector2(lerpf(-7.0, 7.0, along), sin(along * TAU * 1.5) * 3.2))
-	canvas.draw_polyline(points, Color(0.05, 0.08, 0.04, 0.95), 3.2, true)
-	canvas.draw_polyline(points, Color(0.42, 0.75, 0.18, 0.95), 1.5, true)
-	canvas.draw_circle(points[1], 1.5, Color(0.05, 0.08, 0.04, 0.95))
-	canvas.draw_circle(points[4], 1.8, Color(0.55, 0.82, 0.22, 0.95))
-	canvas.draw_circle(points[7], 1.5, Color(0.05, 0.08, 0.04, 0.95))
 
 
 func _paint_panic(canvas: CanvasItem, crown: float) -> void:

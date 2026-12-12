@@ -117,6 +117,7 @@ func _run() -> void:
 	await _test_arrow_collision()
 	_test_crossbowman()
 	_test_crossbow_knockback()
+	_test_fire_arrow()
 	_test_arrow_impact_arc()
 	_test_aoe_telegraph()
 	_test_ballista_battle()
@@ -134,6 +135,7 @@ func _run() -> void:
 	_test_friendly_routing()
 	_test_scumqueen_linked_death()
 	await _test_poison()
+	_test_status_stacks()
 	await _test_toxic_pool()
 	_test_projectiles()
 	_test_scumbucket_combat()
@@ -12348,14 +12350,14 @@ func _test_poison() -> void:
 	var bare := not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
 	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
 	await _paint_unit(view)
-	var shown := view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token and not view.shows_blood_drop()
+	var shown := pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token and not view.shows_blood_drop()
 	var mark_token := pictured.poison_token
 	picture_sim.apply_poison(pictured, 2, 4.0, 1.0)
 	await _paint_unit(view)
-	var redrawn := pictured.poison_token == mark_token + 1 and view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
+	var redrawn := pictured.poison_token == mark_token + 1 and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
 	pictured.attack_speed_bonus = 0.2
 	await _paint_unit(view)
-	var both_marks := view.shows_poison_mark() and view.shows_blood_drop()
+	var both_marks := not view.shows_poison_mark() and view.shows_blood_drop()
 	_tick_for(picture_sim, 4.0)
 	await _paint_unit(view)
 	var expired := not pictured.poisoned() and not view.shows_poison_mark() and view.observed_poison_token() == pictured.poison_token
@@ -12373,7 +12375,7 @@ func _test_poison() -> void:
 	view.queue_free()
 	immune_view.queue_free()
 	_check(
-		"the poison mark shows while the poison lasts and redraws when it changes",
+		"the legacy poison mark stays hidden while poison still tracks its timer",
 		bare and shown and redrawn and both_marks and expired and dead_mark and immune_hidden
 	)
 
@@ -12539,6 +12541,242 @@ func _still_soldier(unit_id: StringName, team: BattleUnit.Team, point: Vector2, 
 	data.attack = 0
 	data.attack_range = 0.0
 	return sim.add_unit(data, null, team, point)
+
+
+func _keep_battle_open(sim: BattleSimulation, subject: BattleUnit) -> void:
+	subject.attack = 0
+	subject.move_speed = 0.0
+	subject.attack_range = 0.0
+	var other := BattleUnit.Team.FRIENDLY if subject.team == BattleUnit.Team.ENEMY else BattleUnit.Team.ENEMY
+	var post := sim.add_unit(_unit(&"slimebug"), null, other, Vector2(40.0, 40.0))
+	post.attack = 0
+	post.move_speed = 0.0
+	post.attack_range = 0.0
+
+
+func _stack_count(unit: BattleUnit, kind: int) -> int:
+	var count := 0
+	for entry in unit.status_stacks:
+		var stack := entry as BattleUnit.StatusStack
+		if stack != null and stack.kind == kind:
+			count += 1
+	return count
+
+
+func _test_status_stacks() -> void:
+	print("--- status stacks ---")
+	var burning := BattleUnit.StatusStack.Kind.BURNING
+	var poisoning := BattleUnit.StatusStack.Kind.POISONING
+	var fire: ProjectileProfile = load("res://data/projectiles/crossbow_fire.tres")
+	var venom: ProjectileProfile = load("res://data/projectiles/crossbow_poison.tres")
+	var bolt: ProjectileProfile = load("res://data/projectiles/crossbow_bolt.tres")
+	_check(
+		"fire and poison bolts carry their own stack, and a normal bolt carries none",
+		fire.status_kind == burning and is_equal_approx(fire.status_chance, 0.5) and fire.status_damage == 4 and is_equal_approx(fire.status_duration, 5.0) and is_equal_approx(fire.status_interval, 1.0) and venom.status_kind == poisoning and venom.status_damage == 1 and is_equal_approx(venom.status_slow, 0.3) and is_equal_approx(venom.status_duration, 5.0) and bolt.status_kind == BattleUnit.StatusStack.Kind.NONE and is_zero_approx(bolt.status_chance)
+	)
+
+	var burned := BattleSimulation.new(BattleSetup.ARENA)
+	var target := burned.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	target.health = 200
+	target.max_health = 200
+	_keep_battle_open(burned, target)
+	target.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	_tick_for(burned, 1.0)
+	var one_tick := target.health == 196 and _stack_count(target, burning) == 1
+	_tick_for(burned, 4.0)
+	_check("one Burning stack deals 4 damage each second for 5 seconds", one_tick and target.health == 180 and target.status_stacks.is_empty())
+
+	var two := BattleSimulation.new(BattleSetup.ARENA)
+	var doubled := two.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	doubled.health = 200
+	doubled.max_health = 200
+	_keep_battle_open(two, doubled)
+	doubled.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	doubled.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	_tick_for(two, 1.0)
+	_check("each Burning stack deals its own 4 damage", doubled.health == 192 and _stack_count(doubled, burning) == 2)
+
+	var poisoned := BattleSimulation.new(BattleSetup.ARENA)
+	var slowed := poisoned.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	slowed.health = 200
+	slowed.max_health = 200
+	_keep_battle_open(poisoned, slowed)
+	slowed.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	slowed.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	_tick_for(poisoned, 1.0)
+	var poison_tick := slowed.health == 198 and _stack_count(slowed, poisoning) == 2
+	_tick_for(poisoned, 4.0)
+	_check("each Poisoning stack deals 1 damage each second for 5 seconds", poison_tick and slowed.health == 190 and slowed.status_stacks.is_empty())
+
+	var separate := BattleSimulation.new(BattleSetup.ARENA)
+	var body := separate.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	body.health = 200
+	body.max_health = 200
+	_keep_battle_open(separate, body)
+	body.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	_tick_for(separate, 2.0)
+	var first: BattleUnit.StatusStack = body.status_stacks[0]
+	var first_left := first.remaining
+	body.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	var second: BattleUnit.StatusStack = body.status_stacks[1]
+	var kept := _stack_count(body, burning) == 2 and is_equal_approx(first.remaining, first_left) and first.remaining < 3.05 and second.remaining > 4.9
+	_tick_for(separate, 3.0)
+	var survivor: BattleUnit.StatusStack = body.status_stacks[0]
+	_check(
+		"a new stack leaves the older one to expire on its own clock",
+		kept and body.status_stacks.size() == 1 and survivor == second and survivor.remaining > 1.9 and survivor.remaining < 2.1 and body.health == 168
+	)
+
+	var both := BattleSimulation.new(BattleSetup.ARENA)
+	var shared := both.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	shared.health = 200
+	shared.max_health = 200
+	_keep_battle_open(both, shared)
+	shared.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	shared.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	_tick_for(both, 1.0)
+	_check(
+		"Burning and Poisoning damage the same soldier without replacing each other",
+		shared.health == 195 and _stack_count(shared, burning) == 1 and _stack_count(shared, poisoning) == 1
+	)
+
+	var pace := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := pace.add_unit(_unit(&"footman"), null, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	walker.move_speed = 100.0
+	walker.attack = 0
+	walker.attack_range = 0.0
+	var steps: Array[float] = []
+	for count in 5:
+		walker.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+		steps.append(pace._travel_speed(walker))
+	walker.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	var capped := is_equal_approx(steps[0], 70.0) and is_equal_approx(steps[1], 40.0) and is_equal_approx(steps[2], 10.0) and is_equal_approx(steps[3], 0.0) and is_equal_approx(steps[4], 0.0) and is_equal_approx(pace._travel_speed(walker), 0.0)
+	var anchor := _add_statue(pace, Vector2(900.0, 400.0))
+	var origin := walker.position
+	_tick_for(pace, 1.0)
+	var planted := walker.position.distance_to(origin) < 1.0 and is_zero_approx(pace._travel_speed(walker))
+	_tick_for(pace, 4.0)
+	var released := walker.status_stacks.is_empty() and is_equal_approx(pace._travel_speed(walker), walker.move_speed)
+	var rested := walker.position
+	_tick_for(pace, 0.5)
+	_check("poison slow steps through 30, 60 and 90 percent and stops at 100", capped)
+	_check(
+		"movement returns as the poison stacks expire",
+		planted and released and walker.position.distance_to(rested) > 20.0 and anchor.alive
+	)
+
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var fighter := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var dummy_data: UnitData = _unit(&"slimebug").duplicate()
+	dummy_data.attack = 0
+	dummy_data.move_speed = 0.0
+	dummy_data.max_health = 80
+	var dummy := melee.add_unit(dummy_data, null, BattleUnit.Team.ENEMY, Vector2(236.0, 400.0))
+	for _index in 4:
+		fighter.add_status_stack(poisoning, 1, 8.0, 1.0, 0.3)
+	var before_hp := dummy.health
+	var before_at := fighter.position
+	_tick_for(melee, 1.0)
+	_check(
+		"a fully slowed soldier still attacks an enemy already in range",
+		is_zero_approx(melee._travel_speed(fighter)) and dummy.health < before_hp and fighter.position.distance_to(before_at) < 8.0 and fighter.alive
+	)
+
+	var formed := BattleSimulation.new(BattleSetup.ARENA)
+	var march_data: UnitData = _unit(&"footman").duplicate()
+	march_data.attack = 0
+	march_data.attack_range = 0.0
+	var free_soldier := formed.add_unit(march_data, null, BattleUnit.Team.FRIENDLY, Vector2(220.0, 370.0))
+	var held_soldier := formed.add_unit(march_data, null, BattleUnit.Team.FRIENDLY, Vector2(220.0, 430.0))
+	var quarry := _add_statue(formed, Vector2(980.0, 400.0))
+	formed.add_group(_formation(&"line"), Vector2.RIGHT, [free_soldier.id, held_soldier.id])
+	held_soldier.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	held_soldier.add_status_stack(poisoning, 1, 30.0, 1.0, 0.3)
+	held_soldier.add_status_stack(poisoning, 1, 30.0, 1.0, 0.3)
+	held_soldier.add_status_stack(poisoning, 1, 30.0, 1.0, 0.3)
+	held_soldier.add_status_stack(poisoning, 1, 30.0, 1.0, 0.3)
+	var free_from := free_soldier.position
+	var held_from := held_soldier.position
+	var free_health := free_soldier.health
+	_tick_for(formed, 1.0)
+	var only_held := _stack_count(held_soldier, burning) == 1 and _stack_count(held_soldier, poisoning) == 4 and free_soldier.status_stacks.is_empty() and free_soldier.health == free_health
+	formed.inflict_damage(held_soldier, held_soldier.health, BattleUnit.NO_TARGET)
+	_check(
+		"one soldier's stacks stay on that soldier, and death clears them while the formation keeps the other",
+		only_held and free_soldier.position.distance_to(free_from) > 15.0 and held_soldier.position.distance_to(held_from) < 2.0 and not held_soldier.alive and held_soldier.status_stacks.is_empty() and free_soldier.alive and free_soldier.group_id != BattleUnit.NO_GROUP and quarry.alive
+	)
+
+	var ended := BattleSimulation.new(BattleSetup.ARENA)
+	var dying := ended.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	dying.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	dying.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	ended.apply_poison(dying, 2, 4.0, 1.0)
+	ended.inflict_damage(dying, dying.health)
+	var corpse_clear := not dying.alive and dying.status_stacks.is_empty() and dying.poison_remaining == 0.0
+	var refused := not dying.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	_check("death clears Burning, Poisoning and the Goblin poison timer", corpse_clear and refused)
+
+	var goblin := BattleSimulation.new(BattleSetup.ARENA)
+	var victim := goblin.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	victim.health = 200
+	victim.max_health = 200
+	_keep_battle_open(goblin, victim)
+	goblin.apply_poison(victim, 2, 4.0, 1.0)
+	_tick_for(goblin, 0.5)
+	var goblin_left := victim.poison_remaining
+	var goblin_since := victim.poison_since
+	victim.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	var stack_left := (victim.status_stacks[0] as BattleUnit.StatusStack).remaining
+	var since_at_refresh := victim.poison_since
+	goblin.apply_poison(victim, 2, 4.0, 1.0)
+	var refreshed := is_equal_approx(victim.poison_remaining, 4.0) and is_equal_approx(victim.poison_since, since_at_refresh) and victim.poison_tick_damage == 2
+	_tick_for(goblin, 1.0)
+	_check(
+		"Goblin poison still refreshes its own 2 damage timer and does not reset a Crossbowman stack",
+		is_equal_approx(goblin_left, 3.5) and is_equal_approx(goblin_since, 0.5) and refreshed and victim.poison_remaining > 2.9 and victim.poison_remaining < 3.1 and (victim.status_stacks[0] as BattleUnit.StatusStack).remaining < stack_left and _stack_count(victim, poisoning) == 1 and victim.health == 197
+	)
+	var queen := goblin.add_unit(_unit(&"scumqueen"), null, BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	_check(
+		"a poison-immune soldier refuses Poisoning and can still burn",
+		not queen.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3) and queen.add_status_stack(burning, 4, 5.0, 1.0, 0.0) and _stack_count(queen, burning) == 1
+	)
+
+	var struck := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := struck.add_unit(_unit(&"crossbowman"), _content.get_ability(&"crossbow_shot"), BattleUnit.Team.FRIENDLY, Vector2(120.0, 400.0))
+	var bug_data: UnitData = _unit(&"slimebug").duplicate()
+	bug_data.max_health = 200
+	bug_data.defense = 0
+	bug_data.attack = 0
+	bug_data.move_speed = 0.0
+	var bug := struck.add_unit(bug_data, null, BattleUnit.Team.ENEMY, Vector2(420.0, 400.0))
+	var plain := struck.launch_projectile(bow.position, bug.position, bow.team, bow.id, bug.id, bolt, bow.attack)
+	var bug_before := bug.health
+	struck._resolve_body_strike(plain, bug)
+	var plain_drop := bug_before - bug.health
+	var plain_clean := bug.status_stacks.is_empty()
+	var forced_fire: ProjectileProfile = fire.duplicate()
+	forced_fire.status_chance = 1.0
+	var denied_fire: ProjectileProfile = fire.duplicate()
+	denied_fire.status_chance = 0.0
+	var lit := struck.launch_projectile(bow.position, bug.position, bow.team, bow.id, bug.id, forced_fire, bow.attack)
+	var missed := struck.launch_projectile(bow.position, bug.position, bow.team, bow.id, bug.id, denied_fire, bow.attack)
+	var lit_before := bug.health
+	struck._resolve_body_strike(lit, bug)
+	var lit_drop := lit_before - bug.health
+	var missed_before := bug.health
+	struck._resolve_body_strike(missed, bug)
+	var missed_drop := missed_before - bug.health
+	var proc_hit := false
+	var proc_miss := false
+	for tick in 48:
+		if BattleSimulation.status_proc(tick, bow.id, bug.id, lit.id, 0.5):
+			proc_hit = true
+		else:
+			proc_miss = true
+	_check(
+		"a fire hit always deals its damage, and Burning is its own 50 percent roll",
+		plain_clean and plain_drop > 0 and _stack_count(bug, burning) == 1 and lit_drop == plain_drop and missed_drop == plain_drop and proc_hit and proc_miss and not BattleSimulation.status_proc(0, 1, 2, 3, 0.0) and BattleSimulation.status_proc(0, 1, 2, 3, 1.0)
+	)
 
 
 func _test_toxic_pool() -> void:
@@ -15413,6 +15651,115 @@ func _test_development_trials() -> void:
 	for _frame in 3:
 		await process_frame
 	_check("leaving the formation trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
+
+
+func _test_fire_arrow() -> void:
+	print("--- fire arrow ---")
+	var fire := load("res://data/projectiles/crossbow_fire.tres") as ProjectileProfile
+	var bolt := load("res://data/projectiles/crossbow_bolt.tres") as ProjectileProfile
+	var poison := load("res://data/projectiles/crossbow_poison.tres") as ProjectileProfile
+	var arrow := load("res://data/projectiles/arrow.tres") as ProjectileProfile
+	var sheet := load(fire.sprite_sheet) as Texture2D
+	var plain := load(bolt.sprite_path) as Texture2D
+	var sheet_image := sheet.get_image()
+	var plain_image := plain.get_image()
+	var copied := sheet_image.get_width() == 1280 and sheet_image.get_height() == 1280 and plain_image.get_width() == 256
+	if copied:
+		for y in 256:
+			for x in 256:
+				if sheet_image.get_pixel(x, y) != plain_image.get_pixel(x, y):
+					copied = false
+					break
+			if not copied:
+				break
+	var steady := copied
+	for frame in 25:
+		var origin := Vector2i((frame % 5) * 256, int(float(frame) / 5.0) * 256)
+		var tip := sheet_image.get_pixel(origin.x + 241, origin.y + 243)
+		var entry := sheet_image.get_pixel(origin.x + 233, origin.y + 234)
+		var ahead := sheet_image.get_pixel(origin.x + 244, origin.y + 246)
+		if tip.a < 0.9 or entry.a < 0.9 or ahead.a > 0.1:
+			steady = false
+	_check(
+		"the fire sheet is 25 arrow cells and the tip stays on the same pixel",
+		fire.sprite_sheet_columns == 5 and fire.sprite_sheet_rows == 5 and fire.sprite_path == bolt.sprite_path and poison.sprite_sheet.is_empty() and arrow.sprite_sheet.is_empty() and copied and steady
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := sim.add_unit(_unit(&"crossbowman"), _content.get_ability(&"crossbow_shot"), BattleUnit.Team.FRIENDLY, Vector2(180.0, 400.0))
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(640.0, 400.0))
+	bow.move_speed = 0.0
+	bug.move_speed = 0.0
+	var down := sim.launch_projectile(Vector2(180.0, 180.0), Vector2(700.0, 560.0), bow.team, bow.id, bug.id, fire, 11)
+	var up := sim.launch_projectile(Vector2(180.0, 560.0), Vector2(700.0, 180.0), bow.team, bow.id, bug.id, fire, 11)
+	var slow := sim.launch_projectile(Vector2(180.0, 400.0), Vector2(700.0, 400.0), bow.team, bow.id, bug.id, fire, 11)
+	var fast := sim.launch_projectile(Vector2(180.0, 400.0), Vector2(700.0, 400.0), bow.team, bow.id, bug.id, fire, 11)
+	var normal := sim.launch_projectile(Vector2(180.0, 400.0), Vector2(640.0, 400.0), bow.team, bow.id, bug.id, bolt, 11)
+	var venom := sim.launch_projectile(Vector2(180.0, 400.0), Vector2(640.0, 400.0), bow.team, bow.id, bug.id, poison, 11)
+	slow.speed = 100.0
+	fast.speed = 900.0
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var Shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var view = Flights.new()
+	root.add_child(view)
+	var ground := BattlefieldProjection.new()
+	view.projection = ground
+	var size := Vector2i(1280, 1280)
+	for shot in [down, up, slow, fast, normal, venom]:
+		shot.progress = 0.3
+		view.launch(shot)
+	var flying: Array = [down, up, slow, fast, normal, venom]
+	var played: bool = view.flight_region(0) == Flights.sheet_region(5, 5, 0, size)
+	var step := 1.0 / float(Flights.SHEET_FPS)
+	for index in 25:
+		view.present(flying, step)
+		var shown: Rect2 = view.flight_region(0)
+		if shown != Flights.sheet_region(5, 5, (index + 1) % 25, size):
+			played = false
+	var held: Vector2 = view.flight_position(0)
+	var held_turn: float = view.flight_rotation(0)
+	view.present(flying, 0.0)
+	var stayed: bool = view.flight_position(0).distance_to(held) < 0.01 and absf(angle_difference(view.flight_rotation(0), held_turn)) < 0.0001
+	var aimed := true
+	for index in [0, 1]:
+		var shot: Projectile = down if index == 0 else up
+		var track := float(Shots.track_angle(shot, ground, shot.progress, Vector2.ZERO))
+		var placed: Dictionary = Shots.pose(shot, ground, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
+		if absf(angle_difference(view.flight_rotation(index), track - shot.sprite_art_angle)) > 0.001:
+			aimed = false
+		if view.flight_position(index).distance_to(placed["centre"]) > 0.01:
+			aimed = false
+		shot.progress = 0.75
+		view.present(flying, 0.0)
+		track = float(Shots.track_angle(shot, ground, shot.progress, Vector2.ZERO))
+		placed = Shots.pose(shot, ground, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
+		if absf(angle_difference(view.flight_rotation(index), track - shot.sprite_art_angle)) > 0.001:
+			aimed = false
+		if view.flight_position(index).distance_to(placed["centre"]) > 0.01:
+			aimed = false
+		if absf(angle_difference(view.flight_rotation(index), held_turn)) < 0.02 and index == 0:
+			aimed = false
+	view.present(flying, step)
+	var pace: bool = view.flight_region(2) == view.flight_region(3) and view.flight_region(2) == Flights.sheet_region(5, 5, 1, size)
+	var plain_bolt: bool = not normal.sprite_path.is_empty() and view.flight_texture(4).ends_with("arrow.png") and view.flight_region(4) == Rect2()
+	var poison_bolt: bool = view.flight_texture(5).ends_with("poison_arrow.png") and view.flight_region(5) == Rect2()
+	_check(
+		"a fire bolt plays all 25 frames on the flight tangent without moving its tip",
+		played and stayed and aimed and pace and plain_bolt and poison_bolt and view.flight_texture(0).ends_with("fire_arrow.png")
+	)
+	var frozen: Rect2 = view.flight_region(1)
+	up.active = false
+	up.struck_id = -1
+	up.arrived = true
+	down.active = false
+	down.struck_id = bug.id
+	view.present(flying, 0.5)
+	var lodged_still: bool = int(view.lodged_count()) == 1 and view.lodged_region(0) == frozen and view.lodged_texture(0).ends_with("fire_arrow.png")
+	view.present([slow, fast, normal, venom], 0.5)
+	_check(
+		"a fire bolt leaves on a hit and freezes its frame in the ground",
+		lodged_still and view.lodged_region(0) == frozen and int(view.flight_count()) == 4 and not view.tracks(down.id) and not view.tracks(up.id) and view.flight_texture(2).ends_with("arrow.png") and view.flight_texture(3).ends_with("poison_arrow.png")
+	)
+	view.queue_free()
 
 
 func _test_arrow_impact_arc() -> void:

@@ -496,7 +496,7 @@ func _process(delta: float) -> void:
 		_refresh_development_range()
 	advance_battle(delta)
 	_present_ballista_shots(delta)
-	_present_flight_shots()
+	_present_flight_shots(delta)
 
 
 ## Feeds the pre-fight delay, then the simulation. Reinforcements are refused
@@ -1677,11 +1677,11 @@ func _on_ballista_launched(projectile_id: int, source_id: int, _target_id: int) 
 	_ballista_shots.launch(shot, muzzle)
 
 
-func _present_flight_shots() -> void:
+func _present_flight_shots(delta: float) -> void:
 	if _flight_shots == null or _simulation == null:
 		return
 	_flight_shots.projection = projection
-	_flight_shots.present(_simulation.projectiles)
+	_flight_shots.present(_simulation.projectiles, delta)
 
 
 func _on_flight_launched(projectile_id: int, source_id: int, _target_id: int) -> void:

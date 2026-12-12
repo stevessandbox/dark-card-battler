@@ -52,7 +52,7 @@ var sprite_muzzle := Vector2.ZERO
 var body_collision := false
 ## Copied from the profile. Empty on an ordinary shot.
 var ammo_id: StringName = &""
-## Reserved for an animated bolt. The view does not play it yet.
+## Optional frame sheet. The flight view plays it while the shot is airborne.
 var sprite_sheet := ""
 var sprite_sheet_columns := 0
 var sprite_sheet_rows := 0
@@ -79,6 +79,13 @@ var poison_chance := 0.0
 var poison_damage := 0
 var poison_duration := 0.0
 var poison_interval := 1.0
+## Copied from the profile. Kind NONE never applies a stack.
+var status_kind := 0
+var status_chance := 0.0
+var status_damage := 0
+var status_duration := 0.0
+var status_interval := 1.0
+var status_slow := 0.0
 var remaining_lifetime := 0.0
 var active := true
 ## True when the shot reached its aim point. A lifetime expiry leaves this false.

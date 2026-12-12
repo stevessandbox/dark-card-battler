@@ -10,6 +10,8 @@ extends Node2D
 
 const _BoltView = preload("res://scripts/presentation/ballista_shot_view.gd")
 const CLIP_SHADER := "res://scripts/presentation/ballista_ground_clip.gdshader"
+## Playback of a projectile sheet. Independent of how fast the shot travels.
+const SHEET_FPS := 12.0
 
 var projection: BattlefieldProjection
 var _flights: Array[Dictionary] = []
@@ -35,11 +37,11 @@ func tracks(projectile_id: int) -> bool:
 func launch(shot: Projectile, muzzle: Vector2 = Vector2.INF) -> void:
 	if shot == null or shot.sprite_path.is_empty() or tracks(shot.id):
 		return
-	var sprite := _sprite(shot.sprite_path)
+	var sprite := _sprite(shot)
 	sprite.name = "FlightShot"
 	sprite.z_index = 1
 	add_child(sprite)
-	var record := {"id": shot.id, "node": sprite, "path": shot.sprite_path, "muzzle": muzzle}
+	var record := {"id": shot.id, "node": sprite, "path": shot.sprite_path, "muzzle": muzzle, "elapsed": 0.0}
 	_flights.append(record)
 	_pose(record, shot)
 
@@ -52,8 +54,13 @@ func resolve(shot: Projectile) -> void:
 		return
 	_pose(record, shot)
 	var flying: Sprite2D = record["node"]
-	var lodged := _sprite(String(record["path"]))
+	var lodged := Sprite2D.new()
 	lodged.name = "LodgedShot"
+	lodged.centered = true
+	lodged.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	lodged.texture = flying.texture
+	lodged.region_enabled = flying.region_enabled
+	lodged.region_rect = flying.region_rect
 	lodged.scale = flying.scale
 	lodged.position = flying.position
 	lodged.rotation = flying.rotation
@@ -78,12 +85,14 @@ func release(shot: Projectile) -> void:
 	_drop(shot.id)
 
 
-func present(shots: Array) -> void:
+func present(shots: Array, delta: float = 0.0) -> void:
 	var index := 0
 	while index < _flights.size():
 		var record: Dictionary = _flights[index]
 		var shot := _shot(shots, int(record["id"]))
 		if shot != null and shot.active:
+			if _has_sheet(shot):
+				record["elapsed"] = float(record["elapsed"]) + maxf(delta, 0.0)
 			_pose(record, shot)
 			index += 1
 		elif shot != null and shot.struck_id >= 0:
@@ -105,8 +114,33 @@ func flight_rotation(index: int) -> float:
 	return _flight_node(index).rotation
 
 
+func flight_position(index: int) -> Vector2:
+	return _flight_node(index).position
+
+
 func flight_texture(index: int) -> String:
 	var texture := _flight_node(index).texture
+	if texture == null:
+		return ""
+	return texture.resource_path
+
+
+func flight_region(index: int) -> Rect2:
+	var sprite := _flight_node(index)
+	if not sprite.region_enabled:
+		return Rect2()
+	return sprite.region_rect
+
+
+func lodged_region(index: int) -> Rect2:
+	var sprite := _lodged[index]
+	if not sprite.region_enabled:
+		return Rect2()
+	return sprite.region_rect
+
+
+func lodged_texture(index: int) -> String:
+	var texture := _lodged[index].texture
 	if texture == null:
 		return ""
 	return texture.resource_path
@@ -135,13 +169,48 @@ func _pose(record: Dictionary, shot: Projectile) -> void:
 	sprite.rotation = placed["rotation"]
 	sprite.scale = Vector2(placed["scale"], placed["scale"])
 	sprite.visible = true
+	if _has_sheet(shot) and sprite.texture != null:
+		var frame := _sheet_index(float(record["elapsed"]), shot)
+		var size := Vector2i(sprite.texture.get_width(), sprite.texture.get_height())
+		sprite.region_rect = sheet_region(shot.sprite_sheet_columns, shot.sprite_sheet_rows, frame, size)
 
 
-func _sprite(path: String) -> Sprite2D:
+## One cell of a projectile sheet. Frame 0 is the top-left cell.
+static func sheet_region(columns: int, rows: int, frame: int, texture_size: Vector2i) -> Rect2:
+	var across := maxi(columns, 1)
+	var down := maxi(rows, 1)
+	var count := across * down
+	var index := posmod(frame, count)
+	var cell_w := int(texture_size.x / float(across))
+	var cell_h := int(texture_size.y / float(down))
+	var column := index % across
+	var row := int(float(index) / float(across))
+	return Rect2(column * cell_w, row * cell_h, cell_w, cell_h)
+
+
+func _sheet_index(elapsed: float, shot: Projectile) -> int:
+	var count := shot.sprite_sheet_columns * shot.sprite_sheet_rows
+	if count <= 1:
+		return 0
+	return posmod(int(floor(elapsed * SHEET_FPS + 0.0001)), count)
+
+
+func _has_sheet(shot: Projectile) -> bool:
+	return shot != null and not shot.sprite_sheet.is_empty() and shot.sprite_sheet_columns > 0 and shot.sprite_sheet_rows > 0
+
+
+func _sprite(shot: Projectile) -> Sprite2D:
 	var sprite := Sprite2D.new()
 	sprite.centered = true
-	sprite.texture = load(path)
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	if _has_sheet(shot):
+		sprite.texture = load(shot.sprite_sheet)
+		sprite.region_enabled = true
+		if sprite.texture != null:
+			var size := Vector2i(sprite.texture.get_width(), sprite.texture.get_height())
+			sprite.region_rect = sheet_region(shot.sprite_sheet_columns, shot.sprite_sheet_rows, 0, size)
+	else:
+		sprite.texture = load(shot.sprite_path)
 	return sprite
 
 

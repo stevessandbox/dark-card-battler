@@ -81,6 +81,8 @@ var poison_tick_interval := 1.0
 var poison_since := 0.0
 ## Changes when poison is applied, refreshed, or cleared so the view redraws.
 var poison_token := 0
+## Independent Burning and Poisoning stacks. Goblin poison stays on the fields above.
+var status_stacks: Array = []
 ## Seconds between attacks at the unit's base attack speed: ability cooldown / attack_speed.
 ## Blood Rain does not write this. It changes effective_attack_cooldown().
 var attack_cooldown: float
@@ -312,6 +314,39 @@ func clear_poison() -> void:
 	poison_token += 1
 
 
+## Adds one stack. A later stack does not change the ones already running.
+## Poison-immune soldiers refuse Poisoning and still accept Burning.
+func add_status_stack(kind: int, damage: int, duration: float, interval: float, slow: float) -> bool:
+	if not alive or kind == StatusStack.Kind.NONE:
+		return false
+	if kind == StatusStack.Kind.POISONING and poison_immune:
+		return false
+	if damage <= 0 or duration <= 0.0:
+		return false
+	var stack := StatusStack.new()
+	stack.kind = kind
+	stack.damage = damage
+	stack.remaining = duration
+	stack.interval = interval if interval > 0.0 else 1.0
+	stack.slow = maxf(slow, 0.0)
+	status_stacks.append(stack)
+	return true
+
+
+func clear_status_stacks() -> void:
+	status_stacks.clear()
+
+
+## Share of movement removed by Poisoning. Burning does not slow. The total stops at 100%.
+func status_slow() -> float:
+	var total := 0.0
+	for entry in status_stacks:
+		var stack := entry as StatusStack
+		if stack != null and stack.kind == StatusStack.Kind.POISONING:
+			total += stack.slow
+	return minf(total, 1.0)
+
+
 func clear_hop() -> void:
 	hop_elapsed = -1.0
 
@@ -355,3 +390,14 @@ func cancel_invocation() -> void:
 	invocation_elapsed = 0.0
 	invocation_length = 0.0
 	invocation_released = false
+
+
+class StatusStack:
+	extends RefCounted
+	enum Kind { NONE, BURNING, POISONING }
+	var kind: int = Kind.NONE
+	var damage := 0
+	var interval := 1.0
+	var remaining := 0.0
+	var since := 0.0
+	var slow := 0.0
