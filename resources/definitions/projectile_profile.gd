@@ -102,3 +102,8 @@ enum Impact { UNIT, GROUND }
 ## A negative start keeps the old behaviour: freeze whatever frame was in the air.
 @export var sheet_settle_start: int = -1
 @export var sheet_settle_count: int = 0
+## Looped after the settle, still pinned to the impact. Zero holds the last settle cell.
+@export var sheet_rest_start: int = -1
+@export var sheet_rest_count: int = 0
+## Radius of a poison pool left at the landing point. Zero leaves no pool.
+@export var poison_radius: float = 0.0

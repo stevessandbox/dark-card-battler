@@ -1572,7 +1572,11 @@ func _arm_profiled_shot(unit: BattleUnit, target: BattleUnit) -> bool:
 		if armed.unit_id == unit.id and not armed.released:
 			return false
 	var dealt := calculate_damage(unit, target, _incoming_damage_scale(target))
-	arm_projectile(unit, target.position, unit.projectile_profile, target.id, dealt)
+	var profile := unit.projectile_profile
+	# A poison pool is the whole attack. The landing point is the soldier's ground point.
+	if profile != null and profile.impact == ProjectileProfile.Impact.GROUND and profile.impact_damage == 0 and profile.poison_radius > 0.0:
+		dealt = 0
+	arm_projectile(unit, target.position, profile, target.id, dealt)
 	unit.begin_attack_cooldown()
 	return true
 
@@ -1700,6 +1704,9 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.sheet_loop_count = maxi(profile.sheet_loop_count, 0)
 		shot.sheet_settle_start = profile.sheet_settle_start
 		shot.sheet_settle_count = maxi(profile.sheet_settle_count, 0)
+		shot.sheet_rest_start = profile.sheet_rest_start
+		shot.sheet_rest_count = maxi(profile.sheet_rest_count, 0)
+		shot.poison_radius = maxf(profile.poison_radius, 0.0)
 	shot.impact_height = _aimed_body_height(shot, profile)
 	shot.directional_clip = profile != null and profile.directional_clip
 	if shot.trajectory == Projectile.Trajectory.ARC:
@@ -1897,6 +1904,16 @@ func _splash_knockback_missed_target(shot: Projectile) -> void:
 
 
 func _resolve_ground_impact(shot: Projectile) -> void:
+	if shot.arrived and result == Result.ONGOING and shot.poison_radius > 0.0 and shot.poison_damage > 0 and shot.poison_duration > 0.0:
+		var cloud := add_poison_cloud(shot.position, shot.poison_radius, shot.poison_duration, shot.poison_damage, shot.poison_interval)
+		cloud.owner_team = shot.team
+		cloud.skips_poison_immune = true
+		cloud.show_visual = false
+		shot.impact_lifetime = cloud.duration
+		shot.hit = false
+		projectile_resolved.emit(shot.id, shot.target_id, false)
+		_check_result()
+		return
 	var landed := false
 	if shot.arrived and result == Result.ONGOING:
 		shot.impact_elapsed = elapsed

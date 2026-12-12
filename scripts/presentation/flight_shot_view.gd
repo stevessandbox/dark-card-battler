@@ -93,10 +93,10 @@ func resolve(shot: Projectile) -> void:
 func complete(shot: Projectile) -> void:
 	if shot == null or not tracks(shot.id):
 		return
-	if shot.struck_id >= 0 or (shot.hit and _has_settle(shot)):
+	if shot.struck_id >= 0 or (shot.hit and _has_settle(shot) and shot.sheet_rest_count <= 0):
 		release(shot)
 		return
-	if _has_settle(shot) and shot.arrived and not shot.hit:
+	if _has_settle(shot) and shot.arrived and (not shot.hit or shot.sheet_rest_count > 0):
 		_begin_debris(shot)
 		return
 	resolve(shot)
@@ -254,9 +254,12 @@ func _sheet_index(elapsed: float, shot: Projectile) -> int:
 
 func _shown_frame(record: Dictionary, shot: Projectile) -> int:
 	if bool(record.get("settling", false)):
+		var ticks := int(floor(float(record["elapsed"]) * SHEET_FPS + 0.0001))
+		if shot.sheet_rest_count > 0 and ticks >= shot.sheet_settle_count:
+			var into := ticks - shot.sheet_settle_count
+			return shot.sheet_rest_start + posmod(into, shot.sheet_rest_count)
 		var span := maxi(shot.sheet_settle_count, 1)
-		var index := mini(int(floor(float(record["elapsed"]) * SHEET_FPS + 0.0001)), span - 1)
-		return shot.sheet_settle_start + index
+		return shot.sheet_settle_start + mini(ticks, span - 1)
 	return _sheet_index(float(record["elapsed"]), shot)
 
 
@@ -353,6 +356,8 @@ func _begin_debris(shot: Projectile) -> void:
 	_debris.append(record)
 	# One pose, at the impact. Later frames only change the cell.
 	_pose(record, shot)
+	if shot.sheet_rest_count > 0:
+		record["flight_rotation"] = sprite.rotation
 
 
 func _advance_debris(delta: float) -> void:
@@ -373,10 +378,25 @@ func _advance_debris(delta: float) -> void:
 		if shot != null and is_instance_valid(record["node"]) and not bool(record.get("held", false)):
 			var frame := _shown_frame(record, shot)
 			_show_frame(record["node"], shot, frame)
+			_settle_resting_vessel(record, shot)
 			var last := shot.sheet_settle_start + shot.sheet_settle_count - 1
-			if frame >= last:
+			if shot.sheet_rest_count <= 0 and frame >= last:
 				record["held"] = true
 		index += 1
+
+
+## The impact frames already paint the pot falling onto its side, opening upward.
+## Flight may follow the arc. The crash eases back to that painted rest, then stops.
+func _settle_resting_vessel(record: Dictionary, shot: Projectile) -> void:
+	if shot.sheet_rest_count <= 0 or bool(record.get("settled", false)) or not record.has("flight_rotation"):
+		return
+	var ticks := int(floor(float(record["elapsed"]) * SHEET_FPS + 0.0001))
+	var span := maxi(shot.sheet_settle_count, 1)
+	var sprite: Sprite2D = record["node"]
+	sprite.rotation = lerp_angle(float(record["flight_rotation"]), 0.0, clampf(float(ticks) / float(span), 0.0, 1.0))
+	if ticks >= span:
+		sprite.rotation = 0.0
+		record["settled"] = true
 
 
 func _ensure_debris_host() -> Node2D:

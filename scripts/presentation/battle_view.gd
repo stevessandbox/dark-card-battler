@@ -1899,6 +1899,8 @@ class HazardCanvas extends Node2D:
 				ground.draw_circle(self, effect.position, effect.radius, BattleView.BURN_COLOR)
 				ground.draw_arc(self, effect.position, effect.radius, 0.0, TAU, 32, Color(0.85, 0.28, 0.08), 2.0)
 			elif effect.type == EnvironmentalEffect.Type.POISON_CLOUD:
+				if not effect.show_visual:
+					continue
 				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
 				var tint := BattleView.POISON_COLOR
 				tint.a = 0.18 + 0.28 * life

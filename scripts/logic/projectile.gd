@@ -63,6 +63,10 @@ var sheet_loop_start := 0
 var sheet_loop_count := 0
 var sheet_settle_start := -1
 var sheet_settle_count := 0
+var sheet_rest_start := -1
+var sheet_rest_count := 0
+## Radius of the poison pool this landing leaves. Zero leaves none.
+var poison_radius := 0.0
 ## The body the tip struck. -1 when the shot never met one.
 var struck_id := -1
 var impact_radius := 0.0

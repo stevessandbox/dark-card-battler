@@ -20,8 +20,11 @@ var damage_per_tick := 0
 var damage_interval := 0.0
 ## Reserved for effects that slow or hasten. Burning ground leaves this at 1.
 var move_scale := 1.0
-## Team that dropped a slime patch. That team is not slowed by it.
+## Team that dropped this patch. That team is not slowed, and is not hurt by its poison.
+## -1 means the effect has no owner and still touches every team.
 var owner_team := -1
+## A poison cloud with this set leaves poison-immune soldiers unhurt.
+var skips_poison_immune := false
 var active := false
 ## False when another presentation draws this patch. The slow still applies.
 var show_visual := true
@@ -86,6 +89,10 @@ func _advance_toxic_pool(simulation: BattleSimulation) -> void:
 func _damage_inside(simulation: BattleSimulation) -> void:
 	for unit in simulation.units:
 		if not unit.alive:
+			continue
+		if owner_team >= 0 and unit.team == owner_team:
+			continue
+		if skips_poison_immune and unit.poison_immune:
 			continue
 		if unit.position.distance_to(position) > radius:
 			continue

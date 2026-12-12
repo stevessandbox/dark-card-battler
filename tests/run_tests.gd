@@ -131,6 +131,7 @@ func _run() -> void:
 	_test_slave_presentation()
 	_test_scumqueen_presentation()
 	_test_scumqueen_combat()
+	_test_scumqueen_vessel()
 	_test_scumqueen_slaves()
 	_test_scumqueen_escort()
 	_test_scumqueen_leash()
@@ -8549,7 +8550,7 @@ func _test_ballista_splash() -> void:
 		blast.tick()
 		blast_guard += 1
 	var kept_arrow := arrow != null and arrow.hit and arrow.struck_id == archer_target.id and is_zero_approx(arrow.splash_radius) and is_zero_approx(arrow.splash_scale) and archer_full == 6 and archer_target.health == archer_target_before - archer_full and archer_near.health == archer_near_before
-	var kept_glob := glob != null and glob.arrived and glob.hit and is_zero_approx(glob.splash_radius) and is_zero_approx(queen.projectile_profile.splash_scale) and queen_full == 7 and queen_target.health == queen_target_before - queen_full and queen_near.health == queen_near_before
+	var kept_glob := glob != null and glob.arrived and not glob.hit and glob.damage == 0 and is_zero_approx(glob.splash_radius) and is_zero_approx(queen.projectile_profile.splash_scale) and queen_full == 7 and queen_target.health == queen_target_before and queen_near.health == queen_near_before and queen_sim.effects.size() == 1
 	var kept_mud := is_zero_approx(sludge.splash_radius) and is_zero_approx(sludge.splash_scale) and mud_shot.arrived and mud_shot.hit and mud_target.health == mud_target_before - sludge.impact_damage and mud_wide.position.distance_to(mud_shot.position) > sludge.impact_radius and mud_wide.position.distance_to(mud_shot.position) < 125.0 and mud_wide.health == mud_wide_before and mud_friend.position.distance_to(mud_shot.position) <= sludge.impact_radius and mud_friend.health == mud_friend_before
 	var kept_bomb := blast.bombs[0].phase == FireBomb.Phase.EXPLODED and blast_enemy.health == blast_enemy_before - bomb_ability.fire_bomb.explosion_damage and blast_friend.health == blast_friend_before - bomb_ability.fire_bomb.explosion_damage
 	_check(
@@ -8825,12 +8826,9 @@ func _test_ballista_combat_bolt() -> void:
 	var glob: bool = queen_sim._launch_ranged(queen, queen_target.id)
 	queen_sim.release_armed_throw(queen.id)
 	await process_frame
-	var glob_points: Array[Vector2] = field.projectile_positions()
-	var glob_drawn := queen_sim.projectiles.size() == 1 and glob_points.size() == 1
-	if glob_drawn:
-		glob_drawn = glob_points[0].distance_to(field.projection.project(queen_sim.projectiles[0].position)) <= 0.01
+	var glob_drawn: bool = queen_sim.projectiles.size() == 1 and int(field.flight_shot_count()) == 1 and str(field.flight_shot_texture(0)).ends_with("scumqueen_projectile_original.png") and field.projectile_positions().is_empty()
 	_check(
-		"the Archer arrow follows the bolt pose and the Scumqueen glob stays a mark",
+		"the Archer arrow follows the bolt pose and the Scumqueen vessel uses her sheet",
 		arrow and glob and arrow_drawn and arrow_plain and arrow_lodged and int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0 and glob_drawn and throw_ability.projectile_profile.release_frame == 13 and shoot.projectile_profile.sprite_path.ends_with("arrow.png"),
 		"arrow %s drawn %s plain %s glob %s drawn %s flights %s lodged %s" % [arrow, arrow_drawn, arrow_plain, glob, glob_drawn, field.ballista_flight_count(), field.ballista_lodged_count()]
 	)
@@ -11115,7 +11113,7 @@ func _test_scumqueen_combat() -> void:
 	var fresh := ArmyState.new()
 	_check(
 		"the Scumqueen is a provisional ranged thrower and is not recruitable",
-		data != null and data.display_name == "Scumqueen" and data.max_health == 125 and data.attack == 9 and data.defense == 4 and is_equal_approx(data.move_speed, 60.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and is_equal_approx(data.body_radius, 52.0) and data.ability_ids == [&"scumqueen_throw"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"ranged" and not fresh.is_available(&"scumqueen") and not fresh.is_tracked(&"scumqueen") and UnitEvolution.recipes_for(_content, &"scumqueen").is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.projectile_speed == 0.0 and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and profile.impact == ProjectileProfile.Impact.UNIT and profile.release_frame == 13 and is_equal_approx(profile.release_fps, 11.0) and profile.impact_damage == 0 and profile.impact_radius == 0.0 and attack_clip != null and attack_clip.release_frame == 13
+		data != null and data.display_name == "Scumqueen" and data.max_health == 125 and data.attack == 9 and data.defense == 4 and is_equal_approx(data.move_speed, 60.0) and is_equal_approx(data.attack_range, 220.0) and is_equal_approx(data.preferred_distance, 150.0) and is_equal_approx(data.attack_speed, 1.0) and is_equal_approx(data.body_radius, 52.0) and data.ability_ids == [&"scumqueen_throw"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"ranged" and not fresh.is_available(&"scumqueen") and not fresh.is_tracked(&"scumqueen") and UnitEvolution.recipes_for(_content, &"scumqueen").is_empty() and ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.projectile_speed == 0.0 and profile != null and profile.trajectory == ProjectileProfile.Trajectory.ARC and profile.impact == ProjectileProfile.Impact.GROUND and is_equal_approx(profile.poison_radius, 48.0) and profile.release_frame == 13 and is_equal_approx(profile.release_fps, 11.0) and profile.impact_damage == 0 and profile.impact_radius == 0.0 and attack_clip != null and attack_clip.release_frame == 13
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -11137,7 +11135,7 @@ func _test_scumqueen_combat() -> void:
 			released_at = sim.elapsed
 	var shot: Projectile = null if sim.projectiles.is_empty() else sim.projectiles[0]
 	var expected_wait := float(profile.release_frame - 1) / profile.release_fps
-	var one_release := shot != null and sim.projectiles.size() == 1 and shot.impact == Projectile.Impact.UNIT and shot.target_id == knight.id and shot.damage == 6 and shot.impact_radius == 0.0 and armed_at >= 0.0 and absf(released_at - armed_at - expected_wait) < BattleSimulation.TICK_SECONDS
+	var one_release := shot != null and sim.projectiles.size() == 1 and shot.impact == Projectile.Impact.GROUND and shot.target_id == knight.id and shot.damage == 0 and shot.aim.distance_to(knight.position) < 0.01 and shot.impact_radius == 0.0 and is_equal_approx(shot.poison_radius, 48.0) and armed_at >= 0.0 and absf(released_at - armed_at - expected_wait) < BattleSimulation.TICK_SECONDS
 	sim.release_armed_throw(queen.id)
 	sim.tick()
 	_check(
@@ -11148,9 +11146,10 @@ func _test_scumqueen_combat() -> void:
 	while shot != null and shot.active and guard < 80:
 		sim.tick()
 		guard += 1
+	var pool: EnvironmentalEffect = null if sim.effects.is_empty() else sim.effects[0]
 	_check(
-		"the throw hits the aimed knight for attack minus defence and does not splash",
-		shot != null and shot.arrived and shot.hit and not shot.active and knight.health == knight_before - 6 and bystander.health == bystander_before and sim.effects.is_empty() and queen.target_id == knight.id
+		"the throw lands on the knight's ground point and does not strike on arrival",
+		shot != null and shot.arrived and not shot.hit and not shot.active and knight.health == knight_before and bystander.health == bystander_before and not knight.poisoned() and pool != null and pool.type == EnvironmentalEffect.Type.POISON_CLOUD and pool.position.distance_to(knight.position) < 0.01 and pool.damage_per_tick == 2 and is_equal_approx(pool.damage_interval, 1.0) and is_equal_approx(pool.duration, 4.0) and queen.target_id == knight.id
 	)
 
 	var evaded := BattleSimulation.new(BattleSetup.ARENA)
@@ -11170,8 +11169,8 @@ func _test_scumqueen_combat() -> void:
 		evaded.tick()
 		guard += 1
 	_check(
-		"a certain evasion still avoids her direct throw",
-		thrower.alive and evasive_shot != null and evasive_shot.arrived and not evasive_shot.hit and slippery.health == slippery_before
+		"evasion does not strike the body, and the pool still lands under him",
+		thrower.alive and evasive_shot != null and evasive_shot.arrived and not evasive_shot.hit and slippery.health == slippery_before and not slippery.poisoned() and evaded.effects.size() == 1 and evaded.effects[0].type == EnvironmentalEffect.Type.POISON_CLOUD and evaded.effects[0].position.distance_to(slippery.position) < 0.01
 	)
 
 	var releases: Array[int] = [0]
@@ -11215,6 +11214,187 @@ func _test_scumqueen_combat() -> void:
 		"the Scumqueen field lets her fight ungrouped and walk toward the nearest enemy",
 		trial != null and trial.validate(_content).is_empty() and field != null and field.groups.size() == 1 and foes == 3 and spawned_at_centre and boss.position.x > start_x + 20.0 and boss.target_id != BattleUnit.NO_TARGET and field.units[boss.target_id].team == BattleUnit.Team.ENEMY
 	)
+
+
+func _test_scumqueen_vessel() -> void:
+	print("--- scumqueen vessel ---")
+	var profile: ProjectileProfile = load("res://data/projectiles/scumqueen_throw.tres")
+	var sheet := Image.new()
+	var sheet_loaded := sheet.load(profile.sprite_sheet) == OK
+	var cell := 256
+	var flight_paint := sheet_loaded and sheet.get_pixel(cell + 128, 80).a > 0.2
+	var crash_paint := sheet_loaded and sheet.get_pixel(2 * cell + 128, cell + 150).a > 0.2
+	var pool_paint := sheet_loaded and sheet.get_pixel(100, 2 * cell + 150).a > 0.2
+	var late_pool := sheet_loaded and sheet.get_pixel(cell + 120, 5 * cell + 160).a > 0.2
+	var blank_tail := sheet_loaded and sheet.get_pixel(2 * cell + 128, 5 * cell + 128).a <= 0.04
+	_check(
+		"the vessel sheet is 7 by 6, and the flight, crash, and bubbling cells are the painted ones",
+		sheet_loaded and sheet.get_width() == 1792 and sheet.get_height() == 1536 and profile.sprite_sheet_columns == 7 and profile.sprite_sheet_rows == 6 and profile.sheet_loop_start == 0 and profile.sheet_loop_count == 9 and profile.sheet_settle_start == 9 and profile.sheet_settle_count == 5 and profile.sheet_rest_start == 14 and profile.sheet_rest_count == 23 and flight_paint and crash_paint and pool_paint and late_pool and blank_tail and is_equal_approx(profile.travel_duration, 0.7) and is_equal_approx(profile.arc_height, 88.0) and is_equal_approx(profile.launch_height, 64.0) and is_equal_approx(profile.visual_scale, 1.2) and is_equal_approx(profile.drawn_scale, 0.36) and profile.impact_damage == 0
+	)
+
+	var ability: AbilityData = _content.get_ability(&"scumqueen_throw")
+	var still := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(still)
+	var queen := still.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	queen.move_speed = 0.0
+	_quiet_slaves(still)
+	var knight := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(500.0, 400.0), still)
+	var feet: Vector2 = knight.position
+	var thrown := still.launch_projectile(queen.position, feet, queen.team, queen.id, knight.id, profile, 0)
+	while thrown.active and still.tick_count < 200:
+		still.tick()
+	var pool: EnvironmentalEffect = null if still.effects.is_empty() else still.effects[0]
+	var landed_clean := thrown.arrived and not thrown.hit and thrown.damage == 0 and thrown.position.distance_to(feet) < 0.01 and knight.health == knight.max_health and not knight.poisoned() and still.effects.size() == 1 and pool != null and pool.type == EnvironmentalEffect.Type.POISON_CLOUD and pool.position.distance_to(feet) < 0.01 and not pool.show_visual and pool.damage_per_tick == 2
+	_tick_for(still, 1.0)
+	var first_tick := knight.health == knight.max_health - 2 and pool.position.distance_to(feet) < 0.01
+	_tick_for(still, 0.5)
+	var held_tick := knight.health == knight.max_health - 2 and pool.position.distance_to(feet) < 0.01
+	_check(
+		"a vessel under a stationary enemy damages only on the poison pulse, and the pool stays put",
+		landed_clean and first_tick and held_tick
+	)
+
+	var moving := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(moving)
+	var mover_queen := moving.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	mover_queen.move_speed = 0.0
+	_quiet_slaves(moving)
+	var walker := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(500.0, 400.0), moving)
+	var departure: Vector2 = walker.position
+	var chased := moving.launch_projectile(mover_queen.position, departure, mover_queen.team, mover_queen.id, walker.id, profile, 0)
+	walker.position = Vector2(820.0, 400.0)
+	while chased.active and moving.tick_count < 200:
+		moving.tick()
+	_tick_for(moving, 1.0)
+	var stayed: EnvironmentalEffect = null if moving.effects.is_empty() else moving.effects[0]
+	_check(
+		"a vessel under a moving enemy stays at the original impact and does not follow him",
+		chased.arrived and chased.position.distance_to(departure) < 0.01 and walker.health == walker.max_health and stayed != null and stayed.position.distance_to(departure) < 0.01 and walker.position.distance_to(departure) > 200.0
+	)
+
+	var empty := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(empty)
+	var empty_queen := empty.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	empty_queen.move_speed = 0.0
+	_quiet_slaves(empty)
+	var open_ground := Vector2(460.0, 280.0)
+	var missed := empty.launch_projectile(empty_queen.position, open_ground, empty_queen.team, empty_queen.id, -1, profile, 0)
+	while missed.active and empty.tick_count < 200:
+		empty.tick()
+	var spare := true
+	for unit in empty.units:
+		if unit.health != unit.max_health:
+			spare = false
+	_tick_for(empty, 1.0)
+	for unit in empty.units:
+		if unit.health != unit.max_health:
+			spare = false
+	var bare: EnvironmentalEffect = null if empty.effects.is_empty() else empty.effects[0]
+	_check(
+		"a vessel on empty ground still leaves its pool and hurts nobody",
+		missed.arrived and not missed.hit and spare and empty.effects.size() == 1 and bare != null and bare.position.distance_to(open_ground) < 0.01
+	)
+
+	var piled := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(piled)
+	var pile_queen := piled.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(160.0, 400.0))
+	pile_queen.move_speed = 0.0
+	_quiet_slaves(piled)
+	var spot := Vector2(520.0, 400.0)
+	var soaked := _still_soldier(&"knight", BattleUnit.Team.ENEMY, spot, piled)
+	var first_pot := piled.launch_projectile(pile_queen.position, spot, pile_queen.team, pile_queen.id, soaked.id, profile, 0)
+	var second_pot := piled.launch_projectile(pile_queen.position, spot, pile_queen.team, pile_queen.id, soaked.id, profile, 0)
+	while (first_pot.active or second_pot.active) and piled.tick_count < 200:
+		piled.tick()
+	var two_pools := piled.effects.size() == 2 and piled.effects[0].position.distance_to(spot) < 0.01 and piled.effects[1].position.distance_to(spot) < 0.01
+	var untouched := soaked.health == soaked.max_health
+	_tick_for(piled, 1.0)
+	var doubled := soaked.health == soaked.max_health - 4 and soaked.position.distance_to(spot) < 0.01
+	_tick_for(piled, 0.5)
+	doubled = doubled and soaked.health == soaked.max_health - 4
+
+	var spared := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(spared)
+	var spare_queen := spared.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(160.0, 400.0))
+	spare_queen.move_speed = 0.0
+	_quiet_slaves(spared)
+	var ally := _still_soldier(&"footman", BattleUnit.Team.FRIENDLY, spot, spared)
+	var spared_shot := spared.launch_projectile(spare_queen.position, spot, spare_queen.team, spare_queen.id, ally.id, profile, 0)
+	while spared_shot.active and spared.tick_count < 200:
+		spared.tick()
+	_tick_for(spared, 1.0)
+
+	var resisted := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(resisted)
+	var resist_queen := resisted.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(160.0, 400.0))
+	resist_queen.move_speed = 0.0
+	_quiet_slaves(resisted)
+	var immune := _still_soldier(&"scumbucket", BattleUnit.Team.ENEMY, spot, resisted)
+	var resist_shot := resisted.launch_projectile(resist_queen.position, spot, resist_queen.team, resist_queen.id, immune.id, profile, 0)
+	while resist_shot.active and resisted.tick_count < 200:
+		resisted.tick()
+	_tick_for(resisted, 1.0)
+	_check(
+		"overlapping pools each pulse once, and friends and poison-immune soldiers are spared",
+		first_pot.arrived and second_pot.arrived and not first_pot.hit and not second_pot.hit and two_pools and untouched and doubled and not soaked.poisoned() and ally.health == ally.max_health and immune.poison_immune and immune.health == immune.max_health
+	)
+
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var view = Flights.new()
+	root.add_child(view)
+	view.projection = BattlefieldProjection.new()
+	var pictured := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(pictured)
+	var artist := pictured.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 360.0))
+	artist.move_speed = 0.0
+	_quiet_slaves(pictured)
+	var shot := pictured.launch_projectile(artist.position, Vector2(480.0, 360.0), artist.team, artist.id, -1, profile, 0)
+	view.launch(shot)
+	var flying: Array = [shot]
+	var size := Vector2i(1792, 1536)
+	var step := 1.0 / float(Flights.SHEET_FPS)
+	view.present(flying, 0.0)
+	var looped: bool = view.flight_count() == 1 and view.flight_region(0) == Flights.sheet_region(7, 6, 0, size) and is_equal_approx(view.flight_scale(0), 0.36)
+	for index in 8:
+		view.present(flying, step)
+		if view.flight_region(0) != Flights.sheet_region(7, 6, index + 1, size):
+			looped = false
+	view.present(flying, step)
+	if view.flight_region(0) != Flights.sheet_region(7, 6, 0, size):
+		looped = false
+	shot.progress = shot.flight_limit
+	shot.position = shot.aim
+	shot.active = false
+	shot.arrived = true
+	shot.hit = true
+	shot.impact_lifetime = 4.0
+	view.present(flying, 0.0)
+	var planted_at: Vector2 = view.debris_position(0)
+	var arrival_turn: float = view.debris_rotation(0)
+	var phases: bool = view.flight_count() == 0 and view.debris_count() == 1 and view.debris_region(0) == Flights.sheet_region(7, 6, 9, size) and is_equal_approx(view.debris_scale(0), 0.36) and absf(arrival_turn) > 0.2
+	var expected := 10
+	for _frame in 4:
+		view.present(flying, step)
+		if view.debris_region(0) != Flights.sheet_region(7, 6, expected, size) or view.debris_position(0).distance_to(planted_at) > 0.01:
+			phases = false
+		expected += 1
+	phases = phases and absf(angle_difference(view.debris_rotation(0), arrival_turn)) > 0.05 and absf(view.debris_rotation(0)) < absf(arrival_turn)
+	view.present(flying, step)
+	if view.debris_region(0) != Flights.sheet_region(7, 6, 14, size) or not is_zero_approx(view.debris_rotation(0)) or view.debris_position(0).distance_to(planted_at) > 0.01:
+		phases = false
+	for _bubble in 22:
+		view.present(flying, step)
+	var bubbled: bool = view.debris_region(0) == Flights.sheet_region(7, 6, 36, size) and view.debris_position(0).distance_to(planted_at) < 0.01 and is_zero_approx(view.debris_rotation(0)) and is_equal_approx(view.debris_scale(0), 0.36)
+	view.present(flying, step)
+	bubbled = bubbled and view.debris_region(0) == Flights.sheet_region(7, 6, 14, size) and is_zero_approx(view.debris_rotation(0))
+	shot.position += Vector2(80.0, 50.0)
+	view.present(flying, step)
+	bubbled = bubbled and view.debris_region(0) == Flights.sheet_region(7, 6, 15, size) and view.debris_position(0).distance_to(planted_at) < 0.01 and is_zero_approx(view.debris_rotation(0))
+	_check(
+		"the impact plays once, then the bubbling loop stays anchored to the landing",
+		looped and phases and bubbled
+	)
+	view.queue_free()
 
 
 func _test_scumqueen_slaves() -> void:
@@ -12047,7 +12227,7 @@ func _test_scumqueen_leash() -> void:
 			escorting = false
 	_check(
 		"the Scumqueen still throws while her Slaves escort",
-		fired != null and fired.damage == 6 and fired.target_id == knight.id and thrower.target_id == knight.id and escorting and shot.slaves_of(thrower.id).size() == 3
+		fired != null and fired.damage == 0 and is_equal_approx(fired.poison_radius, 48.0) and fired.target_id == knight.id and thrower.target_id == knight.id and escorting and shot.slaves_of(thrower.id).size() == 3
 	)
 
 	var field := BattleSimulation.new(BattleSetup.ARENA)
@@ -12191,39 +12371,17 @@ func _test_poison() -> void:
 		repeated and not BattleSimulation.poison_proc(4, 1, 2, 0.0) and BattleSimulation.poison_proc(4, 1, 2, 1.0) and roll_hits > 0 and roll_misses > 0
 	)
 
-	var hit_pad := -1
-	var miss_pad := -1
-	var hit_drop := -1
-	var miss_drop := -1
-	var carried := false
-	for pad in 24:
-		var fight := _queen_poison_fight(pad)
-		if not bool(fight["resolved"]):
-			continue
-		if pad == 0:
-			carried = bool(fight["carried"])
-		if bool(fight["poisoned"]):
-			if hit_pad < 0:
-				hit_pad = pad
-				hit_drop = int(fight["health_drop"])
-		elif miss_pad < 0:
-			miss_pad = pad
-			miss_drop = int(fight["health_drop"])
-	var hit_again: Dictionary = _queen_poison_fight(hit_pad) if hit_pad >= 0 else {}
-	var miss_again: Dictionary = _queen_poison_fight(miss_pad) if miss_pad >= 0 else {}
+	var landed_throw: Dictionary = _queen_poison_fight(0)
+	var landed_again: Dictionary = _queen_poison_fight(0)
 	_check(
-		"a landed Scumqueen hit poisons on the 50 percent roll, and the same setup repeats",
-		hit_pad >= 0 and bool(hit_again.get("poisoned", false)) and hit_drop == 6 and int(hit_again.get("health_drop", -1)) == 6
-	)
-	_check(
-		"a landed Scumqueen hit can fail the 50 percent roll without losing the impact",
-		miss_pad >= 0 and not bool(miss_again.get("poisoned", true)) and miss_drop == 6 and int(miss_again.get("health_drop", -1)) == 6 and carried
+		"a landed vessel carries the poison numbers and does not strike or apply unit poison",
+		bool(landed_throw.get("resolved", false)) and bool(landed_throw.get("carried", false)) and bool(landed_throw.get("cloud", false)) and not bool(landed_throw.get("poisoned", true)) and int(landed_throw.get("health_drop", -1)) == 0 and bool(landed_again.get("cloud", false)) and int(landed_again.get("health_drop", -1)) == 0
 	)
 
 	var evaded := _queen_poison_fight(0, true)
 	_check(
-		"an evaded throw does not poison",
-		bool(evaded["resolved"]) and not bool(evaded["poisoned"]) and int(evaded["health_drop"]) == 0
+		"evasion does not cancel the pool or deal impact damage",
+		bool(evaded["resolved"]) and bool(evaded["cloud"]) and not bool(evaded["poisoned"]) and int(evaded["health_drop"]) == 0
 	)
 
 	var payload := BattleSimulation.new(BattleSetup.ARENA)
@@ -12408,15 +12566,19 @@ func _queen_poison_fight(pad: int, evade: bool = false) -> Dictionary:
 			if item.source_id == queen.id:
 				shot = item
 	if shot == null:
-		return {"resolved": false, "poisoned": false, "health_drop": 0, "carried": false}
+		return {"resolved": false, "poisoned": false, "health_drop": 0, "carried": false, "cloud": false}
 	var carried := is_equal_approx(shot.poison_chance, 0.5) and shot.poison_damage == 2 and is_equal_approx(shot.poison_duration, 4.0) and is_equal_approx(shot.poison_interval, 1.0)
 	while shot.active and sim.tick_count < 800:
 		sim.tick()
+	var cloud := false
+	if sim.effects.size() == 1 and sim.effects[0].type == EnvironmentalEffect.Type.POISON_CLOUD:
+		cloud = sim.effects[0].position.distance_to(knight.position) < 0.01
 	return {
 		"resolved": not shot.active,
 		"poisoned": knight.poisoned(),
 		"health_drop": before - knight.health,
 		"carried": carried,
+		"cloud": cloud,
 	}
 
 
@@ -13241,7 +13403,7 @@ func _test_scumbucket_projectile() -> void:
 	var still_moving := loaded and not _sheet_cells_match(sheet, 20, 21) and not _sheet_cells_match(sheet, 0, 6)
 	_check(
 		"the bone sheet is 5 by 5, frames 0 to 6 flutter, and frame 21 is the still rag",
-		loaded and sheet.get_width() == 1280 and sheet.get_height() == 1280 and sludge.sprite_sheet_columns == 5 and sludge.sprite_sheet_rows == 5 and sludge.sheet_loop_start == 0 and sludge.sheet_loop_count == 7 and sludge.sheet_settle_start == 7 and sludge.sheet_settle_count == 15 and identical and still_moving and sludge.impact_damage == 6 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0) and is_equal_approx(sludge.visual_scale, 1.15) and is_equal_approx(sludge.drawn_scale, 0.28 * 0.85) and sludge_ability.poison_chance == 0.0 and sludge_ability.poison_damage == 0 and queen.sprite_sheet.is_empty() and queen.release_frame == 13 and queen.impact == ProjectileProfile.Impact.UNIT
+		loaded and sheet.get_width() == 1280 and sheet.get_height() == 1280 and sludge.sprite_sheet_columns == 5 and sludge.sprite_sheet_rows == 5 and sludge.sheet_loop_start == 0 and sludge.sheet_loop_count == 7 and sludge.sheet_settle_start == 7 and sludge.sheet_settle_count == 15 and identical and still_moving and sludge.impact_damage == 6 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0) and is_equal_approx(sludge.visual_scale, 1.15) and is_equal_approx(sludge.drawn_scale, 0.28 * 0.85) and sludge_ability.poison_chance == 0.0 and sludge_ability.poison_damage == 0 and queen.sprite_sheet.ends_with("scumqueen_projectile_original.png") and queen.release_frame == 13 and queen.impact == ProjectileProfile.Impact.GROUND and is_equal_approx(queen.poison_radius, 48.0)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	_hold_battle(sim)
@@ -16467,7 +16629,7 @@ func _test_fire_arrow() -> void:
 	var bow_index := 4
 	_check(
 		"Crossbowman bolts draw 21 percent above visual scale around the same tip, and an Archer arrow does not",
-		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.21) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_equal_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale, 0.28 * 0.85) and is_zero_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.12 * 1.21) and is_equal_approx(venom.drawn_scale, 0.12 * 1.21) and is_equal_approx(down.speed, 630.0)
+		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.21) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_equal_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale, 0.28 * 0.85) and is_equal_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale, 0.36) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.12 * 1.21) and is_equal_approx(venom.drawn_scale, 0.12 * 1.21) and is_equal_approx(down.speed, 630.0)
 	)
 	view.queue_free()
 

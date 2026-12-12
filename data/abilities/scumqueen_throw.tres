@@ -16,4 +16,4 @@ poison_duration = 4.0
 poison_interval = 1.0
 id = &"scumqueen_throw"
 display_name = "Cauldron Throw"
-description = "Hurls one glob at the aimed soldier. The shot leaves on attack frame 13, arcs, and hits that soldier only. Damage is her attack minus the target's defence. Provisional poison, not final balance: a hit that lands has a 50% chance to poison for 4 seconds, dealing 2 damage once per second. The first pulse waits one second. A later hit refreshes the 4 seconds and does not add a second poison."
+description = "Hurls a broken vessel at the aimed soldier's ground point. The shot leaves on attack frame 13 and arcs onto that spot. It does not strike the body. The landing leaves a poison pool of radius 48 for 4 seconds, dealing 2 damage once per second to enemies standing in it. The first pulse waits one second. Friends and poison-immune soldiers are spared. The pool stays where it landed."
