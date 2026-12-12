@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+[ext_resource type="Resource" path="res://data/projectiles/crossbow_bolt.tres" id="2_bolt"]
+[ext_resource type="Resource" path="res://data/projectiles/crossbow_fire.tres" id="3_fire"]
+[ext_resource type="Resource" path="res://data/projectiles/crossbow_poison.tres" id="4_poison"]
+[ext_resource type="Script" path="res://resources/definitions/projectile_profile.gd" id="5_profile"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 1.8
+power = 0
+kind = 2
+projectile_profile = ExtResource("2_bolt")
+special_every = 4
+special_profiles = Array[ExtResource("5_profile")]([ExtResource("3_fire"), ExtResource("4_poison")])
+id = &"crossbow_shot"
+display_name = "Crossbow Shot"
+description = "A flat bolt. Every fourth launch is special, alternating fire and poison. Burning and poison damage are not applied yet."

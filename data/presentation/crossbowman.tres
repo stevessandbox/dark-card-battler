@@ -1,0 +1,71 @@
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
+[ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
+
+[sub_resource type="Resource" id="clip_idle"]
+script = ExtResource("2_clip")
+animation = &"idle"
+folder = "idle"
+file_prefix = "solace_crossbowman_idle"
+first_frame = 1
+last_frame = 9
+fps = 8.0
+loop = true
+
+[sub_resource type="Resource" id="clip_walk"]
+script = ExtResource("2_clip")
+animation = &"walk"
+folder = "walk"
+file_prefix = "solace_crossbowman_walk"
+first_frame = 2
+last_frame = 9
+fps = 8.0
+loop = true
+stride_length = 48.0
+
+[sub_resource type="Resource" id="clip_attack"]
+script = ExtResource("2_clip")
+animation = &"attack"
+folder = "attack"
+file_prefix = "solace_crossbowman_attack"
+first_frame = 1
+last_frame = 9
+fps = 8.0
+loop = false
+release_frame = 6
+
+[sub_resource type="Resource" id="clip_hit"]
+script = ExtResource("2_clip")
+animation = &"hit"
+folder = "hit"
+file_prefix = "solace_crossbowman_hit"
+first_frame = 1
+last_frame = 9
+fps = 14.0
+loop = false
+
+[sub_resource type="Resource" id="clip_death"]
+script = ExtResource("2_clip")
+animation = &"death"
+folder = "death"
+file_prefix = "solace_crossbowman_death"
+first_frame = 1
+last_frame = 9
+fps = 12.0
+loop = false
+
+[resource]
+script = ExtResource("1_presentation")
+unit_id = &"crossbowman"
+frame_root = "res://assets/units/solace_human/crossbowman/animations"
+visual_scale = 0.5
+ground_offset = 124.0
+shadow_width = 84.0
+shadow_height = 18.0
+shadow_offset = Vector2(2, 3)
+shadow_color = Color(0, 0, 0, 0.32)
+stride_length = 48.0
+stop_speed = 8.0
+death_holds_frame = true
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])

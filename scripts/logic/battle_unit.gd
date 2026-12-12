@@ -49,6 +49,11 @@ var attack_range: float
 var projectile_speed: float = 0.0
 ## Lob or other configured shot. Empty for a straight arrow and for melee.
 var projectile_profile: ProjectileProfile
+## Launched shots from this soldier. Special ammunition reads this.
+var shots_launched := 0
+## 0 means every shot uses projectile_profile.
+var special_every := 0
+var special_profiles: Array[ProjectileProfile] = []
 ## Edge distance this soldier tries to keep. 0 means close to attack range.
 var preferred_distance: float = 0.0
 ## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
@@ -267,6 +272,11 @@ func _init(
 		fire_bomb = ability.fire_bomb
 		projectile_speed = maxf(0.0, ability.projectile_speed)
 		projectile_profile = ability.projectile_profile
+		special_every = maxi(0, ability.special_every)
+		special_profiles.clear()
+		for profile in ability.special_profiles:
+			if profile != null:
+				special_profiles.append(profile)
 		poison_chance = clampf(ability.poison_chance, 0.0, 1.0)
 		poison_power = maxi(0, ability.poison_damage)
 		poison_duration = maxf(0.0, ability.poison_duration)

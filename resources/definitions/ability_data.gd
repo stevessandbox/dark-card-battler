@@ -27,6 +27,11 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
 ## Set for a throw that uses a projectile profile, such as lobbed sludge.
 ## A straight shot leaves this empty and uses projectile_speed instead.
 @export var projectile_profile: ProjectileProfile
+## 0 keeps every launch on projectile_profile. 4 uses special_profiles for the
+## 4th, 8th and 12th launched shots, in order, then repeats. The count is per
+## soldier and advances when the shot leaves, not when it hits.
+@export var special_every: int = 0
+@export var special_profiles: Array[ProjectileProfile] = []
 ## Chance, from 0 to 1, that a successful non-evaded direct hit also poisons
 ## the target. 0 means this ability does not poison. Values set on an ability
 ## are balance placeholders until that attack is tuned.

@@ -29,6 +29,17 @@ var progress := 0.0
 var travel_duration := 0.0
 var arc_height := 0.0
 var launch_height := 0.0
+## Height of the aimed point. 0 ends on the ground, as a bolt or a glob does.
+## An arrow chooses this once, between the target's knee and head.
+var impact_height := 0.0
+## Progress toward `aim` at which the arrow is already at `impact_height`.
+## 1 keeps the old bow, which only meets that height at the aim point.
+var impact_reach := 1.0
+## Progress toward `aim` where the same arc meets the ground. 1 lands on the aim.
+## A body aim continues past the aim instead of holding its height and dropping.
+var flight_limit := 1.0
+## Lodged art keeps whichever side of the ground line the shaft arrives on.
+var directional_clip := false
 var spin_speed := 0.0
 var visual_scale := 1.0
 ## Presentation sprite copied from the profile. Empty keeps the placeholder.
@@ -39,6 +50,12 @@ var sprite_entry := Vector2.ZERO
 var sprite_muzzle := Vector2.ZERO
 ## Stops on the first enemy body the tip meets. Friends are ignored.
 var body_collision := false
+## Copied from the profile. Empty on an ordinary shot.
+var ammo_id: StringName = &""
+## Reserved for an animated bolt. The view does not play it yet.
+var sprite_sheet := ""
+var sprite_sheet_columns := 0
+var sprite_sheet_rows := 0
 ## The body the tip struck. -1 when the shot never met one.
 var struck_id := -1
 var impact_radius := 0.0
@@ -49,6 +66,8 @@ var splash_scale := 0.0
 ## Base slides copied from the profile. Zero does not move anyone.
 var knockback := 0.0
 var splash_knockback := 0.0
+## Bodies larger than this are not shoved. Colossal keeps every size.
+var knockback_limit: int = UnitData.SizeClass.COLOSSAL
 var flight_time := 0.0
 ## Simulation time when an arc landed. Negative until then.
 var impact_elapsed := -1.0
@@ -85,12 +104,48 @@ func advance(dt: float) -> bool:
 	return false
 
 
-## Height above the ground point. Zero on the ground, including the impact tick.
+## Height above the ground point. Zero on the ground, including a miss.
 func visual_elevation() -> float:
 	if trajectory != Trajectory.ARC:
 		return 0.0
-	var along := clampf(progress, 0.0, 1.0)
-	return launch_height * (1.0 - along) + 4.0 * arc_height * along * (1.0 - along)
+	return elevation_at(progress)
+
+
+## Height along the arc. The bow meets `impact_height` at `impact_reach`.
+## The same parabola then keeps going until it reaches the ground at `flight_limit`.
+func elevation_at(along: float) -> float:
+	var reach := clampf(impact_reach, 0.05, 1.0)
+	var u := maxf(along, 0.0) / reach
+	var height := lerpf(launch_height, impact_height, u) + 4.0 * arc_height * u * (1.0 - u)
+	return maxf(height, 0.0)
+
+
+## Rise over one unit of progress. Ground distance converts this into a tangent.
+## Zero once the arc has met the ground, which is the whole flight for a bolt.
+func elevation_slope(along: float) -> float:
+	var t := maxf(along, 0.0)
+	var reach := clampf(impact_reach, 0.05, 1.0)
+	if t >= maxf(flight_limit, 1.0):
+		return 0.0
+	var u := t / reach
+	var rise := (impact_height - launch_height) + 4.0 * arc_height * (1.0 - 2.0 * u)
+	return rise / reach
+
+
+## Where this arc returns to the ground, in progress toward `aim`.
+## A ground aim lands at 1. A body aim continues past the target on the same bow.
+func solve_ground_progress() -> float:
+	var reach := clampf(impact_reach, 0.05, 1.0)
+	var bow := 4.0 * arc_height
+	if bow <= 0.001:
+		var drop := launch_height - impact_height
+		if drop <= 0.001:
+			return 1.0
+		return maxf(launch_height / drop * reach, 1.0)
+	var linear := impact_height - launch_height + bow
+	var disc := linear * linear + 4.0 * bow * launch_height
+	var u := (linear + sqrt(maxf(disc, 0.0))) / (2.0 * bow)
+	return maxf(u * reach, 1.0)
 
 
 ## Ground position of the arrowhead. Without a sprite this is `position`.
@@ -171,7 +226,7 @@ func _tip_split() -> Vector2:
 	var slope := 0.0
 	if trajectory == Trajectory.ARC:
 		span = maxf(origin.distance_to(aim), 1.0)
-		slope = -launch_height + 4.0 * arc_height * (1.0 - 2.0 * along)
+		slope = elevation_slope(along)
 	var length := maxf(sqrt(span * span + slope * slope), 0.001)
 	return Vector2(ahead * span / length, ahead * slope / length)
 
@@ -181,7 +236,7 @@ func visual_rotation() -> float:
 	if trajectory != Trajectory.ARC:
 		return 0.0
 	var along := clampf(progress, 0.0, 1.0)
-	var slope := -launch_height + 4.0 * arc_height * (1.0 - 2.0 * along)
+	var slope := elevation_slope(along)
 	var span := maxf(origin.distance_to(aim), 1.0)
 	return atan2(slope, span) + spin_speed * flight_time
 
@@ -190,14 +245,15 @@ func _advance_arc(dt: float) -> bool:
 	remaining_lifetime -= dt
 	flight_time += dt
 	var duration := maxf(travel_duration, 0.0001)
-	progress = minf(1.0, progress + dt / duration)
+	var limit := maxf(flight_limit, 1.0)
+	progress = minf(limit, progress + dt / duration)
 	var travel := aim - origin
 	if travel.length_squared() > 0.0001:
 		direction = travel / travel.length()
 	position = origin.lerp(aim, progress)
-	if progress >= 1.0:
-		position = aim
-		progress = 1.0
+	if progress >= limit:
+		position = origin.lerp(aim, limit)
+		progress = limit
 		active = false
 		arrived = true
 		return true

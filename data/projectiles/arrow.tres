@@ -30,3 +30,6 @@ sprite_tail = Vector2(-113, -117)
 sprite_entry = Vector2(104.63, 106.4)
 sprite_muzzle = Vector2(63, -48)
 body_collision = true
+directional_clip = true
+impact_band_low = 0.34
+impact_band_high = 0.9

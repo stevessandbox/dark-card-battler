@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 35
+attack = 11
+defense = 0
+move_speed = 75.0
+attack_range = 500.0
+attack_speed = 1.0
+preferred_distance = 360.0
+size_class = 1
+armour_class = 1
+ability_ids = Array[StringName]([&"crossbow_shot"])
+placeholder_color = Color(0.55, 0.62, 0.72, 1)
+id = &"crossbowman"
+family_id = &"human_ranged"
+combat_role = &"ranged"
+roster_order = 20
+display_name = "Crossbowman"
+description = "Provisional. Range 500 and attack 11, the integer form of 140 percent of the Archer's 8. Health, defence and walk match the Archer. He holds at 360. He is not recruitable."

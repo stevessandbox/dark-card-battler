@@ -2,9 +2,10 @@ extends Node2D
 ## Sprites for shots that carry their own artwork.
 ##
 ## The simulation owns the flight. This node poses that art with the same
-## track, tangent, and ground clip as a Ballista bolt, then leaves the sprite
-## lodged. It does not spawn dust, debris, or a splash mark. The texture comes
-## from the shot, so a later weapon can reuse this without the Archer's arrow.
+## track, tangent, and ground clip as a Ballista bolt. A miss keeps the sprite
+## lodged in the ground. A body hit removes it. It does not spawn dust, debris,
+## or a splash mark. The texture comes from the shot, so a later weapon can
+## reuse this without the Archer's arrow.
 
 
 const _BoltView = preload("res://scripts/presentation/ballista_shot_view.gd")
@@ -57,35 +58,24 @@ func resolve(shot: Projectile) -> void:
 	lodged.position = flying.position
 	lodged.rotation = flying.rotation
 	lodged.z_index = 0
-	lodged.material = _clip_for(shot.position)
+	lodged.material = _clip_for(shot)
 	add_child(lodged)
 	_lodged.append(lodged)
 	_drop(shot.id)
 	flying.queue_free()
 
 
-## Leaves the arrow in the struck body, following that body as it moves.
-## The head is pushed along the shaft so it sits inside the footprint.
-## No ground clip: a miss still uses resolve().
-func lodge_in_body(shot: Projectile, host: Node2D, embed_length: float) -> void:
-	if shot == null or host == null:
+## A body hit is spent. The sprite goes with it. A miss still uses resolve().
+func release(shot: Projectile) -> void:
+	if shot == null:
 		return
 	var record := _record(shot.id)
 	if record.is_empty():
 		return
-	_pose(record, shot)
-	var flying: Sprite2D = record["node"]
-	var lodged := _sprite(String(record["path"]))
-	lodged.name = "LodgedShot"
-	lodged.scale = flying.scale
-	lodged.rotation = flying.rotation
-	lodged.z_index = 0
-	var sink := Vector2(cos(lodged.rotation), sin(lodged.rotation)) * embed_length
-	lodged.position = host.to_local(flying.global_position) + sink
-	host.add_child(lodged)
-	_lodged.append(lodged)
+	var flying: Node = record["node"]
+	if is_instance_valid(flying):
+		flying.queue_free()
 	_drop(shot.id)
-	flying.queue_free()
 
 
 func present(shots: Array) -> void:
@@ -96,6 +86,8 @@ func present(shots: Array) -> void:
 		if shot != null and shot.active:
 			_pose(record, shot)
 			index += 1
+		elif shot != null and shot.struck_id >= 0:
+			release(shot)
 		elif shot != null:
 			resolve(shot)
 		else:
@@ -135,16 +127,6 @@ func lodged_ground_y(index: int) -> float:
 	return float(material.get_shader_parameter("ground_y"))
 
 
-## True when this lodged sprite is parented to a body and has no ground clip.
-func lodged_in_body(index: int) -> bool:
-	var lodged := _lodged[index]
-	return lodged.material == null and lodged.get_parent() != self
-
-
-func lodged_global_position(index: int) -> Vector2:
-	return _lodged[index].global_position
-
-
 func _pose(record: Dictionary, shot: Projectile) -> void:
 	var sprite: Sprite2D = record["node"]
 	var muzzle: Vector2 = record["muzzle"] if record.has("muzzle") else Vector2.INF
@@ -163,13 +145,22 @@ func _sprite(path: String) -> Sprite2D:
 	return sprite
 
 
-func _clip_for(impact: Vector2) -> ShaderMaterial:
+## 1 keeps the upper side of the ground line. -1 keeps the lower side, which
+## is where the shaft sits when the tip is traveling up the screen.
+static func clip_sign_for(arrival_angle: float) -> float:
+	return -1.0 if sin(arrival_angle) < 0.0 else 1.0
+
+
+func _clip_for(shot: Projectile) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = load(CLIP_SHADER)
 	var ground_y := 0.0
 	if projection != null:
-		ground_y = projection.project(impact, 0.0).y
+		ground_y = projection.project(shot.position, 0.0).y
 	material.set_shader_parameter("ground_y", ground_y)
+	if shot.directional_clip and projection != null:
+		var arrival := _BoltView.track_angle(shot, projection, shot.progress, Vector2.ZERO)
+		material.set_shader_parameter("clip_sign", clip_sign_for(arrival))
 	return material
 
 

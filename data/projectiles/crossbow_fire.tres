@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="ProjectileProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/projectile_profile.gd" id="1_profile"]
+
+[resource]
+script = ExtResource("1_profile")
+trajectory = 1
+speed = 630.0
+arc_height = 18.0
+launch_height = 87.0
+visual_scale = 0.12
+impact = 1
+release_frame = 6
+release_fps = 8.0
+sprite_path = "res://assets/art/arrow.png"
+sprite_art_angle = 0.79849785
+sprite_tail = Vector2(-113, -117)
+sprite_entry = Vector2(104.63, 106.4)
+sprite_muzzle = Vector2(51, -50)
+body_collision = true
+directional_clip = true
+impact_band_low = 0.34
+impact_band_high = 0.9
+knockback = 16.0
+knockback_limit = 1
+ammo_id = &"fire"
+sprite_sheet = "res://assets/animation/fire_arrow/fire_arrow.png"
+sprite_sheet_columns = 5
+sprite_sheet_rows = 5

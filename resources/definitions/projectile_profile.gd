@@ -42,6 +42,9 @@ enum Impact { UNIT, GROUND }
 ## Medium and unarmoured travel this far. The aimed soldier is not shoved again
 ## by the splash distance.
 @export var knockback: float = 0.0
+## Largest body this knockback still moves. Larger sizes stay put.
+## Colossal keeps the shared scale, which already moves every size.
+@export var knockback_limit: UnitData.SizeClass = UnitData.SizeClass.COLOSSAL
 ## Base slide for every other enemy in the splash. Zero does not shove them.
 @export var splash_knockback: float = 0.0
 ## Fixed backward slide of the firer at release. Not scaled by size or armour.
@@ -65,3 +68,17 @@ enum Impact { UNIT, GROUND }
 ## The tip stops on the first enemy body it meets. Friends are left alone.
 ## A shot that meets nobody keeps its aim-point impact.
 @export var body_collision: bool = false
+## A lodged arrow keeps the side of the ground line its shaft arrives on.
+## Off keeps the upper side, which is the Ballista bolt.
+@export var directional_clip: bool = false
+## Fractions of the target's body, from the feet toward the top of the frame.
+## Both 0 aims at the ground. A band aims each launch once, between those heights.
+@export var impact_band_low: float = 0.0
+@export var impact_band_high: float = 0.0
+## Empty for an ordinary shot. A special bolt names itself, such as "fire".
+@export var ammo_id: StringName = &""
+## Sheet for a later animated bolt. The flight view still draws sprite_path.
+## Columns and rows are the grid of that sheet. Zero means there is no sheet.
+@export_file("*.png") var sprite_sheet: String = ""
+@export var sprite_sheet_columns: int = 0
+@export var sprite_sheet_rows: int = 0

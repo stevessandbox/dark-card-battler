@@ -115,6 +115,9 @@ func _run() -> void:
 	_test_ballista_release()
 	await _test_ballista_combat_bolt()
 	await _test_arrow_collision()
+	_test_crossbowman()
+	_test_crossbow_knockback()
+	_test_arrow_impact_arc()
 	_test_aoe_telegraph()
 	_test_ballista_battle()
 	_test_ballista_impact_field()
@@ -15412,6 +15415,296 @@ func _test_development_trials() -> void:
 	_check("leaving the formation trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
 
 
+func _test_arrow_impact_arc() -> void:
+	print("--- arrow impact arc ---")
+	var frame := Image.new()
+	var sheet := Image.new()
+	var frame_loaded := frame.load("res://assets/units/solace_human/crossbowman/animations/attack/solace_crossbowman_attack_06.png") == OK
+	var sheet_loaded := sheet.load("res://assets/units/solace_human/crossbowman/source/crossbowman_attack_original.png") == OK
+	var stray := 0
+	if frame_loaded:
+		for x in range(200, 256):
+			for y in range(60, 100):
+				if frame.get_pixel(x, y).a > 0.04:
+					stray += 1
+	var sheet_clear := sheet_loaded and sheet.get_pixel(512 + 238, 256 + 78).a <= 0.04
+	var sheet_bow := sheet_loaded and sheet.get_pixel(512 + 179, 256 + 78).a > 0.5
+	var bow_kept := frame_loaded and frame.get_pixel(179, 78).a > 0.5
+	_check("attack frame 6 no longer carries a painted bolt", frame_loaded and sheet_loaded and stray == 0 and bow_kept and sheet_clear and sheet_bow)
+	var arrow: ProjectileProfile = load("res://data/projectiles/arrow.tres")
+	var siege: ProjectileProfile = load("res://data/projectiles/ballista_bolt.tres")
+	var sludge: ProjectileProfile = load("res://data/projectiles/sludge.tres")
+	var glob: ProjectileProfile = load("res://data/projectiles/scumqueen_throw.tres")
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	_check(
+		"only arrow profiles opt into a body-height aim",
+		is_equal_approx(arrow.impact_band_low, 0.34) and is_equal_approx(arrow.impact_band_high, 0.9) and arrow.release_frame == 7 and is_equal_approx(arrow.speed, 630.0) and is_equal_approx(arrow.arc_height, 20.0) and is_equal_approx(siege.impact_band_high, 0.0) and is_equal_approx(siege.speed, 720.0) and is_equal_approx(sludge.impact_band_high, 0.0) and is_equal_approx(glob.impact_band_high, 0.0)
+	)
+	var bug_span := UnitBattleSprite.silhouette_for(&"slimebug", 14.0)
+	var knight_span := UnitBattleSprite.silhouette_for(&"knight", 14.0)
+	var frame_top := UnitBattleSprite.body_height_for(&"slimebug", 14.0)
+	var bug_low := maxf(bug_span.x, bug_span.y * 0.34)
+	var bug_high := minf(bug_span.y, bug_span.y * 0.9)
+	var knight_low := maxf(knight_span.x, knight_span.y * 0.34)
+	var knight_high := minf(knight_span.y, knight_span.y * 0.9)
+	var seen := {}
+	var inside := true
+	for i in 24:
+		var picked := BattleSimulation.body_impact_height(i, 3, i + 1, bug_low, bug_high)
+		var again := BattleSimulation.body_impact_height(i, 3, i + 1, bug_low, bug_high)
+		var tall := BattleSimulation.body_impact_height(i, 5, i + 9, knight_low, knight_high)
+		if not is_equal_approx(picked, again) or picked < bug_low - 0.01 or picked > bug_high + 0.01 or picked > bug_span.y + 0.01:
+			inside = false
+		if tall < knight_low - 0.01 or tall > knight_span.y + 0.01:
+			inside = false
+		seen[int(round(picked))] = true
+	_check(
+		"impact height stays inside each target's knee and head",
+		inside and seen.size() >= 4 and bug_span.y < frame_top - 1.0 and knight_span.y > bug_span.y + 20.0 and is_equal_approx(BattleSimulation.body_impact_height(1, 1, 1, 40.0, 40.0), 40.0)
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := sim.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	bow.move_speed = 0.0
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	bug.move_speed = 0.0
+	bug.attack = 0
+	bug.attack_range = 0.0
+	bug.max_health = 400
+	bug.health = 400
+	var shot := _loose_arrow(sim, bow, bug)
+	var aimed := 0.0
+	var curved := false
+	var nose := false
+	if shot != null:
+		aimed = shot.impact_height
+		sim.tick()
+		var span := shot.origin.distance_to(shot.aim)
+		var tangent := atan2(shot.elevation_slope(shot.progress), span)
+		var arrived_on_aim := is_equal_approx(shot.elevation_at(shot.impact_reach), shot.impact_height)
+		curved = shot.elevation_at(shot.impact_reach * 0.5) > lerpf(shot.launch_height, shot.impact_height, 0.5)
+		nose = is_equal_approx(shot.visual_rotation(), tangent) and is_equal_approx(shot.impact_height, aimed) and arrived_on_aim
+	var guard := 0
+	while shot != null and shot.active and guard < 80:
+		sim.tick()
+		guard += 1
+	_check(
+		"an Archer arrow arcs toward one body height and keeps that aim when it hits",
+		shot != null and aimed >= bug_low - 0.01 and aimed <= bug_span.y + 0.01 and curved and nose and shot.struck_id == bug.id and is_equal_approx(shot.impact_height, aimed) and shot.tip_height() <= bug_span.y + 0.6 and is_equal_approx(shot.speed, 630.0),
+		"height %.1f head %.1f tip %.1f" % [aimed, bug_span.y, shot.tip_height() if shot != null else -1.0]
+	)
+	_check(
+		"an arrow above the head misses and one through the body hits",
+		Projectile.sweep_time(Vector2(0.0, 0.0), bug_span.y + 12.0, Vector2(30.0, 0.0), bug_span.y + 12.0, Vector2(15.0, 0.0), 14.0, bug_span.y) < 0.0 and Projectile.sweep_time(Vector2(0.0, 0.0), bug_low, Vector2(30.0, 0.0), bug_low, Vector2(15.0, 0.0), 14.0, bug_span.y) >= 0.0
+	)
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	var miss_bow := missed.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	miss_bow.move_speed = 0.0
+	var dodge := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	dodge.move_speed = 0.0
+	dodge.attack = 0
+	dodge.attack_range = 0.0
+	var miss_shot := _loose_arrow(missed, miss_bow, dodge)
+	if miss_shot != null:
+		dodge.position = Vector2(200.0, 160.0)
+	var miss_heights: Array[float] = []
+	if miss_shot != null:
+		miss_heights.append(miss_shot.visual_elevation())
+	var miss_guard := 0
+	while miss_shot != null and miss_shot.active and miss_guard < 160:
+		missed.tick()
+		miss_guard += 1
+		miss_heights.append(miss_shot.visual_elevation())
+	var miss_smooth := miss_heights.size() >= 4
+	var miss_cliff := 0.0
+	for step in range(maxi(miss_heights.size() - 4, 0), miss_heights.size()):
+		if step == 0:
+			continue
+		var drop := miss_heights[step - 1] - miss_heights[step]
+		miss_cliff = maxf(miss_cliff, drop)
+		if drop < -0.5:
+			miss_smooth = false
+	var miss_along := 0.0
+	if miss_shot != null:
+		var span := miss_shot.aim - miss_shot.origin
+		if span.length_squared() > 1.0:
+			miss_along = (miss_shot.position - miss_shot.origin).dot(span) / span.length_squared()
+	_check(
+		"a miss follows its arc down to the ground without a final drop",
+		miss_shot != null and miss_shot.arrived and miss_shot.struck_id < 0 and is_zero_approx(miss_shot.visual_elevation()) and miss_shot.impact_height > 1.0 and miss_shot.flight_limit > 1.05 and miss_along > 1.05 and absf(miss_shot.progress - miss_shot.flight_limit) < 0.001 and miss_smooth and miss_cliff < 12.0
+	)
+	var bolt_level := _embed_shaft(&"crossbowman", Vector2(200.0, 400.0), Vector2(680.0, 400.0))
+	var bolt_up := _embed_shaft(&"crossbowman", Vector2(200.0, 560.0), Vector2(420.0, 200.0))
+	var bolt_shallow := _embed_shaft(&"crossbowman", Vector2(200.0, 480.0), Vector2(620.0, 300.0))
+	var bolt_down := _embed_shaft(&"crossbowman", Vector2(200.0, 180.0), Vector2(500.0, 560.0))
+	var bow_level := _embed_shaft(&"archer", Vector2(200.0, 400.0), Vector2(520.0, 400.0))
+	var bow_up := _embed_shaft(&"archer", Vector2(200.0, 520.0), Vector2(560.0, 180.0))
+	var shafts_visible := _shaft_kept(bolt_level) and _shaft_kept(bolt_up) and _shaft_kept(bolt_shallow) and _shaft_kept(bolt_down) and _shaft_kept(bow_level) and _shaft_kept(bow_up)
+	_check(
+		"missed arrows from both screen directions keep the shaft on its arrival side",
+		shafts_visible and bolt_down.x > 0.4 and bolt_up.x < 0.0 and bow_up.x < 0.0 and bow_level.x > 0.15 and absf(bolt_up.z + 1.0) < 0.01 and absf(bolt_down.z - 1.0) < 0.01 and absf(bow_level.z - 1.0) < 0.01
+	)
+
+
+func _test_crossbow_knockback() -> void:
+	print("--- crossbow knockback ---")
+	var bolt := load("res://data/projectiles/crossbow_bolt.tres") as ProjectileProfile
+	var fire := load("res://data/projectiles/crossbow_fire.tres") as ProjectileProfile
+	var poison := load("res://data/projectiles/crossbow_poison.tres") as ProjectileProfile
+	var arrow := load("res://data/projectiles/arrow.tres") as ProjectileProfile
+	var siege := load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile
+	_check(
+		"only a Crossbowman bolt carries a light shove, and it stops at Medium",
+		is_equal_approx(bolt.knockback, 16.0) and bolt.knockback_limit == UnitData.SizeClass.MEDIUM and is_equal_approx(fire.knockback, 16.0) and fire.knockback_limit == UnitData.SizeClass.MEDIUM and is_equal_approx(poison.knockback, 16.0) and poison.knockback_limit == UnitData.SizeClass.MEDIUM and is_zero_approx(arrow.knockback) and is_equal_approx(siege.knockback, 50.0) and siege.knockback_limit == UnitData.SizeClass.COLOSSAL and bolt.directional_clip and fire.directional_clip and poison.directional_clip and arrow.directional_clip and not siege.directional_clip and not (load("res://data/projectiles/sludge.tres") as ProjectileProfile).directional_clip and not (load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).directional_clip
+	)
+	var small := _crossbow_shove(UnitData.SizeClass.SMALL, false)
+	var medium := _crossbow_shove(UnitData.SizeClass.MEDIUM, false)
+	var plated := _crossbow_shove(UnitData.SizeClass.MEDIUM, false, UnitData.ArmourClass.ARMOURED)
+	var large := _crossbow_shove(UnitData.SizeClass.LARGE, false)
+	var huge := _crossbow_shove(UnitData.SizeClass.HUGE, false)
+	var colossal := _crossbow_shove(UnitData.SizeClass.COLOSSAL, false)
+	var missed := _crossbow_shove(UnitData.SizeClass.MEDIUM, true)
+	var evaded := _crossbow_shove(UnitData.SizeClass.MEDIUM, false, UnitData.ArmourClass.UNARMOURED, true)
+	_check(
+		"a hit nudges a Small body a little farther than a Medium one, along the bolt",
+		absf(small.x - 20.0) < 0.1 and absf(small.y) < 0.5 and absf(medium.x - 16.0) < 0.1 and absf(medium.y) < 0.5 and small.x > medium.x and medium.x > plated.x and absf(plated.x - 12.0) < 0.15
+	)
+	_check(
+		"Large, Huge and Colossal bodies stay put, and a miss or an evade does not shove",
+		small.length() > 1.0 and is_zero_approx(large.length()) and is_zero_approx(huge.length()) and is_zero_approx(colossal.length()) and is_zero_approx(missed.length()) and is_zero_approx(evaded.length())
+	)
+
+
+## Where the target ended up, relative to where it stood. A miss steps the target off the bolt.
+func _crossbow_shove(size: int, miss: bool, armour: int = UnitData.ArmourClass.UNARMOURED, evade: bool = false) -> Vector2:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var ability: AbilityData = _content.get_ability(&"crossbow_shot")
+	var bow := sim.add_unit(_unit(&"crossbowman"), ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	bow.move_speed = 0.0
+	var mark := _resistant(sim, Vector2(460.0, 400.0), size, armour)
+	mark.max_health = 500
+	mark.health = 500
+	if evade:
+		mark.evasion = 1.0
+	var start := mark.position
+	if not sim._launch_ranged(bow, mark.id):
+		return Vector2(9999.0, 9999.0)
+	var steps := 0
+	while sim.projectiles.is_empty() and steps < 90:
+		sim.tick()
+		steps += 1
+	if sim.projectiles.is_empty():
+		return Vector2(9999.0, 9999.0)
+	var shot: Projectile = sim.projectiles[0]
+	if miss:
+		mark.position = Vector2(200.0, 160.0)
+		start = mark.position
+	var held := false
+	var guard := 0
+	while guard < 160 and sim.result == BattleSimulation.Result.ONGOING and (shot.active or mark.shove_active):
+		if mark.shove_active and not held:
+			var distance := mark.shove_distance
+			held = not sim.begin_displacement(mark, shot.direction, 80.0) and is_equal_approx(mark.shove_distance, distance)
+		sim.tick()
+		guard += 1
+	if not miss and not evade and size <= UnitData.SizeClass.MEDIUM and not held:
+		return Vector2(9999.0, 9999.0)
+	return mark.position - start
+
+
+func _test_crossbowman() -> void:
+	print("--- crossbowman ---")
+	var data := _unit(&"crossbowman")
+	var ability: AbilityData = _content.get_ability(&"crossbow_shot")
+	var bolt := load("res://data/projectiles/crossbow_bolt.tres") as ProjectileProfile
+	var fire := load("res://data/projectiles/crossbow_fire.tres") as ProjectileProfile
+	var poison := load("res://data/projectiles/crossbow_poison.tres") as ProjectileProfile
+	var arrow := load("res://data/projectiles/arrow.tres") as ProjectileProfile
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var siege := load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile
+	var sheet := load("res://data/presentation/crossbowman.tres") as UnitPresentation
+	var idle := sheet.clip(&"idle") if sheet != null else null
+	var walk := sheet.clip(&"walk") if sheet != null else null
+	var attack := sheet.clip(&"attack") if sheet != null else null
+	var hit := sheet.clip(&"hit") if sheet != null else null
+	var death := sheet.clip(&"death") if sheet != null else null
+	var fresh := ArmyState.new()
+	_check(
+		"the Crossbowman keeps the Archer's body and doubles the range",
+		data != null and data.display_name == "Crossbowman" and data.max_health == 35 and data.attack == 11 and data.defense == 0 and is_equal_approx(data.move_speed, 75.0) and is_equal_approx(data.attack_range, 500.0) and is_equal_approx(data.preferred_distance, 360.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.MEDIUM and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"crossbow_shot"] and data.family_id == &"human_ranged" and data.classification_ids.is_empty() and data.combat_role == &"ranged" and not fresh.is_available(&"crossbowman") and not UnitCatalog.is_visible(fresh, data) and _unit(&"archer").attack == 8 and is_equal_approx(_unit(&"archer").attack_range, 250.0) and is_equal_approx(_unit(&"archer").move_speed, 75.0)
+	)
+	_check(
+		"the Crossbowman clip is slower than the Archer and leaves the standing walk frame out",
+		idle != null and idle.loop and idle.first_frame == 1 and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and walk != null and walk.loop and walk.first_frame == 2 and walk.last_frame == 9 and is_equal_approx(walk.fps, 8.0) and is_equal_approx(walk.stride_length, 48.0) and attack != null and not attack.loop and attack.release_frame == 6 and is_equal_approx(attack.fps, 8.0) and attack.fps < 12.0 and hit != null and not hit.loop and hit.last_frame == 9 and is_equal_approx(hit.fps, 14.0) and death != null and not death.loop and death.last_frame == 9 and is_equal_approx(death.fps, 12.0) and sheet.death_holds_frame and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.visual_scale, 0.5) and FileAccess.file_exists("res://assets/units/solace_human/crossbowman/animations/attack/solace_crossbowman_attack_06.png")
+	)
+	_check(
+		"the bolt is flatter than the Archer arrow and the Archer and Ballista stay as they are",
+		ability != null and ability.kind == AbilityData.Kind.RANGED and ability.power == 0 and is_equal_approx(ability.cooldown, 1.8) and ability.poison_chance == 0.0 and ability.poison_damage == 0 and ability.special_every == 4 and ability.projectile_profile == bolt and ability.special_profiles.size() == 2 and ability.special_profiles[0] == fire and ability.special_profiles[1] == poison and bolt.trajectory == ProjectileProfile.Trajectory.ARC and bolt.body_collision and is_equal_approx(bolt.speed, 630.0) and is_equal_approx(bolt.arc_height, 18.0) and bolt.arc_height < arrow.arc_height and is_equal_approx(bolt.impact_band_low, 0.34) and is_equal_approx(bolt.impact_band_high, 0.9) and is_equal_approx(fire.impact_band_high, 0.9) and is_equal_approx(poison.impact_band_low, 0.34) and is_equal_approx(bolt.launch_height, 87.0) and bolt.release_frame == 6 and bolt.ammo_id == &"bolt" and bolt.sprite_path == "res://assets/art/arrow.png" and fire.ammo_id == &"fire" and fire.sprite_sheet == "res://assets/animation/fire_arrow/fire_arrow.png" and fire.sprite_sheet_columns == 5 and fire.sprite_path == "res://assets/art/arrow.png" and poison.ammo_id == &"poison" and poison.sprite_path == "res://assets/art/poison_arrow.png" and poison.body_collision and is_equal_approx(arrow.speed, 630.0) and is_equal_approx(arrow.arc_height, 20.0) and arrow.release_frame == 7 and is_equal_approx(shoot.projectile_speed, 630.0) and shoot.projectile_profile == arrow and is_equal_approx(siege.speed, 720.0) and not siege.body_collision
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var bug_data: UnitData = _unit(&"slimebug").duplicate()
+	bug_data.max_health = 400
+	bug_data.attack = 0
+	bug_data.move_speed = 0.0
+	var bug := sim.add_unit(bug_data, _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var expected: Array[StringName] = [&"bolt", &"bolt", &"bolt", &"fire", &"bolt", &"bolt", &"bolt", &"poison"]
+	var seen: Array[StringName] = []
+	var first_damage := -1
+	for _shot in expected.size():
+		shooter.attack_cooldown = 0.0
+		var before := sim.projectiles.size()
+		var guard := 0
+		while sim.projectiles.size() == before and guard < 180 and sim.result == BattleSimulation.Result.ONGOING:
+			sim.tick()
+			guard += 1
+		if sim.projectiles.size() == before:
+			break
+		var launched: Projectile = sim.projectiles[sim.projectiles.size() - 1]
+		seen.append(launched.ammo_id)
+		if first_damage < 0 and launched.hit:
+			first_damage = bug.max_health - bug.health
+		while launched.active and guard < 400 and sim.result == BattleSimulation.Result.ONGOING:
+			sim.tick()
+			guard += 1
+		if first_damage < 0:
+			first_damage = bug.max_health - bug.health
+	_check(
+		"every fourth launched bolt alternates fire then poison",
+		seen == expected and shooter.shots_launched == 8 and first_damage == sim.calculate_damage(shooter, bug, 1.0),
+		"seen %s damage %d" % [seen, first_damage]
+	)
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	var firer := missed.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	missed.add_unit(bug_data, _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var armed := false
+	var arm_guard := 0
+	while not armed and arm_guard < 180 and missed.projectiles.is_empty() and missed.result == BattleSimulation.Result.ONGOING:
+		missed.tick()
+		arm_guard += 1
+		for armed_throw in missed._armed_throws:
+			if not armed_throw.released:
+				armed = true
+				break
+	firer.health = 0
+	firer.alive = false
+	_tick_for(missed, 1.0)
+	_check("a bolt that never leaves does not advance the special counter", armed and firer.shots_launched == 0 and missed.projectiles.is_empty())
+	var field: GDScript = load("res://scripts/presentation/crossbowman_battle.gd")
+	var field_sim: BattleSimulation = field.build_simulation(_content)
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	var has_archer := false
+	var has_crossbow := false
+	for unit in field_sim.units:
+		if unit.data.id == &"archer":
+			has_archer = is_equal_approx(unit.attack_range, 250.0)
+		elif unit.data.id == &"crossbowman":
+			has_crossbow = is_equal_approx(unit.attack_range, 500.0) and unit.special_every == 4
+	_check(
+		"the Crossbowman battle is a development field with an Archer beside him",
+		has_archer and has_crossbow and field_sim.units.size() == 6 and FileAccess.file_exists("res://scenes/dev/crossbowman_battle.tscn") and not menu.contains("crossbowman_battle")
+	)
+
+
 func _test_arrow_collision() -> void:
 	print("--- arrow collision ---")
 	var over := Projectile.sweep_time(Vector2(0.0, 0.0), 40.0, Vector2(30.0, 0.0), 36.0, Vector2(15.0, 0.0), 4.0, 20.0)
@@ -15442,7 +15735,9 @@ func _test_arrow_collision() -> void:
 	var blocked := BattleSimulation.new(BattleSetup.ARENA)
 	var blocker_bow := blocked.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
 	blocker_bow.move_speed = 0.0
-	var screen := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(340.0, 400.0))
+	var screen_data: UnitData = _unit(&"knight").duplicate()
+	screen_data.defense = 0
+	var screen := blocked.add_unit(screen_data, _strike(), BattleUnit.Team.ENEMY, Vector2(340.0, 400.0))
 	var far := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(620.0, 400.0))
 	screen.move_speed = 0.0
 	screen.attack = 0
@@ -15515,12 +15810,18 @@ func _test_arrow_collision() -> void:
 	var miss_shot := _loose_arrow(missed, miss_bow, dodge)
 	dodge.position = Vector2(200.0, 160.0)
 	var miss_guard := 0
-	while miss_shot != null and miss_shot.active and miss_guard < 80:
+	while miss_shot != null and miss_shot.active and miss_guard < 160:
 		missed.tick()
 		miss_guard += 1
+	var miss_line := false
+	if miss_shot != null:
+		var span := miss_shot.aim - miss_shot.origin
+		if span.length_squared() > 1.0:
+			var along := (miss_shot.position - miss_shot.origin).dot(span) / span.length_squared()
+			miss_line = along > 1.05 and miss_shot.position.distance_to(miss_shot.origin.lerp(miss_shot.aim, along)) <= 1.0
 	_check(
-		"an arrow that meets nobody keeps its aim and does not hit",
-		miss_shot != null and miss_shot.arrived and not miss_shot.hit and miss_shot.struck_id < 0 and dodge.health == dodge_health and miss_shot.position.distance_to(miss_shot.aim) <= 1.0
+		"an arrow that meets nobody follows its aim past the target and does not hit",
+		miss_shot != null and miss_shot.arrived and not miss_shot.hit and miss_shot.struck_id < 0 and dodge.health == dodge_health and miss_line and is_zero_approx(miss_shot.visual_elevation())
 	)
 
 	var bolt_ability: AbilityData = _content.get_ability(&"ballista_shot")
@@ -15551,34 +15852,132 @@ func _test_arrow_collision() -> void:
 	field.begin_simulation(shown)
 	field._start_delay_remaining = 10000.0
 	var shown_shot := _loose_arrow(shown, shown_bow, shown_mark)
-	var muzzle := Vector2.INF
-	if shown_shot != null:
-		muzzle = field._flight_muzzle(shown_bow.id, shown_shot)
 	var shown_guard := 0
 	while shown_shot != null and shown_shot.active and shown_guard < 80:
 		shown.tick()
 		shown_guard += 1
 	await process_frame
 	var host = field._views[shown_mark.id] if shown_mark.id < field._views.size() else null
-	var lodged: bool = shown_shot != null and shown_shot.hit and int(field.flight_shot_count()) == 0 and int(field.lodged_shot_count()) == 1 and field.lodged_shot_in_body(0)
-	if lodged and host != null:
-		var stuck: Node = null
-		for child in host.get_children():
-			if child.name == "LodgedShot":
-				stuck = child
-		lodged = stuck != null
-	var followed := false
-	var aimed_pose := false
-	if lodged and shown_shot != null and host != null:
-		var flight_pose: GDScript = load("res://scripts/presentation/ballista_shot_view.gd")
-		var placed: Dictionary = flight_pose.pose(shown_shot, field.projection, muzzle, shown_shot.sprite_tail, shown_shot.sprite_entry, shown_shot.sprite_art_angle)
-		aimed_pose = absf(float(field.lodged_shot_rotation(0)) - float(placed["rotation"])) < 0.001
-		var before: Vector2 = field.lodged_shot_global_position(0)
-		host.position += Vector2(36.0, 0.0)
-		followed = field.lodged_shot_global_position(0).distance_to(before + Vector2(36.0, 0.0)) <= 0.5
-	_check("a hit arrow stays in the struck body and keeps its direction", lodged and aimed_pose and followed and int(field.ballista_lodged_count()) == 0)
+	var stuck: Node = host.find_child("LodgedShot", true, false) if host != null else null
+	var mark_hurt: bool = shown_mark.health < shown_mark.max_health
+	_check(
+		"a hit arrow damages the enemy and leaves no lodged sprite",
+		shown_shot != null and shown_shot.hit and not shown_shot.active and mark_hurt and int(field.flight_shot_count()) == 0 and int(field.lodged_shot_count()) == 0 and stuck == null and int(field.ballista_lodged_count()) == 0
+	)
+	var crossbow_shot: AbilityData = _content.get_ability(&"crossbow_shot")
+	var bolt_visible: bool = await _ground_embed_visible(field, &"crossbowman", crossbow_shot, Vector2(200.0, 400.0), Vector2(680.0, 400.0))
+	var bolt_up: bool = await _ground_embed_visible(field, &"crossbowman", crossbow_shot, Vector2(200.0, 560.0), Vector2(420.0, 200.0))
+	var arrow_visible: bool = await _ground_embed_visible(field, &"archer", shoot, Vector2(200.0, 250.0), Vector2(430.0, 250.0))
+	var arrow_up: bool = await _ground_embed_visible(field, &"archer", shoot, Vector2(200.0, 520.0), Vector2(560.0, 180.0))
+	_check("a missed Crossbowman bolt and a missed Archer arrow both stay visible in the ground", bolt_visible and bolt_up and arrow_visible and arrow_up)
 	field.queue_free()
 	await process_frame
+
+
+func _ground_embed_visible(field, unit_id: StringName, ability: AbilityData, origin: Vector2, aim: Vector2) -> bool:
+	var buried := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := buried.add_unit(_unit(unit_id), ability, BattleUnit.Team.FRIENDLY, origin)
+	shooter.move_speed = 0.0
+	var mark := buried.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, aim)
+	mark.move_speed = 0.0
+	mark.attack = 0
+	mark.attack_range = 0.0
+	field.begin_simulation(buried)
+	field._start_delay_remaining = 10000.0
+	if not buried._launch_ranged(shooter, mark.id):
+		return false
+	var arm_guard := 0
+	while buried.projectiles.is_empty() and arm_guard < 80:
+		buried.tick()
+		arm_guard += 1
+	if buried.projectiles.is_empty():
+		return false
+	var shot: Projectile = buried.projectiles[0]
+	mark.position = origin + Vector2(0.0, 220.0)
+	var bury_guard := 0
+	while shot.active and bury_guard < 240:
+		buried.tick()
+		bury_guard += 1
+	await field.get_tree().process_frame
+	var flights: Node = field.get_node("Stage/FlightShots")
+	var lodged: Sprite2D = null
+	for child in flights.get_children():
+		var sprite := child as Sprite2D
+		if sprite != null and sprite.material is ShaderMaterial:
+			lodged = sprite
+	var host = field._views[mark.id] if mark.id < field._views.size() else null
+	var clear: bool = host != null and host.find_child("LodgedShot", true, false) == null
+	if lodged == null or lodged.texture == null:
+		return false
+	var ground_y := float((lodged.material as ShaderMaterial).get_shader_parameter("ground_y"))
+	var clip_sign := float((lodged.material as ShaderMaterial).get_shader_parameter("clip_sign"))
+	var arrival := lodged.rotation + shot.sprite_art_angle
+	var expected_sign := -1.0 if sin(arrival) < 0.0 else 1.0
+	return shot.arrived and shot.struck_id < 0 and is_zero_approx(shot.visual_elevation()) and lodged.texture.resource_path.ends_with("arrow.png") and is_equal_approx(lodged.scale.x, shot.visual_scale) and is_equal_approx(clip_sign, expected_sign) and absf(ground_y - field.projection.project(shot.position, 0.0).y) < 0.01 and clear and int(field.lodged_shot_count()) == 1
+
+
+## x is the arrival angle (positive travels down the screen). y is the share of
+## the arrow the chosen clip keeps. z is that clip sign.
+func _embed_shaft(unit_id: StringName, origin: Vector2, aim: Vector2) -> Vector3:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var ability := &"crossbow_shot" if unit_id == &"crossbowman" else &"shoot"
+	var bow := sim.add_unit(_unit(unit_id), _content.get_ability(ability), BattleUnit.Team.FRIENDLY, origin)
+	bow.move_speed = 0.0
+	var bug := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, aim)
+	bug.move_speed = 0.0
+	bug.attack = 0
+	bug.attack_range = 0.0
+	var shot := _loose_arrow(sim, bow, bug)
+	if shot == null or not shot.directional_clip:
+		return Vector3(-99.0, 0.0, 0.0)
+	bug.position = origin + Vector2(0.0, 260.0)
+	var guard := 0
+	while shot.active and guard < 200:
+		sim.tick()
+		guard += 1
+	if not shot.arrived or shot.struck_id >= 0 or shot.progress < 1.02:
+		return Vector3(-99.0, 0.0, 0.0)
+	if not is_zero_approx(shot.visual_elevation()):
+		return Vector3(-99.0, 0.0, 0.0)
+	var ground := BattlefieldProjection.new()
+	var bolts = load("res://scripts/presentation/ballista_shot_view.gd")
+	var flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var angle := float(bolts.track_angle(shot, ground, shot.progress, Vector2.ZERO))
+	var clip_sign := float(flights.clip_sign_for(angle))
+	var placed: Dictionary = bolts.pose(shot, ground, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
+	var tip: Vector2 = placed["anchor"]
+	if tip.distance_to(ground.project(shot.position, 0.0)) > 0.6:
+		return Vector3(-99.0, 0.0, clip_sign)
+	var centre: Vector2 = placed["centre"]
+	var facing := float(placed["rotation"])
+	var scale := float(placed["scale"])
+	var ground_y := ground.project(shot.position, 0.0).y
+	var texture := load(shot.sprite_path) as Texture2D
+	var image := texture.get_image()
+	var kept := 0
+	var other := 0
+	var total := 0
+	var turn := Transform2D(facing, Vector2.ZERO)
+	for y in range(0, 256, 4):
+		for x in range(0, 256, 4):
+			if image.get_pixel(x, y).a <= 0.15:
+				continue
+			total += 1
+			var point: Vector2 = centre + turn * (Vector2(x - 128, y - 128) * scale)
+			var below := point.y > ground_y + 0.01
+			var above := point.y < ground_y - 0.01
+			var hidden := below if clip_sign > 0.0 else above
+			if hidden:
+				other += 1
+			else:
+				kept += 1
+	if total == 0 or kept <= other:
+		return Vector3(angle, 0.0, clip_sign)
+	return Vector3(angle, float(kept) / float(total), clip_sign)
+
+
+func _shaft_kept(sample: Vector3) -> bool:
+	return sample.y > 0.55 and absf(absf(sample.z) - 1.0) < 0.01
 
 
 func _loose_arrow(sim: BattleSimulation, bow: BattleUnit, target: BattleUnit) -> Projectile:

@@ -49,11 +49,12 @@ static func pose(shot: Projectile, ground: BattlefieldProjection, muzzle: Vector
 	var correction := Vector2.ZERO
 	if muzzle.is_finite():
 		correction = muzzle - origin
-	var along := clampf(shot.progress, 0.0, 1.0)
-	var anchor: Vector2 = track_point(shot, ground, along) + correction * (1.0 - along)
+	var along := maxf(shot.progress, 0.0)
+	var slide := clampf(along, 0.0, 1.0)
+	var anchor: Vector2 = track_point(shot, ground, along) + correction * (1.0 - slide)
 	var facing := track_angle(shot, ground, along, correction) - art_angle
 	var scale := shot.visual_scale
-	var local: Vector2 = tail.lerp(entry, along)
+	var local: Vector2 = tail.lerp(entry, slide)
 	var centre: Vector2 = anchor - BallistaBolt.world_offset(facing, scale, local)
 	return {
 		"centre": centre,
@@ -64,20 +65,21 @@ static func pose(shot: Projectile, ground: BattlefieldProjection, muzzle: Vector
 
 
 static func track_point(shot: Projectile, ground: BattlefieldProjection, along: float) -> Vector2:
-	var t := clampf(along, 0.0, 1.0)
+	var t := maxf(along, 0.0)
 	var logical := shot.origin.lerp(shot.aim, t)
-	var height := shot.launch_height * (1.0 - t) + 4.0 * shot.arc_height * t * (1.0 - t)
+	var height := shot.elevation_at(t) if shot.trajectory == Projectile.Trajectory.ARC else 0.0
 	return ground.project(logical, height)
 
 
 static func track_angle(shot: Projectile, ground: BattlefieldProjection, along: float, correction: Vector2) -> float:
 	var span := maxf(shot.origin.distance_to(shot.aim), 1.0)
 	var fraction := minf(16.0, maxf(span * 0.05, 1.0)) / span
-	var t := clampf(along, 0.0, 1.0)
-	var forward := t + fraction <= 1.0
+	var t := maxf(along, 0.0)
+	var limit := maxf(shot.flight_limit, 1.0)
+	var forward := t + fraction <= limit
 	var other := t + fraction if forward else t - fraction
-	var here: Vector2 = track_point(shot, ground, t) + correction * (1.0 - t)
-	var there: Vector2 = track_point(shot, ground, other) + correction * (1.0 - other)
+	var here: Vector2 = track_point(shot, ground, t) + correction * maxf(1.0 - t, 0.0)
+	var there: Vector2 = track_point(shot, ground, other) + correction * maxf(1.0 - other, 0.0)
 	var delta := (there - here) if forward else (here - there)
 	if delta.length_squared() <= 0.0001:
 		return 0.0

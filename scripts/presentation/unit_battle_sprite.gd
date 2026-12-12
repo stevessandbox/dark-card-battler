@@ -183,6 +183,69 @@ static func body_height_for(unit_id: StringName, footprint: float) -> float:
 	return maxf((source.ground_offset + 128.0) * source.visual_scale, 1.0)
 
 
+static var _silhouettes: Dictionary = {}
+
+
+## Knee height and head height, in logical pixels above the unit point.
+## The head is the top opaque pixel of the idle pose, after scale and ground offset.
+## The knee is about a third of the way up that visible body. Facing does not change it.
+static func silhouette_for(unit_id: StringName, footprint: float) -> Vector2:
+	if _silhouettes.has(unit_id):
+		return _silhouettes[unit_id]
+	var measured := _measure_silhouette(unit_id, footprint)
+	_silhouettes[unit_id] = measured
+	return measured
+
+
+static func _measure_silhouette(unit_id: StringName, footprint: float) -> Vector2:
+	var fallback_head := maxf(footprint * 2.0, 1.0)
+	var fallback := Vector2(fallback_head * 0.32, fallback_head)
+	var source := presentation_for(unit_id)
+	if source == null:
+		return fallback
+	var picture := _idle_picture(source)
+	if picture == null or picture.is_empty():
+		return fallback
+	var top := picture.get_height()
+	var bottom := -1
+	for y in picture.get_height():
+		for x in picture.get_width():
+			if picture.get_pixel(x, y).a <= 0.06:
+				continue
+			top = mini(top, y)
+			bottom = maxi(bottom, y)
+	if bottom < top:
+		return fallback
+	var center := float(picture.get_height()) * 0.5
+	var scale := source.visual_scale
+	var head := scale * (center + source.ground_offset - float(top))
+	var sole := maxf(scale * (center + source.ground_offset - float(bottom)), 0.0)
+	if head <= sole + 1.0:
+		return fallback
+	return Vector2(sole + (head - sole) * 0.32, head)
+
+
+static func _idle_picture(source: UnitPresentation) -> Image:
+	var clip := source.clip(&"idle")
+	if clip == null:
+		return null
+	if clip.sheet_columns > 0:
+		var sheet := Image.new()
+		var sheet_path := clip.sheet_path if clip.sheet_path != "" else "%s/%s/%s.png" % [source.frame_root, clip.folder, clip.file_prefix]
+		if sheet.load(sheet_path) != OK:
+			return null
+		var size := maxi(clip.sheet_frame_size, 1)
+		var index := maxi(clip.first_frame - 1, 0)
+		var cell := Image.create(size, size, false, sheet.get_format())
+		cell.blit_rect(sheet, Rect2i((index % clip.sheet_columns) * size, int(index / clip.sheet_columns) * size, size, size), Vector2i.ZERO)
+		return cell
+	var path := "%s/%s/%s_%02d.png" % [source.frame_root, clip.folder, clip.file_prefix, clip.first_frame]
+	var picture := Image.new()
+	if picture.load(path) != OK:
+		return null
+	return picture
+
+
 ## Centre distance at which this unit commits to a charge. 0 never starts one.
 static func charge_acquire_distance_for(unit_id: StringName) -> float:
 	var source := presentation_for(unit_id)

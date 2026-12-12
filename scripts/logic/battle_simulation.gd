@@ -1596,6 +1596,8 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 	shot.splash_scale = 0.0 if profile == null else maxf(profile.splash_scale, 0.0)
 	shot.knockback = 0.0 if profile == null else maxf(profile.knockback, 0.0)
 	shot.splash_knockback = 0.0 if profile == null else maxf(profile.splash_knockback, 0.0)
+	if profile != null:
+		shot.knockback_limit = int(profile.knockback_limit)
 	if profile != null and not profile.sprite_path.is_empty():
 		shot.sprite_path = profile.sprite_path
 		shot.sprite_art_angle = profile.sprite_art_angle
@@ -1603,6 +1605,16 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.sprite_entry = profile.sprite_entry
 		shot.sprite_muzzle = profile.sprite_muzzle
 		shot.body_collision = profile.body_collision
+	if profile != null:
+		shot.ammo_id = profile.ammo_id
+		shot.sprite_sheet = profile.sprite_sheet
+		shot.sprite_sheet_columns = maxi(profile.sprite_sheet_columns, 0)
+		shot.sprite_sheet_rows = maxi(profile.sprite_sheet_rows, 0)
+	shot.impact_height = _aimed_body_height(shot, profile)
+	shot.directional_clip = profile != null and profile.directional_clip
+	if shot.trajectory == Projectile.Trajectory.ARC:
+		shot.flight_limit = shot.solve_ground_progress()
+		shot.remaining_lifetime = shot.travel_duration * shot.flight_limit + TICK_SECONDS
 	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)
@@ -1628,7 +1640,7 @@ func _advance_projectiles() -> void:
 				shot.progress = lerpf(before_progress, shot.progress, along)
 				shot.flight_time = lerpf(before_flight, shot.flight_time, along)
 				if shot.trajectory == Projectile.Trajectory.ARC:
-					shot.position = shot.origin.lerp(shot.aim, clampf(shot.progress, 0.0, 1.0))
+					shot.position = shot.origin.lerp(shot.aim, clampf(shot.progress, 0.0, maxf(shot.flight_limit, 1.0)))
 				else:
 					shot.position = before_position.lerp(shot.position, along)
 				_resolve_body_strike(shot, struck["unit"] as BattleUnit)
@@ -1646,7 +1658,7 @@ func _first_body_on_segment(shot: Projectile, from: Vector2, from_height: float,
 			continue
 		var height := unit.radius * 2.0
 		if unit.data != null:
-			height = UnitBattleSprite.body_height_for(unit.data.id, unit.radius)
+			height = UnitBattleSprite.silhouette_for(unit.data.id, unit.radius).y
 		var time := Projectile.sweep_time(from, from_height, to, to_height, unit.position, unit.radius, height)
 		if time < 0.0 or time > best_time:
 			continue
@@ -1657,6 +1669,47 @@ func _first_body_on_segment(shot: Projectile, from: Vector2, from_height: float,
 	if best == null:
 		return {}
 	return {"unit": best, "time": best_time}
+
+
+## Height chosen once for an arrow aimed at a body. 0 keeps the ground aim.
+## The band is a fraction of the visible body, and it is clamped to the knee and the head.
+func _aimed_body_height(shot: Projectile, profile: ProjectileProfile) -> float:
+	if shot == null or profile == null or profile.impact_band_high <= profile.impact_band_low:
+		return 0.0
+	var target := get_unit(shot.target_id)
+	if target == null or not target.alive or target.team == shot.team:
+		return 0.0
+	var span := Vector2(maxf(target.radius, 1.0) * 0.64, maxf(target.radius, 1.0) * 2.0)
+	if target.data != null:
+		span = UnitBattleSprite.silhouette_for(target.data.id, target.radius)
+	var knee := span.x
+	var head := span.y
+	var low := clampf(profile.impact_band_low, 0.0, 1.0) * head
+	var high := clampf(profile.impact_band_high, 0.0, 1.0) * head
+	low = clampf(low, knee, head)
+	high = clampf(high, knee, head)
+	if high < low:
+		return head
+	var distance := shot.origin.distance_to(shot.aim)
+	if distance > 1.0:
+		shot.impact_reach = clampf((distance - target.radius) / distance, 0.25, 1.0)
+	return body_impact_height(tick_count, shot.source_id, shot.id, low, high)
+
+
+## A pure mix of the launch tick and the two ids, so the same shot aims at the same height.
+static func body_impact_height(tick: int, source_id: int, projectile_id: int, low: float, high: float) -> float:
+	if high < low:
+		return 0.0
+	if is_equal_approx(high, low):
+		return low
+	return lerpf(low, high, float(_impact_roll(tick, source_id, projectile_id)) / 999.0)
+
+
+static func _impact_roll(tick: int, source_id: int, projectile_id: int) -> int:
+	var mixed := (tick + 1) * 1597334677
+	mixed = (mixed ^ (source_id + 1) * 3812015801) & 0x7fffffff
+	mixed = (mixed ^ (projectile_id + 1) * 2246822507) & 0x7fffffff
+	return posmod(mixed, 1000)
 
 
 ## Stops the shot in the body it met and applies its damage once.
@@ -1713,6 +1766,8 @@ func _resolve_projectile(shot: Projectile) -> void:
 ## A dead body, a zero base, and a shove already in progress stay put.
 func _shove_from_shot(unit: BattleUnit, shot: Projectile, base: float) -> void:
 	if unit == null or not unit.alive or shot == null or base <= 0.0:
+		return
+	if int(unit.size_class) > shot.knockback_limit:
 		return
 	begin_displacement(unit, shot.direction, Knockback.distance(base, unit))
 
@@ -1940,14 +1995,27 @@ func _release_throw(armed: ArmedThrow) -> void:
 		var target := units[armed.target_id]
 		if target.alive and target.team != armed.team:
 			destination = target.position
-	var shot := launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, armed.profile, armed.damage)
-	if armed.profile != null and armed.profile.recoil > 0.0:
+	var profile := _ammunition(unit, armed.profile)
+	var shot := launch_projectile(unit.position, destination, armed.team, armed.unit_id, armed.target_id, profile, armed.damage)
+	if profile != null and profile.recoil > 0.0:
 		# Same slide as knockback, on the firer's own duration. No signal, so the
 		# firing clip is not cancelled. Formation walks back after the slide.
-		var recoil_time := armed.profile.recoil_seconds
+		var recoil_time := profile.recoil_seconds
 		if recoil_time <= 0.0:
 			recoil_time = SHOVE_SECONDS
-		begin_displacement(unit, -shot.direction, armed.profile.recoil, false, recoil_time)
+		begin_displacement(unit, -shot.direction, profile.recoil, false, recoil_time)
+
+
+## The armed profile, or the special bolt when this launch is one of the counted shots.
+## The count advances here, after the soldier is still alive to loose it.
+func _ammunition(unit: BattleUnit, armed_profile: ProjectileProfile) -> ProjectileProfile:
+	if unit.special_every <= 0 or unit.special_profiles.is_empty():
+		return armed_profile
+	unit.shots_launched += 1
+	if unit.shots_launched % unit.special_every != 0:
+		return armed_profile
+	var nth := int(unit.shots_launched / float(unit.special_every)) - 1
+	return unit.special_profiles[posmod(nth, unit.special_profiles.size())]
 
 
 func _apply_effects() -> void:
