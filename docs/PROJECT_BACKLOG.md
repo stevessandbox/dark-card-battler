@@ -1131,7 +1131,7 @@ choice.
 - [x] Integrate the Scumbucket artwork and animations into Godot through the shared unit presentation. Scale 0.44, ground offset 119, shadow 58 by 20 offset (-24, 2), stride 39 at 9 fps. A retreat plays that walk cycle in reverse. Idle is 13 frames at 8 fps, walk 13 at 9, attack 13 at 11, hit 13 at 14, and death 17 at 24. The comparison scene places him beside Knight and Slimebug. The combat unit is `data/units/scumbucket.tres`; presentation tuning was not changed for that.
 - [x] Integrate a reusable projectile flight, demonstrated with Scumbucket sludge. Direct shots stay straight. Arcs separate ground position from visual height. Impact deals a provisional 6 damage once and leaves a 22 px slime patch for 4 seconds. Arc height 72, launch height 46, flight 0.7 seconds. Archer arrows are unchanged. Other projectile types are not configured.
 - [x] Field Scumbucket as a Goblin ranged soldier on the shared ranged movement. He holds about 150 away, backs off when crowded, and throws `data/projectiles/sludge.tres` from attack frame 11. The development trial `goblin_field` places a Knight, Slimebugs, and Scumbuckets against Slimebugs. No evolution recipe or cost was added. Scumqueen and Business Gobber are not implemented.
-- [x] Field Hobgoblin as a Goblin melee soldier on the shared strike. Provisional stats: 72 health, attack 6, defense 2, move 64, range 18, attack speed 1.1. Presentation scale 0.46, ground offset 124, shadow 112 by 28 offset (4, 3), stride 72 at 9 fps. Idle is 9 frames at 8 fps, and attack, hit and death are 13 frames. The development trial `hobgoblin_field` places Hobgoblins and Slimebugs against Knights and Slimebugs. No evolution recipe or cost was added.
+- [x] Field Hobgoblin as a Goblin melee soldier on the shared strike. Provisional stats: 72 health, attack 6, defense 2, move 64, range 18, attack speed 1.1. Presentation scale 0.414, ground offset 124, shadow 112 by 28 offset (4, 3), stride 72 at 9 fps. Idle is 9 frames at 8 fps, and attack, hit and death are 13 frames. The development trial `hobgoblin_field` places Hobgoblins and Slimebugs against Knights and Slimebugs. No evolution recipe or cost was added.
 
 ### Goblin Slave and Slimebug presentation assets
 
@@ -1155,20 +1155,22 @@ choice.
       provisional: 60% speed, 0.5 s linger, no stacking. The ground mark
       is drawn by the existing hazard canvas and fades with the patch.
 
-### Goblin Chieftain presentation assets
+### Goblin Shaman presentation assets
 
-- [x] Create the Goblin Chieftain character artwork and core animation
+The playable caster is the Goblin Shaman. Goblin Chieftain remains the name of a future legendary unit and is not this character.
+
+- [x] Create the Goblin Shaman character artwork and core animation
       set. The working design is a tall, lean, feral-but-regal Goblin
       with a large axe for melee combat and three strung-together skulls.
 - [x] Create and integrate the skull-raising magical cast animation,
       named **Invocation**. The Blood Pool activates at the dripping-skull
       moment (frame 19 of 21 at 10 fps).
-- [x] Integrate the Chieftain artwork and animations into Godot.
+- [x] Integrate the Shaman artwork and animations into Godot.
 - [x] Replace the original falling-rain presentation with an animated
       blood pool using `assets/animation/blood_rain/blood_pool.png`.
       The sheet is 1280×1280: 5×5 cells of 256×256, with 21 populated
       frames played in row-major order at 8 fps.
-- [x] Centre the pool beneath the Chieftain, follow his movement, render
+- [x] Centre the pool beneath the Shaman, follow his movement, render
       it on the ground behind units and health bars, use 50% opacity, and
       advance it using simulation time so tactical pause freezes it.
 - [x] Tune the Goblin attack-speed aura to a 160 px radius based on the
@@ -1178,7 +1180,7 @@ choice.
 - [x] Preserve the +20% Goblin attack-speed bonus, 10-second duration,
       30-second cooldown, entry/exit/re-entry behaviour and blood-drop
       indicators. Latest reported suite: 1,275 checks, 0 failed.
-- [ ] Polish the Chieftain's Death animation to preserve the blood-from-
+- [ ] Polish the Shaman's Death animation to preserve the blood-from-
       the-eyes detail established by Invocation.
 ### Knight animation integration and verification
 
@@ -1212,7 +1214,7 @@ scale independently while preserving a consistent ground anchor.
       stands between them: scale 0.44, ground offset 119, shadow 58 by
       20 offset (-24, 2), stride 39 at 9 fps. His head sits near the Knight's shoulder.
       Shadows are still ellipses, sized to each stance, and a texture can replace one later.
-      Hobgoblin stands between Scumbucket and Knight: scale 0.46, ground offset 124,
+      Hobgoblin stands between Scumbucket and Knight: scale 0.414, ground offset 124,
       shadow 112 by 28 offset (4, 3), stride 72 at 9 fps.
 - [ ] Explore silhouette-based unit shadows. The current per-unit procedural ellipses are an interim solution. Investigate generating rough character-shaped silhouettes from sprite alpha masks or using custom shadow textures. Shadows should better communicate each unit's body shape and ground footprint while remaining visually stable during animation.
 - [ ] Compare units side by side in the actual battlefield and tune

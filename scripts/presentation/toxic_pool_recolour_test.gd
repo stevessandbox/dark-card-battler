@@ -1,5 +1,5 @@
 extends Control
-## Retired experiment. Recolours the Chieftain's blood-pool sheet with the
+## Retired experiment. Recolours the Shaman's blood-pool sheet with the
 ## palette shader. This is not the toxic pool. The pool that should be reused
 ## is assets/animation/toxic_pool/toxic_pool.png, shown by toxic_pool_test.
 ##

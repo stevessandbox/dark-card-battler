@@ -2189,7 +2189,7 @@ func _test_knockback() -> void:
 		&"slimebug": [UnitData.SizeClass.SMALL, UnitData.ArmourClass.UNARMOURED],
 		&"scumbucket": [UnitData.SizeClass.SMALL, UnitData.ArmourClass.UNARMOURED],
 		&"hobgoblin": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
-		&"chieftain": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
+		&"shaman": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
 		&"business_gobber": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
 		&"slave": [UnitData.SizeClass.MEDIUM, UnitData.ArmourClass.UNARMOURED],
 		&"scumqueen": [UnitData.SizeClass.HUGE, UnitData.ArmourClass.UNARMOURED],
@@ -2618,7 +2618,7 @@ func _test_mounted_passage() -> void:
 	var trot_ref := 79.6 * 15.0 / 12.0
 	_check(
 		"the Warden trots at 56 px/s on the same 12-frame stride",
-		is_equal_approx(_unit(&"warden").move_speed, 56.0) and is_equal_approx(_unit(&"footman").move_speed, 70.0) and is_equal_approx(_unit(&"knight").move_speed, 68.0) and is_equal_approx(_unit(&"slimebug").move_speed, 85.0) and is_equal_approx(_unit(&"chieftain").move_speed, 56.0) and trot.last_frame == 12 and is_equal_approx(trot.fps, 15.0) and is_equal_approx(trot.stride_length, 79.6) and is_equal_approx(56.0 / trot_ref, 56.0 / (trot.stride_length * trot.fps / float(trot.last_frame))),
+		is_equal_approx(_unit(&"warden").move_speed, 56.0) and is_equal_approx(_unit(&"footman").move_speed, 70.0) and is_equal_approx(_unit(&"knight").move_speed, 68.0) and is_equal_approx(_unit(&"slimebug").move_speed, 85.0) and is_equal_approx(_unit(&"shaman").move_speed, 56.0) and trot.last_frame == 12 and is_equal_approx(trot.fps, 15.0) and is_equal_approx(trot.stride_length, 79.6) and is_equal_approx(56.0 / trot_ref, 56.0 / (trot.stride_length * trot.fps / float(trot.last_frame))),
 		"warden %.1f footman %.1f" % [_unit(&"warden").move_speed, _unit(&"footman").move_speed]
 	)
 	var small := _trot_past(UnitData.SizeClass.SMALL)
@@ -2748,10 +2748,10 @@ func _test_hit_severity() -> void:
 	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
 	var hob_sheet := UnitBattleSprite.presentation_for(&"hobgoblin")
 	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
-	var chief_sheet := UnitBattleSprite.presentation_for(&"chieftain")
+	var shaman_sheet := UnitBattleSprite.presentation_for(&"shaman")
 	_check(
 		"stored hit thresholds remain as unused presentation data",
-		slime_sheet != null and slime_sheet.hit_animation_threshold == 8 and bucket_sheet != null and bucket_sheet.hit_animation_threshold == 8 and hob_sheet != null and hob_sheet.hit_animation_threshold == 10 and knight_sheet != null and knight_sheet.hit_animation_threshold == 10 and chief_sheet != null and chief_sheet.hit_animation_threshold == 12
+		slime_sheet != null and slime_sheet.hit_animation_threshold == 8 and bucket_sheet != null and bucket_sheet.hit_animation_threshold == 8 and hob_sheet != null and hob_sheet.hit_animation_threshold == 10 and knight_sheet != null and knight_sheet.hit_animation_threshold == 10 and shaman_sheet != null and shaman_sheet.hit_animation_threshold == 12
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var swordsman := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
@@ -2793,7 +2793,7 @@ func _test_hit_severity() -> void:
 	)
 	var rules_ok := true
 	var rule_detail := ""
-	var families: Array[StringName] = [&"slimebug", &"scumbucket", &"hobgoblin", &"knight", &"chieftain"]
+	var families: Array[StringName] = [&"slimebug", &"scumbucket", &"hobgoblin", &"knight", &"shaman"]
 	var lines: Array[int] = [8, 8, 10, 10, 12]
 	var rule_views: Array[UnitView] = []
 	for index in families.size():
@@ -2829,20 +2829,20 @@ func _test_hit_severity() -> void:
 		rules_ok,
 		rule_detail
 	)
-	var chief := sim.add_unit(_unit(&"chieftain"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 420.0))
-	var chief_view := UnitView.new()
-	root.add_child(chief_view)
-	chief_view.setup(chief)
-	chief_view.set_process(false)
-	chief_view.set_recoil_direction(Vector2.RIGHT)
-	chief_view.play_invocation()
-	var cast := chief_view.get_node("UnitSprite") as UnitBattleSprite
-	chief_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
-	var cast_held: bool = cast.animation == &"invocation" and chief_view.jolt_offset() == Vector2.ZERO and not cast.is_hit_reacting()
-	chief_view.play_hit(4)
-	var cast_jolt: bool = cast.animation == &"invocation" and is_equal_approx(chief_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+	var shaman := sim.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(420.0, 420.0))
+	var shaman_view := UnitView.new()
+	root.add_child(shaman_view)
+	shaman_view.setup(shaman)
+	shaman_view.set_process(false)
+	shaman_view.set_recoil_direction(Vector2.RIGHT)
+	shaman_view.play_invocation()
+	var cast := shaman_view.get_node("UnitSprite") as UnitBattleSprite
+	shaman_view.play_hit(1, false, BattleSimulation.Impact.SIGNIFICANT)
+	var cast_held: bool = cast.animation == &"invocation" and shaman_view.jolt_offset() == Vector2.ZERO and not cast.is_hit_reacting()
+	shaman_view.play_hit(4)
+	var cast_jolt: bool = cast.animation == &"invocation" and is_equal_approx(shaman_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
 	_check(
-		"an invocation keeps the Chieftain cast, and a minor hit during it only jolts",
+		"an invocation keeps the Shaman cast, and a minor hit during it only jolts",
 		cast_held and cast_jolt
 	)
 	var foot := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 180.0))
@@ -2862,7 +2862,7 @@ func _test_hit_severity() -> void:
 		(routed[routed_id] as UnitView).queue_free()
 	for rule_view in rule_views:
 		rule_view.queue_free()
-	chief_view.queue_free()
+	shaman_view.queue_free()
 	foot_view.queue_free()
 
 
@@ -14042,7 +14042,7 @@ func _test_hobgoblin() -> void:
 	var walk_clip: UnitClip = sheet.clip(&"walk") if sheet != null else null
 	_check(
 		"the Hobgoblin presentation uses his own frames",
-		sheet != null and sheet.unit_id == &"hobgoblin" and is_equal_approx(sheet.visual_scale, 0.46) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 112.0) and is_equal_approx(sheet.shadow_height, 28.0) and is_equal_approx(sheet.shadow_offset.x, 4.0) and is_equal_approx(sheet.shadow_offset.y, 3.0) and sheet.shadow_texture == null and is_equal_approx(sheet.stride_length, 72.0) and attack_clip != null and attack_clip.last_frame == 13 and is_equal_approx(attack_clip.fps, 13.0) and walk_clip != null and walk_clip.last_frame == 13 and is_equal_approx(walk_clip.fps, 9.0) and sheet.clip(&"idle").last_frame == 9 and sheet.clip(&"hit").last_frame == 13 and sheet.clip(&"death").last_frame == 13
+		sheet != null and sheet.unit_id == &"hobgoblin" and is_equal_approx(sheet.visual_scale, 0.414) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 112.0) and is_equal_approx(sheet.shadow_height, 28.0) and is_equal_approx(sheet.shadow_offset.x, 4.0) and is_equal_approx(sheet.shadow_offset.y, 3.0) and sheet.shadow_texture == null and is_equal_approx(sheet.stride_length, 72.0) and attack_clip != null and attack_clip.last_frame == 13 and is_equal_approx(attack_clip.fps, 13.0) and walk_clip != null and walk_clip.last_frame == 13 and is_equal_approx(walk_clip.fps, 9.0) and sheet.clip(&"idle").last_frame == 9 and sheet.clip(&"hit").last_frame == 13 and sheet.clip(&"death").last_frame == 13
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -14058,14 +14058,14 @@ func _test_hobgoblin() -> void:
 	view.setup(hob)
 	view.set_process(false)
 	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
-	var planted := is_equal_approx(sprite.position.y, -124.0 * 0.46) and is_equal_approx(sprite.scale.x, 0.46)
+	var planted := is_equal_approx(sprite.position.y, -124.0 * 0.414) and is_equal_approx(sprite.scale.x, 0.414)
 	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 5).resource_path
 	_check(
 		"Hobgoblin loads beside Knight and Slimebug without borrowing their frames",
 		planted and sprite.sprite_frames != null and attack_path.ends_with("hobgoblin_attack_06.png") and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 13 and sprite.sprite_frames.get_frame_count(&"attack") == 13 and sprite.sprite_frames.get_frame_count(&"hit") == 13 and sprite.sprite_frames.get_frame_count(&"death") == 13 and is_equal_approx(sprite.reference_speed(), 72.0 * 9.0 / 13.0) and is_equal_approx(knight.radius, bug.radius) and is_equal_approx(hob.radius, knight.radius)
 	)
 	var shadow := view.get_node("Shadow") as Polygon2D
-	_check("the Hobgoblin shadow sits under his stance", shadow != null and shadow.polygon.size() == 16 and is_equal_approx(shadow.position.x, 4.0 * 0.46) and is_equal_approx(shadow.color.a, 0.34))
+	_check("the Hobgoblin shadow sits under his stance", shadow != null and shadow.polygon.size() == 16 and is_equal_approx(shadow.position.x, 4.0 * 0.414) and is_equal_approx(shadow.color.a, 0.34))
 	sprite.sync(hob, 0.1)
 	hob.position += Vector2(72.0 * 9.0 / 13.0 * 0.1, 0.0)
 	sprite.sync(hob, 0.1)
@@ -14084,7 +14084,7 @@ func _test_hobgoblin() -> void:
 	_check("a Hobgoblin hit jolts without replacing locomotion", sprite.animation == &"walk" and sprite.material == null and sprite.modulate == Color(1, 1, 1, 1))
 	view.play_death()
 	sprite.apply_body(0.4, false, 1.0)
-	_check("death plays the Hobgoblin fall without an extra shrink", sprite.animation == &"death" and view.z_index == UnitView.Z_DEAD and is_equal_approx(sprite.scale.x, 0.46))
+	_check("death plays the Hobgoblin fall without an extra shrink", sprite.animation == &"death" and view.z_index == UnitView.Z_DEAD and is_equal_approx(sprite.scale.x, 0.414))
 	var hob_x: float = hob.position.x
 	var foe_health := foe.health
 	_tick_for(sim, 2.0)
@@ -14375,9 +14375,9 @@ func _test_victim_indicator() -> void:
 func _test_blood_rain() -> void:
 	print("--- blood rain ---")
 	var ability: AbilityData = _content.get_ability(&"blood_rain")
-	var data := _unit(&"chieftain")
+	var data := _unit(&"shaman")
 	var fresh := ArmyState.new()
-	var invocation := UnitBattleSprite.presentation_for(&"chieftain")
+	var invocation := UnitBattleSprite.presentation_for(&"shaman")
 	var cast: UnitClip = invocation.clip(&"invocation") if invocation != null else null
 	var gait: UnitClip = invocation.clip(&"walk") if invocation != null else null
 	var death_clip: UnitClip = invocation.clip(&"death") if invocation != null else null
@@ -14386,8 +14386,8 @@ func _test_blood_rain() -> void:
 		ability != null and ability.display_name == "Blood Rain" and ability.kind == AbilityData.Kind.BLOOD_RAIN and is_equal_approx(ability.area_radius, 160.0) and is_equal_approx(ability.area_duration, 10.0) and is_equal_approx(ability.cooldown, 30.0) and is_equal_approx(ability.attack_speed_bonus, 0.2) and ability.affected_family_id == &"goblin_infantry" and ability.power == 0
 	)
 	_check(
-		"the Chieftain is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Chieftain" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"chieftain") and UnitEvolution.recipes_for(_content, &"chieftain").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"chieftain"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"chieftain") < UnitBattleSprite.invocation_clip_seconds(&"chieftain") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.5) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+		"the Shaman is a Goblin who invokes Blood Rain and is not recruitable",
+		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
 	)
 	var hold_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var fallen := hold_sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -14399,14 +14399,14 @@ func _test_blood_rain() -> void:
 		hold_view._process(0.1)
 	var hold_sprite := hold_view.get_node("UnitSprite") as UnitBattleSprite
 	_check(
-		"the Chieftain death stays opaque through the shared fade and keeps the corpse",
-		hold_view.visible and hold_sprite != null and hold_sprite.animation == &"death" and is_equal_approx(hold_sprite.modulate.a, 1.0) and is_equal_approx(hold_sprite.scale.x, 0.5)
+		"the Shaman death stays opaque through the shared fade and keeps the corpse",
+		hold_view.visible and hold_sprite != null and hold_sprite.animation == &"death" and is_equal_approx(hold_sprite.modulate.a, 1.0) and is_equal_approx(hold_sprite.scale.x, 0.55)
 	)
 	hold_view.queue_free()
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
-	var chief := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
-	chief.move_speed = 0.0
+	var shaman := sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	shaman.move_speed = 0.0
 	var keeper := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1100.0, 400.0))
 	keeper.move_speed = 0.0
 	keeper.attack = 0
@@ -14432,14 +14432,14 @@ func _test_blood_rain() -> void:
 		if not sim.blood_rains.is_empty():
 			early_rain = true
 			break
-	var before_frame := sim.blood_rains.is_empty() and chief.invoking and chief.invocation_elapsed < 1.8
+	var before_frame := sim.blood_rains.is_empty() and shaman.invoking and shaman.invocation_elapsed < 1.8
 	sim.tick()
 	steps += 1
 	var rain: BloodRain = sim.blood_rains[0] if sim.blood_rains.size() == 1 else null
-	var planted: Vector2 = chief.position
+	var planted: Vector2 = shaman.position
 	_check(
-		"the Invocation release starts a 160px rain on the Chieftain without moving him",
-		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and chief.invoking and is_equal_approx(chief.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and chief.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and chief.attack_speed_bonus > 0.0 and is_equal_approx(chief.blood_rain_cooldown, 30.0)
+		"the Invocation release starts a 160px rain on the Shaman without moving him",
+		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and shaman.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and shaman.attack_speed_bonus > 0.0 and is_equal_approx(shaman.blood_rain_cooldown, 30.0)
 	)
 	var cut := BattleSimulation.new(BattleSetup.ARENA)
 	var interrupted := cut.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -14477,8 +14477,8 @@ func _test_blood_rain() -> void:
 	var health_before := goblin.health
 	var base_wait := goblin.attack_cooldown
 	_check(
-		"the circle is exactly 160px and only Goblins, including a future Goblin and the Chieftain, are buffed",
-		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.0) and is_equal_approx(outside.attack_speed_bonus, 0.0) and is_equal_approx(chief.attack_speed_bonus, 0.2)
+		"the circle is exactly 160px and only Goblins, including a future Goblin and the Shaman, are buffed",
+		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.0) and is_equal_approx(outside.attack_speed_bonus, 0.0) and is_equal_approx(shaman.attack_speed_bonus, 0.2)
 	)
 	var boosted := goblin.effective_attack_cooldown()
 	goblin.position = planted + Vector2(40.0, 0.0)
@@ -14509,9 +14509,9 @@ func _test_blood_rain() -> void:
 	view.queue_free()
 	_check("the blood drop is shown only while that Goblin is inside the rain", hidden and shown and dropped)
 
-	chief.position = planted + Vector2(-80.0, 0.0)
+	shaman.position = planted + Vector2(-80.0, 0.0)
 	sim.tick()
-	var followed: bool = rain.position.distance_to(chief.position) < 0.01 and rain.active
+	var followed: bool = rain.position.distance_to(shaman.position) < 0.01 and rain.active
 	var shower := BloodRainView.new()
 	var cast_rain := BloodRain.new()
 	cast_rain.active = true
@@ -14559,18 +14559,18 @@ func _test_blood_rain() -> void:
 	var cleared := shower.effect_for(cast_rain.id) == null and shower.get_child_count() == 0
 	shower.free()
 	_check(
-		"the blood pool loops on the gameplay circle, follows the Chieftain, and leaves with the rain",
+		"the blood pool loops on the gameplay circle, follows the Shaman, and leaves with the rain",
 		followed and pool_only and pool_frames == BloodRainView.FRAME_COUNT and pool_loop and is_equal_approx(pool_speed, BloodRainView.PLAYBACK_FPS) and first_cell != null and first_cell.atlas == pool_texture and first_cell.atlas.get_width() == BloodRainView.FRAME_SIZE * BloodRainView.COLUMNS and first_cell.region == Rect2(0, 0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and next_row != null and next_row.region == Rect2(0, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and last_cell != null and last_cell.region == Rect2(0, BloodRainView.FRAME_SIZE * 4, BloodRainView.FRAME_SIZE, BloodRainView.FRAME_SIZE) and pool_centered and pool_fitted and pool_tint and shown_frame == BloodRainView.frame_index(sim.elapsed) and later_frame == BloodRainView.frame_index(sim.elapsed + 0.2) and pool_held and followed_pool and cleared,
 		"frame %d -> %d scale %s" % [shown_frame, later_frame, pool_scale]
 	)
 
 	sim.paused = true
 	var frozen_remaining := rain.remaining
-	var frozen_cooldown := chief.blood_rain_cooldown
+	var frozen_cooldown := shaman.blood_rain_cooldown
 	var frozen_elapsed := sim.elapsed
 	sim.advance(4.0)
 	sim.tick()
-	var frozen: bool = is_equal_approx(rain.remaining, frozen_remaining) and is_equal_approx(chief.blood_rain_cooldown, frozen_cooldown) and is_equal_approx(sim.elapsed, frozen_elapsed) and rain.active
+	var frozen: bool = is_equal_approx(rain.remaining, frozen_remaining) and is_equal_approx(shaman.blood_rain_cooldown, frozen_cooldown) and is_equal_approx(sim.elapsed, frozen_elapsed) and rain.active
 	sim.paused = false
 	var left := rain.remaining
 	var guard := 0
@@ -14579,11 +14579,11 @@ func _test_blood_rain() -> void:
 		guard += 1
 	_check(
 		"tactical pause freezes the rain, and it ends after 10 simulation seconds",
-		frozen and not rain.active and is_equal_approx(goblin.attack_speed_bonus, 0.0) and is_equal_approx(chief.attack_speed_bonus, 0.0) and is_equal_approx(future.attack_speed_bonus, 0.0) and is_equal_approx(float(guard) * BattleSimulation.TICK_SECONDS, left)
+		frozen and not rain.active and is_equal_approx(goblin.attack_speed_bonus, 0.0) and is_equal_approx(shaman.attack_speed_bonus, 0.0) and is_equal_approx(future.attack_speed_bonus, 0.0) and is_equal_approx(float(guard) * BattleSimulation.TICK_SECONDS, left)
 	)
 	var early := false
 	var wait := 0
-	while chief.blood_rain_cooldown > 0.0 and wait < 2000:
+	while shaman.blood_rain_cooldown > 0.0 and wait < 2000:
 		sim.tick()
 		wait += 1
 		if sim.blood_rains.size() > 1:
@@ -16325,35 +16325,35 @@ func _test_defined_trial_session() -> void:
 		hob_game.name == "Game" and hob_view.running_trial() == &"hobgoblin_field" and hob_friends == 4 and hob_slimes == 3 and hob_knights == 3 and hob_foes == 4 and hob_sprites == 14 and not hob_game.get_node("%Roster").visible and _gm().development_trial == &"hobgoblin_field" and _gm().session.army.get_owned(&"hobgoblin") == 0 and _gm().session.campaign.get_current_node() == null
 	)
 
-	_gm().start_development_trial(&"chieftain_field")
+	_gm().start_development_trial(&"shaman_field")
 	for _frame in 3:
 		await process_frame
-	var chief_game := current_scene
-	var chief_view = chief_game.get_node("%BattleView")
-	var chief_sim: BattleSimulation = chief_view.get_simulation()
-	var chiefs := 0
-	var chief_hobs := 0
-	var chief_bugs := 0
-	var chief_knights := 0
-	var chief_foes := 0
-	var chief_ready := false
-	if chief_sim != null:
-		for unit in chief_sim.units:
-			if unit.data.id == &"chieftain":
-				chiefs += 1
-				chief_ready = unit.has_blood_rain and is_equal_approx(unit.blood_rain_radius, 160.0)
+	var shaman_game := current_scene
+	var shaman_view = shaman_game.get_node("%BattleView")
+	var shaman_sim: BattleSimulation = shaman_view.get_simulation()
+	var shamans := 0
+	var shaman_hobs := 0
+	var shaman_bugs := 0
+	var shaman_knights := 0
+	var shaman_foes := 0
+	var shaman_ready := false
+	if shaman_sim != null:
+		for unit in shaman_sim.units:
+			if unit.data.id == &"shaman":
+				shamans += 1
+				shaman_ready = unit.has_blood_rain and is_equal_approx(unit.blood_rain_radius, 160.0)
 			elif unit.data.id == &"hobgoblin" and unit.team == BattleUnit.Team.FRIENDLY:
-				chief_hobs += 1
+				shaman_hobs += 1
 			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.FRIENDLY:
-				chief_bugs += 1
+				shaman_bugs += 1
 			elif unit.data.id == &"knight":
-				chief_knights += 1
+				shaman_knights += 1
 			elif unit.data.id == &"slimebug" and unit.team == BattleUnit.Team.ENEMY:
-				chief_foes += 1
-	var rain_layer: Node2D = chief_view.get_node_or_null("Stage/BloodRain")
+				shaman_foes += 1
+	var rain_layer: Node2D = shaman_view.get_node_or_null("Stage/BloodRain")
 	_check(
-		"the chieftain field trial launches through the battle view and stays out of the campaign",
-		chief_game.name == "Game" and chief_view.running_trial() == &"chieftain_field" and chiefs == 1 and chief_ready and chief_hobs == 4 and chief_bugs == 3 and chief_knights == 3 and chief_foes == 2 and not chief_game.get_node("%Roster").visible and _gm().development_trial == &"chieftain_field" and _gm().session.army.get_owned(&"chieftain") == 0 and _gm().session.campaign.get_current_node() == null and rain_layer != null and rain_layer.z_index == 0 and rain_layer.z_index < UnitView.Z_ALIVE
+		"the shaman field trial launches through the battle view and stays out of the campaign",
+		shaman_game.name == "Game" and shaman_view.running_trial() == &"shaman_field" and shamans == 1 and shaman_ready and shaman_hobs == 4 and shaman_bugs == 3 and shaman_knights == 3 and shaman_foes == 2 and not shaman_game.get_node("%Roster").visible and _gm().development_trial == &"shaman_field" and _gm().session.army.get_owned(&"shaman") == 0 and _gm().session.campaign.get_current_node() == null and rain_layer != null and rain_layer.z_index == 0 and rain_layer.z_index < UnitView.Z_ALIVE
 	)
 
 	_gm().start_new_game()
