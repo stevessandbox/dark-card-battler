@@ -1588,6 +1588,14 @@ func lodged_shot_ground_y(index: int) -> float:
 	return _flight_shots.lodged_ground_y(index)
 
 
+func lodged_shot_in_body(index: int) -> bool:
+	return _flight_shots.lodged_in_body(index)
+
+
+func lodged_shot_global_position(index: int) -> Vector2:
+	return _flight_shots.lodged_global_position(index)
+
+
 func ballista_flight_count() -> int:
 	if _ballista_shots == null:
 		return 0
@@ -1719,6 +1727,14 @@ func _on_flight_resolved(projectile_id: int, _target_id: int, _hit = null) -> vo
 	if shot == null:
 		return
 	_flight_shots.projection = projection
+	if shot.struck_id >= 0 and shot.struck_id < _views.size() and is_instance_valid(_views[shot.struck_id]):
+		var host := _views[shot.struck_id]
+		var body := _simulation.get_unit(shot.struck_id)
+		var embed := body.radius * 0.45 if body != null else 0.0
+		if projection != null:
+			embed = projection.project(Vector2.ZERO).distance_to(projection.project(Vector2(embed, 0.0)))
+		_flight_shots.lodge_in_body(shot, host, embed)
+		return
 	_flight_shots.resolve(shot)
 
 

@@ -114,6 +114,7 @@ func _run() -> void:
 	_test_missed_aim_splash_knockback()
 	_test_ballista_release()
 	await _test_ballista_combat_bolt()
+	await _test_arrow_collision()
 	_test_aoe_telegraph()
 	_test_ballista_battle()
 	_test_ballista_impact_field()
@@ -8534,7 +8535,7 @@ func _test_ballista_splash() -> void:
 	while blast.bombs[0].phase != FireBomb.Phase.EXPLODED and blast_guard < 40:
 		blast.tick()
 		blast_guard += 1
-	var kept_arrow := arrow != null and arrow.arrived and arrow.hit and is_zero_approx(arrow.splash_radius) and is_zero_approx(arrow.splash_scale) and archer_full == 6 and archer_target.health == archer_target_before - archer_full and archer_near.health == archer_near_before
+	var kept_arrow := arrow != null and arrow.hit and arrow.struck_id == archer_target.id and is_zero_approx(arrow.splash_radius) and is_zero_approx(arrow.splash_scale) and archer_full == 6 and archer_target.health == archer_target_before - archer_full and archer_near.health == archer_near_before
 	var kept_glob := glob != null and glob.arrived and glob.hit and is_zero_approx(glob.splash_radius) and is_zero_approx(queen.projectile_profile.splash_scale) and queen_full == 7 and queen_target.health == queen_target_before - queen_full and queen_near.health == queen_near_before
 	var kept_mud := is_zero_approx(sludge.splash_radius) and is_zero_approx(sludge.splash_scale) and mud_shot.arrived and mud_shot.hit and mud_target.health == mud_target_before - sludge.impact_damage and mud_wide.position.distance_to(mud_shot.position) > sludge.impact_radius and mud_wide.position.distance_to(mud_shot.position) < 125.0 and mud_wide.health == mud_wide_before and mud_friend.position.distance_to(mud_shot.position) <= sludge.impact_radius and mud_friend.health == mud_friend_before
 	var kept_bomb := blast.bombs[0].phase == FireBomb.Phase.EXPLODED and blast_enemy.health == blast_enemy_before - bomb_ability.fire_bomb.explosion_damage and blast_friend.health == blast_friend_before - bomb_ability.fire_bomb.explosion_damage
@@ -8782,6 +8783,7 @@ func _test_ballista_combat_bolt() -> void:
 	var arrow: bool = archers._launch_ranged(archer, archer_target.id)
 	var held: bool = arrow and archers.projectiles.is_empty()
 	archers.release_armed_throw(archer.id)
+	archer_target.position = Vector2(200.0, 80.0)
 	var arrow_shot: Projectile = archers.projectiles[0] if archers.projectiles.size() == 1 else null
 	var flight_muzzle := Vector2.INF
 	if arrow_shot != null:
@@ -15410,6 +15412,187 @@ func _test_development_trials() -> void:
 	_check("leaving the formation trial restores the menu", current_scene.name == "MainMenu" and _gm().session == null and _gm().development_trial == &"")
 
 
+func _test_arrow_collision() -> void:
+	print("--- arrow collision ---")
+	var over := Projectile.sweep_time(Vector2(0.0, 0.0), 40.0, Vector2(30.0, 0.0), 36.0, Vector2(15.0, 0.0), 4.0, 20.0)
+	var crossed := Projectile.sweep_time(Vector2(0.0, 0.0), 10.0, Vector2(20.0, 0.0), 10.0, Vector2(10.0, 0.0), 1.0, 30.0)
+	var start_outside := Vector2(0.0, 0.0).distance_to(Vector2(10.0, 0.0)) > 1.0
+	var end_outside := Vector2(20.0, 0.0).distance_to(Vector2(10.0, 0.0)) > 1.0
+	_check("a fast step still meets a body between its ends", over < 0.0 and crossed > 0.4 and crossed < 0.6 and start_outside and end_outside)
+
+	var shoot: AbilityData = _content.get_ability(&"shoot")
+	var aimed := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := aimed.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	bow.move_speed = 0.0
+	var mark := aimed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	mark.move_speed = 0.0
+	mark.attack = 0
+	mark.attack_range = 0.0
+	var mark_health := mark.health
+	var aimed_shot := _loose_arrow(aimed, bow, mark)
+	var aimed_guard := 0
+	while aimed_shot != null and aimed_shot.active and aimed_guard < 80:
+		aimed.tick()
+		aimed_guard += 1
+	_check("an arrow hits the soldier it was aimed at", aimed_shot != null and aimed_shot.hit and aimed_shot.struck_id == mark.id and not aimed_shot.active and mark.health == mark_health - 8 and mark.alive)
+	var once := mark.health
+	aimed.tick()
+	_check("an arrow damages that soldier once", mark.health == once and aimed_shot.hit)
+
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var blocker_bow := blocked.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	blocker_bow.move_speed = 0.0
+	var screen := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(340.0, 400.0))
+	var far := blocked.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(620.0, 400.0))
+	screen.move_speed = 0.0
+	screen.attack = 0
+	screen.attack_range = 0.0
+	far.move_speed = 0.0
+	far.attack = 0
+	far.attack_range = 0.0
+	var screen_health := screen.health
+	var far_health := far.health
+	var blocked_shot := _loose_arrow(blocked, blocker_bow, far)
+	var blocked_guard := 0
+	while blocked_shot != null and blocked_shot.active and blocked_guard < 80:
+		blocked.tick()
+		blocked_guard += 1
+	_check(
+		"an intervening enemy takes the arrow and the aimed soldier does not",
+		blocked_shot != null and blocked_shot.hit and blocked_shot.struck_id == screen.id and screen.health == screen_health - 8 and far.health == far_health and blocked_shot.position.x < far.position.x - 40.0
+	)
+
+	var friends := BattleSimulation.new(BattleSetup.ARENA)
+	var friend_bow := friends.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	friend_bow.move_speed = 0.0
+	var ally := friends.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(340.0, 400.0))
+	var foe := friends.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(620.0, 400.0))
+	ally.move_speed = 0.0
+	ally.attack = 0
+	ally.attack_range = 0.0
+	foe.move_speed = 0.0
+	foe.attack = 0
+	foe.attack_range = 0.0
+	var ally_health := ally.health
+	var foe_health := foe.health
+	var friend_shot := _loose_arrow(friends, friend_bow, foe)
+	var friend_guard := 0
+	while friend_shot != null and friend_shot.active and friend_guard < 80:
+		friends.tick()
+		friend_guard += 1
+	_check("an arrow passes a friend and hits the enemy", friend_shot != null and friend_shot.struck_id == foe.id and ally.health == ally_health and foe.health == foe_health - 8)
+
+	var tunnel := BattleSimulation.new(BattleSetup.ARENA)
+	var tunnel_bow := tunnel.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	tunnel_bow.move_speed = 0.0
+	var statue := tunnel.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(700.0, 400.0))
+	statue.move_speed = 0.0
+	statue.attack = 0
+	statue.attack_range = 0.0
+	statue.max_health = 500
+	statue.health = 500
+	var thin := tunnel.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(80.0, 80.0))
+	thin.move_speed = 0.0
+	thin.attack = 0
+	thin.attack_range = 0.0
+	var tunnel_shot := _loose_arrow(tunnel, tunnel_bow, statue)
+	var tip := tunnel_shot.tip_position() if tunnel_shot != null else Vector2.ZERO
+	var heading := tunnel_shot.direction if tunnel_shot != null else Vector2.RIGHT
+	thin.position = tip + heading * 5.0
+	thin.radius = 1.0
+	var gap := tip.distance_to(thin.position)
+	tunnel.tick()
+	_check("an arrow stops on a body its step would otherwise clear", tunnel_shot != null and gap > thin.radius and tunnel_shot.hit and tunnel_shot.struck_id == thin.id and not tunnel_shot.active)
+
+	var missed := BattleSimulation.new(BattleSetup.ARENA)
+	var miss_bow := missed.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	miss_bow.move_speed = 0.0
+	var dodge := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	dodge.move_speed = 0.0
+	dodge.attack = 0
+	dodge.attack_range = 0.0
+	var dodge_health := dodge.health
+	var miss_shot := _loose_arrow(missed, miss_bow, dodge)
+	dodge.position = Vector2(200.0, 160.0)
+	var miss_guard := 0
+	while miss_shot != null and miss_shot.active and miss_guard < 80:
+		missed.tick()
+		miss_guard += 1
+	_check(
+		"an arrow that meets nobody keeps its aim and does not hit",
+		miss_shot != null and miss_shot.arrived and not miss_shot.hit and miss_shot.struck_id < 0 and dodge.health == dodge_health and miss_shot.position.distance_to(miss_shot.aim) <= 1.0
+	)
+
+	var bolt_ability: AbilityData = _content.get_ability(&"ballista_shot")
+	var siege := BattleSimulation.new(BattleSetup.ARENA)
+	var engine := siege.add_unit(_unit(&"ballista"), bolt_ability, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	engine.move_speed = 0.0
+	engine.cooldown_remaining = 100.0
+	var bystander := siege.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(360.0, 400.0))
+	bystander.move_speed = 0.0
+	bystander.attack = 0
+	bystander.attack_range = 0.0
+	var bystander_health := bystander.health
+	var bolt := siege.launch_projectile(engine.position, Vector2(900.0, 400.0), engine.team, engine.id, bystander.id, bolt_ability.projectile_profile, 16)
+	for _step in 8:
+		siege.tick()
+	_check("a Ballista bolt does not stop on a body in its path", bolt != null and not bolt_ability.projectile_profile.body_collision and bolt.active and bystander.health == bystander_health)
+
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	await process_frame
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	var shown_bow := shown.add_unit(_unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	shown_bow.move_speed = 0.0
+	var shown_mark := shown.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	shown_mark.move_speed = 0.0
+	shown_mark.attack = 0
+	shown_mark.attack_range = 0.0
+	field.begin_simulation(shown)
+	field._start_delay_remaining = 10000.0
+	var shown_shot := _loose_arrow(shown, shown_bow, shown_mark)
+	var muzzle := Vector2.INF
+	if shown_shot != null:
+		muzzle = field._flight_muzzle(shown_bow.id, shown_shot)
+	var shown_guard := 0
+	while shown_shot != null and shown_shot.active and shown_guard < 80:
+		shown.tick()
+		shown_guard += 1
+	await process_frame
+	var host = field._views[shown_mark.id] if shown_mark.id < field._views.size() else null
+	var lodged: bool = shown_shot != null and shown_shot.hit and int(field.flight_shot_count()) == 0 and int(field.lodged_shot_count()) == 1 and field.lodged_shot_in_body(0)
+	if lodged and host != null:
+		var stuck: Node = null
+		for child in host.get_children():
+			if child.name == "LodgedShot":
+				stuck = child
+		lodged = stuck != null
+	var followed := false
+	var aimed_pose := false
+	if lodged and shown_shot != null and host != null:
+		var flight_pose: GDScript = load("res://scripts/presentation/ballista_shot_view.gd")
+		var placed: Dictionary = flight_pose.pose(shown_shot, field.projection, muzzle, shown_shot.sprite_tail, shown_shot.sprite_entry, shown_shot.sprite_art_angle)
+		aimed_pose = absf(float(field.lodged_shot_rotation(0)) - float(placed["rotation"])) < 0.001
+		var before: Vector2 = field.lodged_shot_global_position(0)
+		host.position += Vector2(36.0, 0.0)
+		followed = field.lodged_shot_global_position(0).distance_to(before + Vector2(36.0, 0.0)) <= 0.5
+	_check("a hit arrow stays in the struck body and keeps its direction", lodged and aimed_pose and followed and int(field.ballista_lodged_count()) == 0)
+	field.queue_free()
+	await process_frame
+
+
+func _loose_arrow(sim: BattleSimulation, bow: BattleUnit, target: BattleUnit) -> Projectile:
+	if not sim._launch_ranged(bow, target.id):
+		return null
+	var steps := 0
+	while sim.projectiles.is_empty() and steps < 40:
+		sim.tick()
+		steps += 1
+	if sim.projectiles.is_empty():
+		return null
+	return sim.projectiles[0]
+
+
 func _test_ranged_combat() -> void:
 	print("--- ranged combat ---")
 	var line := _formation(&"line")
@@ -15446,7 +15629,7 @@ func _test_ranged_combat() -> void:
 	while first_shot.active and guard < 80:
 		parked.tick()
 		guard += 1
-	_check("damage is applied only when the shot arrives", first_shot.arrived and first_shot.hit and parked_goblin.health == parked_health - 8 and parked_goblin.alive)
+	_check("damage is applied only when the shot arrives", not first_shot.active and first_shot.hit and parked_goblin.health == parked_health - 8 and parked_goblin.alive)
 	var before_second := parked.projectiles.size()
 	_tick_for(parked, 1.8)
 	_check("projectile ids stay sequential", parked.projectiles.size() > before_second and parked.projectiles[before_second].id == before_second)
@@ -15497,7 +15680,10 @@ func _test_ranged_combat() -> void:
 		missed.tick()
 		missed_steps += 1
 	var doomed: BattleUnit = missed.units[1]
-	var witness := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var witness := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 250.0))
+	witness.move_speed = 0.0
+	witness.attack = 0
+	witness.attack_range = 0.0
 	_kill(missed, doomed)
 	var shot: Projectile = missed.projectiles[0]
 	var steps := 0

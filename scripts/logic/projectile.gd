@@ -4,7 +4,8 @@ extends RefCounted
 ##
 ## A direct shot walks a straight line at `speed`. An arcing shot lerps from
 ## `origin` to `aim` over `travel_duration`. Height and spin are queries for
-## the view. They are not added to `position`, so collision stays on the ground.
+## the view. They are not added to `position`. A body-collision shot samples
+## its tip, ahead of that ground point along the arc.
 ## The shot does not follow its target.
 
 enum Trajectory { DIRECT, ARC }
@@ -36,6 +37,10 @@ var sprite_art_angle := 0.0
 var sprite_tail := Vector2.ZERO
 var sprite_entry := Vector2.ZERO
 var sprite_muzzle := Vector2.ZERO
+## Stops on the first enemy body the tip meets. Friends are ignored.
+var body_collision := false
+## The body the tip struck. -1 when the shot never met one.
+var struck_id := -1
 var impact_radius := 0.0
 var impact_lifetime := 0.0
 ## Copied from the profile. Zero on either one means this shot has no splash.
@@ -86,6 +91,89 @@ func visual_elevation() -> float:
 		return 0.0
 	var along := clampf(progress, 0.0, 1.0)
 	return launch_height * (1.0 - along) + 4.0 * arc_height * along * (1.0 - along)
+
+
+## Ground position of the arrowhead. Without a sprite this is `position`.
+func tip_position() -> Vector2:
+	return position + direction * _tip_ground_lead()
+
+
+## Height of the arrowhead above the ground.
+func tip_height() -> float:
+	return visual_elevation() + _tip_height_lead()
+
+
+## Earliest fraction along a tip segment that meets a vertical body.
+## -1 when the segment misses. `body_height` is measured up from the ground.
+static func sweep_time(from: Vector2, from_height: float, to: Vector2, to_height: float, centre: Vector2, radius: float, body_height: float) -> float:
+	var delta := to - from
+	var offset := from - centre
+	var reach := maxf(radius, 0.0)
+	var enter := 0.0
+	var leave := 1.0
+	var span := delta.length_squared()
+	if span <= 0.0000001:
+		if offset.length_squared() > reach * reach:
+			return -1.0
+	else:
+		var curve := 2.0 * offset.dot(delta)
+		var level := offset.length_squared() - reach * reach
+		var disc := curve * curve - 4.0 * span * level
+		if disc < 0.0:
+			return -1.0
+		var root := sqrt(disc)
+		var open := (-curve - root) / (2.0 * span)
+		var shut := (-curve + root) / (2.0 * span)
+		if shut < 0.0 or open > 1.0:
+			return -1.0
+		enter = maxf(open, 0.0)
+		leave = minf(shut, 1.0)
+	var climb := to_height - from_height
+	var low := 0.0
+	var high := 1.0
+	if absf(climb) <= 0.0000001:
+		if from_height < 0.0 or from_height > body_height:
+			return -1.0
+	else:
+		var floor_t := (0.0 - from_height) / climb
+		var crown_t := (body_height - from_height) / climb
+		var lo := minf(floor_t, crown_t)
+		var hi := maxf(floor_t, crown_t)
+		if hi < 0.0 or lo > 1.0:
+			return -1.0
+		low = maxf(lo, 0.0)
+		high = minf(hi, 1.0)
+	var start := maxf(enter, low)
+	var finish := minf(leave, high)
+	if start > finish:
+		return -1.0
+	return start
+
+
+func _tip_ground_lead() -> float:
+	var along := _tip_split()
+	return along.x
+
+
+func _tip_height_lead() -> float:
+	return _tip_split().y
+
+
+## How far the head sits ahead of the track point, split into ground and height.
+func _tip_split() -> Vector2:
+	if sprite_path.is_empty():
+		return Vector2.ZERO
+	var along := clampf(progress, 0.0, 1.0)
+	var ahead := sprite_tail.distance_to(sprite_entry) * visual_scale * (1.0 - along)
+	if ahead <= 0.0:
+		return Vector2.ZERO
+	var span := 1.0
+	var slope := 0.0
+	if trajectory == Trajectory.ARC:
+		span = maxf(origin.distance_to(aim), 1.0)
+		slope = -launch_height + 4.0 * arc_height * (1.0 - 2.0 * along)
+	var length := maxf(sqrt(span * span + slope * slope), 0.001)
+	return Vector2(ahead * span / length, ahead * slope / length)
 
 
 ## Screen tumble for the view. Not a facing used by collision.

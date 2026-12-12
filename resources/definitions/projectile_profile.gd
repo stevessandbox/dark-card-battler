@@ -62,3 +62,6 @@ enum Impact { UNIT, GROUND }
 @export var sprite_entry: Vector2 = Vector2.ZERO
 ## Nock on the release frame, in pixels from the cell centre. Zero uses the body point.
 @export var sprite_muzzle: Vector2 = Vector2.ZERO
+## The tip stops on the first enemy body it meets. Friends are left alone.
+## A shot that meets nobody keeps its aim-point impact.
+@export var body_collision: bool = false

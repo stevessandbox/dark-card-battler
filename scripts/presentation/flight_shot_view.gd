@@ -64,6 +64,30 @@ func resolve(shot: Projectile) -> void:
 	flying.queue_free()
 
 
+## Leaves the arrow in the struck body, following that body as it moves.
+## The head is pushed along the shaft so it sits inside the footprint.
+## No ground clip: a miss still uses resolve().
+func lodge_in_body(shot: Projectile, host: Node2D, embed_length: float) -> void:
+	if shot == null or host == null:
+		return
+	var record := _record(shot.id)
+	if record.is_empty():
+		return
+	_pose(record, shot)
+	var flying: Sprite2D = record["node"]
+	var lodged := _sprite(String(record["path"]))
+	lodged.name = "LodgedShot"
+	lodged.scale = flying.scale
+	lodged.rotation = flying.rotation
+	lodged.z_index = 0
+	var sink := Vector2(cos(lodged.rotation), sin(lodged.rotation)) * embed_length
+	lodged.position = host.to_local(flying.global_position) + sink
+	host.add_child(lodged)
+	_lodged.append(lodged)
+	_drop(shot.id)
+	flying.queue_free()
+
+
 func present(shots: Array) -> void:
 	var index := 0
 	while index < _flights.size():
@@ -109,6 +133,16 @@ func lodged_ground_y(index: int) -> float:
 	if material == null:
 		return 0.0
 	return float(material.get_shader_parameter("ground_y"))
+
+
+## True when this lodged sprite is parented to a body and has no ground clip.
+func lodged_in_body(index: int) -> bool:
+	var lodged := _lodged[index]
+	return lodged.material == null and lodged.get_parent() != self
+
+
+func lodged_global_position(index: int) -> Vector2:
+	return _lodged[index].global_position
 
 
 func _pose(record: Dictionary, shot: Projectile) -> void:

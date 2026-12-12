@@ -174,6 +174,15 @@ static func invocation_release_seconds(unit_id: StringName) -> float:
 	return float(index) / clip.fps
 
 
+## Height of the standing body, from the ground to the top of its frame.
+## A unit with no presentation uses twice its footprint.
+static func body_height_for(unit_id: StringName, footprint: float) -> float:
+	var source := presentation_for(unit_id)
+	if source == null:
+		return maxf(footprint * 2.0, 1.0)
+	return maxf((source.ground_offset + 128.0) * source.visual_scale, 1.0)
+
+
 ## Centre distance at which this unit commits to a charge. 0 never starts one.
 static func charge_acquire_distance_for(unit_id: StringName) -> float:
 	var source := presentation_for(unit_id)

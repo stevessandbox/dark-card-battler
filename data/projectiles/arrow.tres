@@ -29,3 +29,4 @@ sprite_art_angle = 0.79849785
 sprite_tail = Vector2(-113, -117)
 sprite_entry = Vector2(104.63, 106.4)
 sprite_muzzle = Vector2(63, -48)
+body_collision = true

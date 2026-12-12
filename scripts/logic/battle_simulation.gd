@@ -1602,6 +1602,7 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.sprite_tail = profile.sprite_tail
 		shot.sprite_entry = profile.sprite_entry
 		shot.sprite_muzzle = profile.sprite_muzzle
+		shot.body_collision = profile.body_collision
 	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)
@@ -1614,9 +1615,71 @@ func _advance_projectiles() -> void:
 	for shot in projectiles:
 		if not shot.active or result != Result.ONGOING:
 			continue
-		if not shot.advance(TICK_SECONDS):
+		var before_progress := shot.progress
+		var before_flight := shot.flight_time
+		var before_position := shot.position
+		var before_tip := shot.tip_position()
+		var before_height := shot.tip_height()
+		var finished := shot.advance(TICK_SECONDS)
+		if shot.body_collision:
+			var struck := _first_body_on_segment(shot, before_tip, before_height, shot.tip_position(), shot.tip_height())
+			if not struck.is_empty():
+				var along := float(struck["time"])
+				shot.progress = lerpf(before_progress, shot.progress, along)
+				shot.flight_time = lerpf(before_flight, shot.flight_time, along)
+				if shot.trajectory == Projectile.Trajectory.ARC:
+					shot.position = shot.origin.lerp(shot.aim, clampf(shot.progress, 0.0, 1.0))
+				else:
+					shot.position = before_position.lerp(shot.position, along)
+				_resolve_body_strike(shot, struck["unit"] as BattleUnit)
+				continue
+		if finished:
+			_resolve_projectile(shot)
+
+
+## The enemy whose body the tip meets first. Friends, the shooter, and corpses are skipped.
+func _first_body_on_segment(shot: Projectile, from: Vector2, from_height: float, to: Vector2, to_height: float) -> Dictionary:
+	var best_time := 2.0
+	var best: BattleUnit = null
+	for unit in units:
+		if unit == null or not unit.alive or unit.id == shot.source_id or unit.team == shot.team:
 			continue
-		_resolve_projectile(shot)
+		var height := unit.radius * 2.0
+		if unit.data != null:
+			height = UnitBattleSprite.body_height_for(unit.data.id, unit.radius)
+		var time := Projectile.sweep_time(from, from_height, to, to_height, unit.position, unit.radius, height)
+		if time < 0.0 or time > best_time:
+			continue
+		if is_equal_approx(time, best_time) and best != null and unit.id > best.id:
+			continue
+		best_time = time
+		best = unit
+	if best == null:
+		return {}
+	return {"unit": best, "time": best_time}
+
+
+## Stops the shot in the body it met and applies its damage once.
+## The damage is rolled against that body. Friends never reach this.
+func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
+	shot.active = false
+	shot.arrived = false
+	shot.struck_id = unit.id
+	var landed := false
+	if result == Result.ONGOING and unit.alive and unit.team != shot.team:
+		var attacker := get_unit(shot.source_id)
+		if not _direct_hit_evaded(attacker, unit):
+			var amount := shot.damage
+			if attacker != null:
+				amount = calculate_damage(attacker, unit, _incoming_damage_scale(unit))
+			landed = true
+			shot.hit = true
+			inflict_damage(unit, amount, shot.source_id)
+			if unit.alive:
+				_try_poison_hit(shot, unit)
+				_shove_from_shot(unit, shot, shot.knockback)
+	projectile_resolved.emit(shot.id, shot.struck_id, landed)
+	_check_result()
 
 
 func _resolve_projectile(shot: Projectile) -> void:
