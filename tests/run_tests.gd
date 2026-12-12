@@ -105,6 +105,8 @@ func _run() -> void:
 	_test_battlefield_grid()
 	_test_battlefield_range()
 	await _test_knight_presentation()
+	_test_archer_idle()
+	_test_archer_battle()
 	_test_ballista_presentation()
 	_test_ballista_resources()
 	_test_ballista_splash()
@@ -5822,7 +5824,7 @@ func _test_body_and_standoff() -> void:
 	var far_archer := bow.add_unit(far_shot, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 620.0))
 	var near_mark := _add_statue(bow, Vector2(860.0, 500.0))
 	var far_mark := _add_statue(bow, Vector2(860.0, 620.0))
-	_tick_for(bow, 8.0)
+	_tick_for(bow, 9.5)
 	var near_edge := near_archer.position.distance_to(near_mark.position) - near_archer.radius - near_mark.radius
 	var far_edge := far_archer.position.distance_to(far_mark.position) - far_archer.radius - far_mark.radius
 	_check("each ranged unit holds its own distance and still shoots", absf(near_edge - 180.0) < 1.5 and absf(far_edge - 90.0) < 1.5 and near_edge < near_archer.attack_range and far_edge < far_archer.attack_range and near_mark.health < near_mark.max_health and far_mark.health < far_mark.max_health, "near %.1f far %.1f" % [near_edge, far_edge])
@@ -9175,6 +9177,270 @@ func _test_ballista_battle() -> void:
 		"held %.3f" % on_last
 	)
 	layer.free()
+
+
+func _test_archer_idle() -> void:
+	print("--- archer idle ---")
+	var sheet := UnitBattleSprite.presentation_for(&"archer")
+	var idle: UnitClip = null if sheet == null else sheet.clip(&"idle")
+	var walk: UnitClip = null if sheet == null else sheet.clip(&"walk")
+	var attack: UnitClip = null if sheet == null else sheet.clip(&"attack")
+	var hit: UnitClip = null if sheet == null else sheet.clip(&"hit")
+	var death: UnitClip = null if sheet == null else sheet.clip(&"death")
+	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
+	_check(
+		"the Archer presentation keeps idle, a distance-synced walk, and a one-shot draw",
+		sheet != null and sheet.unit_id == &"archer" and sheet.frame_root == "res://assets/units/solace_human/archer/animations" and idle != null and idle.folder == "idle" and idle.file_prefix == "solace_archer_idle" and idle.first_frame == 1 and idle.last_frame == 9 and idle.loop and idle.loop_from_frame == 0 and is_equal_approx(idle.fps, 8.0) and walk != null and walk.folder == "walk" and walk.file_prefix == "solace_archer_walk" and walk.first_frame == 2 and walk.last_frame == 9 and walk.loop and walk.loop_from_frame == 0 and is_equal_approx(walk.fps, 9.0) and is_equal_approx(walk.stride_length, 33.0) and is_equal_approx(sheet.stride_length, 33.0) and attack != null and attack.folder == "attack" and attack.file_prefix == "solace_archer_attack" and attack.first_frame == 1 and attack.last_frame == 9 and not attack.loop and attack.release_frame == 0 and attack.contact_frame == 0 and is_equal_approx(attack.fps, 12.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"archer"), 0.75) and hit != null and hit.folder == "hit" and hit.file_prefix == "solace_archer_hit" and hit.first_frame == 1 and hit.last_frame == 9 and not hit.loop and is_equal_approx(hit.fps, 14.0) and death != null and death.folder == "death" and death.file_prefix == "solace_archer_death" and death.first_frame == 1 and death.last_frame == 9 and not death.loop and is_equal_approx(death.fps, 12.0) and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.5) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 84.0) and is_equal_approx(sheet.shadow_height, 18.0) and sheet.shadow_offset.is_equal_approx(Vector2(2.0, 3.0)) and is_equal_approx(sheet.shadow_color.a, 0.32) and is_equal_approx(sheet.melee_lunge_distance, 0.0) and is_equal_approx(sheet.stop_speed, 8.0) and knight_sheet != null and is_equal_approx(knight_sheet.stride_length, 56.0) and is_equal_approx(knight_sheet.visual_scale, 0.5)
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 300.0))
+	var archer := sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(360.0, 300.0))
+	var foot := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var knight_view := UnitView.new()
+	var archer_view := UnitView.new()
+	var foot_view := UnitView.new()
+	root.add_child(knight_view)
+	root.add_child(archer_view)
+	root.add_child(foot_view)
+	knight_view.setup(knight)
+	archer_view.setup(archer)
+	foot_view.setup(foot)
+	knight_view.set_process(false)
+	archer_view.set_process(false)
+	foot_view.set_process(false)
+	var sprite := archer_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var knight_sprite := knight_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var first := ""
+	var last := ""
+	var walk_open := ""
+	var walk_close := ""
+	var attack_open := ""
+	var attack_close := ""
+	var hit_open := ""
+	var hit_close := ""
+	var death_open := ""
+	var death_close := ""
+	if sprite != null and sprite.sprite_frames != null and sprite.sprite_frames.has_animation(&"idle") and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.has_animation(&"walk") and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.has_animation(&"attack") and sprite.sprite_frames.get_frame_count(&"attack") == 9 and sprite.sprite_frames.has_animation(&"hit") and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.has_animation(&"death") and sprite.sprite_frames.get_frame_count(&"death") == 9:
+		first = sprite.sprite_frames.get_frame_texture(&"idle", 0).resource_path
+		last = sprite.sprite_frames.get_frame_texture(&"idle", 8).resource_path
+		walk_open = sprite.sprite_frames.get_frame_texture(&"walk", 0).resource_path
+		walk_close = sprite.sprite_frames.get_frame_texture(&"walk", 7).resource_path
+		attack_open = sprite.sprite_frames.get_frame_texture(&"attack", 0).resource_path
+		attack_close = sprite.sprite_frames.get_frame_texture(&"attack", 8).resource_path
+		hit_open = sprite.sprite_frames.get_frame_texture(&"hit", 0).resource_path
+		hit_close = sprite.sprite_frames.get_frame_texture(&"hit", 8).resource_path
+		death_open = sprite.sprite_frames.get_frame_texture(&"death", 0).resource_path
+		death_close = sprite.sprite_frames.get_frame_texture(&"death", 8).resource_path
+	var planted := sprite != null and knight_sprite != null and is_equal_approx(sprite.position.y, -124.0 * 0.5) and is_equal_approx(knight_sprite.position.y, sprite.position.y)
+	var shadow := archer_view.get_node_or_null("Shadow")
+	_check(
+		"the Archer idle replaces the placeholder and stands on the same ground as the Knight",
+		foot_view.get_node_or_null("UnitSprite") == null and sprite != null and shadow != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_animation_loop(&"idle") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"idle"), 8.0) and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_animation_loop(&"walk") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"walk"), 9.0) and sprite.sprite_frames.get_frame_count(&"attack") == 9 and not sprite.sprite_frames.get_animation_loop(&"attack") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 12.0) and sprite.sprite_frames.get_frame_count(&"hit") == 9 and not sprite.sprite_frames.get_animation_loop(&"hit") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"hit"), 14.0) and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 12.0) and first.ends_with("solace_archer_idle_01.png") and last.ends_with("solace_archer_idle_09.png") and walk_open.ends_with("solace_archer_walk_02.png") and walk_close.ends_with("solace_archer_walk_09.png") and attack_open.ends_with("solace_archer_attack_01.png") and attack_close.ends_with("solace_archer_attack_09.png") and hit_open.ends_with("solace_archer_hit_01.png") and hit_close.ends_with("solace_archer_hit_09.png") and death_open.ends_with("solace_archer_death_01.png") and death_close.ends_with("solace_archer_death_09.png") and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(knight_sprite.presentation.visual_scale, 0.5) and is_equal_approx(archer.radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.max_health == 35 and archer.attack == 8
+	)
+	if sprite != null:
+		var reference := 33.0 * 9.0 / 8.0
+		sprite.sync(archer, 0.1)
+		var stood := sprite.animation == &"idle"
+		archer.position += Vector2(12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var started := sprite.animation == &"walk" and is_equal_approx(sprite.speed_scale, 120.0 / reference) and is_equal_approx(sprite.reference_speed(), reference)
+		sprite.frame = 4
+		archer.position += Vector2(12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var held := sprite.animation == &"walk" and sprite.frame == 4 and is_equal_approx(sprite.speed_scale, 120.0 / reference)
+		archer.position += Vector2(1.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var adjusted := sprite.animation == &"walk" and sprite.frame == 4
+		archer.facing = Vector2.LEFT
+		archer.position += Vector2(12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var retreated := sprite.animation == &"walk" and sprite.frame == 4 and sprite.flip_h and is_equal_approx(sprite.speed_scale, -120.0 / reference)
+		archer.facing = Vector2.LEFT
+		archer.position += Vector2(-12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var turned := sprite.animation == &"walk" and sprite.frame == 4 and sprite.flip_h and is_equal_approx(sprite.speed_scale, 120.0 / reference)
+		sprite.sync(archer, 0.1)
+		var stopped := sprite.animation == &"idle" and is_equal_approx(sprite.speed_scale, 1.0)
+		_check(
+			"the Archer walks with the measured stride, keeps her place in the cycle, and stands idle when she stops",
+			stood and started and held and adjusted and retreated and turned and stopped
+		)
+		archer.facing = Vector2.RIGHT
+		sprite.sync(archer, 0.1)
+		archer_view.play_attack()
+		var drew := sprite.animation == &"attack" and sprite.frame == 0 and sprite.is_striking() and not sprite.sprite_frames.get_animation_loop(&"attack")
+		archer_view.play_attack()
+		var held_draw := sprite.animation == &"attack" and sprite.frame == 0
+		sprite.frame = 6
+		archer.position += Vector2(12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		var planted_draw := sprite.animation == &"attack" and sprite.frame == 6 and sprite.is_striking()
+		sprite.emit_signal("animation_finished")
+		var resumed_walk := sprite.animation == &"walk" and not sprite.is_striking()
+		archer_view.play_attack()
+		sprite.sync(archer, 0.1)
+		sprite.emit_signal("animation_finished")
+		var resumed_idle := sprite.animation == &"idle" and not sprite.is_striking()
+		_check(
+			"the Archer draw plays once, and she returns to walk or idle from the movement she is actually making",
+			drew and held_draw and planted_draw and resumed_walk and resumed_idle
+		)
+		archer.position += Vector2(12.0, 0.0)
+		sprite.sync(archer, 0.1)
+		archer_view.set_recoil_direction(Vector2.RIGHT)
+		archer_view.play_hit(4)
+		var light_walk := sprite.animation == &"walk" and is_equal_approx(archer_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+		archer_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+		var flinched := sprite.animation == &"hit" and sprite.frame == 0 and sprite.is_hit_reacting() and archer_view.jolt_offset() == Vector2.ZERO
+		sprite.frame = 4
+		archer_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+		var flinch_held := sprite.animation == &"hit" and sprite.frame == 4 and sprite.is_hit_reacting()
+		sprite.emit_signal("animation_finished")
+		var flinch_walk := sprite.animation == &"walk" and not sprite.is_hit_reacting()
+		archer_view.play_attack()
+		archer_view.play_hit(4)
+		var light_shot := sprite.animation == &"attack" and sprite.is_striking() and is_equal_approx(archer_view.jolt_offset().x, UnitView.JOLT_DISTANCE)
+		archer_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+		var flinch_shot := sprite.animation == &"hit" and not sprite.is_striking() and sprite.is_hit_reacting()
+		sprite.sync(archer, 0.1)
+		sprite.emit_signal("animation_finished")
+		var flinch_idle := sprite.animation == &"idle" and not sprite.is_hit_reacting()
+		_check(
+			"an ordinary Archer hit only jolts, and a significant hit plays once without restarting",
+			light_walk and flinched and flinch_held and flinch_walk and light_shot and flinch_shot and flinch_idle
+		)
+		var died_walking := false
+		var walker := sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(480.0, 300.0))
+		var walker_view := UnitView.new()
+		root.add_child(walker_view)
+		walker_view.setup(walker)
+		walker_view.set_process(false)
+		var walker_sprite := walker_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		if walker_sprite != null:
+			walker_sprite.sync(walker, 0.1)
+			walker.position += Vector2(12.0, 0.0)
+			walker_sprite.sync(walker, 0.1)
+			var was_walking := walker_sprite.animation == &"walk"
+			walker_view.play_death()
+			walker.position += Vector2(20.0, 0.0)
+			walker_sprite.sync(walker, 0.1)
+			walker_view.play_attack()
+			died_walking = was_walking and walker_sprite.animation == &"death" and walker_sprite.frame == 0
+		walker_view.queue_free()
+		var died_firing := false
+		var shooter := sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(560.0, 300.0))
+		var shooter_view := UnitView.new()
+		root.add_child(shooter_view)
+		shooter_view.setup(shooter)
+		shooter_view.set_process(false)
+		var shooter_sprite := shooter_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		if shooter_sprite != null:
+			shooter_view.play_attack()
+			var was_firing := shooter_sprite.animation == &"attack" and shooter_sprite.is_striking()
+			shooter_view.play_death()
+			shooter_view.play_attack()
+			shooter_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+			died_firing = was_firing and shooter_sprite.animation == &"death" and shooter_sprite.frame == 0 and not shooter_sprite.is_striking()
+		shooter_view.queue_free()
+		var died_flinching := false
+		var flincher := sim.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(640.0, 300.0))
+		var flincher_view := UnitView.new()
+		root.add_child(flincher_view)
+		flincher_view.setup(flincher)
+		flincher_view.set_process(false)
+		var flincher_sprite := flincher_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		if flincher_sprite != null:
+			flincher_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+			var was_flinching := flincher_sprite.animation == &"hit" and flincher_sprite.is_hit_reacting()
+			flincher_view.play_death()
+			flincher.position += Vector2(20.0, 0.0)
+			flincher_sprite.sync(flincher, 0.1)
+			flincher_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+			died_flinching = was_flinching and flincher_sprite.animation == &"death" and not flincher_sprite.is_hit_reacting()
+		flincher_view.queue_free()
+		var was_idle := sprite.animation == &"idle"
+		archer_view.play_death()
+		var died_idle := was_idle and sprite.animation == &"death" and sprite.frame == 0
+		sprite.frame = 4
+		archer_view.play_death()
+		var death_held := sprite.animation == &"death" and sprite.frame == 4
+		archer.position += Vector2(20.0, 0.0)
+		sprite.sync(archer, 0.1)
+		archer_view.play_attack()
+		archer_view.play_hit(4, false, BattleSimulation.Impact.SIGNIFICANT)
+		sprite.frame = 8
+		sprite.emit_signal("animation_finished")
+		archer_view._process(1.0)
+		var corpse := sprite.animation == &"death" and sprite.frame == 8 and archer_view.visible and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.modulate.a, 1.0) and is_equal_approx(sprite.position.y, -124.0 * 0.5)
+		_check(
+			"Archer death plays once from idle, walk, attack, or a hit, and the corpse stays on the ground",
+			died_walking and died_firing and died_flinching and died_idle and death_held and corpse
+		)
+	else:
+		_check("the Archer walks with the measured stride, keeps her place in the cycle, and stands idle when she stops", false)
+		_check("the Archer draw plays once, and she returns to walk or idle from the movement she is actually making", false)
+		_check("an ordinary Archer hit only jolts, and a significant hit plays once without restarting", false)
+		_check("Archer death plays once from idle, walk, attack, or a hit, and the corpse stays on the ground", false)
+	knight_view.queue_free()
+	archer_view.queue_free()
+	foot_view.queue_free()
+
+
+func _test_archer_battle() -> void:
+	print("--- archer battle ---")
+	var field: GDScript = load("res://scripts/presentation/archer_battle.gd")
+	var sim: BattleSimulation = field.build_simulation(_content)
+	var catalog_bug: UnitData = _content.get_unit(&"slimebug")
+	var archer: BattleUnit = null
+	var knight: BattleUnit = null
+	var heavy: BattleUnit = null
+	var plain := 0
+	for unit in sim.units:
+		if unit.data.id == &"archer":
+			archer = unit
+		elif unit.data.id == &"knight":
+			knight = unit
+		elif unit.data.classification_ids.has(&"colossal"):
+			heavy = unit
+		else:
+			plain += 1
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	var launcher := FileAccess.get_file_as_string("res://scripts/presentation/archer_battle.gd")
+	_check(
+		"the Archer battle is a development field and leaves the catalog alone",
+		archer != null and knight != null and knight.team == BattleUnit.Team.FRIENDLY and plain == 3 and heavy != null and sim.units.size() == 6 and archer.max_health == 35 and archer.attack == 8 and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and knight.max_health == 96 and is_equal_approx(knight.move_speed, 68.0) and heavy.attack == 4 and is_equal_approx(heavy.move_speed, 85.0) and heavy.max_health == 96 and catalog_bug.max_health == 40 and catalog_bug.classification_ids.is_empty() and is_equal_approx(archer.position.y, knight.position.y) and FileAccess.file_exists("res://scenes/dev/archer_battle.tscn") and not menu.contains("archer_battle") and launcher.contains("begin_simulation") and launcher.contains("KEY_F5") and not launcher.contains("start_development_trial")
+	)
+	if archer == null:
+		_check("the Archer battle shows a shot, a retreat, a jolt, a significant hit, and death", false)
+		return
+	var start_x := archer.position.x
+	var note := {"shots": 0, "ordinary_lived": 0, "significant_lived": 0, "died": 0, "max_x": start_x, "min_x": start_x}
+	sim.unit_attacked.connect(func(attacker_id: int, _target_id: int) -> void:
+		if attacker_id == archer.id:
+			note["shots"] = int(note["shots"]) + 1
+	)
+	sim.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id != archer.id or archer.health <= 0:
+			return
+		if impact == BattleSimulation.Impact.SIGNIFICANT:
+			note["significant_lived"] = int(note["significant_lived"]) + 1
+		else:
+			note["ordinary_lived"] = int(note["ordinary_lived"]) + 1
+	)
+	sim.unit_died.connect(func(unit_id: int) -> void:
+		if unit_id == archer.id:
+			note["died"] = int(note["died"]) + 1
+	)
+	for _step in 1500:
+		if int(note["died"]) > 0 or sim.result != BattleSimulation.Result.ONGOING:
+			break
+		sim.tick()
+		note["max_x"] = maxf(float(note["max_x"]), archer.position.x)
+		note["min_x"] = minf(float(note["min_x"]), archer.position.x)
+	_check(
+		"the Archer battle shows a shot, a retreat, a jolt, a significant hit, and death",
+		int(note["shots"]) >= 1 and float(note["max_x"]) > start_x + 10.0 and float(note["min_x"]) < start_x - 20.0 and int(note["ordinary_lived"]) >= 1 and int(note["significant_lived"]) >= 1 and int(note["died"]) == 1
+	)
 
 
 func _test_ballista_presentation() -> void:
@@ -15659,7 +15925,7 @@ func _melee_commitment(unit_id: StringName, clip: float, hit: int) -> Dictionary
 func _test_ranged_attack_hold() -> void:
 	print("--- ranged attack hold ---")
 	var scum_clip := UnitBattleSprite.attack_clip_seconds(&"scumbucket")
-	_check("a ranged hold uses the attack clip and ignores a unit with no clip", UnitBattleSprite.attack_clip_seconds(&"archer") == 0.0 and is_equal_approx(scum_clip, 13.0 / 11.0) and UnitBattleSprite.attack_clip_seconds(&"knight") > 0.0)
+	_check("a ranged hold uses the attack clip and ignores a unit with no clip", is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"archer"), 0.75) and UnitBattleSprite.attack_clip_seconds(&"footman") == 0.0 and is_equal_approx(scum_clip, 13.0 / 11.0) and UnitBattleSprite.attack_clip_seconds(&"knight") > 0.0)
 
 	var bows := BattleSimulation.new(BattleSetup.ARENA)
 	var bow := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -15669,10 +15935,10 @@ func _test_ranged_attack_hold() -> void:
 	bow_mark.attack_range = 0.0
 	var bow_at := bow.position
 	bows.tick()
-	_check("an Archer stops and releases the arrow when the attack starts", bow.position == bow_at and bows.projectiles.size() == 1 and bow.attack_motion_remaining > 0.0 and is_equal_approx(bow.projectile_speed, 420.0))
-	_tick_for(bows, 0.1)
-	_check("an Archer stays still for the attack and does not shoot again", bow.position == bow_at and bows.projectiles.size() == 1)
-	_tick_for(bows, 0.25)
+	_check("an Archer stops and releases the arrow when the attack starts", bow.position == bow_at and bows.projectiles.size() == 1 and is_equal_approx(bow.attack_motion_remaining, 0.75) and is_equal_approx(bow.projectile_speed, 420.0) and is_equal_approx(bow.attack_cooldown, 1.8))
+	_tick_for(bows, 0.5)
+	_check("an Archer stays still for the attack and does not shoot again", bow.position == bow_at and bows.projectiles.size() == 1 and bow.attack_motion_remaining > 0.0)
+	_tick_for(bows, 0.45)
 	_check("an Archer retreats again after the attack finishes", bow.position.x < bow_at.x - 4.0 and bows.projectiles.size() == 1 and bow.attack_motion_remaining == 0.0)
 
 	var throws := BattleSimulation.new(BattleSetup.ARENA)
@@ -15769,7 +16035,7 @@ func _test_battlefield_bounds() -> void:
 		var retreat := _ranged_field(75.0, 0.0, wall - outward * 36.0, wall - outward * 200.0, EngagementDoctrine.Kind.DISCIPLINED, 1)
 		var archer: BattleUnit = retreat.units[0]
 		var before: Vector2 = archer.position
-		_tick_for(retreat, 2.5)
+		_tick_for(retreat, 4.5)
 		var pinned: Vector2 = archer.position
 		_tick_for(retreat, 2.0)
 		var retreated: float = (pinned - before).dot(outward)
