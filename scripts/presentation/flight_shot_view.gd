@@ -118,6 +118,20 @@ func flight_position(index: int) -> Vector2:
 	return _flight_node(index).position
 
 
+func flight_scale(index: int) -> float:
+	return _flight_node(index).scale.x
+
+
+## Centre of a larger sprite whose tip pixel stays on the flight-scale tip.
+## Equal scales leave the posed centre where the flight scale already put it.
+static func centre_around_tip(centre: Vector2, rotation: float, flight_scale: float, draw_scale: float, entry: Vector2) -> Vector2:
+	var shown := draw_scale if draw_scale > 0.0 else flight_scale
+	if is_equal_approx(shown, flight_scale):
+		return centre
+	var tip := centre + BallistaBolt.world_offset(rotation, flight_scale, entry)
+	return tip - BallistaBolt.world_offset(rotation, shown, entry)
+
+
 func flight_texture(index: int) -> String:
 	var texture := _flight_node(index).texture
 	if texture == null:
@@ -165,9 +179,11 @@ func _pose(record: Dictionary, shot: Projectile) -> void:
 	var sprite: Sprite2D = record["node"]
 	var muzzle: Vector2 = record["muzzle"] if record.has("muzzle") else Vector2.INF
 	var placed: Dictionary = _BoltView.pose(shot, projection, muzzle, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
-	sprite.position = placed["centre"]
+	var flight_scale := float(placed["scale"])
+	var draw_scale := shot.drawn_scale if shot.drawn_scale > 0.0 else flight_scale
+	sprite.position = centre_around_tip(placed["centre"], placed["rotation"], flight_scale, draw_scale, shot.sprite_entry)
 	sprite.rotation = placed["rotation"]
-	sprite.scale = Vector2(placed["scale"], placed["scale"])
+	sprite.scale = Vector2(draw_scale, draw_scale)
 	sprite.visible = true
 	if _has_sheet(shot) and sprite.texture != null:
 		var frame := _sheet_index(float(record["elapsed"]), shot)

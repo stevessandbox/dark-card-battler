@@ -949,14 +949,17 @@ func _try_poison_hit(shot: Projectile, target: BattleUnit) -> void:
 
 ## One new Burning or Poisoning stack when this bolt's own chance succeeds.
 ## Goblin poison is unchanged and is applied separately.
+## A killing blow has already cleared the target, so it does not roll.
 func _try_status_hit(shot: Projectile, target: BattleUnit) -> void:
 	if target == null or not target.alive or shot.status_kind == BattleUnit.StatusStack.Kind.NONE:
 		return
 	if shot.status_chance <= 0.0 or shot.status_damage <= 0 or shot.status_duration <= 0.0:
 		return
+	shot.status_checked = true
+	shot.status_tick = tick_count
 	if not status_proc(tick_count, shot.source_id, target.id, shot.id, shot.status_chance):
 		return
-	target.add_status_stack(shot.status_kind, shot.status_damage, shot.status_duration, shot.status_interval, shot.status_slow)
+	shot.status_applied = target.add_status_stack(shot.status_kind, shot.status_damage, shot.status_duration, shot.status_interval, shot.status_slow)
 
 
 func _advance_status_stacks(unit: BattleUnit, dt: float) -> void:
@@ -1650,6 +1653,8 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.launch_height = maxf(profile.launch_height, 0.0)
 		shot.spin_speed = profile.spin_speed
 		shot.visual_scale = maxf(profile.visual_scale, 0.1)
+		if profile.drawn_scale > 0.0:
+			shot.drawn_scale = profile.drawn_scale
 		shot.impact_radius = maxf(profile.impact_radius, 0.0)
 		shot.speed = profile.speed
 		shot.impact_lifetime = maxf(profile.impact_lifetime, 0.0)

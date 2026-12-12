@@ -16,4 +16,4 @@ special_every = 4
 special_profiles = Array[ExtResource("5_profile")]([ExtResource("3_fire"), ExtResource("4_poison")])
 id = &"crossbow_shot"
 display_name = "Crossbow Shot"
-description = "A flat bolt. Every fourth launch is special, alternating fire and poison. Burning and poison damage are not applied yet."
+description = "A flat bolt. Every fourth launch alternates fire and poison. A damaging hit then rolls 50% for one Burning or Poisoning stack."

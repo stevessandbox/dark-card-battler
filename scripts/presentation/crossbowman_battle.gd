@@ -3,7 +3,7 @@ extends Control
 ##
 ## Open scenes/dev/crossbowman_battle.tscn and run the current scene. It is not
 ## on the main menu, and it is not a campaign fight. Restart, or F5, rebuilds
-## this same field. The readout is for the launch counter only.
+## this same field. The readout names the last special and whether its roll landed.
 
 
 const CROSSBOW_POS := Vector2(280.0, 460.0)
@@ -45,10 +45,28 @@ func _process(_delta: float) -> void:
 	var launched := shooter.shots_launched
 	var until := 4 if launched % 4 == 0 else 4 - (launched % 4)
 	var last := "none"
+	var verdict := ""
 	for shot in sim.projectiles:
-		if shot.source_id == shooter.id and shot.ammo_id != &"":
+		if shot.source_id != shooter.id:
+			continue
+		if shot.ammo_id != &"":
 			last = String(shot.ammo_id)
-	label.text = "Crossbowman launched %d | next special in %d | last %s" % [launched, until, last]
+		if shot.ammo_id == &"fire" or shot.ammo_id == &"poison":
+			verdict = _special_verdict(shot)
+	label.text = "Crossbowman launched %d | next special in %d | last %s%s" % [launched, until, last, verdict]
+
+
+func _special_verdict(shot: Projectile) -> String:
+	var name := "Fire" if shot.ammo_id == &"fire" else "Poison"
+	if shot.active:
+		return " | %s in flight" % name
+	if not shot.hit:
+		return " | %s: no damaging hit" % name
+	if shot.status_applied:
+		return " | %s hit: proc succeeded" % name
+	if shot.status_checked:
+		return " | %s hit: proc failed" % name
+	return " | %s hit: no roll (target already dead)" % name
 
 
 func _unhandled_input(event: InputEvent) -> void:

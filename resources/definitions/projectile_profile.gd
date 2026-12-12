@@ -24,8 +24,12 @@ enum Impact { UNIT, GROUND }
 @export var launch_forward: float = 0.0
 ## Radians per second added to the flight angle. Presentation only.
 @export var spin_speed: float = 0.0
-## Drawn size relative to the placeholder blob. Presentation only.
+## Drawn size relative to the placeholder blob. The collision head also uses this.
 @export var visual_scale: float = 1.0
+## Sprite size when the art should be larger than visual_scale. Zero draws at
+## visual_scale. A larger value grows the sprite around the tip and does not
+## move the collision head.
+@export var drawn_scale: float = 0.0
 @export var impact: Impact = Impact.UNIT
 ## Provisional direct damage applied once, to enemies standing in the impact.
 ## Zero leaves the arrival as a ground effect with no hit points.

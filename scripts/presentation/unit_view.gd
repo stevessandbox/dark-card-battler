@@ -75,8 +75,11 @@ var _charge_mark_wait := false
 ## True once this commitment has reached the stationary lance preparation.
 var _charge_mark_shown := false
 var _charm_paint_requests := 0
+const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd")
+
 var _sprite: UnitBattleSprite
 var _wheel_dust: BallistaWheelDust
+var _status_icons: _StatusIcons
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -97,7 +100,12 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	_floater.name = "DamageFloater"
 	_floater.z_index = 3
 	add_child(_floater)
+	_status_icons = _StatusIcons.new()
+	_status_icons.name = "StatusIcons"
+	_status_icons.z_index = 2
+	add_child(_status_icons)
 	_place_floater()
+	_sync_status_icons(0.0)
 	queue_redraw()
 
 
@@ -167,9 +175,45 @@ func shows_blood_drop() -> bool:
 	return _unit != null and _unit.alive and _unit.attack_speed_bonus > 0.0 and _death_progress < 0.0
 
 
-## The old poison squiggle is gone. Stack droplets are a later presentation.
+## The old poison squiggle stays off. Stack icons are sprites, not this mark.
 func shows_poison_mark() -> bool:
 	return false
+
+
+func status_icon_count() -> int:
+	if _status_icons == null:
+		return 0
+	return _status_icons.icon_count()
+
+
+func status_icon_kinds() -> Array[int]:
+	if _status_icons == null:
+		return []
+	return _status_icons.icon_kinds()
+
+
+func status_icon_positions() -> Array[Vector2]:
+	if _status_icons == null:
+		return []
+	return _status_icons.icon_positions()
+
+
+func status_icon_frames() -> Array[int]:
+	if _status_icons == null:
+		return []
+	return _status_icons.icon_frames()
+
+
+func status_icon_textures() -> Array[String]:
+	if _status_icons == null:
+		return []
+	return _status_icons.icon_textures()
+
+
+func _sync_status_icons(delta: float) -> void:
+	if _status_icons == null or _unit == null:
+		return
+	_status_icons.sync(_unit, delta, body_crown())
 
 
 ## The poison token last painted. Tests use it to confirm a redraw.
@@ -273,6 +317,7 @@ func _process(delta: float) -> void:
 		needs_redraw = true
 
 	position = projection.project(_unit.position)
+	_sync_status_icons(delta)
 
 	if _sprite != null:
 		if _sprite.is_striking() and _unit.flee_remaining > 0.0:

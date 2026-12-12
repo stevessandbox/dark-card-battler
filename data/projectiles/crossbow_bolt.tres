@@ -9,6 +9,7 @@ speed = 630.0
 arc_height = 18.0
 launch_height = 87.0
 visual_scale = 0.12
+drawn_scale = 0.132
 impact = 1
 release_frame = 6
 release_fps = 8.0

@@ -116,6 +116,8 @@ func _run() -> void:
 	await _test_ballista_combat_bolt()
 	await _test_arrow_collision()
 	_test_crossbowman()
+	_test_ranged_max_range()
+	_test_crossbow_status()
 	_test_crossbow_knockback()
 	_test_fire_arrow()
 	_test_arrow_impact_arc()
@@ -136,6 +138,7 @@ func _run() -> void:
 	_test_scumqueen_linked_death()
 	await _test_poison()
 	_test_status_stacks()
+	_test_status_icons()
 	await _test_toxic_pool()
 	_test_projectiles()
 	_test_scumbucket_combat()
@@ -145,6 +148,7 @@ func _run() -> void:
 	_test_blood_rain()
 	_test_victim_indicator()
 	_test_slimebug_flee()
+	_test_slime_trail()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
 	await _test_environment_presentation()
@@ -197,7 +201,7 @@ func _test_data() -> void:
 	_check("strike loads", _strike() != null)
 	var archer := _unit(&"archer")
 	var shoot: AbilityData = _content.get_ability(&"shoot")
-	_check("archer loads as a ranged family", archer != null and archer.display_name == "Archer" and archer.max_health == 35 and archer.attack == 8 and archer.defense == 0 and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.ability_ids == [&"shoot"])
+	_check("archer loads as a ranged family", archer != null and archer.display_name == "Archer" and archer.max_health == 35 and archer.attack == 8 and archer.defense == 0 and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.ability_ids == [&"shoot"])
 	_check("shoot is a ranged ability", shoot != null and shoot.kind == AbilityData.Kind.RANGED and is_equal_approx(shoot.cooldown, 1.8) and shoot.power == 0 and is_equal_approx(shoot.projectile_speed, 630.0))
 	var fresh := GameSession.new(1)
 	var vendor: VendorData = _content.get_vendor(&"camp_basic")
@@ -1772,7 +1776,7 @@ func _test_target_reassessment() -> void:
 		var leash: float = archers._slot_leash(archer, archer_group)
 		if archer.position.distance_to(archer_group.slot_position(archer.home_offset)) > leash + 4.0:
 			archers_held = false
-		if not is_equal_approx(archer.preferred_distance, 180.0) or not is_equal_approx(archer.attack_range, 250.0):
+		if not is_equal_approx(archer.preferred_distance, 180.0) or not is_equal_approx(archer.attack_range, 400.0):
 			archers_held = false
 		closest = minf(closest, archer.position.distance_to(pressed.position) - archer.radius - pressed.radius)
 	_check("archers keep their distance and stay on the formation leash", archers_held and closest > opening + 12.0 and closest > 18.0, "opened %.1f now %.1f" % [opening, closest])
@@ -2016,7 +2020,7 @@ func _test_target_reacquisition() -> void:
 		ranged_sim.tick()
 	_check(
 		"a ranged soldier finishes the shot, then acquires the next target in lane",
-		held_shot and archer.target_id == far_shot.id and archer.target_id != near_shot.id and not near_shot.alive and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0),
+		held_shot and archer.target_id == far_shot.id and archer.target_id != near_shot.id and not near_shot.alive and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0),
 		"target %d hold %s" % [archer.target_id, held_shot]
 	)
 
@@ -5825,12 +5829,14 @@ func _test_body_and_standoff() -> void:
 
 	var far_shot: UnitData = _unit(&"archer").duplicate()
 	far_shot.preferred_distance = 90.0
-	var bow := BattleSimulation.new(BattleSetup.ARENA)
-	var near_archer := bow.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 500.0))
-	var far_archer := bow.add_unit(far_shot, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 620.0))
-	var near_mark := _add_statue(bow, Vector2(860.0, 500.0))
-	var far_mark := _add_statue(bow, Vector2(860.0, 620.0))
-	_tick_for(bow, 9.5)
+	var near_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var near_archer := near_fight.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 400.0))
+	var near_mark := _add_statue(near_fight, Vector2(860.0, 400.0))
+	var far_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var far_archer := far_fight.add_unit(far_shot, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(260.0, 400.0))
+	var far_mark := _add_statue(far_fight, Vector2(860.0, 400.0))
+	_tick_for(near_fight, 10.0)
+	_tick_for(far_fight, 12.0)
 	var near_edge := near_archer.position.distance_to(near_mark.position) - near_archer.radius - near_mark.radius
 	var far_edge := far_archer.position.distance_to(far_mark.position) - far_archer.radius - far_mark.radius
 	_check("each ranged unit holds its own distance and still shoots", absf(near_edge - 180.0) < 1.5 and absf(far_edge - 90.0) < 1.5 and near_edge < near_archer.attack_range and far_edge < far_archer.attack_range and near_mark.health < near_mark.max_health and far_mark.health < far_mark.max_health, "near %.1f far %.1f" % [near_edge, far_edge])
@@ -5877,7 +5883,7 @@ func _test_body_and_standoff() -> void:
 	_check("target choice still uses the nearer centre", chooser.target_id == by_centre.id and chooser.target_id != by_edge.id)
 
 	var overreach: UnitData = _unit(&"archer").duplicate()
-	overreach.preferred_distance = 400.0
+	overreach.preferred_distance = 520.0
 	var anchor_fight := BattleSimulation.new(BattleSetup.ARENA)
 	var anchor_ids: Array[int] = []
 	for point in FormationLayout.positions(_formation(&"line"), 3, Vector2.RIGHT, Vector2(360.0, 280.0)):
@@ -5894,7 +5900,7 @@ func _test_body_and_standoff() -> void:
 	for member_id in anchor_group.member_ids:
 		var member: BattleUnit = anchor_fight.units[member_id]
 		anchor_edge = minf(anchor_edge, member.position.distance_to(anchor_mark.position) - member.radius - anchor_mark.radius)
-	_check("a ranged anchor uses the same hold as its soldiers", is_equal_approx(anchor_fight._group_preferred_distance(anchor_group), 250.0) and is_equal_approx(ordinary._group_preferred_distance(ordinary_group), 180.0) and absf(anchor_edge - 250.0) < BattleSimulation.RANGED_HOLD_BAND and anchor_mark.health < anchor_mark.max_health, "edge %.1f" % anchor_edge)
+	_check("a ranged anchor uses the same hold as its soldiers", is_equal_approx(anchor_fight._group_preferred_distance(anchor_group), 400.0) and is_equal_approx(ordinary._group_preferred_distance(ordinary_group), 180.0) and absf(anchor_edge - 400.0) < BattleSimulation.RANGED_HOLD_BAND and anchor_mark.health < anchor_mark.max_health, "edge %.1f" % anchor_edge)
 
 	var loose_fight := BattleSimulation.new(BattleSetup.ARENA)
 	var loose_group := _friendly_body(loose_fight, &"loose", 1, Vector2(400.0, 400.0))
@@ -7992,11 +7998,11 @@ func _test_battlefield_measure() -> void:
 	var sludge := load("res://data/projectiles/sludge.tres") as ProjectileProfile
 	_check(
 		"catalog reach and areas are still the pixel values combat uses",
-		is_equal_approx(footman.attack_range, 18.0) and is_equal_approx(warden.attack_range, 36.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(line.front_spacing, 48.0) and is_equal_approx(loose.front_spacing, 72.0) and is_equal_approx(phalanx.front_spacing, 40.0) and is_equal_approx(rain.area_radius, 160.0) and is_equal_approx(bomb.fire_bomb.explosion_radius, 70.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(BattleSimulation.TOXIC_POOL_RADIUS, 200.0)
+		is_equal_approx(footman.attack_range, 18.0) and is_equal_approx(warden.attack_range, 36.0) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(line.front_spacing, 48.0) and is_equal_approx(loose.front_spacing, 72.0) and is_equal_approx(phalanx.front_spacing, 40.0) and is_equal_approx(rain.area_radius, 160.0) and is_equal_approx(bomb.fire_bomb.explosion_radius, 70.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(BattleSimulation.TOXIC_POOL_RADIUS, 200.0)
 	)
 	_check(
 		"those same pixel values format as tiles without being rewritten",
-		BattlefieldMeasure.format_distance(footman.attack_range) == "0.38 tiles" and BattlefieldMeasure.format_distance(warden.attack_range) == "0.75 tiles" and BattlefieldMeasure.format_distance(archer.attack_range) == "5.21 tiles" and BattlefieldMeasure.format_distance(archer.preferred_distance) == "3.75 tiles" and BattlefieldMeasure.format_distance(line.front_spacing) == "1 tile" and BattlefieldMeasure.format_distance(loose.front_spacing) == "1.5 tiles" and BattlefieldMeasure.format_distance(phalanx.front_spacing) == "0.83 tiles" and BattlefieldMeasure.format_radius(rain.area_radius) == "radius of 3.33 tiles" and BattlefieldMeasure.format_radius(bomb.fire_bomb.explosion_radius) == "radius of 1.46 tiles" and BattlefieldMeasure.format_radius(sludge.impact_radius) == "radius of 0.46 tiles" and BattlefieldMeasure.format_radius(BattleSimulation.TOXIC_POOL_RADIUS) == "radius of 4.17 tiles"
+		BattlefieldMeasure.format_distance(footman.attack_range) == "0.38 tiles" and BattlefieldMeasure.format_distance(warden.attack_range) == "0.75 tiles" and BattlefieldMeasure.format_distance(archer.attack_range) == "8.33 tiles" and BattlefieldMeasure.format_distance(archer.preferred_distance) == "3.75 tiles" and BattlefieldMeasure.format_distance(line.front_spacing) == "1 tile" and BattlefieldMeasure.format_distance(loose.front_spacing) == "1.5 tiles" and BattlefieldMeasure.format_distance(phalanx.front_spacing) == "0.83 tiles" and BattlefieldMeasure.format_radius(rain.area_radius) == "radius of 3.33 tiles" and BattlefieldMeasure.format_radius(bomb.fire_bomb.explosion_radius) == "radius of 1.46 tiles" and BattlefieldMeasure.format_radius(sludge.impact_radius) == "radius of 0.46 tiles" and BattlefieldMeasure.format_radius(BattleSimulation.TOXIC_POOL_RADIUS) == "radius of 4.17 tiles"
 	)
 
 
@@ -8089,7 +8095,7 @@ func _test_battlefield_range() -> void:
 	var bomb_ring := BattlefieldRange.ring_radius(bomber, simulation.attack_reach(bomber))
 	_check(
 		"the ring is the body plus the strike reach, not the preferred distance",
-		is_equal_approx(simulation.attack_reach(friend), friend.attack_range) and is_equal_approx(melee_ring, friend.radius + friend.attack_range) and is_equal_approx(simulation.attack_reach(archer), 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(archer_ring, archer.radius + 250.0) and not is_equal_approx(archer_ring, archer.radius + archer.preferred_distance)
+		is_equal_approx(simulation.attack_reach(friend), friend.attack_range) and is_equal_approx(melee_ring, friend.radius + friend.attack_range) and is_equal_approx(simulation.attack_reach(archer), 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(archer_ring, archer.radius + 400.0) and not is_equal_approx(archer_ring, archer.radius + archer.preferred_distance)
 	)
 	_check(
 		"a fire bomb ring uses cast range",
@@ -9254,7 +9260,7 @@ func _test_archer_idle() -> void:
 	var shadow := archer_view.get_node_or_null("Shadow")
 	_check(
 		"the Archer idle replaces the placeholder and stands on the same ground as the Knight",
-		foot_view.get_node_or_null("UnitSprite") == null and sprite != null and shadow != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_animation_loop(&"idle") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"idle"), 8.0) and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_animation_loop(&"walk") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"walk"), 9.0) and sprite.sprite_frames.get_frame_count(&"attack") == 9 and not sprite.sprite_frames.get_animation_loop(&"attack") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 12.0) and sprite.sprite_frames.get_frame_count(&"hit") == 9 and not sprite.sprite_frames.get_animation_loop(&"hit") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"hit"), 14.0) and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 12.0) and first.ends_with("solace_archer_idle_01.png") and last.ends_with("solace_archer_idle_09.png") and walk_open.ends_with("solace_archer_walk_02.png") and walk_close.ends_with("solace_archer_walk_09.png") and attack_open.ends_with("solace_archer_attack_01.png") and attack_close.ends_with("solace_archer_attack_09.png") and hit_open.ends_with("solace_archer_hit_01.png") and hit_close.ends_with("solace_archer_hit_09.png") and death_open.ends_with("solace_archer_death_01.png") and death_close.ends_with("solace_archer_death_09.png") and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(knight_sprite.presentation.visual_scale, 0.5) and is_equal_approx(archer.radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.max_health == 35 and archer.attack == 8
+		foot_view.get_node_or_null("UnitSprite") == null and sprite != null and shadow != null and sprite.animation == &"idle" and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_animation_loop(&"idle") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"idle"), 8.0) and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_animation_loop(&"walk") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"walk"), 9.0) and sprite.sprite_frames.get_frame_count(&"attack") == 9 and not sprite.sprite_frames.get_animation_loop(&"attack") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"attack"), 12.0) and sprite.sprite_frames.get_frame_count(&"hit") == 9 and not sprite.sprite_frames.get_animation_loop(&"hit") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"hit"), 14.0) and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprite.sprite_frames.get_animation_speed(&"death"), 12.0) and first.ends_with("solace_archer_idle_01.png") and last.ends_with("solace_archer_idle_09.png") and walk_open.ends_with("solace_archer_walk_02.png") and walk_close.ends_with("solace_archer_walk_09.png") and attack_open.ends_with("solace_archer_attack_01.png") and attack_close.ends_with("solace_archer_attack_09.png") and hit_open.ends_with("solace_archer_hit_01.png") and hit_close.ends_with("solace_archer_hit_09.png") and death_open.ends_with("solace_archer_death_01.png") and death_close.ends_with("solace_archer_death_09.png") and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(knight_sprite.presentation.visual_scale, 0.5) and is_equal_approx(archer.radius, BattleUnit.DEFAULT_RADIUS) and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.max_health == 35 and archer.attack == 8
 	)
 	if sprite != null:
 		var reference := 33.0 * 9.0 / 8.0
@@ -9427,7 +9433,7 @@ func _test_archer_battle() -> void:
 	var launcher := FileAccess.get_file_as_string("res://scripts/presentation/archer_battle.gd")
 	_check(
 		"the Archer battle is a development field and leaves the catalog alone",
-		archer != null and knight != null and knight.team == BattleUnit.Team.FRIENDLY and plain == 3 and heavy != null and sim.units.size() == 6 and archer.max_health == 35 and archer.attack == 8 and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and knight.max_health == 96 and is_equal_approx(knight.move_speed, 68.0) and heavy.attack == 4 and is_equal_approx(heavy.move_speed, 85.0) and heavy.max_health == 96 and catalog_bug.max_health == 40 and catalog_bug.classification_ids.is_empty() and is_equal_approx(archer.position.y, knight.position.y) and FileAccess.file_exists("res://scenes/dev/archer_battle.tscn") and not menu.contains("archer_battle") and launcher.contains("begin_simulation") and launcher.contains("KEY_F5") and not launcher.contains("start_development_trial")
+		archer != null and knight != null and knight.team == BattleUnit.Team.FRIENDLY and plain == 3 and heavy != null and sim.units.size() == 6 and archer.max_health == 35 and archer.attack == 8 and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and knight.max_health == 96 and is_equal_approx(knight.move_speed, 68.0) and heavy.attack == 4 and is_equal_approx(heavy.move_speed, 85.0) and heavy.max_health == 96 and catalog_bug.max_health == 40 and catalog_bug.classification_ids.is_empty() and is_equal_approx(archer.position.y, knight.position.y) and FileAccess.file_exists("res://scenes/dev/archer_battle.tscn") and not menu.contains("archer_battle") and launcher.contains("begin_simulation") and launcher.contains("KEY_F5") and not launcher.contains("start_development_trial")
 	)
 	if archer == null:
 		_check("the Archer battle shows a shot, a retreat, a jolt, a significant hit, and death", false)
@@ -9714,7 +9720,7 @@ func _test_knight_presentation() -> void:
 	var planted := sprite != null and is_equal_approx(sprite.position.y, -sprite.presentation.ground_offset * sprite.presentation.visual_scale)
 	_check(
 		"only a configured unit replaces the placeholder, and both Knight teams share the frames",
-		foot_view.get_node_or_null("UnitSprite") == null and foot_view.get_node_or_null("DamageFloater") != null and foot_view.get_child_count() == 1 and sprite != null and enemy_sprite != null and sprite.animation == &"idle_intro" and sprite.sprite_frames.get_frame_count(&"idle_intro") == 3 and not sprite.sprite_frames.get_animation_loop(&"idle_intro") and sprite.sprite_frames.get_frame_count(&"idle") == 6 and sprite.sprite_frames.get_animation_loop(&"idle") and sprite.presentation.clip(&"idle").loop_from_frame == 4 and sprite.presentation.clip(&"walk").loop_from_frame == 0 and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.has_animation(&"walk_intro") and idle_path.ends_with("solace_knight_idle_01.png") and held_path.ends_with("solace_knight_idle_04.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_09.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.presentation.ground_offset, 124.0) and sprite.presentation.hit_uses_animation and sprite.presentation.death_holds_frame
+		foot_view.get_node_or_null("UnitSprite") == null and foot_view.get_node_or_null("DamageFloater") != null and foot_view.get_node_or_null("StatusIcons") != null and foot_view.get_child_count() == 2 and sprite != null and enemy_sprite != null and sprite.animation == &"idle_intro" and sprite.sprite_frames.get_frame_count(&"idle_intro") == 3 and not sprite.sprite_frames.get_animation_loop(&"idle_intro") and sprite.sprite_frames.get_frame_count(&"idle") == 6 and sprite.sprite_frames.get_animation_loop(&"idle") and sprite.presentation.clip(&"idle").loop_from_frame == 4 and sprite.presentation.clip(&"walk").loop_from_frame == 0 and sprite.sprite_frames.get_frame_count(&"walk") == 8 and sprite.sprite_frames.get_frame_count(&"attack") == 9 and sprite.sprite_frames.get_frame_count(&"hit") == 9 and sprite.sprite_frames.get_frame_count(&"death") == 9 and not sprite.sprite_frames.has_animation(&"walk_intro") and idle_path.ends_with("solace_knight_idle_01.png") and held_path.ends_with("solace_knight_idle_04.png") and walk_start.ends_with("walk_02.png") and walk_end.ends_with("walk_09.png") and not sprite.flip_h and enemy_sprite.flip_h and planted and is_equal_approx(sprite.scale.x, 0.5) and is_equal_approx(sprite.presentation.ground_offset, 124.0) and sprite.presentation.hit_uses_animation and sprite.presentation.death_holds_frame
 	)
 	_check(
 		"the Knight view stays on the projected logical position",
@@ -12779,6 +12785,121 @@ func _test_status_stacks() -> void:
 	)
 
 
+func _test_status_icons() -> void:
+	print("--- status icons ---")
+	var icons := preload("res://scripts/presentation/status_stack_icons.gd")
+	var burning := BattleUnit.StatusStack.Kind.BURNING
+	var poisoning := BattleUnit.StatusStack.Kind.POISONING
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := field.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0))
+	soldier.health = 200
+	soldier.max_health = 200
+	_keep_battle_open(field, soldier)
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	view.set_process(false)
+	view.setup(soldier)
+	view._process(0.0)
+	var bare := view.status_icon_count() == 0 and not view.shows_poison_mark()
+	soldier.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	view._process(0.0)
+	var one_flame := view.status_icon_count() == 1 and view.status_icon_kinds() == [burning] and view.status_icon_textures()[0] == icons.FLAME_PATH and view.status_icon_frames()[0] == 0
+	soldier.add_status_stack(burning, 4, 5.0, 1.0, 0.0)
+	view._process(0.0)
+	var two_flames := view.status_icon_count() == 2 and view.status_icon_kinds() == [burning, burning] and is_equal_approx(view.status_icon_positions()[1].x - view.status_icon_positions()[0].x, icons.STEP)
+	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	view._process(0.0)
+	var mixed := view.status_icon_count() == 3 and view.status_icon_kinds() == [burning, burning, poisoning] and view.status_icon_textures()[2] == icons.DROPLET_PATH
+	var places := view.status_icon_positions()
+	var centred := is_equal_approx(places[0].x + places[2].x, 0.0) and is_equal_approx(places[0].y, places[1].y) and is_equal_approx(places[1].y, places[2].y)
+	var crown := view.body_crown()
+	var bar_top := -crown - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
+	var visual_bottom := places[0].y + icons.CONTENT_BELOW * icons.SCALE
+	var above_bar := places[0].y < bar_top and is_equal_approx(bar_top - visual_bottom, icons.ROW_GAP) and is_equal_approx(places[0].y, icons.row_center_y(crown))
+	soldier.attack_speed_bonus = 0.2
+	soldier.charm_remaining = 4.0
+	view._process(0.0)
+	var markers := view.shows_blood_drop() and view.shows_charm() and view.charm_caption() == "♥ 4.0s" and not view.shows_poison_mark() and view.get_node_or_null("Status") != null and view.status_icon_count() == 3
+	var sprite: Node2D = view.get_node("UnitSprite")
+	var icon_node: Node2D = view.get_node("StatusIcons").get_child(0)
+	var icon_global := icon_node.global_position
+	sprite.position.x += 30.0
+	var planted := is_equal_approx(icon_node.global_position.x, icon_global.x)
+	view._process(1.0 / icons.FRAME_FPS)
+	var advanced := view.status_icon_frames()[0] == 1 and view.status_icon_frames()[2] == 1
+	for _step in 20:
+		view._process(1.0 / icons.FRAME_FPS)
+	var looped := view.status_icon_frames()[0] == 0 and icons.frame_region(20) == Rect2(0, 1024, 256, 256) and icons.frame_region(0) == Rect2(0, 0, 256, 256) and is_equal_approx(icons.FRAME_FPS, 12.0)
+	var first: BattleUnit.StatusStack = soldier.status_stacks[0]
+	first.remaining = 0.01
+	_tick_for(field, 0.05)
+	view._process(0.0)
+	var dropped_one := view.status_icon_count() == 2 and view.status_icon_kinds() == [burning, poisoning]
+	for entry in soldier.status_stacks:
+		(entry as BattleUnit.StatusStack).remaining = 0.01
+	_tick_for(field, 0.05)
+	view._process(0.0)
+	var dropped_rest := view.status_icon_count() == 0
+	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
+	view._process(0.0)
+	var three_drops := view.status_icon_count() == 3 and view.status_icon_kinds() == [poisoning, poisoning, poisoning]
+	soldier.clear_status_stacks()
+	soldier.add_status_stack(burning, 4, 8.0, 1.0, 0.0)
+	soldier.move_speed = 70.0
+	view._process(0.0)
+	var home := soldier.position
+	var shown_at := view.position
+	_tick_for(field, 0.35)
+	view._process(0.0)
+	var followed := soldier.position.distance_to(home) > 8.0 and view.position.distance_to(shown_at) > 8.0 and view.status_icon_count() == 1
+	field.inflict_damage(soldier, soldier.health)
+	view._process(0.0)
+	var cleared := not soldier.alive and soldier.status_stacks.is_empty() and view.status_icon_count() == 0
+	view.queue_free()
+
+	var march := BattleSimulation.new(BattleSetup.ARENA)
+	var lead := march.add_unit(_unit(&"footman"), null, BattleUnit.Team.FRIENDLY, Vector2(220.0, 370.0))
+	var mate := march.add_unit(_unit(&"footman"), null, BattleUnit.Team.FRIENDLY, Vector2(220.0, 440.0))
+	lead.attack = 0
+	mate.attack = 0
+	lead.attack_range = 0.0
+	mate.attack_range = 0.0
+	var quarry := _add_statue(march, Vector2(980.0, 400.0))
+	march.add_group(_formation(&"line"), Vector2.RIGHT, [lead.id, mate.id])
+	lead.add_status_stack(burning, 4, 8.0, 1.0, 0.0)
+	lead.add_status_stack(burning, 4, 8.0, 1.0, 0.0)
+	var lead_view: UnitView = scene.instantiate()
+	var mate_view: UnitView = scene.instantiate()
+	root.add_child(lead_view)
+	root.add_child(mate_view)
+	lead_view.set_process(false)
+	mate_view.set_process(false)
+	lead_view.setup(lead)
+	mate_view.setup(mate)
+	var lead_from := lead.position
+	var mate_from := mate.position
+	_tick_for(march, 0.4)
+	lead_view._process(0.0)
+	mate_view._process(0.0)
+	var formation_icons := lead.position.distance_to(lead_from) > 10.0 and mate.position.distance_to(mate_from) > 10.0 and lead_view.status_icon_count() == 2 and lead_view.status_icon_kinds() == [burning, burning] and mate_view.status_icon_count() == 0 and quarry.alive
+	march.inflict_damage(lead, lead.health)
+	lead_view._process(0.0)
+	var formation_death := not lead.alive and lead_view.status_icon_count() == 0 and mate.alive and mate_view.status_icon_count() == 0
+	lead_view.queue_free()
+	mate_view.queue_free()
+	_check("one Burning stack shows one flame", bare and one_flame)
+	_check("several Burning stacks show one flame each", two_flames)
+	_check("several Poisoning stacks show one droplet each", three_drops)
+	_check("Burning and Poisoning share one centred row", mixed and centred and above_bar)
+	_check("a stack's icon appears with it and leaves when that stack ends", dropped_one and dropped_rest)
+	_check("the icons follow a moving formation and leave when that soldier dies", formation_icons and formation_death and followed and cleared)
+	_check("flames and droplets play the 21-frame sheets at 12 fps", advanced and looped and planted)
+	_check("health, Charm and the blood drop stay up, and the old poison squiggle stays off", markers)
+
+
 func _test_toxic_pool() -> void:
 	print("--- toxic pool ---")
 	var plain := BattleSimulation.new(BattleSetup.ARENA)
@@ -14245,6 +14366,126 @@ func _test_blood_rain() -> void:
 		"Blood Rain does not change ranged shots",
 		shot != null and is_equal_approx(shot.speed, 630.0) and is_equal_approx(archer.attack_speed_bonus, 0.0) and is_equal_approx(archer.attack_cooldown, 1.8) and is_equal_approx(bucket.projectile_speed, 0.0) and bucket.projectile_profile != null and bucket.projectile_profile.impact_damage == 6 and is_equal_approx(bucket.effective_attack_cooldown(), bucket.attack_cooldown / 1.2)
 	)
+
+
+func _trail_gaps(trail) -> float:
+	var widest := 0.0
+	var count: int = trail.station_count()
+	for index in range(1, count):
+		var span: float = trail.station_point(index).distance_to(trail.station_point(index - 1))
+		widest = maxf(widest, span)
+	return widest
+
+
+func _test_slime_trail() -> void:
+	print("--- slime trail ---")
+	var Trail = load("res://scripts/presentation/slime_trail.gd")
+	var trail = Trail.new()
+	root.add_child(trail)
+	var east := Vector2(120.0, 240.0)
+	trail.follow(east, 0.05, true)
+	for _step in 40:
+		east.x += 8.0
+		trail.follow(east, 0.05, true)
+	var straight := true
+	var varied := false
+	var count: int = trail.station_count()
+	var newest: float = trail.station_alpha(count - 1)
+	var oldest: float = trail.station_alpha(0)
+	var narrow: float = trail.station_half_width(0)
+	var wide: float = narrow
+	for index in count:
+		var point: Vector2 = trail.station_point(index)
+		if absf(point.y - 240.0) > 0.01 or (index > 0 and point.x + 0.01 < trail.station_point(index - 1).x):
+			straight = false
+		var width: float = trail.station_half_width(index)
+		narrow = minf(narrow, width)
+		wide = maxf(wide, width)
+	varied = wide - narrow > 1.2
+	var corner := east
+	for _step in 16:
+		east.y += 8.0
+		trail.follow(east, 0.05, true)
+	var kept_corner := false
+	for index in trail.station_count():
+		if trail.station_point(index).distance_to(corner) <= trail.SAMPLE_DISTANCE + 0.1:
+			kept_corner = true
+	var turned_at: Vector2 = trail.station_point(trail.station_count() - 1)
+	var turned: bool = turned_at.y > corner.y + 40.0
+	var gaps: float = _trail_gaps(trail)
+	var before: int = trail.station_count()
+	var far: float = trail.station_half_width(0)
+	for _step in 16:
+		trail.follow(east, 0.05, false)
+	var settled: int = trail.station_count()
+	var puddle: float = trail.station_half_width(settled - 1)
+	for _step in 10:
+		east.x -= 8.0
+		trail.follow(east, 0.05, true)
+	var extended: int = trail.station_count()
+	var resumed: float = _trail_gaps(trail)
+	var wander = Trail.new()
+	root.add_child(wander)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5
+	var place := Vector2(400.0, 320.0)
+	var heading := Vector2.RIGHT
+	for step in 90:
+		if step % 8 == 0:
+			heading = Vector2.from_angle(rng.randf() * TAU)
+		place += heading * 6.0
+		wander.follow(place, 0.04, true)
+	var box := Rect2(wander.station_point(0), Vector2.ZERO)
+	for index in wander.station_count():
+		box = box.expand(wander.station_point(index))
+	var random_gaps: float = _trail_gaps(wander)
+	var fading = Trail.new()
+	root.add_child(fading)
+	var fade_at := Vector2(80.0, 80.0)
+	fading.follow(fade_at, 0.05, true)
+	fade_at.x += 40.0
+	fading.follow(fade_at, 0.05, true)
+	var thinned := false
+	var guard := 0
+	while fading.station_count() > 0 and guard < 160:
+		var age_alpha: float = fading.station_alpha(0)
+		var previous: int = fading.station_count()
+		fading.follow(fade_at, 0.05, false)
+		if fading.station_count() < previous and age_alpha < 0.12:
+			thinned = true
+		guard += 1
+	var mapped = Trail.new()
+	root.add_child(mapped)
+	var projection := BattlefieldProjection.new()
+	mapped.projection = projection
+	mapped.follow(Vector2(300.0, 420.0), 0.1, true)
+	var logical: Vector2 = mapped.station_point(0)
+	var viewed: Vector2 = mapped.station_view_point(0)
+	var scene := FileAccess.get_file_as_string("res://scripts/presentation/slimebug_trail_test.gd")
+	var host = load("res://scripts/presentation/slimebug_trail_test.gd")
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	_check(
+		"a slime ribbon follows the path, bends, and stays one piece",
+		straight and varied and newest > oldest and kept_corner and turned and gaps <= trail.SAMPLE_DISTANCE + 0.05 and _trail_head_is(trail, east),
+		"gap %.2f wide %.1f narrow %.1f" % [gaps, wide, narrow]
+	)
+	_check(
+		"stopping settles a puddle and walking on extends that same ribbon",
+		settled == before and puddle > far + 3.0 and extended > settled and resumed <= trail.SAMPLE_DISTANCE + 0.05 and random_gaps <= trail.SAMPLE_DISTANCE + 0.05 and box.size.x > 30.0 and box.size.y > 30.0 and thinned and fading.station_count() <= 2 and fading.station_point(0).distance_to(fade_at) <= trail.SAMPLE_DISTANCE + 0.1 and fading.station_alpha(fading.station_count() - 1) > 0.5 and fading.head_point().distance_to(fade_at) < 0.01
+	)
+	_check(
+		"the ribbon keeps logical ground points and the trial stays off the menu",
+		is_equal_approx(logical.x, 300.0) and is_equal_approx(logical.y, 420.0) and viewed.distance_to(projection.project(logical)) < 0.01 and host != null and FileAccess.file_exists("res://scenes/dev/slimebug_trail_test.tscn") and scene.contains("UnitView") and scene.contains("slimebug.tres") and scene.contains("follow") and scene.contains("Random") and scene.contains("KEY_LEFT") and not scene.contains("start_development_trial") and not menu.contains("slimebug_trail_test")
+	)
+	trail.queue_free()
+	wander.queue_free()
+	fading.queue_free()
+	mapped.queue_free()
+
+
+func _trail_head_is(trail, point: Vector2) -> bool:
+	var head: Vector2 = trail.head_point()
+	return head.distance_to(point) < 0.01
 
 
 func _test_slimebug_flee() -> void:
@@ -15726,7 +15967,7 @@ func _test_fire_arrow() -> void:
 		var placed: Dictionary = Shots.pose(shot, ground, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
 		if absf(angle_difference(view.flight_rotation(index), track - shot.sprite_art_angle)) > 0.001:
 			aimed = false
-		if view.flight_position(index).distance_to(placed["centre"]) > 0.01:
+		if not _bolt_tip_held(view, index, placed, shot):
 			aimed = false
 		shot.progress = 0.75
 		view.present(flying, 0.0)
@@ -15734,14 +15975,14 @@ func _test_fire_arrow() -> void:
 		placed = Shots.pose(shot, ground, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
 		if absf(angle_difference(view.flight_rotation(index), track - shot.sprite_art_angle)) > 0.001:
 			aimed = false
-		if view.flight_position(index).distance_to(placed["centre"]) > 0.01:
+		if not _bolt_tip_held(view, index, placed, shot):
 			aimed = false
 		if absf(angle_difference(view.flight_rotation(index), held_turn)) < 0.02 and index == 0:
 			aimed = false
 	view.present(flying, step)
 	var pace: bool = view.flight_region(2) == view.flight_region(3) and view.flight_region(2) == Flights.sheet_region(5, 5, 1, size)
-	var plain_bolt: bool = not normal.sprite_path.is_empty() and view.flight_texture(4).ends_with("arrow.png") and view.flight_region(4) == Rect2()
-	var poison_bolt: bool = view.flight_texture(5).ends_with("poison_arrow.png") and view.flight_region(5) == Rect2()
+	var plain_bolt: bool = not normal.sprite_path.is_empty() and view.flight_texture(4).ends_with("arrow.png") and view.flight_region(4) == Rect2() and is_equal_approx(view.flight_scale(4), 0.12 * 1.1)
+	var poison_bolt: bool = view.flight_texture(5).ends_with("poison_arrow.png") and view.flight_region(5) == Rect2() and is_equal_approx(view.flight_scale(5), 0.12 * 1.1)
 	_check(
 		"a fire bolt plays all 25 frames on the flight tangent without moving its tip",
 		played and stayed and aimed and pace and plain_bolt and poison_bolt and view.flight_texture(0).ends_with("fire_arrow.png")
@@ -15759,7 +16000,26 @@ func _test_fire_arrow() -> void:
 		"a fire bolt leaves on a hit and freezes its frame in the ground",
 		lodged_still and view.lodged_region(0) == frozen and int(view.flight_count()) == 4 and not view.tracks(down.id) and not view.tracks(up.id) and view.flight_texture(2).ends_with("arrow.png") and view.flight_texture(3).ends_with("poison_arrow.png")
 	)
+	var bow_shot := sim.launch_projectile(Vector2(180.0, 400.0), Vector2(640.0, 400.0), bow.team, bow.id, bug.id, arrow, 8)
+	bow_shot.progress = 0.4
+	view.launch(bow_shot)
+	view.present([down, up, slow, fast, normal, venom, bow_shot], 0.0)
+	var bow_placed: Dictionary = Shots.pose(bow_shot, ground, Vector2.INF, bow_shot.sprite_tail, bow_shot.sprite_entry, bow_shot.sprite_art_angle)
+	var bow_index := 4
+	_check(
+		"Crossbowman bolts draw a tenth larger around the same tip, and an Archer arrow does not",
+		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.1) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_zero_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale) and is_zero_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.132) and is_equal_approx(venom.drawn_scale, 0.132) and is_equal_approx(down.speed, 630.0)
+	)
 	view.queue_free()
+
+
+func _bolt_tip_held(view, index: int, placed: Dictionary, shot: Projectile) -> bool:
+	var draw: float = view.flight_scale(index)
+	if not is_equal_approx(draw, float(placed["scale"]) * 1.1):
+		return false
+	var expected: Vector2 = placed["centre"] + BallistaBolt.world_offset(float(placed["rotation"]), float(placed["scale"]), shot.sprite_entry)
+	var shown: Vector2 = view.flight_position(index) + BallistaBolt.world_offset(view.flight_rotation(index), draw, shot.sprite_entry)
+	return shown.distance_to(expected) < 0.01 and absf(angle_difference(view.flight_rotation(index), float(placed["rotation"]))) < 0.0001
 
 
 func _test_arrow_impact_arc() -> void:
@@ -15958,6 +16218,39 @@ func _crossbow_shove(size: int, miss: bool, armour: int = UnitData.ArmourClass.U
 	return mark.position - start
 
 
+func _looses_at(unit_id: StringName, ability_id: StringName, edge: float) -> bool:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := sim.add_unit(_unit(unit_id), _content.get_ability(ability_id), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	shooter.move_speed = 0.0
+	var mark_data: UnitData = _unit(&"footman").duplicate()
+	mark_data.attack = 0
+	mark_data.move_speed = 0.0
+	mark_data.max_health = 500
+	var mark := sim.add_unit(mark_data, null, BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	mark.position = shooter.position + Vector2(shooter.radius + mark.radius + edge, 0.0)
+	var guard := 0
+	while sim.projectiles.is_empty() and guard < 180 and sim.result == BattleSimulation.Result.ONGOING:
+		sim.tick()
+		guard += 1
+	return not sim.projectiles.is_empty()
+
+
+func _test_ranged_max_range() -> void:
+	print("--- ranged reach ---")
+	var archer_reaches := _looses_at(&"archer", &"shoot", 390.0)
+	var archer_stops := not _looses_at(&"archer", &"shoot", 420.0)
+	var crossbow_reaches := _looses_at(&"crossbowman", &"crossbow_shot", 580.0)
+	var crossbow_stops := not _looses_at(&"crossbowman", &"crossbow_shot", 620.0)
+	_check(
+		"an Archer shoots out to 400 and still holds at 180",
+		archer_reaches and archer_stops and is_equal_approx(_unit(&"archer").attack_range, 400.0) and is_equal_approx(_unit(&"archer").preferred_distance, 180.0)
+	)
+	_check(
+		"a Crossbowman shoots out to 600 and still holds at 360",
+		crossbow_reaches and crossbow_stops and is_equal_approx(_unit(&"crossbowman").attack_range, 600.0) and is_equal_approx(_unit(&"crossbowman").preferred_distance, 360.0) and is_equal_approx(_unit(&"ballista").attack_range, 800.0) and is_equal_approx(_unit(&"ballista").preferred_distance, 250.0)
+	)
+
+
 func _test_crossbowman() -> void:
 	print("--- crossbowman ---")
 	var data := _unit(&"crossbowman")
@@ -15977,7 +16270,7 @@ func _test_crossbowman() -> void:
 	var fresh := ArmyState.new()
 	_check(
 		"the Crossbowman keeps the Archer's body and doubles the range",
-		data != null and data.display_name == "Crossbowman" and data.max_health == 35 and data.attack == 11 and data.defense == 0 and is_equal_approx(data.move_speed, 75.0) and is_equal_approx(data.attack_range, 500.0) and is_equal_approx(data.preferred_distance, 360.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.MEDIUM and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"crossbow_shot"] and data.family_id == &"human_ranged" and data.classification_ids.is_empty() and data.combat_role == &"ranged" and not fresh.is_available(&"crossbowman") and not UnitCatalog.is_visible(fresh, data) and _unit(&"archer").attack == 8 and is_equal_approx(_unit(&"archer").attack_range, 250.0) and is_equal_approx(_unit(&"archer").move_speed, 75.0)
+		data != null and data.display_name == "Crossbowman" and data.max_health == 35 and data.attack == 11 and data.defense == 0 and is_equal_approx(data.move_speed, 75.0) and is_equal_approx(data.attack_range, 600.0) and is_equal_approx(data.preferred_distance, 360.0) and data.preferred_distance < data.attack_range and is_equal_approx(data.attack_speed, 1.0) and data.size_class == UnitData.SizeClass.MEDIUM and data.armour_class == UnitData.ArmourClass.ARMOURED and data.ability_ids == [&"crossbow_shot"] and data.family_id == &"human_ranged" and data.classification_ids.is_empty() and data.combat_role == &"ranged" and not fresh.is_available(&"crossbowman") and not UnitCatalog.is_visible(fresh, data) and _unit(&"archer").attack == 8 and is_equal_approx(_unit(&"archer").attack_range, 400.0) and is_equal_approx(_unit(&"archer").move_speed, 75.0)
 	)
 	_check(
 		"the Crossbowman clip is slower than the Archer and leaves the standing walk frame out",
@@ -16043,12 +16336,180 @@ func _test_crossbowman() -> void:
 	var has_crossbow := false
 	for unit in field_sim.units:
 		if unit.data.id == &"archer":
-			has_archer = is_equal_approx(unit.attack_range, 250.0)
+			has_archer = is_equal_approx(unit.attack_range, 400.0)
 		elif unit.data.id == &"crossbowman":
-			has_crossbow = is_equal_approx(unit.attack_range, 500.0) and unit.special_every == 4
+			has_crossbow = is_equal_approx(unit.attack_range, 600.0) and unit.special_every == 4
 	_check(
 		"the Crossbowman battle is a development field with an Archer beside him",
 		has_archer and has_crossbow and field_sim.units.size() == 6 and FileAccess.file_exists("res://scenes/dev/crossbowman_battle.tscn") and not menu.contains("crossbowman_battle")
+	)
+
+
+func _loose_crossbow_shot(sim: BattleSimulation, shooter: BattleUnit) -> Projectile:
+	shooter.attack_cooldown = 0.0
+	var before := sim.projectiles.size()
+	var guard := 0
+	while sim.projectiles.size() == before and guard < 240 and sim.result == BattleSimulation.Result.ONGOING:
+		sim.tick()
+		guard += 1
+	if sim.projectiles.size() == before:
+		return null
+	return sim.projectiles[sim.projectiles.size() - 1]
+
+
+func _settle_crossbow_shot(sim: BattleSimulation, shot: Projectile) -> void:
+	var guard := 0
+	while shot != null and shot.active and guard < 400 and sim.result == BattleSimulation.Result.ONGOING:
+		sim.tick()
+		guard += 1
+
+
+func _test_crossbow_status() -> void:
+	print("--- crossbow status ---")
+	var data := _unit(&"crossbowman")
+	var ability: AbilityData = _content.get_ability(&"crossbow_shot")
+	var fire := load("res://data/projectiles/crossbow_fire.tres") as ProjectileProfile
+	var poison := load("res://data/projectiles/crossbow_poison.tres") as ProjectileProfile
+	var tough: UnitData = _unit(&"footman").duplicate()
+	tough.max_health = 2000
+	tough.attack = 0
+	tough.defense = 0
+	tough.move_speed = 0.0
+	tough.attack_range = 0.0
+	tough.poison_immune = false
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := sim.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var dummy := sim.add_unit(tough, null, BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var fourth: Projectile = null
+	var eighth: Projectile = null
+	var flying_clear := true
+	var matched := true
+	for index in 8:
+		var shot := _loose_crossbow_shot(sim, shooter)
+		if shot == null:
+			matched = false
+			break
+		if index == 3:
+			fourth = shot
+			flying_clear = not shot.status_checked and dummy.status_stacks.is_empty() and shot.status_kind == BattleUnit.StatusStack.Kind.BURNING and is_equal_approx(shot.status_chance, 0.5) and shot.status_damage == fire.status_damage and is_equal_approx(shot.status_duration, fire.status_duration)
+		elif index == 7:
+			eighth = shot
+		if shot.active:
+			var before_stacks := dummy.status_stacks.size()
+			_settle_crossbow_shot(sim, shot)
+			if shot.status_applied:
+				matched = matched and dummy.status_stacks.size() == before_stacks + 1
+			else:
+				matched = matched and dummy.status_stacks.size() == before_stacks
+			if shot.status_checked:
+				matched = matched and shot.status_applied == BattleSimulation.status_proc(shot.status_tick, shot.source_id, dummy.id, shot.id, shot.status_chance)
+		else:
+			_settle_crossbow_shot(sim, shot)
+	var field: GDScript = load("res://scripts/presentation/crossbowman_status_test.gd")
+	var counts: Dictionary = field._counts(sim, shooter.id)
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	var built: BattleSimulation = field.build_simulation(_content)
+	var built_dummy: BattleUnit = field._dummy_unit(built)
+	_check(
+		"the fourth and eighth launched bolts are fire and poison with their own status",
+		fourth != null and eighth != null and fourth.ammo_id == &"fire" and eighth.ammo_id == &"poison" and fourth.status_kind == BattleUnit.StatusStack.Kind.BURNING and eighth.status_kind == BattleUnit.StatusStack.Kind.POISONING and is_equal_approx(eighth.status_chance, poison.status_chance) and eighth.status_damage == poison.status_damage and is_equal_approx(eighth.status_slow, poison.status_slow) and flying_clear and shooter.shots_launched == 8
+	)
+	_check(
+		"a special bolt rolls only after it hits, and the roll adds one stack or none",
+		matched and fourth.hit and fourth.status_checked and eighth.hit and eighth.status_checked
+	)
+	_check(
+		"the status readout counts the same launches, hits and procs",
+		counts["normal"] == 6 and counts["fire"] == 1 and counts["poison"] == 1 and counts["fire_hits"] == 1 and counts["poison_hits"] == 1 and counts["burn_procs"] == (1 if fourth.status_applied else 0) and counts["poison_procs"] == (1 if eighth.status_applied else 0) and field.readout(sim).contains("proc ")
+	)
+	_check(
+		"the status field is a development scene and its dummy can take both effects",
+		built.units.size() == 2 and built_dummy != null and not built_dummy.poison_immune and built_dummy.max_health == 2000 and is_zero_approx(built_dummy.move_speed) and built_dummy.attack == 0 and FileAccess.file_exists("res://scenes/dev/crossbowman_status_test.tscn") and not menu.contains("crossbowman_status_test")
+	)
+
+	var certain := BattleSimulation.new(BattleSetup.ARENA)
+	var sure := certain.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var target := certain.add_unit(tough, null, BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var profiles: Array[ProjectileProfile] = []
+	var sure_fire: ProjectileProfile = fire.duplicate()
+	sure_fire.status_chance = 1.0
+	var sure_poison: ProjectileProfile = poison.duplicate()
+	sure_poison.status_chance = 1.0
+	profiles.append(sure_fire)
+	profiles.append(sure_poison)
+	sure.special_profiles = profiles
+	var opened: Projectile = null
+	for _index in 3:
+		var plain := _loose_crossbow_shot(certain, sure)
+		_settle_crossbow_shot(certain, plain)
+	opened = _loose_crossbow_shot(certain, sure)
+	var quiet := opened != null and opened.active and not opened.status_checked and target.status_stacks.is_empty()
+	_settle_crossbow_shot(certain, opened)
+	var burned := quiet and opened.hit and opened.status_applied and _stack_count(target, BattleUnit.StatusStack.Kind.BURNING) == 1
+	for _index in 3:
+		var plain := _loose_crossbow_shot(certain, sure)
+		_settle_crossbow_shot(certain, plain)
+	var venom := _loose_crossbow_shot(certain, sure)
+	_settle_crossbow_shot(certain, venom)
+	_check(
+		"a successful fire proc and a successful poison proc each add one stack",
+		burned and venom != null and venom.hit and venom.status_applied and _stack_count(target, BattleUnit.StatusStack.Kind.BURNING) == 1 and _stack_count(target, BattleUnit.StatusStack.Kind.POISONING) == 1
+	)
+
+	var denied := BattleSimulation.new(BattleSetup.ARENA)
+	var holder := denied.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var healthy := denied.add_unit(tough, null, BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var blank: ProjectileProfile = fire.duplicate()
+	blank.status_chance = 0.0004
+	var blanks: Array[ProjectileProfile] = []
+	blanks.append(blank)
+	holder.special_profiles = blanks
+	for _index in 3:
+		var plain := _loose_crossbow_shot(denied, holder)
+		_settle_crossbow_shot(denied, plain)
+	var missed_proc := _loose_crossbow_shot(denied, holder)
+	_settle_crossbow_shot(denied, missed_proc)
+	var fail_tick := -1
+	var pass_tick := -1
+	for tick in 80:
+		var rolled := BattleSimulation.status_proc(tick, holder.id, healthy.id, 3, 0.5)
+		if rolled and pass_tick < 0:
+			pass_tick = tick
+		elif not rolled and fail_tick < 0:
+			fail_tick = tick
+	var crafted := Projectile.new()
+	crafted.status_kind = BattleUnit.StatusStack.Kind.BURNING
+	crafted.status_chance = 0.5
+	crafted.status_damage = 4
+	crafted.status_duration = 5.0
+	crafted.status_interval = 1.0
+	crafted.source_id = holder.id
+	crafted.id = 3
+	denied.tick_count = fail_tick
+	denied._try_status_hit(crafted, healthy)
+	var failed_roll := crafted.status_checked and not crafted.status_applied and healthy.status_stacks.is_empty()
+	crafted.status_checked = false
+	denied.tick_count = pass_tick
+	denied._try_status_hit(crafted, healthy)
+	_check(
+		"a failed proc adds no stack, and a passed proc adds one",
+		missed_proc != null and missed_proc.hit and missed_proc.status_checked and not missed_proc.status_applied and failed_roll and crafted.status_applied and _stack_count(healthy, BattleUnit.StatusStack.Kind.BURNING) == 1 and fail_tick >= 0 and pass_tick >= 0
+	)
+
+	var fragile_data: UnitData = _unit(&"slimebug").duplicate()
+	fragile_data.max_health = 40
+	fragile_data.attack = 0
+	fragile_data.move_speed = 0.0
+	var killing := BattleSimulation.new(BattleSetup.ARENA)
+	var firer := killing.add_unit(data, ability, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var bug := killing.add_unit(fragile_data, null, BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
+	var killer: Projectile = null
+	for _index in 4:
+		killer = _loose_crossbow_shot(killing, firer)
+		_settle_crossbow_shot(killing, killer)
+	_check(
+		"a killing special hit does not leave a stack behind",
+		killer != null and killer.ammo_id == &"fire" and killer.hit and not bug.alive and not killer.status_checked and bug.status_stacks.is_empty()
 	)
 
 
@@ -16260,7 +16721,12 @@ func _ground_embed_visible(field, unit_id: StringName, ability: AbilityData, ori
 	var clip_sign := float((lodged.material as ShaderMaterial).get_shader_parameter("clip_sign"))
 	var arrival := lodged.rotation + shot.sprite_art_angle
 	var expected_sign := -1.0 if sin(arrival) < 0.0 else 1.0
-	return shot.arrived and shot.struck_id < 0 and is_zero_approx(shot.visual_elevation()) and lodged.texture.resource_path.ends_with("arrow.png") and is_equal_approx(lodged.scale.x, shot.visual_scale) and is_equal_approx(clip_sign, expected_sign) and absf(ground_y - field.projection.project(shot.position, 0.0).y) < 0.01 and clear and int(field.lodged_shot_count()) == 1
+	var draw_scale := shot.drawn_scale if shot.drawn_scale > 0.0 else shot.visual_scale
+	var bolts = load("res://scripts/presentation/ballista_shot_view.gd")
+	var placed: Dictionary = bolts.pose(shot, field.projection, Vector2.INF, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
+	var flight_tip: Vector2 = placed["centre"] + BallistaBolt.world_offset(float(placed["rotation"]), float(placed["scale"]), shot.sprite_entry)
+	var lodged_tip: Vector2 = lodged.position + BallistaBolt.world_offset(lodged.rotation, lodged.scale.x, shot.sprite_entry)
+	return shot.arrived and shot.struck_id < 0 and is_zero_approx(shot.visual_elevation()) and lodged.texture.resource_path.ends_with("arrow.png") and is_equal_approx(lodged.scale.x, draw_scale) and lodged_tip.distance_to(flight_tip) < 0.05 and is_equal_approx(clip_sign, expected_sign) and absf(ground_y - field.projection.project(shot.position, 0.0).y) < 0.01 and clear and int(field.lodged_shot_count()) == 1
 
 
 ## x is the arrival angle (positive travels down the screen). y is the share of
@@ -17272,7 +17738,7 @@ func _test_ranged_weapon_choice() -> void:
 	var behind := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), true)
 	var behind_sim: BattleSimulation = behind["sim"]
 	var behind_archer: BattleUnit = behind["shooter"]
-	var behind_far := _still_goblin(behind_sim, Vector2(800.0, 400.0))
+	var behind_far := _still_goblin(behind_sim, Vector2(920.0, 400.0))
 	var behind_near := _still_goblin(behind_sim, Vector2(280.0, 400.0))
 	behind_archer.target_id = behind_far.id
 	behind_sim.tick()
@@ -17372,7 +17838,7 @@ func _test_ranged_weapon_choice() -> void:
 	var loose := _park_ranged(&"archer", &"shoot", Vector2(400.0, 400.0), false)
 	var loose_sim: BattleSimulation = loose["sim"]
 	var loose_archer: BattleUnit = loose["shooter"]
-	var loose_far := _still_goblin(loose_sim, Vector2(800.0, 400.0))
+	var loose_far := _still_goblin(loose_sim, Vector2(920.0, 400.0))
 	var loose_near := _still_goblin(loose_sim, Vector2(280.0, 400.0))
 	loose_archer.target_id = loose_far.id
 	loose_sim.tick()

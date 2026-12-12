@@ -16,11 +16,11 @@ extends Control
 const ARCHER_POS := Vector2(420.0, 400.0)
 const KNIGHT_POS := Vector2(280.0, 400.0)
 const BUGS: Array[Vector2] = [
-	Vector2(900.0, 340.0),
-	Vector2(960.0, 400.0),
-	Vector2(900.0, 460.0),
+	Vector2(1040.0, 340.0),
+	Vector2(1100.0, 400.0),
+	Vector2(1040.0, 460.0),
 ]
-const HEAVY_POS := Vector2(760.0, 400.0)
+const HEAVY_POS := Vector2(900.0, 400.0)
 
 
 func _ready() -> void:

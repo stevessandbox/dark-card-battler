@@ -42,6 +42,8 @@ var flight_limit := 1.0
 var directional_clip := false
 var spin_speed := 0.0
 var visual_scale := 1.0
+## Drawn size. Zero draws at visual_scale. The tip and the collision head stay put.
+var drawn_scale := 0.0
 ## Presentation sprite copied from the profile. Empty keeps the placeholder.
 var sprite_path := ""
 var sprite_art_angle := 0.0
@@ -86,6 +88,10 @@ var status_damage := 0
 var status_duration := 0.0
 var status_interval := 1.0
 var status_slow := 0.0
+## Set when a hit actually rolls Burning or Poisoning. A miss or a killing blow leaves these clear.
+var status_checked := false
+var status_applied := false
+var status_tick := -1
 var remaining_lifetime := 0.0
 var active := true
 ## True when the shot reached its aim point. A lifetime expiry leaves this false.
