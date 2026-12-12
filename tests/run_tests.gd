@@ -192,7 +192,7 @@ func _test_data() -> void:
 	var archer := _unit(&"archer")
 	var shoot: AbilityData = _content.get_ability(&"shoot")
 	_check("archer loads as a ranged family", archer != null and archer.display_name == "Archer" and archer.max_health == 35 and archer.attack == 8 and archer.defense == 0 and is_equal_approx(archer.attack_range, 250.0) and is_equal_approx(archer.preferred_distance, 180.0) and archer.ability_ids == [&"shoot"])
-	_check("shoot is a ranged ability", shoot != null and shoot.kind == AbilityData.Kind.RANGED and is_equal_approx(shoot.cooldown, 1.8) and shoot.power == 0 and is_equal_approx(shoot.projectile_speed, 420.0))
+	_check("shoot is a ranged ability", shoot != null and shoot.kind == AbilityData.Kind.RANGED and is_equal_approx(shoot.cooldown, 1.8) and shoot.power == 0 and is_equal_approx(shoot.projectile_speed, 630.0))
 	var fresh := GameSession.new(1)
 	var vendor: VendorData = _content.get_vendor(&"camp_basic")
 	var sells_archer := false
@@ -3325,8 +3325,8 @@ func _test_melee_contact() -> void:
 	mark.move_speed = 0.0
 	var mark_health := mark.health
 	bows.tick()
-	var arrow_waiting := mark.health == mark_health and bows.projectiles.size() == 1
-	while mark.health == mark_health and bows.tick_count < 80:
+	var arrow_waiting := mark.health == mark_health and bows.projectiles.is_empty()
+	while mark.health == mark_health and bows.tick_count < 120:
 		bows.tick()
 	var throws := BattleSimulation.new(BattleSetup.ARENA)
 	var bucket := throws.add_unit(_unit(&"scumbucket"), _content.get_ability(&"sludge"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
@@ -3336,7 +3336,7 @@ func _test_melee_contact() -> void:
 	throws.tick()
 	_check(
 		"arrows and sludge still wait for their own impact, not a melee contact frame",
-		arrow_waiting and mark.health < mark_health and throws.projectiles.is_empty() and puddle.health == puddle.max_health and bucket.attack_motion_remaining > 0.0 and is_equal_approx(bow.projectile_speed, 420.0)
+		arrow_waiting and mark.health < mark_health and throws.projectiles.is_empty() and puddle.health == puddle.max_health and bucket.attack_motion_remaining > 0.0 and is_equal_approx(bow.projectile_speed, 630.0)
 	)
 
 
@@ -8654,10 +8654,11 @@ func _test_ballista_release() -> void:
 	archer.move_speed = 0.0
 	var archer_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(460.0, 280.0), archers)
 	var launched: bool = archers._launch_ranged(archer, archer_target.id)
+	var waiting: bool = launched and archers.projectiles.is_empty()
 	archers.release_armed_throw(archer.id)
 	_check(
-		"archer and scumqueen release timing is unchanged",
-		launched and archers.projectiles.size() == 1 and shoot.projectile_profile == null and queen_attack.release_frame == 13 and is_equal_approx(queen_attack.fps, 11.0) and queen_profile.release_frame == 13 and is_equal_approx(queen_profile.release_fps, 11.0) and is_equal_approx(float(queen_profile.release_frame - 1) / queen_profile.release_fps, 12.0 / 11.0)
+		"an Archer waits for the bowstring and the Scumqueen keeps her release",
+		waiting and archers.projectiles.size() == 1 and shoot.projectile_profile != null and shoot.projectile_profile.release_frame == 7 and is_equal_approx(shoot.projectile_profile.release_fps, 12.0) and is_equal_approx(float(shoot.projectile_profile.release_frame - 1) / shoot.projectile_profile.release_fps, 0.5) and is_equal_approx(shoot.projectile_profile.speed, 630.0) and queen_attack.release_frame == 13 and is_equal_approx(queen_attack.fps, 11.0) and queen_profile.release_frame == 13 and is_equal_approx(queen_profile.release_fps, 11.0) and is_equal_approx(float(queen_profile.release_frame - 1) / queen_profile.release_fps, 12.0 / 11.0)
 	)
 
 
@@ -8779,14 +8780,25 @@ func _test_ballista_combat_bolt() -> void:
 	field.begin_simulation(archers)
 	field._start_delay_remaining = 10000.0
 	var arrow: bool = archers._launch_ranged(archer, archer_target.id)
+	var held: bool = arrow and archers.projectiles.is_empty()
+	archers.release_armed_throw(archer.id)
+	var arrow_shot: Projectile = archers.projectiles[0] if archers.projectiles.size() == 1 else null
+	var flight_muzzle := Vector2.INF
+	if arrow_shot != null:
+		flight_muzzle = field._flight_muzzle(archer.id, arrow_shot)
 	await process_frame
-	var arrow_points: Array[Vector2] = field.projectile_positions()
-	var arrow_visual := Vector2.ZERO
-	var arrow_drawn := archers.projectiles.size() == 1 and arrow_points.size() == 1
-	if arrow_drawn:
-		arrow_visual = field.projection.project(archers.projectiles[0].position)
-		arrow_drawn = arrow_points[0].distance_to(arrow_visual) <= 0.01
-	var arrow_plain: bool = int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0
+	var arrow_drawn: bool = held and arrow_shot != null and int(field.flight_shot_count()) == 1 and field.flight_shot_texture(0).ends_with("arrow.png") and int(field.projectile_positions().size()) == 0
+	var arrow_plain: bool = int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0 and int(field.lodged_shot_count()) == 0
+	var arrow_lodged := false
+	if arrow_shot != null:
+		var lodge_guard := 0
+		while arrow_shot.active and lodge_guard < 80:
+			archers.tick()
+			lodge_guard += 1
+		var flight_pose: GDScript = load("res://scripts/presentation/ballista_shot_view.gd")
+		var placed: Dictionary = flight_pose.pose(arrow_shot, field.projection, flight_muzzle, arrow_shot.sprite_tail, arrow_shot.sprite_entry, arrow_shot.sprite_art_angle)
+		var ground_y: float = field.projection.project(arrow_shot.aim, 0.0).y
+		arrow_lodged = arrow_shot.arrived and int(field.flight_shot_count()) == 0 and int(field.lodged_shot_count()) == 1 and absf(float(field.lodged_shot_rotation(0)) - float(placed["rotation"])) < 0.001 and absf(float(field.lodged_shot_ground_y(0)) - ground_y) < 0.01 and int(field.ballista_dust_count()) == 0
 	var queen_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var throw_ability: AbilityData = _content.get_ability(&"scumqueen_throw")
 	var queen := queen_sim.add_unit(_unit(&"scumqueen"), throw_ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 300.0))
@@ -8803,8 +8815,8 @@ func _test_ballista_combat_bolt() -> void:
 	if glob_drawn:
 		glob_drawn = glob_points[0].distance_to(field.projection.project(queen_sim.projectiles[0].position)) <= 0.01
 	_check(
-		"archer and scumqueen projectile presentation is unchanged",
-		arrow and glob and arrow_drawn and arrow_plain and int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0 and glob_drawn and throw_ability.projectile_profile.release_frame == 13 and shoot.projectile_profile == null,
+		"the Archer arrow follows the bolt pose and the Scumqueen glob stays a mark",
+		arrow and glob and arrow_drawn and arrow_plain and arrow_lodged and int(field.ballista_flight_count()) == 0 and int(field.ballista_lodged_count()) == 0 and glob_drawn and throw_ability.projectile_profile.release_frame == 13 and shoot.projectile_profile.sprite_path.ends_with("arrow.png"),
 		"arrow %s drawn %s plain %s glob %s drawn %s flights %s lodged %s" % [arrow, arrow_drawn, arrow_plain, glob, glob_drawn, field.ballista_flight_count(), field.ballista_lodged_count()]
 	)
 	field.queue_free()
@@ -9190,7 +9202,7 @@ func _test_archer_idle() -> void:
 	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
 	_check(
 		"the Archer presentation keeps idle, a distance-synced walk, and a one-shot draw",
-		sheet != null and sheet.unit_id == &"archer" and sheet.frame_root == "res://assets/units/solace_human/archer/animations" and idle != null and idle.folder == "idle" and idle.file_prefix == "solace_archer_idle" and idle.first_frame == 1 and idle.last_frame == 9 and idle.loop and idle.loop_from_frame == 0 and is_equal_approx(idle.fps, 8.0) and walk != null and walk.folder == "walk" and walk.file_prefix == "solace_archer_walk" and walk.first_frame == 2 and walk.last_frame == 9 and walk.loop and walk.loop_from_frame == 0 and is_equal_approx(walk.fps, 9.0) and is_equal_approx(walk.stride_length, 33.0) and is_equal_approx(sheet.stride_length, 33.0) and attack != null and attack.folder == "attack" and attack.file_prefix == "solace_archer_attack" and attack.first_frame == 1 and attack.last_frame == 9 and not attack.loop and attack.release_frame == 0 and attack.contact_frame == 0 and is_equal_approx(attack.fps, 12.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"archer"), 0.75) and hit != null and hit.folder == "hit" and hit.file_prefix == "solace_archer_hit" and hit.first_frame == 1 and hit.last_frame == 9 and not hit.loop and is_equal_approx(hit.fps, 14.0) and death != null and death.folder == "death" and death.file_prefix == "solace_archer_death" and death.first_frame == 1 and death.last_frame == 9 and not death.loop and is_equal_approx(death.fps, 12.0) and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.5) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 84.0) and is_equal_approx(sheet.shadow_height, 18.0) and sheet.shadow_offset.is_equal_approx(Vector2(2.0, 3.0)) and is_equal_approx(sheet.shadow_color.a, 0.32) and is_equal_approx(sheet.melee_lunge_distance, 0.0) and is_equal_approx(sheet.stop_speed, 8.0) and knight_sheet != null and is_equal_approx(knight_sheet.stride_length, 56.0) and is_equal_approx(knight_sheet.visual_scale, 0.5)
+		sheet != null and sheet.unit_id == &"archer" and sheet.frame_root == "res://assets/units/solace_human/archer/animations" and idle != null and idle.folder == "idle" and idle.file_prefix == "solace_archer_idle" and idle.first_frame == 1 and idle.last_frame == 9 and idle.loop and idle.loop_from_frame == 0 and is_equal_approx(idle.fps, 8.0) and walk != null and walk.folder == "walk" and walk.file_prefix == "solace_archer_walk" and walk.first_frame == 2 and walk.last_frame == 9 and walk.loop and walk.loop_from_frame == 0 and is_equal_approx(walk.fps, 9.0) and is_equal_approx(walk.stride_length, 33.0) and is_equal_approx(sheet.stride_length, 33.0) and attack != null and attack.folder == "attack" and attack.file_prefix == "solace_archer_attack" and attack.first_frame == 1 and attack.last_frame == 9 and not attack.loop and attack.release_frame == 7 and attack.contact_frame == 0 and is_equal_approx(attack.fps, 12.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"archer"), 0.75) and hit != null and hit.folder == "hit" and hit.file_prefix == "solace_archer_hit" and hit.first_frame == 1 and hit.last_frame == 9 and not hit.loop and is_equal_approx(hit.fps, 14.0) and death != null and death.folder == "death" and death.file_prefix == "solace_archer_death" and death.first_frame == 1 and death.last_frame == 9 and not death.loop and is_equal_approx(death.fps, 12.0) and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.5) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 84.0) and is_equal_approx(sheet.shadow_height, 18.0) and sheet.shadow_offset.is_equal_approx(Vector2(2.0, 3.0)) and is_equal_approx(sheet.shadow_color.a, 0.32) and is_equal_approx(sheet.melee_lunge_distance, 0.0) and is_equal_approx(sheet.stop_speed, 8.0) and knight_sheet != null and is_equal_approx(knight_sheet.stride_length, 56.0) and is_equal_approx(knight_sheet.visual_scale, 0.5)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 300.0))
@@ -13275,11 +13287,17 @@ func _test_scumbucket_combat() -> void:
 	arrow_mark.attack = 0
 	arrow_mark.attack_range = 0.0
 	bows.tick()
-	bows.tick()
+	var armed_only := bows.projectiles.is_empty()
+	var release_steps := 0
+	while bows.projectiles.is_empty() and release_steps < 40:
+		bows.tick()
+		release_steps += 1
 	var arrow: Projectile = bows.projectiles[0] if bows.projectiles.size() == 1 else null
+	var launch_at := arrow.position if arrow != null else Vector2.ZERO
+	bows.tick()
 	_check(
-		"an Archer still fires one straight shot",
-		arrow != null and arrow.trajectory == Projectile.Trajectory.DIRECT and is_equal_approx(arrow.speed, 420.0) and bow.projectile_profile == null and absf(arrow.position.distance_to(Vector2(200.0, 400.0)) - 7.0) < 0.05
+		"an Archer still covers the same ground at the same speed",
+		armed_only and arrow != null and arrow.trajectory == Projectile.Trajectory.ARC and is_equal_approx(arrow.speed, 630.0) and bow.projectile_profile != null and bow.projectile_profile.release_frame == 7 and is_equal_approx(bow.projectile_profile.launch_height, 86.0) and bow.projectile_profile.sprite_muzzle == Vector2(63, -48) and is_zero_approx(bow.projectile_profile.launch_forward) and is_zero_approx(bow.projectile_profile.splash_radius) and absf(arrow.position.distance_to(launch_at) - 10.5) < 0.05
 	)
 
 	var panic := BattleSimulation.new(BattleSetup.ARENA)
@@ -13982,7 +14000,7 @@ func _test_blood_rain() -> void:
 	var shot: Projectile = bows.projectiles[0] if not bows.projectiles.is_empty() else null
 	_check(
 		"Blood Rain does not change ranged shots",
-		shot != null and is_equal_approx(shot.speed, 420.0) and is_equal_approx(archer.attack_speed_bonus, 0.0) and is_equal_approx(archer.attack_cooldown, 1.8) and is_equal_approx(bucket.projectile_speed, 0.0) and bucket.projectile_profile != null and bucket.projectile_profile.impact_damage == 6 and is_equal_approx(bucket.effective_attack_cooldown(), bucket.attack_cooldown / 1.2)
+		shot != null and is_equal_approx(shot.speed, 630.0) and is_equal_approx(archer.attack_speed_bonus, 0.0) and is_equal_approx(archer.attack_cooldown, 1.8) and is_equal_approx(bucket.projectile_speed, 0.0) and bucket.projectile_profile != null and bucket.projectile_profile.impact_damage == 6 and is_equal_approx(bucket.effective_attack_cooldown(), bucket.attack_cooldown / 1.2)
 	)
 
 
@@ -15397,7 +15415,7 @@ func _test_ranged_combat() -> void:
 	var line := _formation(&"line")
 	var shoot: AbilityData = _content.get_ability(&"shoot")
 	var sample := BattleUnit.new(0, _unit(&"archer"), shoot, BattleUnit.Team.FRIENDLY, Vector2.ZERO)
-	_check("an archer copies ranged timing and reach", is_equal_approx(sample.attack_cooldown, 1.8) and is_equal_approx(sample.projectile_speed, 420.0) and is_equal_approx(sample.preferred_distance, 180.0) and sample.ability_kind == AbilityData.Kind.RANGED and sample.max_health == 35)
+	_check("an archer copies ranged timing and reach", is_equal_approx(sample.attack_cooldown, 1.8) and is_equal_approx(sample.projectile_speed, 630.0) and is_equal_approx(sample.preferred_distance, 180.0) and sample.ability_kind == AbilityData.Kind.RANGED and sample.max_health == 35)
 
 	var melee := BattleSimulation.new(BattleSetup.ARENA)
 	var footman := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -15413,12 +15431,17 @@ func _test_ranged_combat() -> void:
 	var parked_goblin: BattleUnit = parked.units[1]
 	var parked_health := parked_goblin.health
 	parked.tick()
-	var first_shot: Projectile = parked.projectiles[0]
-	_check("a ranged attack in range launches one projectile and does not damage yet", parked.projectiles.size() == 1 and first_shot.id == 0 and first_shot.source_id == parked_archer.id and first_shot.target_id == parked_goblin.id and first_shot.active and parked_goblin.health == parked_health and is_equal_approx(parked_archer.cooldown_remaining, 1.8))
+	var armed := parked.projectiles.is_empty() and parked_goblin.health == parked_health and is_equal_approx(parked_archer.cooldown_remaining, 1.8)
+	var release_steps := 0
+	while parked.projectiles.is_empty() and release_steps < 40:
+		parked.tick()
+		release_steps += 1
+	var first_shot: Projectile = parked.projectiles[0] if parked.projectiles.size() == 1 else null
+	_check("a ranged attack in range launches one projectile and does not damage yet", armed and first_shot != null and first_shot.id == 0 and first_shot.source_id == parked_archer.id and first_shot.target_id == parked_goblin.id and first_shot.active and parked_goblin.health == parked_health)
 	var launched_at := first_shot.position
 	parked.tick()
 	var travelled := first_shot.position.distance_to(launched_at)
-	_check("a projectile moves on the fixed tick", is_equal_approx(travelled, 420.0 / 60.0) and first_shot.active and parked_goblin.health == parked_health, "moved %.3f" % travelled)
+	_check("a projectile moves on the fixed tick", is_equal_approx(travelled, 630.0 / 60.0) and first_shot.active and parked_goblin.health == parked_health, "moved %.3f" % travelled)
 	var guard := 0
 	while first_shot.active and guard < 80:
 		parked.tick()
@@ -15469,6 +15492,10 @@ func _test_ranged_combat() -> void:
 
 	var missed := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE, 1)
 	missed.tick()
+	var missed_steps := 0
+	while missed.projectiles.is_empty() and missed_steps < 40:
+		missed.tick()
+		missed_steps += 1
 	var doomed: BattleUnit = missed.units[1]
 	var witness := missed.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(500.0, 400.0))
 	_kill(missed, doomed)
@@ -15481,6 +15508,10 @@ func _test_ranged_combat() -> void:
 
 	var expired := _ranged_field(0.0, 0.0, Vector2(400.0, 400.0), Vector2(628.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 1)
 	expired.tick()
+	var expired_steps := 0
+	while expired.projectiles.is_empty() and expired_steps < 40:
+		expired.tick()
+		expired_steps += 1
 	var fading: Projectile = expired.projectiles[0]
 	fading.aim = fading.position + Vector2(400.0, 0.0)
 	fading.remaining_lifetime = 0.0001
@@ -15935,7 +15966,7 @@ func _test_ranged_attack_hold() -> void:
 	bow_mark.attack_range = 0.0
 	var bow_at := bow.position
 	bows.tick()
-	_check("an Archer stops and releases the arrow when the attack starts", bow.position == bow_at and bows.projectiles.size() == 1 and is_equal_approx(bow.attack_motion_remaining, 0.75) and is_equal_approx(bow.projectile_speed, 420.0) and is_equal_approx(bow.attack_cooldown, 1.8))
+	_check("an Archer stops and holds the draw until the bowstring releases", bow.position == bow_at and bows.projectiles.size() == 0 and is_equal_approx(bow.attack_motion_remaining, 0.75) and is_equal_approx(bow.projectile_speed, 630.0) and is_equal_approx(bow.attack_cooldown, 1.8))
 	_tick_for(bows, 0.5)
 	_check("an Archer stays still for the attack and does not shoot again", bow.position == bow_at and bows.projectiles.size() == 1 and bow.attack_motion_remaining > 0.0)
 	_tick_for(bows, 0.45)

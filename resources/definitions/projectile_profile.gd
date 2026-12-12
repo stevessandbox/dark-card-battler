@@ -53,3 +53,12 @@ enum Impact { UNIT, GROUND }
 ## 1-based attack frame that releases the shot. Zero releases immediately.
 @export var release_frame: int = 0
 @export var release_fps: float = 11.0
+## Optional flying sprite. Empty keeps the placeholder mark. The angle is the
+## painted shaft, measured from the texture's right. Tail and entry are pixels
+## from the sprite centre. Another weapon can point these at its own art.
+@export_file("*.png") var sprite_path: String = ""
+@export var sprite_art_angle: float = 0.0
+@export var sprite_tail: Vector2 = Vector2.ZERO
+@export var sprite_entry: Vector2 = Vector2.ZERO
+## Nock on the release frame, in pixels from the cell centre. Zero uses the body point.
+@export var sprite_muzzle: Vector2 = Vector2.ZERO

@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="ProjectileProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/projectile_profile.gd" id="1_profile"]
+
+[resource]
+script = ExtResource("1_profile")
+trajectory = 1
+speed = 630.0
+travel_duration = 0.0
+arc_height = 20.0
+launch_height = 86.0
+launch_forward = 0.0
+spin_speed = 0.0
+visual_scale = 0.12
+impact = 1
+impact_damage = 0
+impact_radius = 0.0
+impact_lifetime = 0.0
+splash_radius = 0.0
+splash_scale = 0.0
+knockback = 0.0
+splash_knockback = 0.0
+recoil = 0.0
+recoil_seconds = 0.5
+release_frame = 7
+release_fps = 12.0
+sprite_path = "res://assets/art/arrow.png"
+sprite_art_angle = 0.79849785
+sprite_tail = Vector2(-113, -117)
+sprite_entry = Vector2(104.63, 106.4)
+sprite_muzzle = Vector2(63, -48)

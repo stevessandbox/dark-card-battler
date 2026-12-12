@@ -1,13 +1,15 @@
-[gd_resource type="Resource" script_class="AbilityData" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="AbilityData" load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+[ext_resource type="Resource" path="res://data/projectiles/arrow.tres" id="2_arrow"]
 
 [resource]
 script = ExtResource("1_ability")
 cooldown = 1.8
 power = 0
 kind = 2
-projectile_speed = 420.0
+projectile_speed = 630.0
+projectile_profile = ExtResource("2_arrow")
 id = &"shoot"
 display_name = "Shoot"
 description = "A straight shot. It damages the aimed soldier only if that soldier is still there when the shot arrives."

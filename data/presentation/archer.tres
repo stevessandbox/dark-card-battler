@@ -33,6 +33,7 @@ first_frame = 1
 last_frame = 9
 fps = 12.0
 loop = false
+release_frame = 7
 
 [sub_resource type="Resource" id="clip_hit"]
 script = ExtResource("2_clip")

@@ -30,6 +30,12 @@ var arc_height := 0.0
 var launch_height := 0.0
 var spin_speed := 0.0
 var visual_scale := 1.0
+## Presentation sprite copied from the profile. Empty keeps the placeholder.
+var sprite_path := ""
+var sprite_art_angle := 0.0
+var sprite_tail := Vector2.ZERO
+var sprite_entry := Vector2.ZERO
+var sprite_muzzle := Vector2.ZERO
 var impact_radius := 0.0
 var impact_lifetime := 0.0
 ## Copied from the profile. Zero on either one means this shot has no splash.

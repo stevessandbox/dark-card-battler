@@ -1515,14 +1515,33 @@ func arm_projectile(unit: BattleUnit, destination: Vector2, profile: ProjectileP
 	armed.profile = profile
 	armed.target_id = target_id
 	armed.damage = profile.impact_damage if damage < 0 else damage
-	if profile.release_frame <= 1:
-		armed.remaining = 0.0
-	else:
-		armed.remaining = float(profile.release_frame - 1) / maxf(profile.release_fps, 0.01)
+	armed.remaining = _release_wait(unit, profile)
 	_armed_throws.append(armed)
 	unit_attacked.emit(unit.id, BattleUnit.NO_TARGET)
 	if armed.remaining <= 0.0:
 		_release_throw(armed)
+
+
+## Seconds until the attack clip shows its release frame.
+## The clip's own rate wins when it names the same frame, so a later fps change
+## stays lined up with the sprite. A profile with no matching clip keeps its rate.
+func _release_wait(unit: BattleUnit, profile: ProjectileProfile) -> float:
+	if profile.release_frame <= 1:
+		return 0.0
+	if unit != null and unit.data != null:
+		var source := UnitBattleSprite.presentation_for(unit.data.id)
+		if source != null:
+			var clip := source.clip(&"attack")
+			if clip != null and clip.release_frame == profile.release_frame and clip.fps > 0.0:
+				var index := maxi(mini(profile.release_frame, clip.last_frame) - clip.first_frame, 0)
+				var frame_ticks := 60.0 / clip.fps
+				if is_equal_approx(frame_ticks, round(frame_ticks)):
+					var ticks := index * int(round(frame_ticks))
+					# Counting whole ticks lands on the release frame. The float
+					# product of the same span stays a crumb above zero for one extra step.
+					return float(maxi(ticks - 1, 0)) * TICK_SECONDS
+				return float(index) / clip.fps
+	return float(profile.release_frame - 1) / maxf(profile.release_fps, 0.01)
 
 
 ## Releases the armed throw for this soldier if the animation reached its frame.
@@ -1577,6 +1596,12 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 	shot.splash_scale = 0.0 if profile == null else maxf(profile.splash_scale, 0.0)
 	shot.knockback = 0.0 if profile == null else maxf(profile.knockback, 0.0)
 	shot.splash_knockback = 0.0 if profile == null else maxf(profile.splash_knockback, 0.0)
+	if profile != null and not profile.sprite_path.is_empty():
+		shot.sprite_path = profile.sprite_path
+		shot.sprite_art_angle = profile.sprite_art_angle
+		shot.sprite_tail = profile.sprite_tail
+		shot.sprite_entry = profile.sprite_entry
+		shot.sprite_muzzle = profile.sprite_muzzle
 	_stamp_poison(shot, source_id)
 	projectiles.append(shot)
 	projectile_launched.emit(shot.id, source_id, target_id)

@@ -25,6 +25,7 @@ signal roster_clicked(unit_id: StringName)
 
 const UNIT_VIEW_SCENE: PackedScene = preload("res://scenes/battle/unit_view.tscn")
 const _BallistaShots = preload("res://scripts/presentation/ballista_shot_view.gd")
+const _FlightShots = preload("res://scripts/presentation/flight_shot_view.gd")
 
 const GROUND_COLOR := Color(0.17, 0.22, 0.17)
 const BORDER_COLOR := Color(0.32, 0.4, 0.32)
@@ -69,6 +70,7 @@ const TRIAL_IMPACT := Vector2(760.0, 385.0)
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
 var _ballista_shots
+var _flight_shots
 var _blood_rain: BloodRainView
 var _toxic_pools: ToxicPoolView
 var _victim_indicators: VictimIndicatorView
@@ -149,6 +151,11 @@ func _ready() -> void:
 	_ballista_shots.z_index = 2
 	_ballista_shots.projection = projection
 	_stage.add_child(_ballista_shots)
+	_flight_shots = _FlightShots.new()
+	_flight_shots.name = "FlightShots"
+	_flight_shots.z_index = 2
+	_flight_shots.projection = projection
+	_stage.add_child(_flight_shots)
 	_blood_rain = BloodRainView.new()
 	_blood_rain.name = "BloodRain"
 	_blood_rain.view = self
@@ -489,6 +496,7 @@ func _process(delta: float) -> void:
 		_refresh_development_range()
 	advance_battle(delta)
 	_present_ballista_shots(delta)
+	_present_flight_shots()
 
 
 ## Feeds the pre-fight delay, then the simulation. Reinforcements are refused
@@ -940,6 +948,8 @@ func _connect_simulation() -> void:
 	_simulation.projectile_resolved.connect(_on_projectile_changed)
 	_simulation.projectile_launched.connect(_on_ballista_launched)
 	_simulation.projectile_resolved.connect(_on_ballista_resolved)
+	_simulation.projectile_launched.connect(_on_flight_launched)
+	_simulation.projectile_resolved.connect(_on_flight_resolved)
 
 
 ## The campaign encounter being fought, or null when this battle is not part of
@@ -1156,6 +1166,8 @@ func _clear_views() -> void:
 	_views.clear()
 	if _ballista_shots != null:
 		_ballista_shots.clear()
+	if _flight_shots != null:
+		_flight_shots.clear()
 
 
 func _clear_scenery() -> void:
@@ -1542,6 +1554,40 @@ func tracks_ballista_projectile(projectile_id: int) -> bool:
 	return _ballista_shots != null and _ballista_shots.tracks(projectile_id)
 
 
+func tracks_flight_projectile(projectile_id: int) -> bool:
+	return _flight_shots != null and _flight_shots.tracks(projectile_id)
+
+
+func flight_shot_count() -> int:
+	if _flight_shots == null:
+		return 0
+	return _flight_shots.flight_count()
+
+
+func flight_shot_rotation(index: int) -> float:
+	return _flight_shots.flight_rotation(index)
+
+
+func flight_shot_texture(index: int) -> String:
+	if _flight_shots == null:
+		return ""
+	return _flight_shots.flight_texture(index)
+
+
+func lodged_shot_count() -> int:
+	if _flight_shots == null:
+		return 0
+	return _flight_shots.lodged_count()
+
+
+func lodged_shot_rotation(index: int) -> float:
+	return _flight_shots.lodged_rotation(index)
+
+
+func lodged_shot_ground_y(index: int) -> float:
+	return _flight_shots.lodged_ground_y(index)
+
+
 func ballista_flight_count() -> int:
 	if _ballista_shots == null:
 		return 0
@@ -1629,6 +1675,51 @@ func _on_ballista_launched(projectile_id: int, source_id: int, _target_id: int) 
 	if source_id >= 0 and source_id < _views.size() and is_instance_valid(_views[source_id]):
 		muzzle = _BallistaShots.muzzle_on(_views[source_id])
 	_ballista_shots.launch(shot, muzzle)
+
+
+func _present_flight_shots() -> void:
+	if _flight_shots == null or _simulation == null:
+		return
+	_flight_shots.projection = projection
+	_flight_shots.present(_simulation.projectiles)
+
+
+func _on_flight_launched(projectile_id: int, source_id: int, _target_id: int) -> void:
+	if _flight_shots == null or _simulation == null:
+		return
+	var shot := _projectile_by_id(projectile_id)
+	if shot == null or shot.sprite_path.is_empty():
+		return
+	_flight_shots.projection = projection
+	_flight_shots.launch(shot, _flight_muzzle(source_id, shot))
+
+
+## The nock on the shooter's release frame, in stage pixels.
+## Zero on the profile, or a missing sprite, leaves the shot on its own track.
+func _flight_muzzle(source_id: int, shot: Projectile) -> Vector2:
+	if shot.sprite_muzzle == Vector2.ZERO:
+		return Vector2.INF
+	if source_id < 0 or source_id >= _views.size() or not is_instance_valid(_views[source_id]):
+		return Vector2.INF
+	var body := _views[source_id].get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body == null:
+		return Vector2.INF
+	var pixel := shot.sprite_muzzle
+	if body.flip_h:
+		pixel.x = -pixel.x
+	return _views[source_id].position + body.position + pixel * body.scale
+
+
+func _on_flight_resolved(projectile_id: int, _target_id: int, _hit = null) -> void:
+	if _flight_shots == null or _simulation == null:
+		return
+	if not _flight_shots.tracks(projectile_id):
+		return
+	var shot := _projectile_by_id(projectile_id)
+	if shot == null:
+		return
+	_flight_shots.projection = projection
+	_flight_shots.resolve(shot)
 
 
 func _on_ballista_resolved(projectile_id: int, _target_id: int, _hit = null) -> void:
@@ -1808,7 +1899,7 @@ class HazardCanvas extends Node2D:
 			elif bomb.exploded_at >= 0.0 and simulation.elapsed - bomb.exploded_at < 0.25:
 				ground.draw_circle(self, bomb.impact, bomb.profile.explosion_radius, BattleView.BLAST_COLOR)
 		for shot in simulation.projectiles:
-			if battle.tracks_ballista_projectile(shot.id):
+			if battle.tracks_ballista_projectile(shot.id) or battle.tracks_flight_projectile(shot.id) or not shot.sprite_path.is_empty():
 				continue
 			if shot.impact == Projectile.Impact.GROUND and shot.arrived and shot.impact_elapsed >= 0.0 and simulation.elapsed - shot.impact_elapsed < 0.4:
 				var splatter := Color(0.45, 0.62, 0.16, 0.55)

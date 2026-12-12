@@ -41,16 +41,19 @@ static func muzzle_on(view: Node2D) -> Vector2:
 ## Centre, rotation, and the body point that rides the simulation track.
 ## `muzzle` is the live sprite mouth at release. An unusable muzzle leaves the
 ## tail on the simulation's own launch point.
-static func pose(shot: Projectile, ground: BattlefieldProjection, muzzle: Vector2) -> Dictionary:
+## `tail` and `entry` are texture points from the sprite centre. `art_angle` is
+## the painted shaft's angle, so a diagonal drawing still follows the tangent.
+## The defaults are the bolt, which is drawn pointing right.
+static func pose(shot: Projectile, ground: BattlefieldProjection, muzzle: Vector2, tail: Vector2 = TAIL_LOCAL, entry: Vector2 = BallistaBolt.ENTRY_LOCAL, art_angle: float = 0.0) -> Dictionary:
 	var origin := track_point(shot, ground, 0.0)
 	var correction := Vector2.ZERO
 	if muzzle.is_finite():
 		correction = muzzle - origin
 	var along := clampf(shot.progress, 0.0, 1.0)
 	var anchor: Vector2 = track_point(shot, ground, along) + correction * (1.0 - along)
-	var facing := track_angle(shot, ground, along, correction)
+	var facing := track_angle(shot, ground, along, correction) - art_angle
 	var scale := shot.visual_scale
-	var local: Vector2 = TAIL_LOCAL.lerp(BallistaBolt.ENTRY_LOCAL, along)
+	var local: Vector2 = tail.lerp(entry, along)
 	var centre: Vector2 = anchor - BallistaBolt.world_offset(facing, scale, local)
 	return {
 		"centre": centre,
