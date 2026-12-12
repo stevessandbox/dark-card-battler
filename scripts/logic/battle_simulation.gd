@@ -137,6 +137,10 @@ var bombs: Array[FireBomb] = []
 var projectiles: Array[Projectile] = []
 var _armed_throws: Array[ArmedThrow] = []
 var effects: Array[EnvironmentalEffect] = []
+## One procedural ribbon per living Slimebug. The node is the shared trail
+## prototype. Sludge patches stay in `effects` and are not these ribbons.
+const _SlimeTrail = preload("res://scripts/presentation/slime_trail.gd")
+var slime_trails: Dictionary = {}
 ## Scumqueen ids that have already spilled a toxic pool. One death, one pool.
 var _toxic_spilled: Dictionary = {}
 ## Scumqueen id -> the three Slave ids she spawned. Ids only, never unit objects.
@@ -1025,6 +1029,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.flee_panic_remaining = 0.0
 		unit.clear_poison()
 		unit.clear_status_stacks()
+		_release_slime_trail(unit.id)
 		_spill_toxic_pool(unit)
 		_alive_counts[unit.team] -= 1
 		_forget_target(unit.id)
@@ -1988,6 +1993,7 @@ func _quiet_kill(unit: BattleUnit) -> void:
 	unit.flee_remaining = 0.0
 	unit.flee_panic_remaining = 0.0
 	unit.clear_poison()
+	_release_slime_trail(unit.id)
 	_retarget(unit, BattleUnit.NO_TARGET)
 	_slave_chase.erase(unit.id)
 	_alive_counts[unit.team] -= 1
@@ -2215,6 +2221,7 @@ func tick() -> void:
 	_refresh_blood_rains()
 	_apply_effects()
 	_separate_units()
+	_advance_slime_trails()
 	_update_stuck_state(TICK_SECONDS)
 	_check_result()
 	if result != Result.ONGOING and not _result_emitted:
@@ -2335,12 +2342,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	unit.evading = _has_evade
 	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
-		if panicking:
-			_lay_slime(unit, origin)
 		return
 	if panicking:
 		_step_flee(unit, dt)
-		_lay_slime(unit, origin)
 		return
 	if _begin_invocation(unit):
 		return
@@ -3676,12 +3680,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.evading = _has_evade
 	if unit.evading:
 		_move_toward(unit, flee, dt, 1.0, 1.0)
-		if panicking:
-			_lay_slime(unit, origin)
 		return
 	if panicking:
 		_step_flee(unit, dt)
-		_lay_slime(unit, origin)
 		return
 	if _begin_invocation(unit):
 		return
@@ -3819,9 +3820,81 @@ func _travel_speed(unit: BattleUnit) -> float:
 		speed = unit.move_speed
 	elif (unit.charge_moving or unit.charge_closing) and unit.charge_pace > 0.0:
 		speed = unit.charge_pace
+	# A sludge patch keeps its own slow. A Slimebug ribbon slows by a fifth.
+	# Standing in both pays the stronger one once. They do not multiply.
+	var ground := 1.0
 	if unit.slime_slow_remaining > 0.0:
-		speed *= SLIME_SLOW_SCALE
+		ground = SLIME_SLOW_SCALE
+	var ribbon := _ribbon_scale(unit)
+	if ribbon < ground:
+		ground = ribbon
+	speed *= ground
 	return speed * (1.0 - unit.status_slow())
+
+
+## The ribbon under one living Slimebug, or null when that soldier has none.
+func slime_ribbon(unit_id: int):
+	return slime_trails.get(unit_id, null)
+
+
+func _advance_slime_trails() -> void:
+	var keep: Dictionary = {}
+	for unit in units:
+		if not unit.alive or unit.data == null or unit.data.id != SLIMEBUG_ID:
+			continue
+		var existing = slime_trails.get(unit.id, null)
+		if unit.flee_remaining > 0.0:
+			var moved := unit.position.distance_to(unit.travel_origin) > 0.35
+			if existing == null and not moved:
+				continue
+			var trail = _slime_trail_for(unit)
+			trail.follow(unit.position, TICK_SECONDS, moved)
+			keep[unit.id] = true
+		elif existing != null and is_instance_valid(existing):
+			existing.age(TICK_SECONDS)
+			if existing.station_count() == 0 and existing.bubble_count() == 0:
+				_release_slime_trail(unit.id)
+			else:
+				keep[unit.id] = true
+	var stale: Array = slime_trails.keys()
+	for unit_id in stale:
+		if not keep.has(unit_id):
+			_release_slime_trail(unit_id)
+
+
+func _slime_trail_for(unit: BattleUnit):
+	var existing = slime_trails.get(unit.id, null)
+	if existing != null and is_instance_valid(existing):
+		existing.owner_team = unit.team
+		return existing
+	var trail = _SlimeTrail.new()
+	trail.owner_team = unit.team
+	slime_trails[unit.id] = trail
+	return trail
+
+
+func _release_slime_trail(unit_id: int) -> void:
+	if not slime_trails.has(unit_id):
+		return
+	var trail = slime_trails[unit_id]
+	slime_trails.erase(unit_id)
+	if trail != null and is_instance_valid(trail):
+		trail.clear()
+		trail.queue_free()
+
+
+## 1 off every ribbon, including a trail this soldier's own team laid.
+## 0.8 when an enemy ribbon covers the point. Several ribbons do not stack.
+func _ribbon_scale(unit: BattleUnit) -> float:
+	if slime_trails.is_empty():
+		return 1.0
+	var scale := 1.0
+	for unit_id in slime_trails:
+		var trail = slime_trails[unit_id]
+		if trail == null or not is_instance_valid(trail):
+			continue
+		scale = minf(scale, trail.travel_scale(unit.team, unit.position))
+	return scale
 
 
 func _refresh_slime_slow(unit: BattleUnit, dt: float) -> void:
@@ -3923,6 +3996,8 @@ func _flee_destination(unit: BattleUnit) -> Vector2:
 	return left if left.distance_to(unit.position) >= right.distance_to(unit.position) else right
 
 
+## Kept so the old distance-spaced patches can still be built by hand.
+## Living Slimebugs no longer call this. Their ribbon is `_advance_slime_trails`.
 func _lay_slime(unit: BattleUnit, origin: Vector2) -> void:
 	if unit.data == null or unit.data.id != SLIMEBUG_ID:
 		return

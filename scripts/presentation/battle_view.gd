@@ -69,6 +69,7 @@ const TRIAL_IMPACT := Vector2(760.0, 385.0)
 @onready var _camera: Camera2D = %BattlefieldCamera
 @onready var _units_root: Node2D = %Units
 var _hazards: HazardCanvas
+var _slime_trails: Node2D
 var _ballista_shots
 var _flight_shots
 var _blood_rain: BloodRainView
@@ -145,6 +146,12 @@ func _ready() -> void:
 	# paints over bodies without climbing above the rest of the screen.
 	_hazards.z_index = 1
 	_stage.add_child(_hazards)
+	_slime_trails = Node2D.new()
+	_slime_trails.name = "SlimeTrails"
+	# Under the soldiers. Each ribbon is the shared procedural trail.
+	_slime_trails.z_index = 0
+	_stage.add_child(_slime_trails)
+	_stage.move_child(_slime_trails, 0)
 	_ballista_shots = _BallistaShots.new()
 	_ballista_shots.name = "BallistaShots"
 	# Above the soldiers and the hazard marks, still on the stage the camera frames.
@@ -519,7 +526,30 @@ func advance_battle(delta: float) -> void:
 		_blood_rain.queue_redraw()
 	if _toxic_pools != null:
 		_toxic_pools.present(_simulation.effects, projection)
+	_present_slime_trails()
 	_present_victim_indicators(delta)
+
+
+## Parents each living Slimebug ribbon under the field and projects it with the soldiers.
+func _present_slime_trails() -> void:
+	if _slime_trails == null or _simulation == null:
+		return
+	var keep: Dictionary = {}
+	for unit_id in _simulation.slime_trails:
+		var trail = _simulation.slime_trails[unit_id]
+		if trail == null or not is_instance_valid(trail):
+			continue
+		keep[trail.get_instance_id()] = true
+		if trail.get_parent() != _slime_trails:
+			_slime_trails.add_child(trail)
+		trail.projection = projection
+		trail.z_index = 0
+	var leftover: Array[Node] = []
+	for child in _slime_trails.get_children():
+		if not keep.has(child.get_instance_id()):
+			leftover.append(child)
+	for child in leftover:
+		_slime_trails.remove_child(child)
 
 
 func _present_victim_indicators(delta: float) -> void:
@@ -1168,6 +1198,9 @@ func _clear_views() -> void:
 		_ballista_shots.clear()
 	if _flight_shots != null:
 		_flight_shots.clear()
+	if _slime_trails != null:
+		for child in _slime_trails.get_children():
+			_slime_trails.remove_child(child)
 
 
 func _clear_scenery() -> void:

@@ -10,3 +10,6 @@ export/
 .DS_Store
 Thumbs.db
 .vscode/
+
+.godot/
+.import/

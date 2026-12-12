@@ -149,6 +149,7 @@ func _run() -> void:
 	_test_victim_indicator()
 	_test_slimebug_flee()
 	_test_slime_trail()
+	_test_combat_slime_ribbon()
 	await _test_battlefield_presentation()
 	await _test_battlefield_layout()
 	await _test_environment_presentation()
@@ -5037,7 +5038,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle lasts 821 ticks", sim.tick_count == 821, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 768 ticks", sim.tick_count == 768, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
@@ -14475,8 +14476,119 @@ func _test_slime_trail() -> void:
 	)
 	_check(
 		"the ribbon keeps logical ground points and the trial stays off the menu",
-		is_equal_approx(logical.x, 300.0) and is_equal_approx(logical.y, 420.0) and viewed.distance_to(projection.project(logical)) < 0.01 and host != null and FileAccess.file_exists("res://scenes/dev/slimebug_trail_test.tscn") and scene.contains("UnitView") and scene.contains("slimebug.tres") and scene.contains("follow") and scene.contains("Random") and scene.contains("KEY_LEFT") and not scene.contains("start_development_trial") and not menu.contains("slimebug_trail_test")
+		is_equal_approx(logical.x, 300.0) and is_equal_approx(logical.y, 420.0) and viewed.distance_to(projection.project(logical)) < 0.01 and host != null and FileAccess.file_exists("res://scenes/dev/slimebug_trail_test.tscn") and scene.contains("UnitView") and scene.contains("slimebug.tres") and scene.contains("follow") and scene.contains("travel_scale") and scene.contains("Random") and scene.contains("KEY_LEFT") and not scene.contains("start_development_trial") and not menu.contains("slimebug_trail_test")
 	)
+	var core: Color = trail.CORE_COLOR
+	var edge: Color = trail.EDGE_COLOR
+	var patch: Color = trail.PATCH_COLOR
+	var slow = Trail.new()
+	root.add_child(slow)
+	slow.owner_team = BattleUnit.Team.FRIENDLY
+	var lay := Vector2(100.0, 200.0)
+	slow.follow(lay, 0.05, true)
+	for _step in 20:
+		lay.x += 8.0
+		slow.follow(lay, 0.05, true)
+	var spot: Vector2 = slow.station_point(0)
+	var half: float = slow.station_half_width(0)
+	for index in slow.station_count():
+		var candidate: Vector2 = slow.station_point(index)
+		if absf(candidate.x - 160.0) < absf(spot.x - 160.0):
+			spot = candidate
+			half = slow.station_half_width(index)
+	var inside := spot + Vector2(0.0, half * 0.45)
+	var outside := spot + Vector2(0.0, half + 6.0)
+	var beside := Vector2(spot.x, spot.y + 48.0)
+	var foe: BattleUnit = BattleUnit.new(3, _unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, spot)
+	var friend: BattleUnit = BattleUnit.new(4, _unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, spot)
+	var attack_before := foe.attack
+	var cooldown_before := foe.attack_cooldown
+	var speed_before := foe.move_speed
+	var on_slime: float = slow.travel_scale(foe.team, spot)
+	var in_edge: float = slow.travel_scale(foe.team, inside)
+	var off_edge: float = slow.travel_scale(foe.team, outside)
+	var off_box: float = slow.travel_scale(foe.team, beside)
+	var friend_on: float = slow.travel_scale(friend.team, spot)
+	for _step in 20:
+		lay.x -= 8.0
+		slow.follow(lay, 0.05, true)
+	var stacked: float = slow.travel_scale(foe.team, spot)
+	var left: float = slow.travel_scale(foe.team, outside)
+	for _step in 120:
+		slow.follow(lay, 0.05, false)
+	var expired: float = slow.travel_scale(foe.team, spot)
+	var head_still: float = slow.travel_scale(foe.team, slow.head_point())
+	slow.clear()
+	var cleared: float = slow.travel_scale(foe.team, spot)
+	_check(
+		"the slime ribbon is a darker sickly yellow-green",
+		core.g < 0.34 and core.g > core.r + 0.08 and core.g > core.b + 0.08 and core.r > 0.14 and core.r > core.b + 0.06 and edge.g < 0.55 and edge.g > core.g and edge.g > edge.r and edge.g > edge.b and edge.r > edge.b + 0.1 and patch.g < 0.46 and patch.g > core.g and patch.g > patch.r and patch.g > patch.b and patch.r > patch.b
+	)
+	_check(
+		"an enemy on the ribbon loses a fifth of his walk, and overlapping slime does not stack",
+		is_equal_approx(slow.SLOW_SCALE, 0.8) and is_equal_approx(on_slime, 0.8) and is_equal_approx(in_edge, 0.8) and is_equal_approx(off_edge, 1.0) and is_equal_approx(off_box, 1.0) and is_equal_approx(stacked, 0.8) and is_equal_approx(left, 1.0) and is_equal_approx(friend_on, 1.0) and is_equal_approx(expired, 1.0) and is_equal_approx(head_still, 0.8) and is_equal_approx(cleared, 1.0) and foe.attack == attack_before and is_equal_approx(foe.attack_cooldown, cooldown_before) and is_equal_approx(foe.move_speed, speed_before) and is_equal_approx(BattleSimulation.SLIME_SLOW_SCALE, 0.6) and is_equal_approx(BattleSimulation.SLIME_SLOW_LINGER, 0.5)
+	)
+	var shape = Trail.new()
+	root.add_child(shape)
+	var zig := Vector2(40.0, 40.0)
+	shape.follow(zig, 0.05, true)
+	for _step in 6:
+		zig.x += 8.0
+		shape.follow(zig, 0.05, true)
+	for _step in 6:
+		zig.y += 8.0
+		shape.follow(zig, 0.05, true)
+	var joined: int = shape.sharp_joins()
+	var join_gaps := _trail_gaps(shape)
+	for _step in 16:
+		shape.follow(zig, 0.05, false)
+	var puddle_span: float = shape.head_radius_span()
+	var settled_stretch: float = shape.head_stretch()
+	var leaving_stretch := 1.0
+	for step in 8:
+		zig.x += 6.0
+		shape.follow(zig, 0.05, true)
+		if step == 2:
+			leaving_stretch = shape.head_stretch()
+	for _step in 20:
+		zig.x += 6.0
+		shape.follow(zig, 0.05, true)
+	var cruising_stretch: float = shape.head_stretch()
+	for _step in 40:
+		shape.follow(zig, 0.05, false)
+	var bubbled: bool = shape.bubble_count() > 0 and shape.bubble_count() <= shape.MAX_BUBBLES and shape.bubbles_contained() and shape.bubbles_finished() > 0
+	shape.clear()
+	var wiped: bool = shape.bubble_count() == 0 and shape.station_count() == 0 and shape.sharp_joins() == 0
+	var birth = Trail.new()
+	root.add_child(birth)
+	var origin := Vector2(20.0, 20.0)
+	for _step in 8:
+		birth.follow(origin, 0.05, false)
+	var born_round: float = birth.tail_radius_span()
+	for _step in 6:
+		origin.x += 8.0
+		birth.follow(origin, 0.05, true)
+	var east_tail: float = birth.tail_radius_span()
+	var south = Trail.new()
+	root.add_child(south)
+	var down := Vector2(80.0, 20.0)
+	south.follow(down, 0.05, false)
+	for _step in 6:
+		down.y += 8.0
+		south.follow(down, 0.05, true)
+	var south_tail: float = south.tail_radius_span()
+	birth.queue_free()
+	south.queue_free()
+	_check(
+		"the trail starts as a rounded blob and keeps that end in either direction",
+		born_round > 1.0 and east_tail > 0.4 and south_tail > 0.4
+	)
+	_check(
+		"sharp turns round off, the puddle stretches into the ribbon, and bubbles stay in the slime",
+		joined >= 1 and join_gaps <= shape.SAMPLE_DISTANCE + 0.05 and puddle_span > 1.0 and settled_stretch < 1.05 and leaving_stretch > 1.2 and cruising_stretch < 1.05 and bubbled and wiped
+	)
+	shape.queue_free()
+	slow.queue_free()
 	trail.queue_free()
 	wander.queue_free()
 	fading.queue_free()
@@ -14498,7 +14610,7 @@ func _test_slimebug_flee() -> void:
 	var threat := held.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
 	bug.health = 21
 	held.tick()
-	_check("a Slimebug above half health does not flee", not bug.flee_used and bug.flee_remaining == 0.0 and _slime_count(held) == 0)
+	_check("a Slimebug above half health does not flee", not bug.flee_used and bug.flee_remaining == 0.0 and _slime_count(held) == 0 and held.slime_ribbon(bug.id) == null)
 	bug.health = 20
 	held.tick()
 	_check(
@@ -14509,7 +14621,7 @@ func _test_slimebug_flee() -> void:
 	_tick_for(held, BattleSimulation.SLIME_FLEE_SECONDS - 2.0 * BattleSimulation.TICK_SECONDS)
 	_check(
 		"fleeing lasts the configured duration without attacking or dropping slime while still",
-		bug.flee_remaining > 0.0 and threat.health == health_before and _slime_count(held) == 0
+		bug.flee_remaining > 0.0 and threat.health == health_before and _slime_count(held) == 0 and held.slime_ribbon(bug.id) == null
 	)
 	held.tick()
 	var resumed := is_equal_approx(bug.flee_remaining, 0.0) and is_equal_approx(bug.flee_panic_remaining, 0.0) and bug.target_id == threat.id and threat.health == health_before
@@ -14556,37 +14668,46 @@ func _test_slimebug_flee() -> void:
 	var origin := runner.position
 	_tick_for(trail, 1.0)
 	var travelled := origin.distance_to(runner.position)
-	var patches: Array[EnvironmentalEffect] = []
-	for effect in trail.effects:
-		if effect.type == EnvironmentalEffect.Type.SLIME:
-			patches.append(effect)
-	var spaced := patches.size() == int(travelled / BattleSimulation.SLIME_PATCH_INTERVAL)
-	var left_behind := patches.size() > 1
-	for effect in patches:
-		if effect.position.x < runner.position.x - 0.5:
-			left_behind = false
+	var ribbon = trail.slime_ribbon(runner.id)
+	var behind := false
+	var head_near := false
+	var stations := 0
+	var parked := Vector2.ZERO
+	if ribbon != null:
+		stations = ribbon.station_count()
+		var head: Vector2 = ribbon.head_point()
+		head_near = head.distance_to(runner.position) < 2.0
+		if stations > 0:
+			var oldest: Vector2 = ribbon.station_point(0)
+			parked = oldest
+		for index in stations:
+			var point: Vector2 = ribbon.station_point(index)
+			if point.x > runner.position.x + 8.0:
+				behind = true
 	_check(
-		"slime is dropped by distance travelled and stays where it landed",
-		spaced and left_behind and travelled > BattleSimulation.SLIME_PATCH_INTERVAL,
-		"travelled %.2f patches %d" % [travelled, patches.size()]
+		"slime is left along the path the Slimebug actually walked",
+		ribbon != null and behind and head_near and stations > 3 and travelled > BattleSimulation.SLIME_PATCH_INTERVAL and _slime_count(trail) == 0,
+		"travelled %.2f stations %d" % [travelled, stations]
 	)
-	var frozen := patches.size()
-	var parked: Array[Vector2] = []
-	for effect in patches:
-		parked.append(effect.position)
 	runner.move_speed = 0.0
 	_tick_for(trail, 0.5)
-	var unmoved := patches.size() == frozen
-	for index in patches.size():
-		if patches[index].position.distance_to(parked[index]) > 0.01:
-			unmoved = false
-	_check("a stationary Slimebug adds no patches and old ones stay put", unmoved)
-	_tick_for(trail, BattleSimulation.SLIME_PATCH_SECONDS)
-	var expired := true
-	for effect in patches:
-		if effect.active:
-			expired = false
-	_check("slime patches expire on their own", expired)
+	var stayed := Vector2.ZERO
+	if ribbon != null and ribbon.station_count() > 0:
+		var laid: Vector2 = ribbon.station_point(0)
+		stayed = laid
+	_check(
+		"a stationary Slimebug keeps the slime where it was laid",
+		ribbon != null and stayed.distance_to(parked) < 0.01 and ribbon.head_point().distance_to(runner.position) < 2.0
+	)
+	runner.move_speed = 85.0
+	_tick_for(trail, BattleSimulation.SLIME_FLEE_SECONDS)
+	var resumed_ribbon = trail.slime_ribbon(runner.id)
+	var left_behind: bool = resumed_ribbon != null and resumed_ribbon.head_point().distance_to(runner.position) > 8.0
+	_tick_for(trail, 5.2)
+	_check(
+		"after the flee the ribbon stays on the path and then ages away",
+		left_behind and trail.slime_ribbon(runner.id) == null and runner.flee_remaining == 0.0
+	)
 
 	var wall := BattleSimulation.new(arena)
 	var pinned := wall.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(arena.position.x + 14.0, 400.0))
@@ -14616,12 +14737,13 @@ func _test_slimebug_flee() -> void:
 	dying.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(960.0, 400.0))
 	doomed.health = 12
 	_tick_for(dying, 0.6)
-	var dropped := _slime_count(dying)
+	var dropped_ribbon = dying.slime_ribbon(doomed.id)
+	var had_slime: bool = dropped_ribbon != null and dropped_ribbon.station_count() > 1
 	dying.inflict_damage(doomed, doomed.health)
 	_tick_for(dying, 0.4)
 	_check(
-		"dying during the flee stops it without removing slime already dropped",
-		not doomed.alive and doomed.flee_remaining == 0.0 and doomed.flee_panic_remaining == 0.0 and dropped > 0 and _slime_count(dying) == dropped
+		"dying during the flee removes that Slimebug's ribbon",
+		not doomed.alive and doomed.flee_remaining == 0.0 and doomed.flee_panic_remaining == 0.0 and had_slime and dying.slime_ribbon(doomed.id) == null and _slime_count(dying) == 0
 	)
 
 	var chase := BattleSimulation.new(arena)
@@ -14630,7 +14752,8 @@ func _test_slimebug_flee() -> void:
 	chaser.health = 10
 	_tick_for(chase, 0.45)
 	var fled_x: float = chaser.position.x
-	var trail_while_fleeing := _slime_count(chase) > 0 and fled_x < 640.0 and chaser.flee_remaining > 0.0 and chaser.facing.x < 0.0
+	var fleeing_ribbon = chase.slime_ribbon(chaser.id)
+	var trail_while_fleeing: bool = fleeing_ribbon != null and fleeing_ribbon.station_count() > 2 and fleeing_ribbon.head_point().distance_to(chaser.position) < 2.0 and fled_x < 640.0 and chaser.flee_remaining > 0.0 and chaser.facing.x < 0.0
 	_tick_for(chase, BattleSimulation.SLIME_FLEE_SECONDS)
 	var turned_x: float = chaser.position.x
 	_tick_for(chase, 0.35)
@@ -14766,6 +14889,130 @@ func _slime_count(sim: BattleSimulation) -> int:
 		if effect.type == EnvironmentalEffect.Type.SLIME and effect.active:
 			count += 1
 	return count
+
+
+func _test_combat_slime_ribbon() -> void:
+	print("--- combat slime ribbon ---")
+	var arena := BattleSetup.ARENA
+	var still := _harmless()
+	var foot := _unit(&"footman")
+	var bug_data := _unit(&"slimebug")
+	var field := BattleSimulation.new(arena)
+	var left := field.add_unit(bug_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 300.0))
+	var right := field.add_unit(bug_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 520.0))
+	field.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(980.0, 400.0))
+	_tick_for(field, 0.45)
+	var full_quiet: bool = field.slime_ribbon(left.id) == null and field.slime_ribbon(right.id) == null and not left.flee_used and not right.flee_used
+	left.health = 21
+	right.health = 21
+	field.tick()
+	var above_half: bool = not left.flee_used and field.slime_ribbon(left.id) == null and left.health > int(float(bug_data.max_health) * 0.5)
+	left.health = 20
+	right.health = 20
+	_tick_for(field, 1.2)
+	var left_ribbon = field.slime_ribbon(left.id)
+	var right_ribbon = field.slime_ribbon(right.id)
+	var left_head := Vector2.ZERO
+	var right_head := Vector2.ZERO
+	var left_span := 0.0
+	var right_span := 0.0
+	if left_ribbon != null:
+		left_head = left_ribbon.head_point()
+		left_span = left_head.distance_to(Vector2(240.0, 300.0))
+	if right_ribbon != null:
+		right_head = right_ribbon.head_point()
+		right_span = right_head.distance_to(Vector2(240.0, 520.0))
+	var separate: bool = left_ribbon != null and right_ribbon != null and left_ribbon != right_ribbon and absf(left_head.y - right_head.y) > 80.0 and left_span > 20.0 and right_span > 20.0 and _slime_count(field) == 0
+	var spot := Vector2.ZERO
+	var friend_spot := Vector2.ZERO
+	var on_ribbon := false
+	if left_ribbon != null and left_ribbon.station_count() > 2:
+		var count: int = left_ribbon.station_count()
+		spot = left_ribbon.station_point(0)
+		on_ribbon = left_ribbon.covers(spot)
+		friend_spot = spot
+		for index in count:
+			var point: Vector2 = left_ribbon.station_point(index)
+			if point.distance_to(spot) >= 64.0:
+				friend_spot = point
+				break
+	var foe: BattleUnit = field.add_unit(foot, _strike(), BattleUnit.Team.ENEMY, spot)
+	foe.attack = 0
+	var friend: BattleUnit = field.add_unit(bug_data, _strike(), BattleUnit.Team.FRIENDLY, friend_spot)
+	friend.attack = 0
+	var friend_on_slime: bool = left_ribbon != null and left_ribbon.covers(friend.position) and friend.position.distance_to(foe.position) > 60.0
+	var foe_from := foe.position
+	var friend_from := friend.position
+	field.tick()
+	var foe_step := foe.position.distance_to(foe_from)
+	var slow_step := foe.move_speed * 0.8 * BattleSimulation.TICK_SECONDS
+	var friend_scale: float = left_ribbon.travel_scale(friend.team, friend_from)
+	var friend_clean: bool = is_equal_approx(friend_scale, 1.0) and field.slime_ribbon(friend.id) == null and not friend.flee_used
+	foe.position = Vector2(48.0, 48.0)
+	var clear_from := foe.position
+	field.tick()
+	var clear_step := foe.position.distance_to(clear_from)
+	foe.position = spot
+	field.add_slime_patch(spot, BattleUnit.Team.FRIENDLY)
+	var stacked_from := foe.position
+	field.tick()
+	var stacked_step := foe.position.distance_to(stacked_from)
+	var doubled := foe.move_speed * 0.48 * BattleSimulation.TICK_SECONDS
+	var patch_step := foe.move_speed * BattleSimulation.SLIME_SLOW_SCALE * BattleSimulation.TICK_SECONDS
+	field.apply_poison(foe, 2, 4.0, 1.0)
+	var poisoned: bool = foe.poison_remaining > 0.0
+	field.tick()
+	var poison_held: bool = foe.poison_remaining > 0.0 and poisoned
+	for effect in field.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME:
+			effect.active = false
+	var fleeing: bool = left.flee_used and right.flee_used
+	field.inflict_damage(left, left.health)
+	var after_death = field.slime_ribbon(left.id)
+	var other = field.slime_ribbon(right.id)
+	foe.position = spot
+	foe.slime_slow_remaining = 0.0
+	var dead_from := foe.position
+	field.tick()
+	var dead_step := foe.position.distance_to(dead_from)
+	_check(
+		"a full-health Slimebug leaves no slime, and a fleeing one lays his own ribbon",
+		full_quiet and above_half and separate and on_ribbon and friend_on_slime and fleeing and friend_clean and absf(foe_step - slow_step) < 0.08,
+		"foe %.3f" % foe_step
+	)
+	_check(
+		"leaving the ribbon restores speed, and a sludge patch does not stack a second penalty",
+		absf(clear_step - foe.move_speed * BattleSimulation.TICK_SECONDS) < 0.08 and absf(stacked_step - patch_step) < 0.08 and absf(stacked_step - doubled) > 0.08 and poison_held
+	)
+	_check(
+		"death removes that ribbon and its slow, and the other Slimebug keeps his",
+		not left.alive and after_death == null and other != null and other.head_point().distance_to(right.position) < 2.0 and absf(dead_step - foe.move_speed * BattleSimulation.TICK_SECONDS) < 0.08
+	)
+	var view_script := FileAccess.get_file_as_string("res://scripts/presentation/battle_view.gd")
+	var view_scene := load("res://scenes/battle/battle_view.tscn") as PackedScene
+	var view = view_scene.instantiate()
+	root.add_child(view)
+	var shown := BattleSimulation.new(arena)
+	var walker := shown.add_unit(bug_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	walker.health = 10
+	shown.add_unit(still, null, BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	view.begin_simulation(shown)
+	view._start_delay_remaining = 0.0
+	view.advance_battle(0.4)
+	var stage: Node2D = view.get_node("Stage")
+	var layer: Node2D = stage.get_node("SlimeTrails")
+	var units: Node2D = stage.get_node("Units")
+	var presented = layer.get_child(0) if layer.get_child_count() > 0 else null
+	var under: bool = layer.get_index() < units.get_index() and presented != null and presented.z_index == 0 and presented.projection == view.projection
+	var emerged := false
+	if presented != null:
+		var head: Vector2 = presented.head_point()
+		emerged = head.distance_to(walker.position) < 2.0 and presented.tail_radius_span() > 0.4
+	_check(
+		"the battlefield draws each ribbon under the Slimebug on the shared projection",
+		view_script.contains("_present_slime_trails") and under and emerged
+	)
+	view.queue_free()
 
 
 func _test_battlefield_presentation() -> void:

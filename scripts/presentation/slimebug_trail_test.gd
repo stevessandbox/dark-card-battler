@@ -2,11 +2,16 @@ extends Control
 ## Developer view of a procedural slime ribbon on the real Slimebug.
 ##
 ## Open scenes/dev/slimebug_trail_test.tscn and run the current scene. It is
-## not on the main menu and it is not a campaign fight. The production slime
-## patches, the slow, and the Slimebug's stats are left alone.
+## not on the main menu and it is not a campaign fight. Combat uses this same
+## ribbon script. This scene still drives its own copy, and it does not change
+## the Slimebug's stats.
 ##
 ## Arrows point him. R wanders. X stops him so the head can settle. Space
 ## pauses the whole view. Restart and F5 put him back at the middle.
+##
+## An enemy footman and a friendly Slimebug pace across the field. The enemy
+## loses 20 percent of his walk while his ground point is on the ribbon.
+## The friendly does not. Attack stats are not touched. Restart clears both.
 
 
 const FIELD := Rect2(160.0, 150.0, 960.0, 430.0)
@@ -20,6 +25,7 @@ const _Trail = preload("res://scripts/presentation/slime_trail.gd")
 var _projection := BattlefieldProjection.new()
 var _unit: BattleUnit
 var _view: UnitView
+var _guests: Array[Dictionary] = []
 var _heading := Vector2.RIGHT
 var _paused := false
 var _stopped := false
@@ -32,6 +38,7 @@ func _ready() -> void:
 	_rng.seed = 17
 	_trail.z_index = 0
 	_trail.projection = _projection
+	_trail.owner_team = BattleUnit.Team.FRIENDLY
 	_pause.pressed.connect(_toggle_pause)
 	%Restart.pressed.connect(_restart)
 	%Stop.pressed.connect(_stop)
@@ -54,15 +61,13 @@ func _restart() -> void:
 	if _view != null:
 		_view.queue_free()
 		_view = null
+	_free_guests()
 	_trail.clear()
 	var data := load("res://data/units/slimebug.tres") as UnitData
 	_unit = BattleUnit.new(0, data, null, BattleUnit.Team.FRIENDLY, START)
-	_view = UnitView.new()
-	_view.name = "Slimebug"
-	_view.z_index = 1
-	_view.projection = _projection
-	add_child(_view)
-	_view.setup(_unit, _projection)
+	_view = _add_view(_unit, "Slimebug")
+	_spawn_guest(&"footman", BattleUnit.Team.ENEMY, Vector2(780.0, 200.0), Vector2.DOWN)
+	_spawn_guest(&"slimebug", BattleUnit.Team.FRIENDLY, Vector2(500.0, 200.0), Vector2.DOWN)
 	_refresh()
 
 
@@ -77,7 +82,7 @@ func _process(delta: float) -> void:
 			_heading = Vector2.from_angle(_rng.randf() * TAU)
 			_wander = _rng.randf_range(0.45, 1.15)
 	if not _stopped:
-		var step := _heading.normalized() * _unit.move_speed * delta
+		var step := _heading.normalized() * _unit.move_speed * _trail.travel_scale(_unit.team, _unit.position) * delta
 		var next := _clamp_field(_unit.position + step)
 		moving = next.distance_to(_unit.position) > 0.4
 		if moving:
@@ -86,6 +91,7 @@ func _process(delta: float) -> void:
 		else:
 			_heading = _inward(_unit.position)
 	_trail.follow(_unit.position, delta, moving)
+	_step_guests(delta)
 	_refresh()
 
 
@@ -140,6 +146,9 @@ func _toggle_pause() -> void:
 	_pause.text = "Resume" if _paused else "Pause"
 	if _view != null:
 		_view.set_process(not _paused)
+	for guest in _guests:
+		var guest_view: UnitView = guest["view"]
+		guest_view.set_process(not _paused)
 
 
 func _clamp_field(point: Vector2) -> Vector2:
@@ -158,9 +167,57 @@ func _inward(point: Vector2) -> Vector2:
 	return toward.normalized()
 
 
+func _add_view(unit: BattleUnit, view_name: String) -> UnitView:
+	var view := UnitView.new()
+	view.name = view_name
+	view.z_index = 1
+	view.projection = _projection
+	add_child(view)
+	view.setup(unit, _projection)
+	return view
+
+
+func _spawn_guest(unit_id: StringName, team: BattleUnit.Team, at: Vector2, heading: Vector2) -> void:
+	var data := load("res://data/units/%s.tres" % String(unit_id)) as UnitData
+	var unit := BattleUnit.new(_guests.size() + 1, data, null, team, at)
+	unit.facing = heading
+	var view := _add_view(unit, "Guest%d" % _guests.size())
+	_guests.append({"unit": unit, "view": view, "heading": heading})
+
+
+func _free_guests() -> void:
+	for guest in _guests:
+		var guest_view: UnitView = guest["view"]
+		if is_instance_valid(guest_view):
+			guest_view.queue_free()
+	_guests.clear()
+
+
+func _step_guests(delta: float) -> void:
+	for guest in _guests:
+		var unit: BattleUnit = guest["unit"]
+		var heading: Vector2 = guest["heading"]
+		var scale := _trail.travel_scale(unit.team, unit.position)
+		var next := _clamp_field(unit.position + heading * unit.move_speed * scale * delta)
+		if next.distance_to(unit.position) <= 0.4:
+			heading = -heading
+			guest["heading"] = heading
+		else:
+			unit.facing = next - unit.position
+			unit.position = next
+
+
+func _enemy_scale() -> float:
+	for guest in _guests:
+		var unit: BattleUnit = guest["unit"]
+		if unit.team != _trail.owner_team:
+			return _trail.travel_scale(unit.team, unit.position)
+	return 1.0
+
+
 func _refresh() -> void:
 	var mode := "paused" if _paused else ("stopped" if _stopped else ("wandering" if _random else "heading"))
-	_readout.text = "Slime trail  %s  (%.0f, %.0f)   arrows steer, R wanders, X stops, Space pauses" % [mode, _unit.position.x, _unit.position.y]
+	_readout.text = "Slime trail  %s  (%.0f, %.0f)  enemy walk %.0f%%   arrows steer, R wanders, X stops, Space pauses" % [mode, _unit.position.x, _unit.position.y, _enemy_scale() * 100.0]
 
 
 func _draw() -> void:
