@@ -141,6 +141,7 @@ func _run() -> void:
 	_test_status_icons()
 	await _test_toxic_pool()
 	_test_projectiles()
+	_test_scumbucket_projectile()
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
 	_test_hobgoblin()
@@ -13229,6 +13230,171 @@ func _test_projectiles() -> void:
 	view.queue_free()
 
 
+func _test_scumbucket_projectile() -> void:
+	print("--- scumbucket projectile ---")
+	var sludge := load("res://data/projectiles/sludge.tres") as ProjectileProfile
+	var queen := load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile
+	var sludge_ability: AbilityData = _content.get_ability(&"sludge")
+	var sheet := Image.new()
+	var loaded := sheet.load(sludge.sprite_sheet) == OK
+	var identical := loaded and _sheet_cells_match(sheet, 21, 24) and _sheet_cells_match(sheet, 21, 22)
+	var still_moving := loaded and not _sheet_cells_match(sheet, 20, 21) and not _sheet_cells_match(sheet, 0, 6)
+	_check(
+		"the bone sheet is 5 by 5, frames 0 to 6 flutter, and frame 21 is the still rag",
+		loaded and sheet.get_width() == 1280 and sheet.get_height() == 1280 and sludge.sprite_sheet_columns == 5 and sludge.sprite_sheet_rows == 5 and sludge.sheet_loop_start == 0 and sludge.sheet_loop_count == 7 and sludge.sheet_settle_start == 7 and sludge.sheet_settle_count == 15 and identical and still_moving and sludge.impact_damage == 6 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0) and is_equal_approx(sludge.visual_scale, 1.15) and is_equal_approx(sludge.drawn_scale, 0.28 * 0.85) and sludge_ability.poison_chance == 0.0 and sludge_ability.poison_damage == 0 and queen.sprite_sheet.is_empty() and queen.release_frame == 13 and queen.impact == ProjectileProfile.Impact.UNIT
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(sim)
+	var first := sim.launch_projectile(Vector2(180.0, 280.0), Vector2(640.0, 460.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var second := sim.launch_projectile(Vector2(180.0, 520.0), Vector2(700.0, 300.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var Shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var view = Flights.new()
+	root.add_child(view)
+	var ground := BattlefieldProjection.new()
+	view.projection = ground
+	view.launch(first)
+	view.launch(second)
+	var flying: Array = [first, second]
+	var size := Vector2i(1280, 1280)
+	var step := 1.0 / float(Flights.SHEET_FPS)
+	view.present(flying, 0.0)
+	var looped: bool = view.flight_count() == 2 and view.flight_region(0) == Flights.sheet_region(5, 5, 0, size) and view.flight_region(1) == view.flight_region(0)
+	for index in 6:
+		view.present(flying, step)
+		if view.flight_region(0) != Flights.sheet_region(5, 5, index + 1, size) or view.flight_region(1) != view.flight_region(0):
+			looped = false
+	view.present(flying, step)
+	if view.flight_region(0) != Flights.sheet_region(5, 5, 0, size):
+		looped = false
+	first.speed = 40.0
+	second.speed = 900.0
+	first.progress = 0.22
+	second.progress = 0.78
+	var before: Rect2 = view.flight_region(0)
+	view.present(flying, 0.0)
+	var independent: bool = view.flight_region(0) == before and view.flight_region(1) == before and view.flight_position(0).distance_to(view.flight_position(1)) > 20.0
+	var aimed: bool = _bone_on_track(view, 0, first, ground, 0) and _bone_on_track(view, 1, second, ground, 0)
+	first.progress = 0.55
+	view.present(flying, 0.0)
+	aimed = aimed and _bone_on_track(view, 0, first, ground, 0) and absf(angle_difference(view.flight_rotation(0), float(Shots.track_angle(first, ground, first.progress, Vector2.ZERO)) - float(Flights.bone_angle(0)))) < 0.001
+	_check(
+		"the airborne rag loops on the flight tangent and ignores how fast the shot moves",
+		looped and independent and aimed and is_equal_approx(view.flight_scale(0), 0.28 * 0.85)
+	)
+	first.progress = first.flight_limit
+	first.position = first.origin.lerp(first.aim, first.flight_limit)
+	view.present(flying, 0.0)
+	var landed_bone: Vector2 = _bone_world(view, 0, 0)
+	first.active = false
+	first.arrived = true
+	first.hit = false
+	view.present(flying, 0.0)
+	var opened: bool = view.flight_count() == 1 and view.debris_count() == 1 and view.debris_region(0) == Flights.sheet_region(5, 5, 7, size) and view.debris_parent_name() == "SludgeDebris" and is_equal_approx(view.debris_scale(0), 0.28 * 0.85)
+	var planted_at: Vector2 = view.debris_position(0)
+	var planted_turn: float = view.debris_rotation(0)
+	var settled_bone: Vector2 = _debris_bone(view, 0, 7)
+	var continuous: bool = settled_bone.distance_to(landed_bone) < 0.05
+	var planted: bool = true
+	for _frame in 14:
+		view.present(flying, step)
+		if view.debris_position(0).distance_to(planted_at) > 0.01 or absf(angle_difference(view.debris_rotation(0), planted_turn)) > 0.0001:
+			planted = false
+	var held: bool = planted and view.debris_count() == 1 and view.debris_region(0) == Flights.sheet_region(5, 5, 21, size)
+	first.position += Vector2(90.0, 40.0)
+	view.present(flying, step)
+	held = held and view.debris_region(0) == Flights.sheet_region(5, 5, 21, size) and view.debris_position(0).distance_to(planted_at) < 0.01 and absf(angle_difference(view.debris_rotation(0), planted_turn)) < 0.0001
+	var on_impact: bool = true
+	view.present(flying, sludge.impact_lifetime)
+	var expired: bool = view.debris_count() == 0 and view.flight_count() == 1
+	_check(
+		"a miss plays the collapse once, then the rag stays on the impact until it expires",
+		opened and continuous and held and on_impact and expired
+	)
+	second.active = false
+	second.arrived = true
+	second.hit = true
+	view.present(flying, 0.0)
+	_check("a hit removes the rag and leaves no ground debris", view.flight_count() == 0 and view.debris_count() == 0 and view.lodged_count() == 0)
+	view.queue_free()
+	var strike := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(strike)
+	var victim := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(640.0, 400.0), strike)
+	var health_before := victim.health
+	var thrown := strike.launch_projectile(Vector2(200.0, 400.0), victim.position, BattleUnit.Team.FRIENDLY, -1, victim.id, sludge, 0)
+	var guard := 0
+	while thrown.active and guard < 80:
+		strike.tick()
+		guard += 1
+	var patch: bool = strike.effects.size() == 1 and strike.effects[0].type == EnvironmentalEffect.Type.SLIME and not strike.effects[0].show_visual and is_equal_approx(strike.effects[0].radius, sludge.impact_radius) and strike.effects[0].remaining > sludge.impact_lifetime - 0.05
+	_check(
+		"a landed sludge shot still deals 6 damage and slows, without changing the patch",
+		thrown.hit and thrown.arrived and victim.health == health_before - sludge.impact_damage and patch and is_equal_approx(victim.slime_slow_remaining, BattleSimulation.SLIME_SLOW_LINGER) and is_equal_approx(BattleSimulation.SLIME_SLOW_SCALE, 0.6),
+		"hit %s health %d effects %d slow %.3f" % [thrown.hit, victim.health, strike.effects.size(), victim.slime_slow_remaining]
+	)
+	var miss := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(miss)
+	var missed := miss.launch_projectile(Vector2(200.0, 400.0), Vector2(640.0, 400.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var miss_view = Flights.new()
+	root.add_child(miss_view)
+	miss_view.projection = BattlefieldProjection.new()
+	miss_view.launch(missed)
+	var missed_shots: Array = [missed]
+	var miss_guard := 0
+	while missed.active and miss_guard < 80:
+		miss.tick()
+		miss_view.present(missed_shots, BattleSimulation.TICK_SECONDS)
+		miss_guard += 1
+	var legacy := miss.add_slime_patch(Vector2(80.0, 200.0), BattleUnit.Team.FRIENDLY)
+	var missed_patch: bool = not missed.hit and missed.arrived and miss.effects.size() == 2 and not miss.effects[0].show_visual and legacy.show_visual and miss.effects[0].type == EnvironmentalEffect.Type.SLIME and miss_view.debris_count() == 1 and miss_view.flight_count() == 0
+	var third := miss.launch_projectile(Vector2(180.0, 260.0), Vector2(520.0, 260.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	var fourth := miss.launch_projectile(Vector2(180.0, 560.0), Vector2(560.0, 560.0), BattleUnit.Team.FRIENDLY, -1, -1, sludge, 0)
+	miss_view.launch(third)
+	miss_view.launch(fourth)
+	miss_view.present([missed, third, fourth], 0.0)
+	_check(
+		"a miss keeps the slime patch, and two further shots fly on their own",
+		missed_patch and miss_view.flight_count() == 2 and miss_view.debris_count() == 1 and miss_view.flight_position(0).distance_to(miss_view.flight_position(1)) > 20.0
+	)
+	miss_view.queue_free()
+
+
+func _sheet_cells_match(image: Image, left: int, right: int) -> bool:
+	var cell := 256
+	for y in cell:
+		for x in cell:
+			var first := image.get_pixel((left % 5) * cell + x, int(float(left) / 5.0) * cell + y)
+			var second := image.get_pixel((right % 5) * cell + x, int(float(right) / 5.0) * cell + y)
+			if first != second:
+				return false
+	return true
+
+
+func _bone_world(view, index: int, frame: int) -> Vector2:
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var centre: Vector2 = view.flight_position(index)
+	var facing: float = view.flight_rotation(index)
+	var scale: float = view.flight_scale(index)
+	return centre + Flights.bone_offset(frame).rotated(facing) * scale
+
+
+func _debris_bone(view, index: int, frame: int) -> Vector2:
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var centre: Vector2 = view.debris_position(index)
+	var facing: float = view.debris_rotation(index)
+	return centre + Flights.bone_offset(frame).rotated(facing) * view.debris_scale(index)
+
+
+func _bone_on_track(view, index: int, shot: Projectile, ground: BattlefieldProjection, frame: int) -> bool:
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var Shots = load("res://scripts/presentation/ballista_shot_view.gd")
+	var track: Vector2 = Shots.track_point(shot, ground, shot.progress)
+	var tangent: float = Shots.track_angle(shot, ground, shot.progress, Vector2.ZERO)
+	var facing: float = view.flight_rotation(index)
+	var bone: Vector2 = _bone_world(view, index, frame)
+	return bone.distance_to(track) < 0.05 and absf(angle_difference(facing, tangent - Flights.bone_angle(frame))) < 0.001
+
+
 func _test_scumbucket_hop() -> void:
 	print("--- scumbucket hop ---")
 	var sheet := load("res://data/presentation/scumbucket.tres") as UnitPresentation
@@ -15911,6 +16077,52 @@ func _test_defined_trial_session() -> void:
 		"the goblin field trial launches through the battle view and stays out of the campaign",
 		field_game.name == "Game" and field_view.running_trial() == &"goblin_field" and field_knights == 1 and field_bugs == 4 and field_buckets == 3 and field_foes == 5 and field_sprites == 13 and not field_game.get_node("%Roster").visible and _gm().development_trial == &"goblin_field" and _gm().session.army.get_owned(&"scumbucket") == 0 and _gm().session.campaign.get_current_node() == null and _gm().session.campaign.region == null
 	)
+	field_view.set_process(false)
+	field_view._start_delay_remaining = 0.0
+	var thrower: BattleUnit = null
+	for unit in field_sim.units:
+		if unit.data.id == &"scumbucket" and unit.alive:
+			thrower = unit
+			break
+	var thrown_profile := load("res://data/projectiles/sludge.tres") as ProjectileProfile
+	var throw_aims: Array[Vector2] = [Vector2(700.0, 140.0), Vector2(700.0, 620.0), Vector2(900.0, 160.0)]
+	for aim in throw_aims:
+		field_sim.launch_projectile(thrower.position, aim, thrower.team, thrower.id, -1, thrown_profile, 0)
+	var thrown_seen: Dictionary = {}
+	var field_slowed := false
+	var rags: Dictionary = {}
+	var rags_still := true
+	var Flights = load("res://scripts/presentation/flight_shot_view.gd")
+	var rag_size := Vector2i(1280, 1280)
+	var rest_cell: Rect2 = Flights.sheet_region(5, 5, 21, rag_size)
+	for _step in 360:
+		field_view.advance_battle(BattleSimulation.TICK_SECONDS)
+		field_view._present_flight_shots(BattleSimulation.TICK_SECONDS)
+		for shot in field_sim.projectiles:
+			if shot.arrived and shot.sprite_sheet == thrown_profile.sprite_sheet:
+				thrown_seen[shot.id] = true
+		for unit in field_sim.units:
+			if unit.slime_slow_remaining > 0.0:
+				field_slowed = true
+		var shots = field_view._flight_shots
+		for index in shots.debris_count():
+			if shots.debris_region(index) != rest_cell:
+				continue
+			var rag_id := int(shots.debris_id(index))
+			var rag_at: Vector2 = shots.debris_position(index)
+			if rags.has(rag_id) and rag_at.distance_to(rags[rag_id]) > 0.01:
+				rags_still = false
+			rags[rag_id] = rag_at
+	var hidden_muck := true
+	for effect in field_sim.effects:
+		if effect.type == EnvironmentalEffect.Type.SLIME and effect.show_visual:
+			hidden_muck = false
+	_check(
+		"consecutive Scumbucket throws on the goblin field leave a still rag and keep the slow",
+		thrower != null and thrown_seen.size() >= 3 and rags.size() >= 3 and rags_still and hidden_muck and field_slowed,
+		"throws %d rags %d still %s muck %s slow %s" % [thrown_seen.size(), rags.size(), rags_still, hidden_muck, field_slowed]
+	)
+	field_view.set_process(true)
 	field_game.get_node("%RestartButton").pressed.emit()
 	await process_frame
 	var field_again: BattleSimulation = field_view.get_simulation()
@@ -16228,8 +16440,8 @@ func _test_fire_arrow() -> void:
 			aimed = false
 	view.present(flying, step)
 	var pace: bool = view.flight_region(2) == view.flight_region(3) and view.flight_region(2) == Flights.sheet_region(5, 5, 1, size)
-	var plain_bolt: bool = not normal.sprite_path.is_empty() and view.flight_texture(4).ends_with("arrow.png") and view.flight_region(4) == Rect2() and is_equal_approx(view.flight_scale(4), 0.12 * 1.1)
-	var poison_bolt: bool = view.flight_texture(5).ends_with("poison_arrow.png") and view.flight_region(5) == Rect2() and is_equal_approx(view.flight_scale(5), 0.12 * 1.1)
+	var plain_bolt: bool = not normal.sprite_path.is_empty() and view.flight_texture(4).ends_with("arrow.png") and view.flight_region(4) == Rect2() and 		is_equal_approx(view.flight_scale(4), 0.12 * 1.21)
+	var poison_bolt: bool = view.flight_texture(5).ends_with("poison_arrow.png") and view.flight_region(5) == Rect2() and is_equal_approx(view.flight_scale(5), 0.12 * 1.21)
 	_check(
 		"a fire bolt plays all 25 frames on the flight tangent without moving its tip",
 		played and stayed and aimed and pace and plain_bolt and poison_bolt and view.flight_texture(0).ends_with("fire_arrow.png")
@@ -16254,15 +16466,15 @@ func _test_fire_arrow() -> void:
 	var bow_placed: Dictionary = Shots.pose(bow_shot, ground, Vector2.INF, bow_shot.sprite_tail, bow_shot.sprite_entry, bow_shot.sprite_art_angle)
 	var bow_index := 4
 	_check(
-		"Crossbowman bolts draw a tenth larger around the same tip, and an Archer arrow does not",
-		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.1) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_zero_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale) and is_zero_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.132) and is_equal_approx(venom.drawn_scale, 0.132) and is_equal_approx(down.speed, 630.0)
+		"Crossbowman bolts draw 21 percent above visual scale around the same tip, and an Archer arrow does not",
+		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.21) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_equal_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale, 0.28 * 0.85) and is_zero_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.12 * 1.21) and is_equal_approx(venom.drawn_scale, 0.12 * 1.21) and is_equal_approx(down.speed, 630.0)
 	)
 	view.queue_free()
 
 
 func _bolt_tip_held(view, index: int, placed: Dictionary, shot: Projectile) -> bool:
 	var draw: float = view.flight_scale(index)
-	if not is_equal_approx(draw, float(placed["scale"]) * 1.1):
+	if not is_equal_approx(draw, float(placed["scale"]) * 1.21):
 		return false
 	var expected: Vector2 = placed["centre"] + BallistaBolt.world_offset(float(placed["rotation"]), float(placed["scale"]), shot.sprite_entry)
 	var shown: Vector2 = view.flight_position(index) + BallistaBolt.world_offset(view.flight_rotation(index), draw, shot.sprite_entry)

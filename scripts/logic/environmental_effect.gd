@@ -23,6 +23,8 @@ var move_scale := 1.0
 ## Team that dropped a slime patch. That team is not slowed by it.
 var owner_team := -1
 var active := false
+## False when another presentation draws this patch. The slow still applies.
+var show_visual := true
 ## Tick the effect was created. It does not damage on that tick.
 var born_tick := -1
 var _damaged_on: Dictionary = {}

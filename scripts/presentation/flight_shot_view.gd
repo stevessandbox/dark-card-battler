@@ -3,19 +3,27 @@ extends Node2D
 ##
 ## The simulation owns the flight. This node poses that art with the same
 ## track, tangent, and ground clip as a Ballista bolt. A miss keeps the sprite
-## lodged in the ground. A body hit removes it. It does not spawn dust, debris,
-## or a splash mark. The texture comes from the shot, so a later weapon can
-## reuse this without the Archer's arrow.
+## lodged in the ground. A body hit removes it. A ground shot that names a
+## settling range plays that range once and holds the last cell until its
+## impact lifetime ends. The texture comes from the shot, so a later weapon
+## can reuse this without the Archer's arrow.
 
 
 const _BoltView = preload("res://scripts/presentation/ballista_shot_view.gd")
 const CLIP_SHADER := "res://scripts/presentation/ballista_ground_clip.gdshader"
 ## Playback of a projectile sheet. Independent of how fast the shot travels.
 const SHEET_FPS := 12.0
+## Bone-and-cloth sheet. The bone centre of each cell, and the painted shaft
+## angle, keep the bone on the flight tangent while the cloth changes cell.
+const BONE_SHEET := "res://assets/units/goblin/scumbucket/source/scumbucket_projectile.png"
 
 var projection: BattlefieldProjection
 var _flights: Array[Dictionary] = []
 var _lodged: Array[Sprite2D] = []
+var _debris: Array[Dictionary] = []
+var _debris_host: Node2D
+static var _bone_offsets: Array[Vector2] = []
+static var _bone_angles: Array[float] = []
 
 
 func clear() -> void:
@@ -26,8 +34,16 @@ func clear() -> void:
 	for lodged in _lodged:
 		if is_instance_valid(lodged):
 			lodged.queue_free()
+	for record in _debris:
+		var pile: Node = record["node"]
+		if is_instance_valid(pile):
+			pile.queue_free()
 	_flights.clear()
 	_lodged.clear()
+	_debris.clear()
+	if _debris_host != null and is_instance_valid(_debris_host):
+		_debris_host.queue_free()
+		_debris_host = null
 
 
 func tracks(projectile_id: int) -> bool:
@@ -72,6 +88,20 @@ func resolve(shot: Projectile) -> void:
 	flying.queue_free()
 
 
+## A body hit, or a ground hit, drops the flying sprite and leaves no rag.
+## A ground miss with a settling range plays that range. Anything else lodges.
+func complete(shot: Projectile) -> void:
+	if shot == null or not tracks(shot.id):
+		return
+	if shot.struck_id >= 0 or (shot.hit and _has_settle(shot)):
+		release(shot)
+		return
+	if _has_settle(shot) and shot.arrived and not shot.hit:
+		_begin_debris(shot)
+		return
+	resolve(shot)
+
+
 ## A body hit is spent. The sprite goes with it. A miss still uses resolve().
 func release(shot: Projectile) -> void:
 	if shot == null:
@@ -95,15 +125,14 @@ func present(shots: Array, delta: float = 0.0) -> void:
 				record["elapsed"] = float(record["elapsed"]) + maxf(delta, 0.0)
 			_pose(record, shot)
 			index += 1
-		elif shot != null and shot.struck_id >= 0:
-			release(shot)
 		elif shot != null:
-			resolve(shot)
+			complete(shot)
 		else:
 			var node: Node = record["node"]
 			if is_instance_valid(node):
 				node.queue_free()
 			_flights.remove_at(index)
+	_advance_debris(delta)
 
 
 func flight_count() -> int:
@@ -178,15 +207,22 @@ func lodged_ground_y(index: int) -> float:
 func _pose(record: Dictionary, shot: Projectile) -> void:
 	var sprite: Sprite2D = record["node"]
 	var muzzle: Vector2 = record["muzzle"] if record.has("muzzle") else Vector2.INF
-	var placed: Dictionary = _BoltView.pose(shot, projection, muzzle, shot.sprite_tail, shot.sprite_entry, shot.sprite_art_angle)
+	var frame := _shown_frame(record, shot)
+	var art := shot.sprite_art_angle
+	var pivot := Vector2.ZERO
+	if _uses_bone(shot):
+		art = bone_angle(frame)
+		pivot = bone_offset(frame)
+	var placed: Dictionary = _BoltView.pose(shot, projection, muzzle, shot.sprite_tail, shot.sprite_entry, art)
 	var flight_scale := float(placed["scale"])
 	var draw_scale := shot.drawn_scale if shot.drawn_scale > 0.0 else flight_scale
-	sprite.position = centre_around_tip(placed["centre"], placed["rotation"], flight_scale, draw_scale, shot.sprite_entry)
-	sprite.rotation = placed["rotation"]
+	var facing := float(placed["rotation"])
+	sprite.position = centre_around_tip(placed["centre"], facing, flight_scale, draw_scale, shot.sprite_entry)
+	sprite.position -= pivot.rotated(facing) * draw_scale
+	sprite.rotation = facing
 	sprite.scale = Vector2(draw_scale, draw_scale)
 	sprite.visible = true
 	if _has_sheet(shot) and sprite.texture != null:
-		var frame := _sheet_index(float(record["elapsed"]), shot)
 		var size := Vector2i(sprite.texture.get_width(), sprite.texture.get_height())
 		sprite.region_rect = sheet_region(shot.sprite_sheet_columns, shot.sprite_sheet_rows, frame, size)
 
@@ -208,7 +244,167 @@ func _sheet_index(elapsed: float, shot: Projectile) -> int:
 	var count := shot.sprite_sheet_columns * shot.sprite_sheet_rows
 	if count <= 1:
 		return 0
-	return posmod(int(floor(elapsed * SHEET_FPS + 0.0001)), count)
+	var loop_count := shot.sheet_loop_count if shot.sheet_loop_count > 0 else count
+	var start := clampi(shot.sheet_loop_start, 0, count - 1)
+	loop_count = mini(loop_count, count - start)
+	if loop_count <= 1:
+		return start
+	return start + posmod(int(floor(elapsed * SHEET_FPS + 0.0001)), loop_count)
+
+
+func _shown_frame(record: Dictionary, shot: Projectile) -> int:
+	if bool(record.get("settling", false)):
+		var span := maxi(shot.sheet_settle_count, 1)
+		var index := mini(int(floor(float(record["elapsed"]) * SHEET_FPS + 0.0001)), span - 1)
+		return shot.sheet_settle_start + index
+	return _sheet_index(float(record["elapsed"]), shot)
+
+
+func _has_settle(shot: Projectile) -> bool:
+	return _has_sheet(shot) and shot.sheet_settle_start >= 0 and shot.sheet_settle_count > 0
+
+
+func _uses_bone(shot: Projectile) -> bool:
+	return shot != null and shot.sprite_sheet == BONE_SHEET
+
+
+func debris_count() -> int:
+	return _debris.size()
+
+
+func debris_position(index: int) -> Vector2:
+	return (_debris[index]["node"] as Sprite2D).position
+
+
+func debris_rotation(index: int) -> float:
+	return (_debris[index]["node"] as Sprite2D).rotation
+
+
+func debris_scale(index: int) -> float:
+	return (_debris[index]["node"] as Sprite2D).scale.x
+
+
+func debris_id(index: int) -> int:
+	return int(_debris[index]["id"])
+
+
+func debris_region(index: int) -> Rect2:
+	var sprite := _debris[index]["node"] as Sprite2D
+	if not sprite.region_enabled:
+		return Rect2()
+	return sprite.region_rect
+
+
+func debris_parent_name() -> String:
+	if _debris.is_empty():
+		return ""
+	var sprite: Node = _debris[0]["node"]
+	if sprite.get_parent() == null:
+		return ""
+	return sprite.get_parent().name
+
+
+## Cell offset of the bone centre, and the painted shaft angle.
+## Both come from the sheet, so the cloth can move without dragging the bone.
+static func bone_offset(frame: int) -> Vector2:
+	_prepare_bone()
+	return _bone_offsets[clampi(frame, 0, _bone_offsets.size() - 1)]
+
+
+static func bone_angle(frame: int) -> float:
+	_prepare_bone()
+	return _bone_angles[clampi(frame, 0, _bone_angles.size() - 1)]
+
+
+static func _prepare_bone() -> void:
+	if not _bone_offsets.is_empty():
+		return
+	var offsets: Array[Vector2] = [
+		Vector2(-0.4, -17.8), Vector2(-0.2, -21.5), Vector2(0.0, -25.7), Vector2(-0.9, -29.0), Vector2(1.2, -33.7),
+		Vector2(3.1, -36.7), Vector2(3.4, -37.1), Vector2(0.8, -36.1), Vector2(3.2, -34.8), Vector2(4.4, -30.8),
+		Vector2(6.9, -24.6), Vector2(7.4, -15.9), Vector2(4.1, 30.3), Vector2(-3.3, 26.2), Vector2(1.6, 24.3),
+		Vector2(9.1, 27.9), Vector2(9.3, 38.7), Vector2(9.0, 36.4), Vector2(6.7, 38.5), Vector2(5.9, 38.5),
+		Vector2(8.1, 38.4), Vector2(8.2, 38.4), Vector2(8.2, 38.4), Vector2(8.2, 38.4), Vector2(8.2, 38.4),
+	]
+	var degrees: Array[float] = [
+		-23.0, -24.9, -25.7, -26.2, -25.2, -23.5, -21.1, -17.2, -12.6, -7.1,
+		-2.7, 1.4, 1.7, -2.7, -5.4, -5.6, -6.2, -5.8, -5.8, -5.8, -5.7, -5.6, -5.6, -5.6, -5.6,
+	]
+	for index in offsets.size():
+		_bone_offsets.append(offsets[index])
+		_bone_angles.append(deg_to_rad(degrees[index]))
+
+
+func _begin_debris(shot: Projectile) -> void:
+	var record := _record(shot.id)
+	if record.is_empty():
+		return
+	var sprite: Sprite2D = record["node"]
+	var host := _ensure_debris_host()
+	if host != null and sprite.get_parent() != host:
+		sprite.reparent(host, true)
+	sprite.z_index = 0
+	record["shot"] = shot
+	record["elapsed"] = 0.0
+	record["settling"] = true
+	record["held"] = false
+	record["life"] = shot.impact_lifetime
+	_drop(shot.id)
+	_debris.append(record)
+	# One pose, at the impact. Later frames only change the cell.
+	_pose(record, shot)
+
+
+func _advance_debris(delta: float) -> void:
+	var index := 0
+	while index < _debris.size():
+		var record: Dictionary = _debris[index]
+		var shot: Projectile = record["shot"]
+		record["elapsed"] = float(record["elapsed"]) + maxf(delta, 0.0)
+		var life := float(record["life"])
+		if life <= 0.0:
+			life = float(maxi(shot.sheet_settle_count, 1)) / SHEET_FPS
+		if float(record["elapsed"]) >= life:
+			var node: Node = record["node"]
+			if is_instance_valid(node):
+				node.queue_free()
+			_debris.remove_at(index)
+			continue
+		if shot != null and is_instance_valid(record["node"]) and not bool(record.get("held", false)):
+			var frame := _shown_frame(record, shot)
+			_show_frame(record["node"], shot, frame)
+			var last := shot.sheet_settle_start + shot.sheet_settle_count - 1
+			if frame >= last:
+				record["held"] = true
+		index += 1
+
+
+func _ensure_debris_host() -> Node2D:
+	if _debris_host != null and is_instance_valid(_debris_host):
+		return _debris_host
+	var stage := get_parent()
+	if stage == null:
+		return null
+	_debris_host = Node2D.new()
+	_debris_host.name = "SludgeDebris"
+	# With the ground pools: after the battlefield fill, before the soldiers.
+	_debris_host.z_index = 0
+	stage.add_child(_debris_host)
+	stage.move_child(_debris_host, 0)
+	return _debris_host
+
+
+func _exit_tree() -> void:
+	if _debris_host != null and is_instance_valid(_debris_host):
+		_debris_host.queue_free()
+		_debris_host = null
+
+
+func _show_frame(sprite: Sprite2D, shot: Projectile, frame: int) -> void:
+	if sprite.texture == null:
+		return
+	var size := Vector2i(sprite.texture.get_width(), sprite.texture.get_height())
+	sprite.region_rect = sheet_region(shot.sprite_sheet_columns, shot.sprite_sheet_rows, frame, size)
 
 
 func _has_sheet(shot: Projectile) -> bool:

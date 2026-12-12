@@ -1752,10 +1752,7 @@ func _on_flight_resolved(projectile_id: int, _target_id: int, _hit = null) -> vo
 	if shot == null:
 		return
 	_flight_shots.projection = projection
-	if shot.struck_id >= 0:
-		_flight_shots.release(shot)
-		return
-	_flight_shots.resolve(shot)
+	_flight_shots.complete(shot)
 
 
 func _on_ballista_resolved(projectile_id: int, _target_id: int, _hit = null) -> void:
@@ -1910,6 +1907,8 @@ class HazardCanvas extends Node2D:
 			elif effect.type == EnvironmentalEffect.Type.TOXIC_POOL:
 				pass
 			elif effect.type == EnvironmentalEffect.Type.SLIME:
+				if not effect.show_visual:
+					continue
 				var life := 1.0 if effect.duration <= 0.0 else clampf(effect.remaining / effect.duration, 0.0, 1.0)
 				var blob := BattleView.SLIME_COLOR
 				blob.a = 0.35 + 0.4 * life

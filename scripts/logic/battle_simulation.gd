@@ -1696,6 +1696,10 @@ func launch_projectile(from: Vector2, destination: Vector2, team: BattleUnit.Tea
 		shot.sprite_sheet = profile.sprite_sheet
 		shot.sprite_sheet_columns = maxi(profile.sprite_sheet_columns, 0)
 		shot.sprite_sheet_rows = maxi(profile.sprite_sheet_rows, 0)
+		shot.sheet_loop_start = maxi(profile.sheet_loop_start, 0)
+		shot.sheet_loop_count = maxi(profile.sheet_loop_count, 0)
+		shot.sheet_settle_start = profile.sheet_settle_start
+		shot.sheet_settle_count = maxi(profile.sheet_settle_count, 0)
 	shot.impact_height = _aimed_body_height(shot, profile)
 	shot.directional_clip = profile != null and profile.directional_clip
 	if shot.trajectory == Projectile.Trajectory.ARC:
@@ -2056,6 +2060,8 @@ func _add_sludge_patch(at: Vector2, patch_radius: float, lifetime: float, owner_
 	effect.move_scale = SLIME_SLOW_SCALE
 	effect.owner_team = owner_team
 	effect.active = lifetime > 0.0
+	# The bone rag is the missed-shot picture. This patch only carries the slow.
+	effect.show_visual = false
 	effect.born_tick = tick_count
 	effects.append(effect)
 	return effect

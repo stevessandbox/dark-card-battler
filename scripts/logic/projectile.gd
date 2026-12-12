@@ -58,6 +58,11 @@ var ammo_id: StringName = &""
 var sprite_sheet := ""
 var sprite_sheet_columns := 0
 var sprite_sheet_rows := 0
+## Airborne loop. A count of 0 plays every cell. Settle plays once on a miss.
+var sheet_loop_start := 0
+var sheet_loop_count := 0
+var sheet_settle_start := -1
+var sheet_settle_count := 0
 ## The body the tip struck. -1 when the shot never met one.
 var struck_id := -1
 var impact_radius := 0.0

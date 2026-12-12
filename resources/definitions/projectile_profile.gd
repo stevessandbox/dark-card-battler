@@ -95,3 +95,10 @@ enum Impact { UNIT, GROUND }
 @export_file("*.png") var sprite_sheet: String = ""
 @export var sprite_sheet_columns: int = 0
 @export var sprite_sheet_rows: int = 0
+## Airborne loop, inclusive of the first cell. A count of 0 plays the whole sheet.
+@export var sheet_loop_start: int = 0
+@export var sheet_loop_count: int = 0
+## Played once when a ground shot misses, then the last cell is held.
+## A negative start keeps the old behaviour: freeze whatever frame was in the air.
+@export var sheet_settle_start: int = -1
+@export var sheet_settle_count: int = 0
