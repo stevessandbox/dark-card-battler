@@ -1,0 +1,44 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/presentation/justiciar_field.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://scenes/battle/battle_view.tscn" id="2_view"]
+
+[node name="JusticiarField" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("1_script")
+
+[node name="BattleView" parent="." instance=ExtResource("2_view")]
+unique_name_in_owner = true
+
+[node name="Restart" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 12.0
+offset_top = 8.0
+offset_right = 132.0
+offset_bottom = 36.0
+text = "Restart"
+
+[node name="Testament" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 148.0
+offset_top = 8.0
+offset_right = 520.0
+offset_bottom = 36.0
+text = "Start Last Testament"
+
+[node name="Slay" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 536.0
+offset_top = 8.0
+offset_right = 740.0
+offset_bottom = 36.0
+text = "Die during cast"

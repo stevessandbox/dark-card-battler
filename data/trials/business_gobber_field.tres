@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="TrialData" load_steps=4 format=3]
+[gd_resource type="Resource" script_class="TrialData" load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/trial_data.gd" id="1_trial"]
 [ext_resource type="Script" path="res://resources/definitions/trial_block.gd" id="2_block"]
@@ -24,11 +24,21 @@ doctrine = 1
 centre = Vector2(860, 400)
 facing = Vector2(-1, 0)
 
+[sub_resource type="Resource" id="block_bug"]
+script = ExtResource("2_block")
+team = 1
+unit_id = &"slimebug"
+count = 1
+formation_id = &"line"
+doctrine = 1
+centre = Vector2(980, 400)
+facing = Vector2(-1, 0)
+
 [resource]
 script = ExtResource("1_trial")
 sort_order = 55
 category_id = &"unit"
-blocks = Array[TrialBlock]([SubResource("block_gobber"), SubResource("block_knight")])
+blocks = Array[TrialBlock]([SubResource("block_gobber"), SubResource("block_knight"), SubResource("block_bug")])
 id = &"business_gobber_field"
 display_name = "Business Gobber Field"
-description = "A development battle of one Business Gobber against one Knight. Not a campaign encounter, and not an evolution recipe."
+description = "A development battle of one Business Gobber against a Knight and a Slimebug. Not a campaign encounter, and not an evolution recipe. Press C to make her next landed hit Charm. The catalog stays at 30 percent for six seconds."

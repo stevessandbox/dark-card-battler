@@ -359,6 +359,12 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_shown_charge_pace = unit.charge_pace
 	_apply_facing(unit.facing)
 	_poll_release()
+	if unit.testament_casting() and not _dying:
+		_apply_facing(unit.facing)
+		cancel_strike()
+		if animation != &"last_testament" or not is_playing():
+			play_testament()
+		return
 	if unit.channeling and not _dying and not _hitting:
 		if animation != &"channel":
 			play_channel()
@@ -468,6 +474,16 @@ func play_invocation() -> void:
 	_invoking = true
 	speed_scale = 1.0
 	_play_clip(&"invocation")
+
+
+func play_testament() -> void:
+	if _dying or presentation == null or not sprite_frames.has_animation(&"last_testament"):
+		return
+	_hitting = false
+	_attacking = false
+	_invoking = false
+	speed_scale = 1.0
+	_play_clip(&"last_testament")
 
 
 func play_channel() -> void:

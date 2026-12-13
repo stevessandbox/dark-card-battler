@@ -43,6 +43,17 @@ enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
 ## otherwise land. 0 never dodges. Area damage does not roll it. A dodge is
 ## not a miss: the attack passed its hit check, and this soldier avoided it.
 @export_range(0.0, 1.0, 0.01) var dodge_chance: float = 0.0
+## Share of actual damage dealt that becomes healing for nearby wounded allies.
+## 0.2 is 20 percent. 0 does not heal. The Justiciar himself is not a recipient.
+@export_range(0.0, 1.0, 0.01) var heal_share: float = 0.0
+## Centre-to-centre distance, in logical pixels, for that shared healing.
+@export var heal_radius: float = 0.0
+## How many wounded allies can receive one attack's healing. 0 does not heal.
+@export var heal_targets: int = 0
+## Health fraction that starts Last Testament. 0.3 is below 30 percent. 0 never starts it.
+@export_range(0.0, 1.0, 0.01) var testament_ratio: float = 0.0
+## Seconds the stationary cast must last. Healing happens only if he is alive at the end.
+@export var testament_seconds: float = 0.0
 ## This soldier cannot be poisoned. It is not inherited by the family.
 @export var poison_immune: bool = false
 ## This soldier cannot be charmed. It is not inherited by the family.

@@ -91,6 +91,9 @@ var _simulation: BattleSimulation
 var _encounter: MapNodeData
 ## Empty during a campaign fight. Set for a development hazard field.
 var _trial_id: StringName = &""
+## Business Gobber field only. C makes her next landed hit Charm, then the
+## chance returns to the catalog value so later hits stay at 30 percent.
+var _field_charm_armed := false
 var _start_delay_remaining := 0.0
 var _started := false
 ## unit id -> centre of that type's formation block. Empty when the fight opens.
@@ -544,6 +547,7 @@ func advance_battle(delta: float) -> void:
 		_present_victim_indicators(delta)
 		return
 	_simulation.advance(delta)
+	_release_field_charm_if_spent()
 	if _simulation.objective != null or not _simulation.bombs.is_empty() or not _simulation.effects.is_empty() or not _simulation.projectiles.is_empty():
 		queue_redraw()
 		_refresh_hazards()
@@ -1011,6 +1015,7 @@ func _connect_simulation() -> void:
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.attack_missed.connect(_on_attack_missed)
 	_simulation.unit_dodged.connect(_on_unit_dodged)
+	_simulation.unit_healed.connect(_on_unit_healed)
 	_simulation.ritual_damaged.connect(_on_ritual_damaged)
 	_simulation.unit_shoved.connect(_on_unit_shoved)
 	_simulation.unit_died.connect(_on_unit_died)
@@ -1123,7 +1128,41 @@ func _select_development_unit(logical: Vector2) -> void:
 	_refresh_development_range()
 
 
+## This field only. The catalog Charm chance stays 0.3. The armed chance
+## lasts for one successful Charm, then the fight uses the catalog roll again.
+func _toggle_field_charm() -> void:
+	if _simulation == null:
+		return
+	for unit in _simulation.units:
+		if unit.data == null or unit.data.id != &"business_gobber":
+			continue
+		unit.charm_chance = 1.0
+		_field_charm_armed = true
+
+
+func _release_field_charm_if_spent() -> void:
+	if not _field_charm_armed or _simulation == null:
+		return
+	var charmed := false
+	for unit in _simulation.units:
+		if unit.charm_remaining > 0.0:
+			charmed = true
+			break
+	if not charmed:
+		return
+	_field_charm_armed = false
+	for unit in _simulation.units:
+		if unit.data != null and unit.data.id == &"business_gobber":
+			unit.charm_chance = unit.data.charm_chance
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if _started and _trial_id == &"business_gobber_field" and event is InputEventKey:
+		var charm_key := event as InputEventKey
+		if charm_key.pressed and not charm_key.echo and charm_key.keycode == KEY_C:
+			_toggle_field_charm()
+			get_viewport().set_input_as_handled()
+			return
 	if _development_grid and event is InputEventKey:
 		var key := event as InputEventKey
 		if key.pressed and not key.echo and key.keycode == KEY_G:
@@ -1565,6 +1604,15 @@ func _on_attack_missed(unit_id: int) -> void:
 	if view == null or not is_instance_valid(view):
 		return
 	view.show_miss()
+
+
+func _on_unit_healed(unit_id: int, _amount: int) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	var view := _views[unit_id]
+	if view == null or not is_instance_valid(view):
+		return
+	view.play_gentle_heal()
 
 
 func _on_unit_dodged(unit_id: int, away: Vector2) -> void:

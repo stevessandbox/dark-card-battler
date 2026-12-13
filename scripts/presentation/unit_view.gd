@@ -313,6 +313,16 @@ func _charm_tenths() -> int:
 	return maxi(0, int(round(_unit.charm_remaining * 10.0)))
 
 
+## Soft glow on a soldier who was just healed. A second heal restarts it.
+func play_gentle_heal() -> void:
+	var effect := get_node_or_null("GentleHeal") as GentleHeal
+	if effect == null or effect.is_queued_for_deletion():
+		effect = GentleHeal.new()
+		effect.name = "GentleHeal"
+		add_child(effect)
+	effect.restart()
+
+
 ## Money over this soldier. A second hit restarts the same effect.
 func play_bribery() -> void:
 	var host: Node = _sprite if _sprite != null else self
@@ -339,7 +349,7 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 	var living := _unit != null and _unit.health > 0
 	if living and _sprite != null and _sprite.is_hit_reacting():
 		pass
-	elif living and _plays_significant_clip(impact):
+	elif living and _plays_significant_clip(impact) and not _unit.testament_casting():
 		_jolt_remaining = 0.0
 		_sprite.set_visual_jolt(Vector2.ZERO)
 		# Invocation refuses the clip inside the sprite, so a cast stays put.

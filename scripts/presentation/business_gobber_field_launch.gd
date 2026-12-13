@@ -3,7 +3,9 @@ extends Node
 ##
 ## Open scenes/dev/business_gobber_field.tscn and run the current scene. This
 ## hands the trial to the existing battle view. Restart Battle rebuilds the
-## same field. The campaign is not entered.
+## same field. The campaign is not entered. Press C during the fight to make
+## her next landed hit Charm. After that hit, the chance returns to the
+## catalog value of 30 percent for six seconds.
 
 
 const TRIAL := &"business_gobber_field"

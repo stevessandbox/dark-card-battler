@@ -153,6 +153,7 @@ func _run() -> void:
 	_test_status_sources()
 	_test_business_gobber()
 	_test_dodge()
+	_test_justiciar_healing()
 	_test_blood_rain()
 	_test_blood_ritual()
 	_test_blood_ritual_roots()
@@ -9267,7 +9268,7 @@ func _test_human_stunned() -> void:
 	var heights := [1280, 1024, 1280, 1280, 1280, 1280, 1024]
 	var speeds := [8.0, 8.0, 8.0, 8.0, 8.0, 9.6, 8.0]
 	var configured := _stunned_ranges_match(sheets, firsts, lasts, columns, widths, heights, speeds)
-	var preserved := knight_sheet.clip(&"idle").last_frame == 9 and knight_sheet.clip(&"idle").loop_from_frame == 4 and knight_sheet.clip(&"attack").last_frame == 9 and is_equal_approx(knight_sheet.clip(&"attack").fps, 11.0) and is_equal_approx(knight_sheet.ground_offset, 124.0) and archer_sheet.clip(&"walk").first_frame == 2 and is_equal_approx(archer_sheet.clip(&"attack").fps, 12.0) and crossbow_sheet.clip(&"attack").release_frame == 6 and is_equal_approx(crossbow_sheet.ground_offset, 124.0) and ballista_sheet.clip(&"attack").release_frame == 5 and is_equal_approx(ballista_sheet.ground_offset, 105.0) and is_equal_approx(ballista_sheet.visual_scale, 0.72) and warden_sheet.clip(&"walk").last_frame == 12 and is_equal_approx(warden_sheet.visual_scale, 0.62) and is_equal_approx(warden_sheet.ground_offset, 124.0) and UnitBattleSprite.presentation_for(&"footman") == null and UnitBattleSprite.attack_clip_seconds(&"footman") == 0.0 and UnitBattleSprite.presentation_for(&"justiciar") == null
+	var preserved := knight_sheet.clip(&"idle").last_frame == 9 and knight_sheet.clip(&"idle").loop_from_frame == 4 and knight_sheet.clip(&"attack").last_frame == 9 and is_equal_approx(knight_sheet.clip(&"attack").fps, 11.0) and is_equal_approx(knight_sheet.ground_offset, 124.0) and archer_sheet.clip(&"walk").first_frame == 2 and is_equal_approx(archer_sheet.clip(&"attack").fps, 12.0) and crossbow_sheet.clip(&"attack").release_frame == 6 and is_equal_approx(crossbow_sheet.ground_offset, 124.0) and ballista_sheet.clip(&"attack").release_frame == 5 and is_equal_approx(ballista_sheet.ground_offset, 105.0) and is_equal_approx(ballista_sheet.visual_scale, 0.72) and warden_sheet.clip(&"walk").last_frame == 12 and is_equal_approx(warden_sheet.visual_scale, 0.62) and is_equal_approx(warden_sheet.ground_offset, 124.0) and UnitBattleSprite.presentation_for(&"footman") == null and UnitBattleSprite.attack_clip_seconds(&"footman") == 0.0 and UnitBattleSprite.presentation_for(&"justiciar") != null and UnitBattleSprite.presentation_for(&"justiciar").clip(&"last_testament") != null and UnitBattleSprite.presentation_for(&"justiciar") != justiciar_sheet
 	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
 	var scene := FileAccess.get_file_as_string("res://scenes/dev/human_stunned_showcase.tscn")
 	var goblin_scene := FileAccess.get_file_as_string("res://scenes/dev/goblin_stunned_showcase.tscn")
@@ -15442,8 +15443,10 @@ func _test_business_gobber() -> void:
 	var field := BattleSetup.create_defined_trial(_content, trial)
 	var gobbers := 0
 	var knights := 0
+	var bugs := 0
 	var field_gobber: BattleUnit = null
 	var field_knight: BattleUnit = null
+	var field_bug: BattleUnit = null
 	if field != null:
 		for soldier in field.units:
 			if soldier.data.id == &"business_gobber":
@@ -15452,16 +15455,21 @@ func _test_business_gobber() -> void:
 			elif soldier.data.id == &"knight":
 				knights += 1
 				field_knight = soldier
+			elif soldier.data.id == &"slimebug":
+				bugs += 1
+				field_bug = soldier
 	_check(
-		"the Business Gobber field is one of her against one Knight",
-		trial != null and trial.display_name == "Business Gobber Field" and gobbers == 1 and knights == 1 and field.units.size() == 2 and data.max_health == 72 and field_gobber.data == data and field_gobber.health == 120 and field_gobber.max_health == 120 and field_knight.health == 96 and field_knight.max_health == 96 and is_equal_approx(field_gobber.charm_chance, 0.3) and is_equal_approx(field_gobber.charm_duration, 6.0) and is_equal_approx(field_knight.charm_chance, 0.0) and not field_knight.charm_immune
+		"the Business Gobber field is one of her against a Knight and a Slimebug",
+		trial != null and trial.display_name == "Business Gobber Field" and gobbers == 1 and knights == 1 and bugs == 1 and field.units.size() == 3 and data.max_health == 72 and field_gobber.data == data and field_gobber.health == 120 and field_gobber.max_health == 120 and field_knight.health == 96 and field_knight.max_health == 96 and field_bug.health == 40 and is_equal_approx(field_gobber.charm_chance, 0.3) and is_equal_approx(field_gobber.charm_duration, 6.0) and is_equal_approx(field_knight.charm_chance, 0.0) and not field_knight.charm_immune and is_equal_approx(data.charm_chance, 0.3)
 	)
 	var hit_ticks: Array[int] = []
 	var early_charm := false
 	var charmed := false
 	var knight_blows := 0
-	if field != null and field_knight != null and field_gobber != null:
+	if field != null and field_knight != null and field_gobber != null and field_bug != null:
 		field_gobber.dodge_chance = 0.0
+		field_bug.move_speed = 0.0
+		field_bug.attack = 0
 		while field.result == BattleSimulation.Result.ONGOING and field.tick_count < 800 and hit_ticks.size() < 6:
 			var knight_health := field_knight.health
 			var gobber_health := field_gobber.health
@@ -15473,7 +15481,7 @@ func _test_business_gobber() -> void:
 				if hit_ticks.size() < 6 and (field_knight.team != BattleUnit.Team.ENEMY or field_knight.charm_remaining > 0.0):
 					early_charm = true
 				elif hit_ticks.size() == 6:
-					charmed = field_knight.team == BattleUnit.Team.FRIENDLY and field_knight.home_team == BattleUnit.Team.ENEMY and is_equal_approx(field_knight.charm_remaining, 6.0) and field.result == BattleSimulation.Result.VICTORY and field_gobber.alive and field_gobber.health == 15
+					charmed = field_knight.team == BattleUnit.Team.FRIENDLY and field_knight.home_team == BattleUnit.Team.ENEMY and is_equal_approx(field_knight.charm_remaining, 6.0) and field.result == BattleSimulation.Result.ONGOING and field_bug.team == BattleUnit.Team.ENEMY and field_bug.alive and field_gobber.alive and field_gobber.health == 15
 	var expected_ticks: Array[int] = [240, 322, 404, 486, 568, 650]
 	var rolls_match := not BattleSimulation.charm_proc(240, 0, 1, 0.3) and not BattleSimulation.charm_proc(322, 0, 1, 0.3) and not BattleSimulation.charm_proc(404, 0, 1, 0.3) and not BattleSimulation.charm_proc(486, 0, 1, 0.3) and not BattleSimulation.charm_proc(568, 0, 1, 0.3) and BattleSimulation.charm_proc(650, 0, 1, 0.3)
 	var knight_view := UnitView.new()
@@ -15481,11 +15489,191 @@ func _test_business_gobber() -> void:
 	if field_knight != null:
 		knight_view.setup(field_knight)
 	_check(
-		"the field's sixth suitcase hit Charms the Knight, shows the heart, and wins",
-		hit_ticks == expected_ticks and not early_charm and charmed and rolls_match and knight_blows == 7 and knight_view.shows_charm() and knight_view.charm_caption() == "♥ 6.0s" and field.alive_count(BattleUnit.Team.ENEMY) == 0 and field.alive_count(BattleUnit.Team.FRIENDLY) == 2,
+		"the field's sixth suitcase hit Charms the Knight and leaves the Slimebug hostile",
+		hit_ticks == expected_ticks and not early_charm and charmed and rolls_match and knight_blows == 7 and knight_view.shows_charm() and knight_view.charm_caption() == "♥ 6.0s" and field.alive_count(BattleUnit.Team.ENEMY) == 1 and field.alive_count(BattleUnit.Team.FRIENDLY) == 2,
 		"hits %s blows %d gobber %d" % [hit_ticks, knight_blows, field_gobber.health if field_gobber != null else -1]
 	)
 	knight_view.queue_free()
+
+	var allegiance := BattleSimulation.new(BattleSetup.ARENA)
+	var briber := allegiance.add_unit(data, strike, BattleUnit.Team.FRIENDLY, Vector2(368.0, 400.0))
+	var turned := allegiance.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var partner := allegiance.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(432.0, 400.0))
+	briber.charm_chance = 1.0
+	briber.move_speed = 0.0
+	briber.attack = 0
+	turned.move_speed = 0.0
+	turned.attack = 12
+	turned.defense = 20
+	partner.move_speed = 0.0
+	partner.attack = 0
+	partner.defense = 0
+	partner.max_health = 500
+	partner.health = 500
+	partner.position = Vector2(424.0, 400.0)
+	turned.attack_range = 64.0
+	var partner_before := partner.health
+	var briber_before := briber.health
+	var applied := allegiance.apply_charm(turned.id, briber.team, 6.0)
+	var struck_partner := false
+	var spared_gobber := true
+	var expiry_tick := -1
+	for _charm_step in 420:
+		allegiance.tick()
+		if partner.health < partner_before and turned.target_id == partner.id and turned.target_id != turned.id and turned.team == BattleUnit.Team.FRIENDLY:
+			struck_partner = true
+		if briber.health < briber_before and turned.team == BattleUnit.Team.FRIENDLY:
+			spared_gobber = false
+		if turned.team == BattleUnit.Team.ENEMY and expiry_tick < 0:
+			expiry_tick = allegiance.tick_count
+			break
+	var home_again := turned.team == BattleUnit.Team.ENEMY and turned.home_team == BattleUnit.Team.ENEMY and turned.charm_remaining == 0.0 and expiry_tick == 360
+	var gobber_after := briber.health
+	for _return_step in 160:
+		allegiance.tick()
+		if briber.health < gobber_after:
+			break
+	_check(
+		"a Charmed Knight attacks the Slimebug for six seconds, then attacks the Gobber again",
+		applied and struck_partner and spared_gobber and home_again and briber.health < gobber_after and turned.target_id == briber.id and is_equal_approx(data.charm_chance, 0.3) and is_equal_approx(data.charm_duration, 6.0),
+		"applied %s struck %s spared %s expiry %d briber %d target %d partner %d" % [applied, struck_partner, spared_gobber, expiry_tick, briber.health, turned.target_id, partner.health]
+	)
+
+
+func _test_justiciar_healing() -> void:
+	print("--- justiciar healing ---")
+	var zeal := _unit(&"justiciar")
+	var sheet := UnitBattleSprite.presentation_for(&"justiciar")
+	_check(
+		"the Justiciar converts 20 percent of dealt damage and can cast Last Testament once",
+		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 220.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
+	)
+
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := sim.add_unit(zeal, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var missing := [10, 8, 6, 4, 3, 1]
+	var spots: Array[Vector2] = [Vector2(400.0, 250.0), Vector2(340.0, 250.0), Vector2(460.0, 250.0), Vector2(300.0, 280.0), Vector2(500.0, 280.0), Vector2(400.0, 180.0)]
+	var wounded: Array[BattleUnit] = []
+	for index in missing.size():
+		var ally := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, spots[index])
+		ally.health = ally.max_health - missing[index]
+		ally.attack = 0
+		ally.move_speed = 0.0
+		wounded.append(ally)
+	var healthy := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(250.0, 400.0))
+	healthy.attack = 0
+	healthy.move_speed = 0.0
+	var distant := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(800.0, 400.0))
+	distant.health = 20
+	distant.attack = 0
+	var foe := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(444.0, 400.0))
+	foe.health = 3
+	foe.defense = 0
+	foe.attack = 0
+	foe.move_speed = 0.0
+	foe.cooldown_remaining = 100.0
+	caster.attack = 20
+	caster.move_speed = 0.0
+	var caster_health := caster.health
+	var healthy_before := healthy.health
+	var distant_before := distant.health
+	var sixth_before := wounded[5].health
+	var healed_note := {"n": 0}
+	sim.unit_healed.connect(func(_unit_id: int, amount: int) -> void:
+		healed_note["n"] = int(healed_note["n"]) + amount
+	)
+	for _heal_step in 120:
+		sim.tick()
+		if foe.health <= 0:
+			break
+	var pool_spent := wounded[0].health + wounded[1].health + wounded[2].health + wounded[3].health + wounded[4].health - ((80 - 10) + (80 - 8) + (80 - 6) + (80 - 4) + (80 - 3))
+	_check(
+		"a killing blow heals from the health removed and skips full, distant, and extra allies",
+		foe.health == 0 and int(healed_note["n"]) == 1 and pool_spent == 1 and caster.health == caster_health and healthy.health == healthy_before and distant.health == distant_before and wounded[5].health == sixth_before and wounded[0].health == 71,
+		"foe %d healed %d pool %d first %d caster %d" % [foe.health, int(healed_note["n"]), pool_spent, wounded[0].health, caster.health]
+	)
+
+	var spread := BattleSimulation.new(BattleSetup.ARENA)
+	var priest := spread.add_unit(zeal, _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var bowl: Array[BattleUnit] = []
+	for bowl_index in 5:
+		var soldier := spread.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(220.0 + float(bowl_index) * 20.0, 200.0))
+		soldier.health = 70
+		bowl.append(soldier)
+	var restored := spread.share_healing(priest, 50)
+	var bowl_sum := 0
+	var none_full := true
+	for soldier in bowl:
+		bowl_sum += soldier.health - 70
+		if soldier.health > soldier.max_health:
+			none_full = false
+	_check(
+		"five wounded allies share a pool and nobody is healed past full health",
+		restored == 10 and bowl_sum == 10 and none_full and priest.health == priest.max_health
+	)
+
+	var vow := BattleSimulation.new(BattleSetup.ARENA)
+	var brother := vow.add_unit(zeal, _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var witness := vow.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 300.0))
+	witness.attack = 0
+	witness.move_speed = 0.0
+	brother.move_speed = 40.0
+	brother.health = 33
+	vow.tick()
+	var holds_at_threshold := not brother.testament_casting() and not brother.testament_used and brother.health == 33
+	brother.health = 32
+	vow.tick()
+	var started := brother.testament_casting() and brother.testament_used and brother.health == 32
+	var planted := brother.position
+	for _cast_step in 359:
+		vow.tick()
+	var still_casting := brother.testament_casting() and brother.health == 32 and brother.position.is_equal_approx(planted)
+	vow.tick()
+	var restored_self := brother.health == brother.max_health and not brother.testament_casting()
+	brother.health = 20
+	vow.tick()
+	var once := not brother.testament_casting() and brother.health == 20 and brother.testament_used
+	_check(
+		"Last Testament waits six seconds, fully heals him once, and keeps him planted",
+		holds_at_threshold and started and still_casting and restored_self and once,
+		"threshold %s started %s casting %s restored %s once %s hp %d" % [holds_at_threshold, started, still_casting, restored_self, once, brother.health]
+	)
+
+	var interrupted := BattleSimulation.new(BattleSetup.ARENA)
+	var doomed := interrupted.add_unit(zeal, _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	doomed.health = 20
+	doomed.move_speed = 0.0
+	var bully := interrupted.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(344.0, 300.0))
+	bully.attack = 6
+	bully.move_speed = 0.0
+	interrupted.tick()
+	var casting := doomed.testament_casting()
+	var hurt := false
+	for _hurt_step in 80:
+		var before := doomed.health
+		interrupted.tick()
+		if doomed.alive and doomed.health < before and doomed.testament_casting():
+			hurt = true
+			break
+	interrupted.inflict_damage(doomed, doomed.health, bully.id)
+	_check(
+		"damage still lands during Last Testament, and death cancels the heal",
+		casting and hurt and not doomed.alive and doomed.health == 0 and doomed.testament_remaining == 0.0 and doomed.testament_used
+	)
+
+	var glow := GentleHeal.new()
+	root.add_child(glow)
+	glow._process(0.05)
+	var fading_in := glow.showing() and glow.modulate.a > 0.05 and glow.modulate.a < GentleHeal.PEAK_ALPHA
+	glow._process(GentleHeal.FRAME_COUNT / GentleHeal.PLAYBACK_FPS)
+	var finished := not glow.showing()
+	glow.restart()
+	var again := glow.showing() and is_zero_approx(glow.age())
+	_check(
+		"the gentle heal flash fades in, plays the painted frames, and can restart",
+		fading_in and finished and again and GentleHeal.FRAME_COUNT == 10 and GentleHeal.COLUMNS == 5
+	)
+	glow.queue_free()
 
 
 func _test_victim_indicator() -> void:

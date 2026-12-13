@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="UnitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_data.gd" id="1_unit"]
+
+[resource]
+script = ExtResource("1_unit")
+max_health = 110
+attack = 8
+defense = 4
+move_speed = 60.0
+attack_range = 18.0
+attack_speed = 1.1
+size_class = 1
+armour_class = 1
+heal_share = 0.2
+heal_radius = 220.0
+heal_targets = 5
+testament_ratio = 0.3
+testament_seconds = 6.0
+ability_ids = Array[StringName]([&"strike"])
+placeholder_color = Color(0.22, 0.2, 0.18, 1)
+id = &"justiciar"
+family_id = &"human_infantry"
+combat_role = &"infantry"
+roster_order = 35
+display_name = "Justiciar"
+description = "A lone knight of Ordo Verus. Each landed blow turns 20 percent of the damage dealt into healing for up to five nearby wounded allies. Below 30 percent health he begins Last Testament once: a six-second cast that fully restores him if he survives it. He is not recruitable."

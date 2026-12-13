@@ -61,6 +61,17 @@ var evasion: float = 0.0
 ## Chance from 0 to 1 to dodge a direct hit that would otherwise land.
 ## Copied from the definition. 0 never dodges. Area damage does not read it.
 var dodge_chance: float = 0.0
+## Share of damage actually dealt that heals nearby wounded allies. 0 does not heal.
+var heal_share := 0.0
+var heal_radius := 0.0
+var heal_targets := 0
+## Below this fraction of max health, Last Testament can begin. 0 never begins it.
+var testament_ratio := 0.0
+var testament_seconds := 0.0
+## Set when a cast begins. A completed or interrupted cast does not start another.
+var testament_used := false
+## Seconds left on the current cast. 0 means he is not casting.
+var testament_remaining := 0.0
 ## Copied from this unit's own data. The family does not grant it.
 var poison_immune := false
 ## Copied from this unit's own data. A boss spawn can set it as well.
@@ -295,6 +306,11 @@ func _init(
 	armour_class = unit_data.armour_class
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
 	dodge_chance = clampf(unit_data.dodge_chance, 0.0, 1.0)
+	heal_share = clampf(unit_data.heal_share, 0.0, 1.0)
+	heal_radius = maxf(0.0, unit_data.heal_radius)
+	heal_targets = maxi(0, unit_data.heal_targets)
+	testament_ratio = clampf(unit_data.testament_ratio, 0.0, 1.0)
+	testament_seconds = maxf(0.0, unit_data.testament_seconds)
 	poison_immune = unit_data.poison_immune
 	charm_immune = unit_data.charm_immune
 	charm_chance = clampf(unit_data.charm_chance, 0.0, 1.0)
@@ -333,6 +349,10 @@ func _init(
 
 func hop_active() -> bool:
 	return hop_elapsed >= 0.0
+
+
+func testament_casting() -> bool:
+	return alive and testament_remaining > 0.0
 
 
 func poisoned() -> bool:
