@@ -39,6 +39,10 @@ enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
 ## Chance, from 0 to 1, that this soldier avoids a direct hit. Area effects
 ## ignore it. 0 never rolls, so a unit without evasion fights as before.
 @export_range(0.0, 1.0, 0.01) var evasion: float = 0.0
+## Chance, from 0 to 1, that this soldier dodges a direct hit that would
+## otherwise land. 0 never dodges. Area damage does not roll it. A dodge is
+## not a miss: the attack passed its hit check, and this soldier avoided it.
+@export_range(0.0, 1.0, 0.01) var dodge_chance: float = 0.0
 ## This soldier cannot be poisoned. It is not inherited by the family.
 @export var poison_immune: bool = false
 ## This soldier cannot be charmed. It is not inherited by the family.

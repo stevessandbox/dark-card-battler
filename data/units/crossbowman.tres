@@ -19,5 +19,6 @@ id = &"crossbowman"
 family_id = &"human_ranged"
 combat_role = &"ranged"
 roster_order = 20
+dodge_chance = 0.05
 display_name = "Crossbowman"
-description = "Provisional. Range 600 and attack 11, the integer form of 140 percent of the Archer's 8. Health, defence and walk match the Archer. He holds at 360. He is not recruitable."
+description = "Provisional. Range 600 and attack 11, the integer form of 140 percent of the Archer's 8. Health, defence and walk match the Archer. He holds at 360. He dodges 5 percent of direct hits that would otherwise land. He is not recruitable."

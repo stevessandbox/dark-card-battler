@@ -15,6 +15,9 @@ signal unit_attacked(attacker_id: int, target_id: int)
 signal unit_damaged(unit_id: int, amount: int, attacker_id: int, impact: int)
 ## A direct attack reached its hit check and missed. Area damage does not emit this.
 signal attack_missed(target_id: int)
+## A direct hit passed its hit check and the defender dodged it.
+## away is the direction of the slide, from the attack toward open ground.
+signal unit_dodged(target_id: int, away: Vector2)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
@@ -760,6 +763,61 @@ func _note_direct_miss(target: BattleUnit) -> void:
 	if target == null:
 		return
 	attack_missed.emit(target.id)
+
+
+## True when this defender dodges a direct hit that would otherwise land.
+## A soldier with no dodge chance never rolls. Area damage does not call this.
+## The roll is a pure function of the tick and the two ids, mixed apart from
+## evasion and Blind so those checks stay independent.
+func direct_hit_dodged(attacker: BattleUnit, target: BattleUnit) -> bool:
+	return _direct_hit_dodged(attacker, target)
+
+
+func _direct_hit_dodged(attacker: BattleUnit, target: BattleUnit) -> bool:
+	if target == null or target.dodge_chance <= 0.0:
+		return false
+	var span := 1000
+	var threshold := clampi(roundi(target.dodge_chance * float(span)), 0, span)
+	if threshold <= 0:
+		return false
+	if threshold >= span:
+		return true
+	var attacker_id := -1 if attacker == null else attacker.id
+	return _dodge_roll(tick_count, attacker_id, target.id) < threshold
+
+
+static func _dodge_roll(tick: int, attacker_id: int, target_id: int) -> int:
+	var mixed := (tick + 1) * 1103515245
+	mixed = (mixed ^ (attacker_id + 1) * 214013) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 2531011) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
+## The hit check passed. This soldier dodged, so nothing from the attack lands.
+## travel is the shot's direction when the attacker has no body to measure from.
+func _note_direct_dodge(target: BattleUnit, attacker: BattleUnit, travel: Vector2 = Vector2.ZERO) -> void:
+	if target == null:
+		return
+	var away := Vector2.ZERO
+	if attacker != null:
+		away = target.position - attacker.position
+	if away.length_squared() < 0.0001:
+		away = travel
+	if away.length_squared() < 0.0001:
+		away = Vector2.RIGHT
+	unit_dodged.emit(target.id, away.normalized())
+
+
+## True when a direct hit stops before damage. A miss is noted as MISS.
+## A dodge is noted as DODGE. Callers must not apply on-hit effects after this.
+func _direct_hit_stopped(attacker: BattleUnit, target: BattleUnit, travel: Vector2 = Vector2.ZERO) -> bool:
+	if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
+		_note_direct_miss(target)
+		return true
+	if _direct_hit_dodged(attacker, target):
+		_note_direct_dodge(target, attacker, travel)
+		return true
+	return false
 
 
 ## True when Blind makes this direct hit miss. A soldier who is not blinded
@@ -1716,8 +1774,7 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 	var gap := attacker.position.distance_to(target.position) - attacker.radius - target.radius
 	if gap > _attack_reach(attacker) + REACH_EPSILON:
 		return
-	if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
-		_note_direct_miss(target)
+	if _direct_hit_stopped(attacker, target):
 		return
 	var amount := calculate_damage(attacker, target, _incoming_damage_scale(target))
 	var impact := Impact.ORDINARY
@@ -1994,7 +2051,7 @@ func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
 	var landed := false
 	if result == Result.ONGOING and unit.alive and unit.team != shot.team:
 		var attacker := get_unit(shot.source_id)
-		if not _direct_hit_blind_miss(attacker, unit) and not _direct_hit_evaded(attacker, unit):
+		if not _direct_hit_stopped(attacker, unit, shot.direction):
 			var amount := shot.damage
 			if attacker != null:
 				amount = calculate_damage(attacker, unit, _incoming_damage_scale(unit))
@@ -2005,8 +2062,6 @@ func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
 				_try_poison_hit(shot, unit)
 				_try_status_hit(shot, unit)
 				_shove_from_shot(unit, shot, shot.knockback)
-		else:
-			_note_direct_miss(unit)
 	projectile_resolved.emit(shot.id, shot.struck_id, landed)
 	_check_result()
 
@@ -2019,11 +2074,17 @@ func _resolve_projectile(shot: Projectile) -> void:
 	var landed := false
 	if shot.arrived and result == Result.ONGOING:
 		var direct_hit := false
+		var dodged := false
 		var target := get_unit(shot.target_id)
 		if target != null and target.alive and target.team != shot.team:
 			if target.position.distance_to(shot.aim) <= target.radius + PROJECTILE_HIT_SLOP:
 				var attacker := get_unit(shot.source_id)
-				if not _direct_hit_blind_miss(attacker, target) and not _direct_hit_evaded(attacker, target):
+				if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
+					_note_direct_miss(target)
+				elif _direct_hit_dodged(attacker, target):
+					dodged = true
+					_note_direct_dodge(target, attacker, shot.direction)
+				else:
 					direct_hit = true
 					landed = true
 					shot.hit = true
@@ -2032,10 +2093,8 @@ func _resolve_projectile(shot: Projectile) -> void:
 						_try_poison_hit(shot, target)
 						_try_status_hit(shot, target)
 						_shove_from_shot(target, shot, shot.knockback)
-				else:
-					_note_direct_miss(target)
 		_apply_splash(shot)
-		if not direct_hit:
+		if not direct_hit and not dodged:
 			_splash_knockback_missed_target(shot)
 	projectile_resolved.emit(shot.id, shot.target_id, landed)
 	_check_result()
@@ -2726,8 +2785,7 @@ func _advance_root(root: BloodRoot) -> bool:
 			return false
 		root.burst_done = true
 		var caster := get_unit(root.caster_id)
-		if _direct_hit_blind_miss(caster, target) or _direct_hit_evaded(caster, target):
-			_note_direct_miss(target)
+		if _direct_hit_stopped(caster, target):
 			return true
 		_impale_target(target, target.position)
 		root.position = target.impale_anchor
@@ -2969,8 +3027,7 @@ func _apply_attacks() -> void:
 		attacker.begin_attack_cooldown()
 		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
 		unit_attacked.emit(attacker.id, target.id)
-		if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
-			_note_direct_miss(target)
+		if _direct_hit_stopped(attacker, target):
 			continue
 		inflict_damage(target, damage, attacker.id)
 

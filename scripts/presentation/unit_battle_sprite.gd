@@ -26,6 +26,8 @@ var _hitting := false
 var _stunned := false
 var _dying := false
 var _jolt := Vector2.ZERO
+## Dodge slide. Visual only, added beside the hit jolt. The feet stay planted.
+var _dodge := Vector2.ZERO
 ## MeleeLunge offset. Replaced every sample. The shadow never reads it.
 var _lunge := Vector2.ZERO
 var _lunge_active := false
@@ -525,6 +527,11 @@ func set_visual_jolt(offset: Vector2) -> void:
 	_plant_feet()
 
 
+func set_visual_dodge(offset: Vector2) -> void:
+	_dodge = offset
+	_plant_feet()
+
+
 func _rear_shift() -> float:
 	if presentation == null or is_zero_approx(presentation.visual_rear_offset):
 		return 0.0
@@ -538,7 +545,7 @@ func _plant_feet() -> void:
 	var body := scale.y
 	if body <= 0.001:
 		body = presentation.visual_scale
-	position = _jolt + _lunge + Vector2(_rear_shift(), -presentation.ground_offset * body)
+	position = _jolt + _dodge + _lunge + Vector2(_rear_shift(), -presentation.ground_offset * body)
 
 
 func play_death() -> void:

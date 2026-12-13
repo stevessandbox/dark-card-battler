@@ -12,10 +12,14 @@ const MAX_SHOWN := 4
 const STAGGER := 11.0
 const NUMBER_COLOR := Color(0.97, 0.96, 0.92)
 const CRITICAL_COLOR := Color(1.0, 0.86, 0.15)
-## Smaller and quieter than a damage number. Same rise-and-fade lifetime.
-const MISS_COLOR := Color(0.78, 0.77, 0.74)
-const MISS_FONT_SIZE := 12
+## Same size as DODGE, in yellow. Rise, fade, and lifetime stay with the floater.
+const MISS_COLOR := Color(1.0, 0.92, 0.1)
+const MISS_FONT_SIZE := 13
 const MISS_RISE := 12.0
+## A defender avoided a hit that would have landed. Blue, and the same size as MISS.
+const DODGE_COLOR := Color(0.45, 0.78, 0.95)
+const DODGE_FONT_SIZE := 13
+const DODGE_RISE := 18.0
 
 var _pool: Array[Dictionary] = []
 var _active: Array[Dictionary] = []
@@ -30,6 +34,7 @@ func spawn(amount: int, is_critical: bool = false) -> void:
 	entry["shift"] = float(_active.size() % 3 - 1) * STAGGER
 	entry["critical"] = is_critical
 	entry["miss"] = false
+	entry["dodge"] = false
 	_active.append(entry)
 	while _active.size() > MAX_SHOWN:
 		_pool.append(_active.pop_front())
@@ -44,6 +49,22 @@ func spawn_miss() -> void:
 	entry["shift"] = float(_active.size() % 3 - 1) * STAGGER
 	entry["critical"] = false
 	entry["miss"] = true
+	entry["dodge"] = false
+	_active.append(entry)
+	while _active.size() > MAX_SHOWN:
+		_pool.append(_active.pop_front())
+	queue_redraw()
+
+
+## A direct hit was avoided by the defender. Same slot and lifetime as a number.
+func spawn_dodge() -> void:
+	var entry := _take()
+	entry["text"] = "DODGE"
+	entry["age"] = 0.0
+	entry["shift"] = float(_active.size() % 3 - 1) * STAGGER
+	entry["critical"] = false
+	entry["miss"] = false
+	entry["dodge"] = true
 	_active.append(entry)
 	while _active.size() > MAX_SHOWN:
 		_pool.append(_active.pop_front())
@@ -71,6 +92,13 @@ func miss_flags() -> Array[bool]:
 	return flags
 
 
+func dodge_flags() -> Array[bool]:
+	var flags: Array[bool] = []
+	for entry in _active:
+		flags.append(bool(entry.get("dodge", false)))
+	return flags
+
+
 func _process(delta: float) -> void:
 	if _active.is_empty():
 		return
@@ -91,15 +119,16 @@ func _draw() -> void:
 	for entry in _active:
 		var critical := bool(entry["critical"])
 		var miss := bool(entry.get("miss", false))
+		var dodge := bool(entry.get("dodge", false))
 		var ratio := clampf(float(entry["age"]) / DURATION, 0.0, 1.0)
-		var rise := MISS_RISE if miss else (CRITICAL_RISE if critical else RISE)
-		var size := MISS_FONT_SIZE if miss else (CRITICAL_FONT_SIZE if critical else FONT_SIZE)
-		var at := Vector2(float(entry["shift"]) - 18.0, -rise * ratio)
-		var ink := MISS_COLOR if miss else (CRITICAL_COLOR if critical else NUMBER_COLOR)
+		var rise := DODGE_RISE if dodge else (MISS_RISE if miss else (CRITICAL_RISE if critical else RISE))
+		var size := DODGE_FONT_SIZE if dodge else (MISS_FONT_SIZE if miss else (CRITICAL_FONT_SIZE if critical else FONT_SIZE))
+		var width := 64.0 if dodge else (56.0 if miss else (44.0 if critical else 36.0))
+		var at := Vector2(float(entry["shift"]) - (28.0 if miss else 18.0), -rise * ratio)
+		var ink := DODGE_COLOR if dodge else (MISS_COLOR if miss else (CRITICAL_COLOR if critical else NUMBER_COLOR))
 		var color := Color(ink, 1.0 - ratio * ratio)
 		var outline := Color(0.05, 0.04, 0.03, color.a)
 		var text := String(entry["text"])
-		var width := 44.0 if critical else 36.0
 		draw_string_outline(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, 4, outline)
 		draw_string(font, at, text, HORIZONTAL_ALIGNMENT_CENTER, width, size, color)
 		if critical:
@@ -108,6 +137,6 @@ func _draw() -> void:
 
 func _take() -> Dictionary:
 	if _pool.is_empty():
-		return {"text": "", "age": 0.0, "shift": 0.0, "critical": false, "miss": false}
+		return {"text": "", "age": 0.0, "shift": 0.0, "critical": false, "miss": false, "dodge": false}
 	var reused: Dictionary = _pool.pop_back()
 	return reused

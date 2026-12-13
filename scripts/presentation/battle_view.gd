@@ -1010,6 +1010,7 @@ func _connect_simulation() -> void:
 	_simulation.unit_invoked.connect(_on_unit_invoked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
 	_simulation.attack_missed.connect(_on_attack_missed)
+	_simulation.unit_dodged.connect(_on_unit_dodged)
 	_simulation.ritual_damaged.connect(_on_ritual_damaged)
 	_simulation.unit_shoved.connect(_on_unit_shoved)
 	_simulation.unit_died.connect(_on_unit_died)
@@ -1564,6 +1565,15 @@ func _on_attack_missed(unit_id: int) -> void:
 	if view == null or not is_instance_valid(view):
 		return
 	view.show_miss()
+
+
+func _on_unit_dodged(unit_id: int, away: Vector2) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	var view := _views[unit_id]
+	if view == null or not is_instance_valid(view):
+		return
+	view.play_dodge(away)
 
 
 func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = BattleSimulation.Impact.ORDINARY) -> void:

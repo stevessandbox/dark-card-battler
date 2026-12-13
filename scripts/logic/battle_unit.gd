@@ -58,6 +58,9 @@ var special_profiles: Array[ProjectileProfile] = []
 var preferred_distance: float = 0.0
 ## Chance from 0 to 1 to avoid a direct hit. Copied from the definition.
 var evasion: float = 0.0
+## Chance from 0 to 1 to dodge a direct hit that would otherwise land.
+## Copied from the definition. 0 never dodges. Area damage does not read it.
+var dodge_chance: float = 0.0
 ## Copied from this unit's own data. The family does not grant it.
 var poison_immune := false
 ## Copied from this unit's own data. A boss spawn can set it as well.
@@ -291,6 +294,7 @@ func _init(
 	size_class = unit_data.size_class
 	armour_class = unit_data.armour_class
 	evasion = clampf(unit_data.evasion, 0.0, 1.0)
+	dodge_chance = clampf(unit_data.dodge_chance, 0.0, 1.0)
 	poison_immune = unit_data.poison_immune
 	charm_immune = unit_data.charm_immune
 	charm_chance = clampf(unit_data.charm_chance, 0.0, 1.0)

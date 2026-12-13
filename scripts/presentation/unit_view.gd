@@ -19,6 +19,10 @@ signal attack_released
 const LUNGE_DURATION := 0.18
 const JOLT_DISTANCE := 4.0
 const JOLT_DURATION := 0.12
+## A short slide away from the attack, then back. Visual only. Longer than a hit jolt, still brief.
+const DODGE_DISTANCE := 28.0
+const DODGE_OUT := 0.09
+const DODGE_BACK := 0.16
 const DEATH_DURATION := 0.7
 const DEATH_END_SCALE := 0.6
 ## Brief red multiply on a root hit. Long enough to read, short enough to clear before the next tick.
@@ -61,6 +65,9 @@ var projection: BattlefieldProjection = BattlefieldProjection.new()
 var _unit: BattleUnit
 var _jolt_remaining := 0.0
 var _recoil_direction := Vector2.ZERO
+var _dodge_active := false
+var _dodge_time := 0.0
+var _dodge_direction := Vector2.ZERO
 ## -1 while alive, then 0..1 over DEATH_DURATION.
 var _death_progress := -1.0
 var _floater: DamageFloater
@@ -354,6 +361,26 @@ func show_miss() -> void:
 	queue_redraw()
 
 
+## The defender avoided a hit that would have landed. The body slides away and
+## back without changing animation or the soldier's world position.
+func play_dodge(away: Vector2) -> void:
+	if away.length_squared() > 0.0001:
+		_dodge_direction = away.normalized()
+	else:
+		_dodge_direction = Vector2.RIGHT
+	_dodge_active = true
+	_dodge_time = 0.0
+	if _floater != null:
+		_floater.spawn_dodge()
+	_place_floater()
+	_apply_visual_jolt()
+	queue_redraw()
+
+
+func dodge_offset() -> Vector2:
+	return _dodge_offset()
+
+
 ## Multiplies the sprite. The ritual glow stays on the material, and a finished flash is white again.
 func _on_sprite_exiting() -> void:
 	_ritual_flash = 0.0
@@ -412,6 +439,12 @@ func _process(delta: float) -> void:
 
 	if _jolt_remaining > 0.0:
 		_jolt_remaining = maxf(0.0, _jolt_remaining - delta)
+		needs_redraw = true
+	if _dodge_active:
+		_dodge_time += delta
+		if _dodge_time >= DODGE_OUT + DODGE_BACK:
+			_dodge_active = false
+			_dodge_time = 0.0
 		needs_redraw = true
 	if _ritual_flash > 0.0:
 		_ritual_flash = maxf(0.0, _ritual_flash - delta)
@@ -625,6 +658,23 @@ func _paint_charm(canvas: CanvasItem, crown: float, alpha: float) -> void:
 	canvas.draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, CHARM_FONT_SIZE, ink)
 
 
+func _dodge_offset() -> Vector2:
+	if not _dodge_active or _dodge_direction.length_squared() < 0.0001:
+		return Vector2.ZERO
+	var weight := 0.0
+	if _dodge_time <= DODGE_OUT:
+		weight = smoothstep(0.0, 1.0, _dodge_time / DODGE_OUT)
+	else:
+		var back := (_dodge_time - DODGE_OUT) / DODGE_BACK
+		weight = 1.0 - smoothstep(0.0, 1.0, clampf(back, 0.0, 1.0))
+	var visual := _ground_offset(_dodge_direction)
+	if visual.length_squared() < 0.0001:
+		visual = _dodge_direction
+	else:
+		visual = visual.normalized()
+	return visual * DODGE_DISTANCE * weight
+
+
 func _jolt_offset() -> Vector2:
 	if _jolt_remaining <= 0.0 or _recoil_direction.length_squared() < 0.0001:
 		return Vector2.ZERO
@@ -638,8 +688,10 @@ func _jolt_offset() -> Vector2:
 
 
 func _apply_visual_jolt() -> void:
-	if _sprite != null:
-		_sprite.set_visual_jolt(_jolt_offset())
+	if _sprite == null:
+		return
+	_sprite.set_visual_jolt(_jolt_offset())
+	_sprite.set_visual_dodge(_dodge_offset())
 
 
 func _place_floater() -> void:

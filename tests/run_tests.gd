@@ -152,6 +152,7 @@ func _run() -> void:
 	_test_blind_interrupt()
 	_test_status_sources()
 	_test_business_gobber()
+	_test_dodge()
 	_test_blood_rain()
 	_test_blood_ritual()
 	_test_blood_ritual_roots()
@@ -2539,6 +2540,7 @@ func _test_displacement_motion() -> void:
 	gobber.attack = 0
 	gobber.move_speed = 0.0
 	gobber.health = 400
+	gobber.dodge_chance = 0.0
 	impact_rider.target_id = impact_mark.id
 	var gobber_view := UnitView.new()
 	root.add_child(gobber_view)
@@ -13395,7 +13397,7 @@ func _test_miss_feedback() -> void:
 	floater._process(DamageFloater.DURATION + 0.05)
 	_check(
 		"MISS uses the damage floater and fades on the same lifetime",
-		shown == PackedStringArray(["12", "MISS"]) and misses_marked == [false, true] and not true in floater.critical_flags() and floater.texts().is_empty() and DamageFloater.MISS_FONT_SIZE < DamageFloater.FONT_SIZE and DamageFloater.MISS_RISE < DamageFloater.RISE and DamageFloater.MISS_COLOR.r > 0.6 and absf(DamageFloater.MISS_COLOR.r - DamageFloater.MISS_COLOR.g) < 0.04 and DamageFloater.MISS_COLOR.r < DamageFloater.NUMBER_COLOR.r
+		shown == PackedStringArray(["12", "MISS"]) and misses_marked == [false, true] and not true in floater.critical_flags() and floater.texts().is_empty() and DamageFloater.MISS_FONT_SIZE == DamageFloater.DODGE_FONT_SIZE and DamageFloater.MISS_RISE < DamageFloater.RISE and DamageFloater.MISS_COLOR.r > 0.9 and DamageFloater.MISS_COLOR.g > 0.8 and DamageFloater.MISS_COLOR.b < 0.3 and DamageFloater.MISS_COLOR.b < DamageFloater.DODGE_COLOR.b
 	)
 	floater.queue_free()
 
@@ -15160,6 +15162,208 @@ func _test_sand_blind() -> void:
 	stun_view.queue_free()
 
 
+func _test_dodge() -> void:
+	print("--- dodge ---")
+	var strike := _strike()
+	var crossbow_data := _unit(&"crossbowman")
+	var gobber_data := _unit(&"business_gobber")
+	var rates := BattleSimulation.new(BattleSetup.ARENA)
+	var bow := rates.add_unit(crossbow_data, _content.get_ability(&"crossbow_shot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	var gobber := rates.add_unit(gobber_data, strike, BattleUnit.Team.FRIENDLY, Vector2(260.0, 200.0))
+	var plain := rates.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 200.0))
+	var bow_dodges := 0
+	var gobber_dodges := 0
+	var plain_dodges := 0
+	for sample in 1000:
+		rates.tick_count = sample + 1
+		if rates.direct_hit_dodged(plain, bow):
+			bow_dodges += 1
+		if rates.direct_hit_dodged(plain, gobber):
+			gobber_dodges += 1
+		if rates.direct_hit_dodged(plain, plain):
+			plain_dodges += 1
+	bow.dodge_chance = 0.0
+	var never := false
+	rates.tick_count = 4
+	never = rates.direct_hit_dodged(plain, bow)
+	bow.dodge_chance = 1.0
+	var always := rates.direct_hit_dodged(plain, bow)
+	_check(
+		"Crossbowman dodges 5 percent and Business Gobber dodges 15 percent",
+		is_equal_approx(crossbow_data.dodge_chance, 0.05) and is_equal_approx(gobber_data.dodge_chance, 0.15) and is_zero_approx(_unit(&"knight").dodge_chance) and is_equal_approx(bow.dodge_chance, 1.0) and bow_dodges > 25 and bow_dodges < 80 and gobber_dodges > 100 and gobber_dodges < 210 and plain_dodges == 0 and not never and always
+	)
+
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := melee.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var suit := melee.add_unit(gobber_data, strike, BattleUnit.Team.FRIENDLY, Vector2(440.0, 400.0))
+	knight.move_speed = 0.0
+	knight.charm_chance = 1.0
+	knight.charm_duration = 6.0
+	suit.move_speed = 0.0
+	suit.attack = 0
+	suit.ability_power = 0
+	suit.dodge_chance = 1.0
+	suit.cooldown_remaining = 30.0
+	var melee_note := {"dodge": false, "miss": false, "damage": false}
+	melee.unit_dodged.connect(func(unit_id: int, _away: Vector2) -> void:
+		if unit_id == suit.id:
+			melee_note["dodge"] = true
+	)
+	melee.attack_missed.connect(func(unit_id: int) -> void:
+		if unit_id == suit.id:
+			melee_note["miss"] = true
+	)
+	melee.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker_id: int, _impact: int) -> void:
+		if unit_id == suit.id:
+			melee_note["damage"] = true
+	)
+	var suit_at := suit.position
+	var suit_team := suit.team
+	for _melee_step in 80:
+		melee.tick()
+		if bool(melee_note["dodge"]):
+			break
+	_check(
+		"a successful melee dodge negates damage, Charm, and movement",
+		bool(melee_note["dodge"]) and not bool(melee_note["miss"]) and not bool(melee_note["damage"]) and suit.health == suit.max_health and suit.team == suit_team and suit.position.is_equal_approx(suit_at) and not suit.blinded()
+	)
+	suit.dodge_chance = 0.0
+	suit.cooldown_remaining = 30.0
+	knight.cooldown_remaining = 0.0
+	var landed := false
+	for _hit_step in 80:
+		melee.tick()
+		if suit.health < suit.max_health:
+			landed = true
+			break
+	_check("a failed dodge lets the melee hit land", landed and suit.health < suit.max_health)
+
+	var whiff := BattleSimulation.new(BattleSetup.ARENA)
+	var swinger := whiff.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 300.0))
+	var slip := whiff.add_unit(gobber_data, strike, BattleUnit.Team.FRIENDLY, Vector2(440.0, 300.0))
+	swinger.move_speed = 0.0
+	slip.move_speed = 0.0
+	slip.attack = 0
+	slip.ability_power = 0
+	slip.dodge_chance = 1.0
+	slip.evasion = 1.0
+	slip.cooldown_remaining = 30.0
+	var whiff_note := {"dodge": false, "miss": false}
+	whiff.unit_dodged.connect(func(_id: int, _away: Vector2) -> void: whiff_note["dodge"] = true)
+	whiff.attack_missed.connect(func(_id: int) -> void: whiff_note["miss"] = true)
+	for _whiff_step in 80:
+		whiff.tick()
+		if bool(whiff_note["miss"]):
+			break
+	_check(
+		"evasion shows MISS and does not also dodge",
+		bool(whiff_note["miss"]) and not bool(whiff_note["dodge"]) and slip.health == slip.max_health
+	)
+
+	var sand := BattleSimulation.new(BattleSetup.ARENA)
+	var hob := sand.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 500.0))
+	var sandy := sand.add_unit(gobber_data, strike, BattleUnit.Team.FRIENDLY, Vector2(440.0, 500.0))
+	hob.move_speed = 0.0
+	sandy.move_speed = 0.0
+	sandy.attack = 0
+	sandy.ability_power = 0
+	sandy.dodge_chance = 1.0
+	sandy.cooldown_remaining = 30.0
+	var sand_note := {"dodge": false}
+	sand.unit_dodged.connect(func(unit_id: int, _away: Vector2) -> void:
+		if unit_id == sandy.id:
+			sand_note["dodge"] = true
+	)
+	for _sand_step in 90:
+		sand.tick()
+		if bool(sand_note["dodge"]):
+			break
+	_check(
+		"a dodged Sand Throw does not blind or spend its cooldown",
+		bool(sand_note["dodge"]) and sandy.health == sandy.max_health and not sandy.blinded() and hob.sand_throw_cooldown == 0.0
+	)
+
+	var ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := ranged.add_unit(crossbow_data, _content.get_ability(&"crossbow_shot"), BattleUnit.Team.ENEMY, Vector2(200.0, 640.0))
+	var mark := ranged.add_unit(crossbow_data, _content.get_ability(&"crossbow_shot"), BattleUnit.Team.FRIENDLY, Vector2(420.0, 640.0))
+	shooter.move_speed = 0.0
+	shooter.dodge_chance = 0.0
+	mark.move_speed = 0.0
+	mark.attack = 0
+	mark.ability_power = 0
+	mark.dodge_chance = 1.0
+	mark.cooldown_remaining = 60.0
+	var ranged_note := {"dodge": false, "miss": false, "damage": false}
+	ranged.unit_dodged.connect(func(unit_id: int, _away: Vector2) -> void:
+		if unit_id == mark.id:
+			ranged_note["dodge"] = true
+	)
+	ranged.attack_missed.connect(func(unit_id: int) -> void:
+		if unit_id == mark.id:
+			ranged_note["miss"] = true
+	)
+	ranged.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker_id: int, _impact: int) -> void:
+		if unit_id == mark.id:
+			ranged_note["damage"] = true
+	)
+	var mark_at := mark.position
+	for _ranged_step in 160:
+		ranged.tick()
+		if bool(ranged_note["dodge"]) or bool(ranged_note["damage"]):
+			break
+	_check(
+		"a successful ranged dodge negates damage and knockback",
+		bool(ranged_note["dodge"]) and not bool(ranged_note["miss"]) and not bool(ranged_note["damage"]) and mark.health == mark.max_health and mark.position.is_equal_approx(mark_at)
+	)
+
+	var splash := BattleSimulation.new(BattleSetup.ARENA)
+	var bombard := splash.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(180.0, 200.0))
+	var focus := splash.add_unit(_unit(&"footman"), strike, BattleUnit.Team.FRIENDLY, Vector2(520.0, 200.0))
+	var beside := splash.add_unit(gobber_data, strike, BattleUnit.Team.FRIENDLY, Vector2(520.0, 280.0))
+	for splash_unit in [bombard, focus, beside]:
+		splash_unit.move_speed = 0.0
+		splash_unit.attack = 0
+		splash_unit.cooldown_remaining = 60.0
+	beside.dodge_chance = 1.0
+	var splash_dodges := 0
+	splash.unit_dodged.connect(func(unit_id: int, _away: Vector2) -> void:
+		if unit_id == beside.id:
+			splash_dodges += 1
+	)
+	var beside_health := beside.health
+	var bolt: ProjectileProfile = load("res://data/projectiles/ballista_bolt.tres")
+	splash.launch_projectile(bombard.position, focus.position, bombard.team, bombard.id, focus.id, bolt, 12)
+	for _splash_step in 80:
+		splash.tick()
+		if beside.health < beside_health:
+			break
+	_check(
+		"area damage still hits a soldier who can dodge direct attacks",
+		beside.health < beside_health and splash_dodges == 0
+	)
+
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	view.setup(suit)
+	view.set_process(false)
+	var body := view.get_node("UnitSprite") as UnitBattleSprite
+	var anim_before: StringName = body.animation
+	var world_before := suit.position
+	view.play_dodge(Vector2.LEFT)
+	view._process(UnitView.DODGE_OUT)
+	var slid: float = view.dodge_offset().length()
+	var words := view.shown_damage()
+	var floater := view.get_node("DamageFloater") as DamageFloater
+	view._process(UnitView.DODGE_BACK + 0.02)
+	var returned: float = view.dodge_offset().length()
+	_check(
+		"DODGE text rises and the slide returns without moving the soldier",
+		words == PackedStringArray(["DODGE"]) and true in floater.dodge_flags() and not true in floater.miss_flags() and slid > 10.0 and returned < 0.01 and suit.position.is_equal_approx(world_before) and body.animation == anim_before and DamageFloater.DODGE_COLOR.b > DamageFloater.DODGE_COLOR.r + 0.2 and DamageFloater.DODGE_RISE > DamageFloater.MISS_RISE and DamageFloater.DODGE_RISE < DamageFloater.RISE
+	)
+	view.queue_free()
+
+
 func _test_business_gobber() -> void:
 	print("--- business gobber ---")
 	var data := _unit(&"business_gobber")
@@ -15257,6 +15461,7 @@ func _test_business_gobber() -> void:
 	var charmed := false
 	var knight_blows := 0
 	if field != null and field_knight != null and field_gobber != null:
+		field_gobber.dodge_chance = 0.0
 		while field.result == BattleSimulation.Result.ONGOING and field.tick_count < 800 and hit_ticks.size() < 6:
 			var knight_health := field_knight.health
 			var gobber_health := field_gobber.health
