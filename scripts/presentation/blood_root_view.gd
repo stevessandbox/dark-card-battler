@@ -148,7 +148,12 @@ func _attach(anchor: Node2D, host: Node2D) -> void:
 
 func _ensure(root_id: int) -> Sprite2D:
 	if _anchors.has(root_id):
-		return (_anchors[root_id] as Node2D).get_node("Root") as Sprite2D
+		var stored: Variant = _anchors[root_id]
+		if is_instance_valid(stored):
+			return (stored as Node2D).get_node("Root") as Sprite2D
+		# The previous battle's unit view freed this anchor. The next root can
+		# reuse the same id, so the dead node must not stay in the map.
+		_anchors.erase(root_id)
 	var anchor := Node2D.new()
 	anchor.name = "RootAnchor%d" % root_id
 	anchor.z_as_relative = true
@@ -165,15 +170,21 @@ func _ensure(root_id: int) -> Sprite2D:
 func _drop(root_id: int) -> void:
 	if not _anchors.has(root_id):
 		return
-	var anchor := _anchors[root_id] as Node2D
+	var stored: Variant = _anchors[root_id]
 	_anchors.erase(root_id)
-	if anchor != null and is_instance_valid(anchor):
-		anchor.free()
+	if is_instance_valid(stored):
+		(stored as Node).free()
 
 
-func _exit_tree() -> void:
+## Frees every root sprite while it is still alive. Restart does this before
+## the target views are deleted, because those views are the sprites' parents.
+func clear() -> void:
 	var ids: Array[int] = []
 	for key in _anchors.keys():
 		ids.append(int(key))
 	for root_id in ids:
 		_drop(root_id)
+
+
+func _exit_tree() -> void:
+	clear()

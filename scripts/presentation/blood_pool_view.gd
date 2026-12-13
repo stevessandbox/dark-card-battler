@@ -155,7 +155,11 @@ func _show(root_id: int, state: Dictionary, projection: BattlefieldProjection) -
 
 func _ensure(root_id: int) -> Sprite2D:
 	if _anchors.has(root_id):
-		return (_anchors[root_id] as Node2D).get_node("Pool") as Sprite2D
+		var stored: Variant = _anchors[root_id]
+		if is_instance_valid(stored):
+			return (stored as Node2D).get_node("Pool") as Sprite2D
+		_anchors.erase(root_id)
+		_states.erase(root_id)
 	var anchor := Node2D.new()
 	anchor.name = "PoolAnchor%d" % root_id
 	anchor.z_index = UnitView.Z_ALIVE
@@ -190,15 +194,22 @@ func _drop(root_id: int) -> void:
 	_states.erase(root_id)
 	if not _anchors.has(root_id):
 		return
-	var anchor := _anchors[root_id] as Node2D
+	var stored: Variant = _anchors[root_id]
 	_anchors.erase(root_id)
-	if anchor != null and is_instance_valid(anchor):
-		anchor.free()
+	if is_instance_valid(stored):
+		(stored as Node).free()
 
 
-func _exit_tree() -> void:
+## Frees every pool while it is still alive. The anchors live under the soldier
+## layer, which restart does not delete, so they have to be released here.
+func clear() -> void:
 	var ids: Array[int] = []
 	for key in _anchors.keys():
 		ids.append(int(key))
 	for root_id in ids:
 		_drop(root_id)
+	_states.clear()
+
+
+func _exit_tree() -> void:
+	clear()

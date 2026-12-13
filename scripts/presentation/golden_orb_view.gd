@@ -1,11 +1,13 @@
 class_name GoldenOrbView
 extends Node2D
-## Golden orbs that leave the Shaman's skulls and mark Blood Ritual targets.
+## Painted orbs that leave the Shaman's skulls and mark Blood Ritual targets.
 ##
 ## The sheet is 1402×1122. Twenty frames sit on a 280-pixel grid, five columns
 ## by four rows, with a two-pixel margin on the right and bottom. The orb swells
-## and shrinks, so the frames loop. Each orb carries its own point light. The
-## sprite itself does not receive that light, so the painted core stays readable.
+## and shrinks, so the frames loop. A shader tints that sheet, so another spell
+## can reuse the flight and the light by assigning different colours. Each orb
+## carries its own point light. The sprite itself does not receive that light,
+## so the painted core stays readable.
 
 
 const SHEET_PATH := "res://assets/animation/golden_orb/golden_orb.png"
@@ -14,17 +16,27 @@ const COLUMNS := 5
 const FRAME_COUNT := 20
 const PLAYBACK_FPS := 12.0
 const SCALE := 0.5
-## Skull pixels on the invocation cell, measured where the glow first appears.
-const SKULLS: Array[Vector2] = [Vector2(108, 92), Vector2(196, 74)]
+## The two skulls in the raised hand, measured on the first frame where they bleed.
+const SKULLS: Array[Vector2] = [Vector2(198, 113), Vector2(215, 121)]
 const CELL_CENTER := 128.0
-const LIGHT_COLOR := Color(1.0, 0.75, 0.34)
+## Crimson used by the Goblin Shaman. Assign these before present() for another colour.
+const ORB_COLOR := Color(0.82, 0.09, 0.13)
+const HIGHLIGHT_COLOR := Color(1.0, 0.9, 0.88)
+const LIGHT_COLOR := Color(0.9, 0.18, 0.2)
+const GLOW_COLOR := Color(0.86, 0.12, 0.16)
 const LIGHT_ENERGY := 0.72
 const LIGHT_TEXTURE_SCALE := 5.5
-## How long the target's golden lift takes to fade once its root starts.
+## How long the target's coloured lift takes to fade once its root starts.
 const GLOW_FADE_SECONDS := 0.45
+
+var orb_color: Color = ORB_COLOR
+var highlight_color: Color = HIGHLIGHT_COLOR
+var light_color: Color = LIGHT_COLOR
+var glow_color: Color = GLOW_COLOR
 
 var _cells: Array[AtlasTexture] = []
 var _anchors: Dictionary = {}
+var _orb_shader: Shader
 var _glow_shader: Shader
 var _glow_for: Dictionary = {}
 var _glow_sprite: Dictionary = {}
@@ -85,11 +97,12 @@ func present(volleys: Array, units: Array, views: Array, roots: Array, ground: B
 			if orb.ending:
 				alpha = 1.0 - clampf(orb.end_elapsed / RitualVolley.FADE_SECONDS, 0.0, 1.0)
 			sprite.modulate = Color(1.0, 1.0, 1.0, alpha)
+			_apply_orb_material(sprite)
 			var light := sprite.get_node_or_null("Glow") as PointLight2D
 			if light != null:
 				var pulse := 0.86 + 0.14 * sin(orb.elapsed * 5.2 + orb.phase)
 				light.energy = LIGHT_ENERGY * pulse * alpha
-				light.color = LIGHT_COLOR
+				light.color = light_color
 	var stale: Array[int] = []
 	for key in _anchors.keys():
 		stale.append(int(key))
@@ -166,7 +179,7 @@ func _ensure(target_id: int) -> Sprite2D:
 	sprite.light_mask = 0
 	var light := PointLight2D.new()
 	light.name = "Glow"
-	light.color = LIGHT_COLOR
+	light.color = light_color
 	light.energy = LIGHT_ENERGY
 	light.blend_mode = Light2D.BLEND_MODE_ADD
 	light.texture = _soft_light()
@@ -235,33 +248,53 @@ func _set_glow(sprite: CanvasItem, unit_id: int, amount: float) -> void:
 		return
 	if sprite.material != active:
 		sprite.material = active
+	active.set_shader_parameter("glow_color", glow_color)
 	active.set_shader_parameter("glow_amount", amount)
+
+
+func _apply_orb_material(sprite: Sprite2D) -> void:
+	if _orb_shader == null:
+		_orb_shader = load("res://scripts/presentation/ritual_orb.gdshader") as Shader
+	var material := sprite.material as ShaderMaterial
+	if material == null or material.shader != _orb_shader:
+		material = ShaderMaterial.new()
+		material.shader = _orb_shader
+		sprite.material = material
+	material.set_shader_parameter("orb_color", orb_color)
+	material.set_shader_parameter("highlight_color", highlight_color)
 
 
 func _clear_glow(unit_id: int) -> void:
 	if not _glow_for.has(unit_id):
 		return
-	var sprite := _glow_sprite.get(unit_id) as CanvasItem
-	var saved: Material = null
-	if _saved_material.has(unit_id):
-		saved = _saved_material[unit_id] as Material
+	var stored: Variant = _glow_sprite.get(unit_id)
+	var saved: Variant = _saved_material.get(unit_id, null)
 	_glow_for.erase(unit_id)
 	_glow_sprite.erase(unit_id)
 	_saved_material.erase(unit_id)
-	if sprite != null and is_instance_valid(sprite) and sprite.material is ShaderMaterial:
-		sprite.material = saved
+	# The unit view owns this sprite. Restart frees that view, so the reference
+	# can already be gone. A cast of the dead sprite is the error to avoid.
+	if not is_instance_valid(stored):
+		return
+	var sprite := stored as CanvasItem
+	if sprite != null and sprite.material is ShaderMaterial:
+		var restored: Material = null
+		if saved != null and is_instance_valid(saved):
+			restored = saved as Material
+		sprite.material = restored
 
 
 func _drop(target_id: int) -> void:
 	if not _anchors.has(target_id):
 		return
-	var anchor := _anchors[target_id] as Node2D
+	var stored: Variant = _anchors[target_id]
 	_anchors.erase(target_id)
-	if anchor != null and is_instance_valid(anchor):
-		anchor.free()
+	if is_instance_valid(stored):
+		(stored as Node).free()
 
 
-func _exit_tree() -> void:
+## Drops every orb, light and target glow while those nodes are still alive.
+func clear() -> void:
 	var ids: Array[int] = []
 	for key in _anchors.keys():
 		ids.append(int(key))
@@ -272,3 +305,7 @@ func _exit_tree() -> void:
 		glowing.append(int(key))
 	for unit_id in glowing:
 		_clear_glow(unit_id)
+
+
+func _exit_tree() -> void:
+	clear()

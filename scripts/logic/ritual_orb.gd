@@ -19,6 +19,8 @@ var ending := false
 ## True only when it reached a living target. A death does not count.
 var arrived := false
 var end_elapsed := 0.0
+## True once this orb has opened its own root, or been closed without one.
+var released := false
 
 
 ## Ground point along the wavering flight. The ends sit on the origin and the aim.

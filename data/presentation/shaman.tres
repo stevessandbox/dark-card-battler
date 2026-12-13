@@ -60,11 +60,11 @@ animation = &"invocation"
 folder = "invocation"
 file_prefix = "shaman_invocation_original"
 first_frame = 1
-last_frame = 17
-fps = 10.0
+last_frame = 29
+fps = 12.0
 loop = false
-release_frame = 15
-sheet_columns = 5
+release_frame = 27
+sheet_columns = 6
 sheet_frame_size = 256
 sheet_path = "res://assets/units/goblin/shaman/source/shaman_invocation_original.png"
 

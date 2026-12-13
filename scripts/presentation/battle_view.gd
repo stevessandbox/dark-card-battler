@@ -186,6 +186,10 @@ func _ready() -> void:
 	_golden_orbs = GoldenOrbView.new()
 	_golden_orbs.name = "GoldenOrbs"
 	# Above the soldiers so the orb reads clearly. Its light still falls on them.
+	_golden_orbs.orb_color = GoldenOrbView.ORB_COLOR
+	_golden_orbs.highlight_color = GoldenOrbView.HIGHLIGHT_COLOR
+	_golden_orbs.light_color = GoldenOrbView.LIGHT_COLOR
+	_golden_orbs.glow_color = GoldenOrbView.GLOW_COLOR
 	_golden_orbs.z_index = 2
 	_stage.add_child(_golden_orbs)
 	_blood_pools = BloodPoolView.new()
@@ -1228,6 +1232,15 @@ func _type_at(local_position: Vector2) -> StringName:
 func _clear_views() -> void:
 	if _victim_indicators != null:
 		_victim_indicators.clear()
+	# Root sprites are children of the unit views. Release them first, while the
+	# views are still alive, so the next battle does not cast the freed nodes.
+	# Pools and orbs live on the stage and would otherwise stay up through restart.
+	if _blood_roots != null:
+		_blood_roots.clear()
+	if _blood_pools != null:
+		_blood_pools.clear()
+	if _golden_orbs != null:
+		_golden_orbs.clear()
 	for view in _views:
 		view.queue_free()
 	_views.clear()

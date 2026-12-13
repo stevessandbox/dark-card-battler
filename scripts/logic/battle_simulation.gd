@@ -2318,7 +2318,7 @@ func _advance_invocations() -> void:
 				unit.ritual_holding = false
 
 
-## Invocation finished. The cooldown starts now. Roots wait until the orbs have landed.
+## Invocation finished. The cooldown starts now. An orb that has not landed yet still opens its own root on arrival.
 func _commit_ritual_cast(unit: BattleUnit) -> void:
 	unit.ritual_pending = false
 	unit.ritual_holding = false
@@ -2390,22 +2390,21 @@ func _advance_ritual_orbs() -> void:
 			if orb.elapsed + 0.0000001 >= orb.duration:
 				orb.ending = true
 				orb.arrived = true
-		if volley.committed:
-			_release_volley(volley)
+		_release_volley(volley)
 		if _volley_finished(volley):
 			ritual_volleys.remove_at(index)
 		index -= 1
 
 
 func _release_volley(volley: RitualVolley) -> void:
-	if volley == null or volley.roots_spawned or not volley.ready_for_roots():
+	if volley == null:
 		return
-	volley.roots_spawned = true
 	var caster := get_unit(volley.caster_id)
-	if caster == null:
-		return
 	for orb in volley.orbs:
-		if not orb.arrived:
+		if orb.released or not orb.ending:
+			continue
+		orb.released = true
+		if not orb.arrived or caster == null:
 			continue
 		var target := get_unit(orb.target_id)
 		if target == null or not target.alive:
@@ -2424,9 +2423,11 @@ func _release_volley(volley: RitualVolley) -> void:
 
 
 func _volley_finished(volley: RitualVolley) -> bool:
-	if volley == null or not volley.roots_spawned:
+	if volley == null:
 		return false
 	for orb in volley.orbs:
+		if not orb.ending or not orb.released:
+			return false
 		if orb.end_elapsed + 0.0000001 < RitualVolley.FADE_SECONDS:
 			return false
 	return true

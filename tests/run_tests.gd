@@ -151,6 +151,7 @@ func _run() -> void:
 	_test_blood_ritual()
 	_test_blood_ritual_roots()
 	_test_ritual_orbs()
+	_test_ritual_restart()
 	_test_ritual_blood_pool()
 	_test_victim_indicator()
 	_test_slimebug_flee()
@@ -14494,7 +14495,7 @@ func _test_blood_ritual() -> void:
 		chosen[root.target_id] = true
 	var locked := chosen.has(foes[0].id) and chosen.has(foes[1].id) and chosen.size() == 2
 	var spared := not chosen.has(foes[2].id) and not chosen.has(foes[3].id) and not chosen.has(foes[4].id) and not chosen.has(outside.id) and not chosen.has(ally.id) and not chosen.has(dead.id)
-	while sim.blood_roots.size() == 2 and not sim.blood_roots[0].burst_done and guard < 800:
+	while sim.blood_roots.size() == 2 and (not sim.blood_roots[0].burst_done or not sim.blood_roots[1].burst_done) and guard < 800:
 		sim.tick()
 		guard += 1
 	var pinned := foes[0].impaled and foes[1].impaled and tracked != null and foes[0].position == tracked.position and not foes[2].impaled
@@ -14669,7 +14670,7 @@ func _test_blood_ritual_roots() -> void:
 	farther.health = 5000
 	farther.max_health = 5000
 	var guard := 0
-	while tie.blood_roots.is_empty() and guard < 300:
+	while tie.blood_roots.size() < 2 and guard < 400:
 		tie.tick()
 		guard += 1
 	var tied := {}
@@ -14849,7 +14850,7 @@ func _test_ritual_orbs() -> void:
 	var mirrored := GoldenOrbView.launch_offset(1, 0.55, 124.0, true)
 	var fast := RitualVolley.flight_seconds(480.0, 0)
 	var slow := RitualVolley.flight_seconds(480.0, 1)
-	var sheet_ok: bool = sheet != null and sheet.get_width() == 1402 and sheet.get_height() == 1122 and GoldenOrbView.COLUMNS == 5 and GoldenOrbView.FRAME_COUNT == 20 and GoldenOrbView.CELL == 280 and is_equal_approx(RitualVolley.LAUNCH_SECONDS, 0.3) and left_skull.y < 0.0 and right_skull.y < 0.0 and right_skull.distance_to(left_skull) > 20.0 and mirrored.x < 0.0 and right_skull.x > 0.0 and fast < slow
+	var sheet_ok: bool = sheet != null and sheet.get_width() == 1402 and sheet.get_height() == 1122 and GoldenOrbView.COLUMNS == 5 and GoldenOrbView.FRAME_COUNT == 20 and GoldenOrbView.CELL == 280 and is_equal_approx(RitualVolley.LAUNCH_SECONDS, 20.0 / 12.0) and left_skull.y < 0.0 and right_skull.y < 0.0 and right_skull.distance_to(left_skull) > 8.0 and mirrored.x < 0.0 and right_skull.x > 0.0 and fast < slow
 	var origin := Vector2.ZERO
 	var dest := Vector2(360.0, 0.0)
 	var first := RitualOrb.new()
@@ -14892,7 +14893,7 @@ func _test_ritual_orbs() -> void:
 		sim.tick()
 		guard += 1
 	var volley: RitualVolley = sim.ritual_volleys[0] if sim.ritual_volleys.size() == 1 else null
-	var launched: bool = volley != null and volley.orbs.size() == 2 and volley.orbs[0].target_id == near.id and volley.orbs[1].target_id == far_knight.id and not is_equal_approx(volley.orbs[0].duration, volley.orbs[1].duration) and shaman.invoking
+	var launched: bool = volley != null and volley.orbs.size() == 2 and volley.orbs[0].target_id == near.id and volley.orbs[1].target_id == far_knight.id and not is_equal_approx(volley.orbs[0].duration, volley.orbs[1].duration) and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, RitualVolley.LAUNCH_SECONDS)
 	near.position = Vector2(3000.0, 400.0)
 	var intruder := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
 	intruder.move_speed = 0.0
@@ -14900,24 +14901,28 @@ func _test_ritual_orbs() -> void:
 	intruder.health = 5000
 	intruder.max_health = 5000
 	var cast_open := shaman.invoking and sim.blood_roots.is_empty()
-	while shaman.invoking and guard < 500:
+	while sim.blood_roots.size() < 1 and guard < 800:
 		sim.tick()
 		guard += 1
-	var held_cast: bool = cast_open and not shaman.invoking and not shaman.ritual_holding and sim.blood_roots.is_empty() and is_equal_approx(shaman.ritual_cooldown, 30.0)
-	while sim.blood_roots.size() < 2 and guard < 800:
+	var far_flying := false
+	for orb in volley.orbs:
+		if orb.target_id == far_knight.id and not orb.ending:
+			far_flying = true
+	var ahead: bool = cast_open and sim.blood_roots.size() == 1 and sim.blood_roots[0].target_id == near.id and far_flying
+	while sim.blood_roots.size() < 2 and guard < 900:
 		sim.tick()
 		guard += 1
 	var rooted := {}
 	for root in sim.blood_roots:
-		rooted[root.target_id] = true
-	var locked: bool = launched and held_cast and sim.blood_roots.size() == 2 and rooted.has(near.id) and rooted.has(far_knight.id) and not rooted.has(intruder.id)
-	_check("orbs keep the two targets chosen at launch, and roots wait until they arrive", locked)
+		rooted[root.target_id] = int(rooted.get(root.target_id, 0)) + 1
+	var locked: bool = launched and ahead and sim.blood_roots.size() == 2 and int(rooted.get(near.id, 0)) == 1 and int(rooted.get(far_knight.id, 0)) == 1 and not rooted.has(intruder.id) and not shaman.ritual_holding and shaman.ritual_cooldown > 0.0 and shaman.ritual_cooldown <= 30.0
+	_check("orbs keep their launch targets, and each target roots when its own orb arrives", locked)
 
 	var late := BattleSimulation.new(BattleSetup.ARENA)
 	var caster := late.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
 	caster.move_speed = 0.0
 	caster.attack = 0
-	var marked := late.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1160.0, 400.0))
+	var marked := late.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1180.0, 400.0))
 	marked.move_speed = 0.0
 	marked.attack = 0
 	marked.health = 5000
@@ -14988,7 +14993,10 @@ func _test_ritual_orbs() -> void:
 	var first_sprite := orb_view.effect_for(near.id)
 	var second_sprite := orb_view.effect_for(far_knight.id)
 	var first_light := orb_view.light_for(near.id)
-	var separated: bool = first_sprite != null and second_sprite != null and first_light != null and first_sprite.light_mask == 0 and first_light.blend_mode == Light2D.BLEND_MODE_ADD and first_light.color.is_equal_approx(GoldenOrbView.LIGHT_COLOR) and first_light.energy > 0.4 and first_sprite.get_parent().position.distance_to(second_sprite.get_parent().position) > 20.0
+	var orb_tint := Color(0, 0, 0)
+	if first_sprite != null and first_sprite.material is ShaderMaterial:
+		orb_tint = (first_sprite.material as ShaderMaterial).get_shader_parameter("orb_color")
+	var separated: bool = first_sprite != null and second_sprite != null and first_light != null and first_sprite.light_mask == 0 and first_light.blend_mode == Light2D.BLEND_MODE_ADD and first_light.color.is_equal_approx(GoldenOrbView.LIGHT_COLOR) and first_light.energy > 0.4 and first_sprite.get_parent().position.distance_to(second_sprite.get_parent().position) > 8.0 and orb_tint.is_equal_approx(GoldenOrbView.ORB_COLOR) and GoldenOrbView.LIGHT_COLOR.r > 0.7 and GoldenOrbView.LIGHT_COLOR.g < 0.35 and GoldenOrbView.ORB_COLOR.g < 0.35
 	traveling.ending = true
 	traveling.arrived = true
 	traveling.end_elapsed = RitualVolley.FADE_SECONDS
@@ -15002,7 +15010,10 @@ func _test_ritual_orbs() -> void:
 	other.elapsed = other.duration
 	orb_view.present([shown], [shaman], [marked_view], [], BattlefieldProjection.new())
 	var body := marked_view.get_node_or_null("UnitSprite") as CanvasItem
-	var glowed: bool = body != null and body.material is ShaderMaterial and float((body.material as ShaderMaterial).get_shader_parameter("glow_amount")) > 0.5 and orb_view.effect_for(near.id) == null
+	var glow_tint := Color(0, 0, 0)
+	if body != null and body.material is ShaderMaterial:
+		glow_tint = (body.material as ShaderMaterial).get_shader_parameter("glow_color")
+	var glowed: bool = body != null and body.material is ShaderMaterial and float((body.material as ShaderMaterial).get_shader_parameter("glow_amount")) > 0.5 and glow_tint.is_equal_approx(GoldenOrbView.GLOW_COLOR) and GoldenOrbView.GLOW_COLOR.g < 0.35 and orb_view.effect_for(near.id) == null
 	var rising := BloodRoot.new()
 	rising.target_id = far_knight.id
 	rising.elapsed = GoldenOrbView.GLOW_FADE_SECONDS
@@ -15010,7 +15021,48 @@ func _test_ritual_orbs() -> void:
 	var faded_glow: bool = body.material == null
 	orb_view.queue_free()
 	marked_view.queue_free()
-	_check("each orb carries a golden light, and the target glow fades as the root begins", separated and glowed and faded_glow)
+	_check("each orb carries a crimson light, and the target glow fades as the root begins", separated and glowed and faded_glow)
+
+
+func _test_ritual_restart() -> void:
+	print("--- ritual restart ---")
+	var scene: PackedScene = load("res://scenes/battle/battle_view.tscn")
+	var view = scene.instantiate()
+	root.add_child(view)
+	var first := _ritual_field()
+	view.begin_simulation(first)
+	var guard := 0
+	while first.blood_roots.is_empty() and guard < 500:
+		view.advance_battle(1.0 / 60.0)
+		guard += 1
+	var rooted: bool = view.get_node("Stage/BloodRoots").root_count() > 0
+	view.restart()
+	var released: bool = view.get_node("Stage/BloodRoots").root_count() == 0 and view.get_node("Stage/GoldenOrbs").orb_count() == 0 and view.get_node("Stage/BloodPools").pool_count() == 0
+	var second := _ritual_field()
+	view.begin_simulation(second)
+	guard = 0
+	while second.blood_roots.is_empty() and guard < 500:
+		view.advance_battle(1.0 / 60.0)
+		guard += 1
+	var sprite: Sprite2D = null
+	if second.blood_roots.size() == 1:
+		sprite = view.get_node("Stage/BloodRoots").effect_for(second.blood_roots[0].id)
+	var renewed: bool = sprite != null and is_instance_valid(sprite) and sprite.texture != null
+	view.queue_free()
+	_check("restart frees ritual effects before the unit views, and the next battle can root", rooted and released and renewed)
+
+
+func _ritual_field() -> BattleSimulation:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := sim.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var foe := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	foe.move_speed = 0.0
+	foe.attack = 0
+	foe.health = 5000
+	foe.max_health = 5000
+	return sim
 
 
 func _test_ritual_blood_pool() -> void:
@@ -15157,16 +15209,17 @@ func _test_blood_rain() -> void:
 	)
 	_check(
 		"the Shaman is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 17 and cast.release_frame == 15 and cast.sheet_columns == 5 and cast.sheet_frame_size == 256 and cast.sheet_path.ends_with("shaman_invocation_original.png") and is_equal_approx(cast.fps, 10.0) and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 1.4) and is_equal_approx(UnitBattleSprite.invocation_clip_seconds(&"shaman"), 1.7) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 29 and cast.release_frame == 27 and cast.sheet_columns == 6 and cast.sheet_frame_size == 256 and cast.sheet_path.ends_with("shaman_invocation_original.png") and is_equal_approx(cast.fps, 12.0) and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 26.0 / 12.0) and is_equal_approx(UnitBattleSprite.invocation_clip_seconds(&"shaman"), 29.0 / 12.0) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
 	)
 	var invocation_frames := UnitBattleSprite._shared_frames(invocation)
-	var fire_frame := invocation_frames.get_frame_texture(&"invocation", 4) as AtlasTexture
-	var fire_image := Image.new()
-	var fire_loaded := fire_image.load(cast.sheet_path) == OK
-	var fire_pixel := fire_image.get_pixel(4 * 256 + 79, 77) if fire_loaded else Color.BLACK
+	var offering := invocation_frames.get_frame_texture(&"invocation", 9) as AtlasTexture
+	var offering_image := Image.new()
+	var offering_loaded := offering_image.load(cast.sheet_path) == OK
+	var blood_pixel := offering_image.get_pixel(768 + 196, 256 + 111) if offering_loaded else Color.BLACK
+	var blank_pixel := offering_image.get_pixel(1280 + 8, 1024 + 8) if offering_loaded else Color.WHITE
 	_check(
-		"Invocation plays the original fire sheet",
-		invocation_frames.get_frame_count(&"invocation") == 17 and fire_frame != null and fire_frame.atlas.resource_path.ends_with("shaman_invocation_original.png") and fire_frame.region.position == Vector2(1024, 0) and fire_pixel.r > 0.9 and fire_pixel.g > 0.7 and fire_pixel.b < 0.4
+		"Invocation plays the 29 painted frames and skips the empty cell",
+		invocation_frames.get_frame_count(&"invocation") == 29 and offering != null and offering.atlas.resource_path.ends_with("shaman_invocation_original.png") and offering.region.position == Vector2(768, 256) and blood_pixel.r > 0.5 and blood_pixel.g < 0.1 and blood_pixel.b < 0.1 and blank_pixel.a < 0.05
 	)
 	var hold_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var fallen := hold_sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -15205,20 +15258,20 @@ func _test_blood_rain() -> void:
 	outside.move_speed = 0.0
 	var steps := 0
 	var early_rain := false
-	while steps < 83:
+	while steps < 129:
 		sim.tick()
 		steps += 1
 		if not sim.blood_rains.is_empty():
 			early_rain = true
 			break
-	var before_frame := sim.blood_rains.is_empty() and shaman.invoking and shaman.invocation_elapsed < 1.4
+	var before_frame := sim.blood_rains.is_empty() and shaman.invoking and shaman.invocation_elapsed < 26.0 / 12.0
 	sim.tick()
 	steps += 1
 	var rain: BloodRain = sim.blood_rains[0] if sim.blood_rains.size() == 1 else null
 	var planted: Vector2 = shaman.position
 	_check(
 		"the Invocation release starts a 160px rain on the Shaman without moving him",
-		not early_rain and before_frame and steps == 84 and rain != null and rain.active and sim.blood_rains.size() == 1 and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, 1.4) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and shaman.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and shaman.attack_speed_bonus > 0.0 and is_equal_approx(shaman.blood_rain_cooldown, 30.0)
+		not early_rain and before_frame and steps == 130 and rain != null and rain.active and sim.blood_rains.size() == 1 and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, 26.0 / 12.0) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and shaman.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and shaman.attack_speed_bonus > 0.0 and is_equal_approx(shaman.blood_rain_cooldown, 30.0)
 	)
 	var cut := BattleSimulation.new(BattleSetup.ARENA)
 	var interrupted := cut.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -15234,7 +15287,7 @@ func _test_blood_rain() -> void:
 	interrupted.cancel_invocation()
 	for _after in 68:
 		cut.tick()
-	_check("Blood Rain does not start when Invocation is cancelled before frame 19", mid_ritual and cut.blood_rains.is_empty())
+	_check("Blood Rain does not start when Invocation is cancelled before its release", mid_ritual and cut.blood_rains.is_empty())
 	goblin.position = planted + Vector2(160.0, 0.0)
 	future.position = planted + Vector2(0.0, 160.0)
 	outside.position = planted + Vector2(160.5, 0.0)
