@@ -289,7 +289,7 @@ func _lab_problem() -> String:
 		return "scumbucket is missing frames"
 	if not scum.sprite_frames.get_frame_texture(&"attack", 0).resource_path.ends_with("scumbucket_attack_01.png"):
 		return "scumbucket attack frames did not load"
-	if not is_equal_approx(scum.position.y, -119.0 * 0.44) or not is_equal_approx(scum.presentation.visual_scale, 0.44):
+	if not is_equal_approx(scum.position.y, -119.0 * 0.44 * 0.9) or not is_equal_approx(scum.presentation.visual_scale, 0.44 * 0.9):
 		return "scumbucket is not planted at his presentation scale"
 	var knight_radius := _units[0].radius
 	var slime_radius := _units[1].radius

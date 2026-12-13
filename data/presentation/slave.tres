@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
 [ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
@@ -53,6 +53,18 @@ last_frame = 17
 fps = 18.0
 loop = false
 
+[sub_resource type="Resource" id="clip_stunned"]
+script = ExtResource("2_clip")
+animation = &"stunned"
+file_prefix = "slave_stunned_original"
+first_frame = 4
+last_frame = 12
+fps = 8.0
+loop = true
+sheet_columns = 5
+sheet_frame_size = 256
+sheet_path = "res://assets/units/goblin/slave/source/slave_stunned_original.png"
+
 [resource]
 script = ExtResource("1_presentation")
 unit_id = &"slave"
@@ -67,4 +79,4 @@ stride_length = 64.0
 stop_speed = 8.0
 hit_animation_threshold = 8
 death_holds_frame = true
-clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death"), SubResource("clip_stunned")])

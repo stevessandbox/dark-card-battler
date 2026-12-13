@@ -13,6 +13,8 @@ extends RefCounted
 signal unit_attacked(attacker_id: int, target_id: int)
 ## impact is Impact. Ordinary jolts. Significant plays a hit clip when the unit has one.
 signal unit_damaged(unit_id: int, amount: int, attacker_id: int, impact: int)
+## A direct attack reached its hit check and missed. Area damage does not emit this.
+signal attack_missed(target_id: int)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
@@ -51,6 +53,8 @@ const MAX_TICKS_PER_ADVANCE := 10
 
 ## Every hit does at least this much, so a fight can never stall on high defense.
 const MIN_DAMAGE := 1
+## An attack clip below this fraction has its pending hit dropped when Blind lands.
+const BLIND_ATTACK_CANCEL := 0.45
 ## Each Scumqueen brings this many Human Slaves.
 const SLAVE_COUNT := 3
 ## Provisional. Slaves stop stepping once they are this close to the escort slot,
@@ -751,6 +755,44 @@ func _direct_hit_evaded(attacker: BattleUnit, target: BattleUnit) -> bool:
 	return _evasion_roll(tick_count, attacker.id, target.id) < threshold
 
 
+## The attack was already valid. The hit check failed, so the target shows MISS.
+func _note_direct_miss(target: BattleUnit) -> void:
+	if target == null:
+		return
+	attack_missed.emit(target.id)
+
+
+## True when Blind makes this direct hit miss. A soldier who is not blinded
+## never rolls, so those fights stay on the same path. Area damage does not
+## call this. The roll is a pure function of the tick and the two ids.
+func direct_hit_blind_miss(attacker: BattleUnit, target: BattleUnit) -> bool:
+	return _direct_hit_blind_miss(attacker, target)
+
+
+func _direct_hit_blind_miss(attacker: BattleUnit, target: BattleUnit) -> bool:
+	if attacker == null or target == null or not attacker.blinded():
+		return false
+	var chance := attacker.outgoing_hit_chance()
+	if chance >= 1.0:
+		return false
+	if chance <= 0.0:
+		return true
+	var span := 1000
+	var threshold := clampi(roundi(chance * float(span)), 0, span)
+	if threshold <= 0:
+		return true
+	if threshold >= span:
+		return false
+	return _blind_roll(tick_count, attacker.id, target.id) >= threshold
+
+
+static func _blind_roll(tick: int, attacker_id: int, target_id: int) -> int:
+	var mixed := (tick + 1) * 747796405
+	mixed = (mixed ^ (attacker_id + 1) * 2891336453) & 0x7fffffff
+	mixed = (mixed ^ (target_id + 1) * 374761393) & 0x7fffffff
+	return posmod(mixed, 1000)
+
+
 static func _evasion_roll(tick: int, attacker_id: int, target_id: int) -> int:
 	var mixed := (tick + 1) * 2246822519
 	mixed = (mixed ^ (attacker_id + 1) * 3266489917) & 0x7fffffff
@@ -891,6 +933,40 @@ func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CH
 	_empty_search_tick.erase(unit.id)
 	_check_result(true)
 	return true
+
+
+## Counts down Blind and the Hobgoblin's Sand Throw cooldown. A refresh writes
+## a new duration later in the same tick, so this pass does not eat that time.
+func _advance_blind(unit: BattleUnit, dt: float) -> void:
+	unit.sand_throw_cooldown = maxf(0.0, unit.sand_throw_cooldown - dt)
+	if unit.blind_remaining <= 0.0:
+		return
+	unit.blind_remaining = maxf(0.0, unit.blind_remaining - dt)
+	if unit.blind_remaining <= 0.0000001:
+		unit.blind_remaining = 0.0
+
+
+## A landed Hobgoblin Sand Throw blinds the living enemy it hit.
+## The scimitar swing does not call this. A miss leaves the cooldown ready.
+func _sand_throw_ready(unit: BattleUnit) -> bool:
+	return unit != null and unit.alive and unit.data != null and unit.data.id == &"hobgoblin" and unit.sand_throw_cooldown <= 0.0
+
+
+## The Sand Throw pose lasts for its own clip. The next decision uses the scimitar again.
+func _finish_sand_throw_pose(unit: BattleUnit) -> void:
+	if unit.attack_motion_remaining <= 0.0 and unit.strike_animation == &"sand_throw":
+		unit.strike_animation = &"attack"
+
+
+func _try_sand_throw(attacker: BattleUnit, target: BattleUnit) -> void:
+	if attacker == null or target == null or not target.alive:
+		return
+	if attacker.data == null or attacker.data.id != &"hobgoblin":
+		return
+	if attacker.sand_throw_cooldown > 0.0:
+		return
+	apply_blind(target, BattleUnit.BLIND_DURATION)
+	attacker.sand_throw_cooldown = BattleUnit.SAND_THROW_COOLDOWN
 
 
 func _advance_charm(unit: BattleUnit, dt: float) -> void:
@@ -1043,6 +1119,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.flee_panic_remaining = 0.0
 		unit.clear_poison()
 		unit.clear_status_stacks()
+		unit.clear_blind()
 		_release_slime_trail(unit.id)
 		_spill_toxic_pool(unit)
 		_alive_counts[unit.team] -= 1
@@ -1216,12 +1293,67 @@ func _strike_clip(unit: BattleUnit) -> StringName:
 func _begin_attack_hold(unit: BattleUnit) -> void:
 	if ScumbucketHop.applies(unit):
 		unit.clear_hop()
+	unit.attack_motion_remaining = _attack_clip_span(unit)
+
+
+## Length of the clip this soldier is holding, in seconds. Placeholder units use the lunge.
+func _attack_clip_span(unit: BattleUnit) -> float:
 	var seconds := 0.0
-	if unit.data != null:
+	if unit != null and unit.data != null:
 		seconds = UnitBattleSprite.clip_seconds(unit.data.id, _strike_clip(unit))
 	if seconds <= 0.0:
 		seconds = UnitView.LUNGE_DURATION
-	unit.attack_motion_remaining = seconds
+	return seconds
+
+
+## Fraction of the current attack clip already played. Negative when no attack is held.
+## This is the clip itself: frames played over the clip, not a clock beside it.
+func attack_animation_progress(unit: BattleUnit) -> float:
+	if unit == null or unit.attack_motion_remaining <= 0.0:
+		return -1.0
+	var span := _attack_clip_span(unit)
+	if span <= 0.0:
+		return 0.0
+	return clampf((span - unit.attack_motion_remaining) / span, 0.0, 1.0)
+
+
+## Starts or refreshes Blind. A swing that is still under 45% of its clip loses
+## the pending hit. The clip itself keeps playing, and the next swing is normal.
+func apply_blind(unit: BattleUnit, duration: float = BattleUnit.BLIND_DURATION) -> void:
+	if unit == null or not unit.alive or duration <= 0.0:
+		return
+	var progress := attack_animation_progress(unit)
+	unit.refresh_blind(duration)
+	if _blind_interrupts(progress):
+		_drop_pending_attack(unit)
+
+
+## True when this clip fraction is still short of the 45% mark.
+## Rounding keeps an exact 45% on the side that finishes the attack.
+func _blind_interrupts(progress: float) -> bool:
+	if progress < 0.0:
+		return false
+	return int(round(progress * 1000.0)) < int(round(BLIND_ATTACK_CANCEL * 1000.0))
+
+
+## Drops a hit that has not landed yet. The attack clip and combat AI stay in place.
+func _drop_pending_attack(unit: BattleUnit) -> void:
+	_cancel_melee_strikes(unit.id)
+	var kept_throws: Array[ArmedThrow] = []
+	for armed in _armed_throws:
+		if armed.unit_id == unit.id and not armed.released:
+			continue
+		kept_throws.append(armed)
+	_armed_throws = kept_throws
+	for shot in projectiles:
+		if shot.source_id == unit.id and shot.active and not shot.hit:
+			shot.active = false
+	var kept_attacks: Array[Vector2i] = []
+	for pair in _pending_attacks:
+		if pair.x == unit.id:
+			continue
+		kept_attacks.append(pair)
+	_pending_attacks = kept_attacks
 
 
 ## Raises the gallop from its launch speed to its top speed across the gap that
@@ -1470,12 +1602,14 @@ func _commit_melee(unit: BattleUnit, target_id: int, target_position: Vector2, e
 	for strike in _melee_strikes:
 		if strike.attacker_id == unit.id and not strike.resolved:
 			return false
-	unit.strike_animation = &"attack"
+	var sand_throw := _sand_throw_ready(unit)
+	unit.strike_animation = &"sand_throw" if sand_throw else &"attack"
 	unit.begin_attack_cooldown()
 	unit_attacked.emit(unit.id, target_id)
 	var strike := MeleeStrike.new()
 	strike.attacker_id = unit.id
 	strike.target_id = target_id
+	strike.sand_throw = sand_throw
 	strike.remaining = _melee_contact_seconds(unit)
 	_melee_strikes.append(strike)
 	_begin_attack_hold(unit)
@@ -1557,7 +1691,8 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 	var gap := attacker.position.distance_to(target.position) - attacker.radius - target.radius
 	if gap > _attack_reach(attacker) + REACH_EPSILON:
 		return
-	if _direct_hit_evaded(attacker, target):
+	if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
+		_note_direct_miss(target)
 		return
 	var amount := calculate_damage(attacker, target, _incoming_damage_scale(target))
 	var impact := Impact.ORDINARY
@@ -1573,6 +1708,8 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 			_arm_charge_settle(attacker)
 	if strike.charge:
 		_arm_charge_cooldown(attacker)
+	if strike.sand_throw:
+		_try_sand_throw(attacker, target)
 	if amount <= 0 or not target.alive or attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
 		return
 	if charm_proc(tick_count, attacker.id, target.id, attacker.charm_chance):
@@ -1832,7 +1969,7 @@ func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
 	var landed := false
 	if result == Result.ONGOING and unit.alive and unit.team != shot.team:
 		var attacker := get_unit(shot.source_id)
-		if not _direct_hit_evaded(attacker, unit):
+		if not _direct_hit_blind_miss(attacker, unit) and not _direct_hit_evaded(attacker, unit):
 			var amount := shot.damage
 			if attacker != null:
 				amount = calculate_damage(attacker, unit, _incoming_damage_scale(unit))
@@ -1843,6 +1980,8 @@ func _resolve_body_strike(shot: Projectile, unit: BattleUnit) -> void:
 				_try_poison_hit(shot, unit)
 				_try_status_hit(shot, unit)
 				_shove_from_shot(unit, shot, shot.knockback)
+		else:
+			_note_direct_miss(unit)
 	projectile_resolved.emit(shot.id, shot.struck_id, landed)
 	_check_result()
 
@@ -1859,7 +1998,7 @@ func _resolve_projectile(shot: Projectile) -> void:
 		if target != null and target.alive and target.team != shot.team:
 			if target.position.distance_to(shot.aim) <= target.radius + PROJECTILE_HIT_SLOP:
 				var attacker := get_unit(shot.source_id)
-				if not _direct_hit_evaded(attacker, target):
+				if not _direct_hit_blind_miss(attacker, target) and not _direct_hit_evaded(attacker, target):
 					direct_hit = true
 					landed = true
 					shot.hit = true
@@ -1868,6 +2007,8 @@ func _resolve_projectile(shot: Projectile) -> void:
 						_try_poison_hit(shot, target)
 						_try_status_hit(shot, target)
 						_shove_from_shot(target, shot, shot.knockback)
+				else:
+					_note_direct_miss(target)
 		_apply_splash(shot)
 		if not direct_hit:
 			_splash_knockback_missed_target(shot)
@@ -2560,7 +2701,8 @@ func _advance_root(root: BloodRoot) -> bool:
 			return false
 		root.burst_done = true
 		var caster := get_unit(root.caster_id)
-		if _direct_hit_evaded(caster, target):
+		if _direct_hit_blind_miss(caster, target) or _direct_hit_evaded(caster, target):
+			_note_direct_miss(target)
 			return true
 		_impale_target(target, target.position)
 		root.position = target.impale_anchor
@@ -2645,10 +2787,12 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_poison(unit, dt)
 	_advance_status_stacks(unit, dt)
 	_advance_charm(unit, dt)
+	_advance_blind(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
+	_finish_sand_throw_pose(unit)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
 	if unit.root_bound and unit.alive:
@@ -2800,7 +2944,8 @@ func _apply_attacks() -> void:
 		attacker.begin_attack_cooldown()
 		var damage := calculate_damage(attacker, target, _incoming_damage_scale(target))
 		unit_attacked.emit(attacker.id, target.id)
-		if _direct_hit_evaded(attacker, target):
+		if _direct_hit_blind_miss(attacker, target) or _direct_hit_evaded(attacker, target):
+			_note_direct_miss(target)
 			continue
 		inflict_damage(target, damage, attacker.id)
 
@@ -3994,10 +4139,12 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_advance_poison(unit, dt)
 	_advance_status_stacks(unit, dt)
 	_advance_charm(unit, dt)
+	_advance_blind(unit, dt)
 	var origin := unit.position
 	unit.cooldown_remaining = maxf(0.0, unit.cooldown_remaining - dt)
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
+	_finish_sand_throw_pose(unit)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
 	if unit.root_bound and unit.alive:
@@ -5782,6 +5929,7 @@ class MeleeStrike:
 	var remaining := 0.0
 	var resolved := false
 	var charge := false
+	var sand_throw := false
 	## Contact frames and seconds at the moment the strike was armed.
 	## Damage still waits on remaining. Nothing in combat reads these.
 	var forecast_frames := 0.0

@@ -22,6 +22,8 @@ signal attack_released
 var _attacking := false
 var _invoking := false
 var _hitting := false
+## Holds the stunned clip until something else takes the body. Battle never sets this.
+var _stunned := false
 var _dying := false
 var _jolt := Vector2.ZERO
 ## MeleeLunge offset. Replaced every sample. The shadow never reads it.
@@ -339,6 +341,12 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_has_sample = true
 	_last_speed = speed
 	_last_travel = travel
+	if _stunned and not _dying:
+		_apply_facing(unit.facing)
+		if animation != &"stunned" or not is_playing():
+			speed_scale = 1.0
+			_play_clip(&"stunned")
+		return
 	if _charge_recover > 0.0:
 		_charge_recover = maxf(0.0, _charge_recover - delta)
 	if not unit.charge_moving:
@@ -471,6 +479,18 @@ func play_channel() -> void:
 	_play_clip(&"channel")
 
 
+## Loops the stunned clip. Idle and the other clips stay available.
+func play_stunned() -> void:
+	if _dying or presentation == null or sprite_frames == null or not sprite_frames.has_animation(&"stunned"):
+		return
+	_stunned = true
+	_hitting = false
+	_attacking = false
+	_invoking = false
+	speed_scale = 1.0
+	_play_clip(&"stunned")
+
+
 func play_hit() -> void:
 	if _dying or _invoking or _hitting or presentation == null or not sprite_frames.has_animation(&"hit"):
 		return
@@ -525,6 +545,7 @@ func play_death() -> void:
 	if _dying:
 		return
 	_dying = true
+	_stunned = false
 	_attacking = false
 	_invoking = false
 	_hitting = false
@@ -887,6 +908,8 @@ func _on_animation_finished() -> void:
 			return
 	elif animation == &"hit":
 		_hitting = false
+	elif animation == &"stunned":
+		return
 	else:
 		return
 	_sync_locomotion(_last_speed, _last_travel)
@@ -997,7 +1020,10 @@ static func _load_sheet_frame(source: UnitPresentation, entry: UnitClip, index: 
 	if sheet == null:
 		push_error("unit sprite: cannot load %s" % path)
 		return null
-	var cell := index - entry.first_frame
+	# Loose frames are numbered from 1. A sheet uses that same number, so
+	# first_frame 4 is the fourth cell. Subtracting first_frame itself would
+	# keep every clip glued to cell 0 and only change how many cells it takes.
+	var cell := index - 1
 	if cell < 0:
 		return null
 	var size := entry.sheet_frame_size if entry.sheet_frame_size > 0 else 256

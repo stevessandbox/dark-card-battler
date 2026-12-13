@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_target_search_cadence()
 	_test_target_reacquisition()
 	_test_hit_feedback()
+	_test_miss_feedback()
 	_test_hit_severity()
 	_test_impact_class()
 	_test_hit_reaction_field()
@@ -106,6 +107,7 @@ func _run() -> void:
 	_test_battlefield_range()
 	await _test_knight_presentation()
 	_test_archer_idle()
+	_test_human_stunned()
 	_test_archer_battle()
 	_test_ballista_presentation()
 	_test_ballista_resources()
@@ -146,6 +148,8 @@ func _run() -> void:
 	_test_scumbucket_combat()
 	_test_scumbucket_hop()
 	_test_hobgoblin()
+	_test_sand_blind()
+	_test_blind_interrupt()
 	_test_business_gobber()
 	_test_blood_rain()
 	_test_blood_ritual()
@@ -3235,7 +3239,7 @@ func _test_impact_sync() -> void:
 	var shadow := statue_view.get_node("Shadow") as Node2D
 	var shadow_at := shadow.position
 	var clip := UnitBattleSprite.attack_clip_seconds(&"hobgoblin")
-	var windup := statue.health == 5000 and statue_view.shown_damage().is_empty() and hob_sprite.animation == &"attack" and hob_sprite.is_striking() and hob_sprite.frame == 0 and is_equal_approx(hob.attack_motion_remaining, clip) and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1)
+	var windup := statue.health == 5000 and statue_view.shown_damage().is_empty() and hob_sprite.animation == &"sand_throw" and hob_sprite.is_striking() and hob_sprite.frame == 0 and is_equal_approx(hob.attack_motion_remaining, clip) and hob.position.distance_to(planted) < 0.5 and hob.target_id == statue.id and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1)
 	_tick_for(sim, UnitBattleSprite.attack_contact_seconds(&"hobgoblin"))
 	var during_swing := windup and statue.health == 5000 - 16 and statue_view.shown_damage() == PackedStringArray(["16"]) and is_equal_approx(statue_view.jolt_offset().x, UnitView.JOLT_DISTANCE) and statue_sprite.animation != &"hit" and hob_sprite.is_striking() and hob.attack_motion_remaining > 0.2 and hob.position.distance_to(planted) < 0.5 and shadow.rotation == 0.0 and shadow.position == shadow_at
 	_check(
@@ -9211,6 +9215,81 @@ func _test_ballista_battle() -> void:
 	layer.free()
 
 
+func _stunned_ranges_match(sheets: Array[UnitPresentation], firsts: Array, lasts: Array, columns: Array, widths: Array, heights: Array, speeds: Array) -> bool:
+	for index in sheets.size():
+		var sheet := sheets[index]
+		if sheet == null:
+			return false
+		var clip := sheet.clip(&"stunned")
+		if clip == null:
+			return false
+		var texture := load(clip.sheet_path) as Texture2D
+		var view := UnitView.new()
+		view.attach_presentation(sheet)
+		view.play_stunned()
+		var sprite := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		var opening: AtlasTexture = null
+		var closing: AtlasTexture = null
+		if sprite != null:
+			opening = sprite.sprite_frames.get_frame_texture(&"stunned", 0) as AtlasTexture
+			closing = sprite.sprite_frames.get_frame_texture(&"stunned", sprite.sprite_frames.get_frame_count(&"stunned") - 1) as AtlasTexture
+		var size := clip.sheet_frame_size
+		var open_cell := clip.first_frame - 1
+		var close_cell := clip.last_frame - 1
+		var open_at := Vector2((open_cell % clip.sheet_columns) * size, int(open_cell / float(clip.sheet_columns)) * size)
+		var close_at := Vector2((close_cell % clip.sheet_columns) * size, int(close_cell / float(clip.sheet_columns)) * size)
+		var opens_at := opening != null and opening.region.position.is_equal_approx(open_at)
+		var closes_at := closing != null and closing.region.position.is_equal_approx(close_at)
+		var matches := clip.loop and clip.loop_from_frame == 0 and clip.first_frame == int(firsts[index]) and clip.last_frame == int(lasts[index]) and clip.sheet_columns == int(columns[index]) and clip.sheet_frame_size == 256 and is_equal_approx(clip.fps, float(speeds[index])) and texture != null and texture.get_width() == int(widths[index]) and texture.get_height() == int(heights[index]) and sprite != null and sprite.sprite_frames.get_frame_count(&"stunned") == clip.last_frame - clip.first_frame + 1 and opens_at and closes_at
+		view.free()
+		if not matches:
+			return false
+	return true
+
+
+func _test_human_stunned() -> void:
+	print("--- human stunned ---")
+	var knight_sheet := UnitBattleSprite.presentation_for(&"knight")
+	var archer_sheet := UnitBattleSprite.presentation_for(&"archer")
+	var crossbow_sheet := UnitBattleSprite.presentation_for(&"crossbowman")
+	var ballista_sheet := UnitBattleSprite.presentation_for(&"ballista")
+	var warden_sheet := UnitBattleSprite.presentation_for(&"warden")
+	var footman_sheet: UnitPresentation = load("res://data/presentation/showcase/footman.tres")
+	var justiciar_sheet: UnitPresentation = load("res://data/presentation/showcase/justiciar.tres")
+	var sheets: Array[UnitPresentation] = [knight_sheet, archer_sheet, crossbow_sheet, ballista_sheet, warden_sheet, footman_sheet, justiciar_sheet]
+	var firsts := [7, 4, 6, 2, 9, 1, 3]
+	var lasts := [12, 11, 20, 13, 21, 18, 12]
+	var columns := [6, 5, 5, 5, 5, 6, 5]
+	var widths := [1536, 1280, 1280, 1280, 1280, 1536, 1280]
+	var heights := [1280, 1024, 1280, 1280, 1280, 1280, 1024]
+	var speeds := [8.0, 8.0, 8.0, 8.0, 8.0, 9.6, 8.0]
+	var configured := _stunned_ranges_match(sheets, firsts, lasts, columns, widths, heights, speeds)
+	var preserved := knight_sheet.clip(&"idle").last_frame == 9 and knight_sheet.clip(&"idle").loop_from_frame == 4 and knight_sheet.clip(&"attack").last_frame == 9 and is_equal_approx(knight_sheet.clip(&"attack").fps, 11.0) and is_equal_approx(knight_sheet.ground_offset, 124.0) and archer_sheet.clip(&"walk").first_frame == 2 and is_equal_approx(archer_sheet.clip(&"attack").fps, 12.0) and crossbow_sheet.clip(&"attack").release_frame == 6 and is_equal_approx(crossbow_sheet.ground_offset, 124.0) and ballista_sheet.clip(&"attack").release_frame == 5 and is_equal_approx(ballista_sheet.ground_offset, 105.0) and is_equal_approx(ballista_sheet.visual_scale, 0.72) and warden_sheet.clip(&"walk").last_frame == 12 and is_equal_approx(warden_sheet.visual_scale, 0.62) and is_equal_approx(warden_sheet.ground_offset, 124.0) and UnitBattleSprite.presentation_for(&"footman") == null and UnitBattleSprite.attack_clip_seconds(&"footman") == 0.0 and UnitBattleSprite.presentation_for(&"justiciar") == null
+	var menu := FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd")
+	var scene := FileAccess.get_file_as_string("res://scenes/dev/human_stunned_showcase.tscn")
+	var goblin_scene := FileAccess.get_file_as_string("res://scenes/dev/goblin_stunned_showcase.tscn")
+	var launcher := FileAccess.get_file_as_string("res://scripts/presentation/human_stunned_showcase.gd")
+	_check(
+		"human stunned clips loop from their own sheets and stay off the menu",
+		configured and preserved and scene.contains("human_stunned_showcase.gd") and goblin_scene.contains("human_stunned_showcase.gd") and goblin_scene.contains("Goblin") and launcher.contains("FACTIONS") and launcher.contains("Justiciar") and launcher.contains("Goblin") and not menu.contains("human_stunned") and not menu.contains("goblin_stunned") and not launcher.contains("start_development_trial") and not launcher.contains("view.setup")
+	)
+	var goblin_sheets: Array[UnitPresentation] = [
+		UnitBattleSprite.presentation_for(&"slimebug"),
+		UnitBattleSprite.presentation_for(&"hobgoblin"),
+		UnitBattleSprite.presentation_for(&"scumbucket"),
+		UnitBattleSprite.presentation_for(&"scumqueen"),
+		UnitBattleSprite.presentation_for(&"business_gobber"),
+		UnitBattleSprite.presentation_for(&"shaman"),
+		UnitBattleSprite.presentation_for(&"slave"),
+	]
+	var goblin_ok := _stunned_ranges_match(goblin_sheets, [3, 5, 2, 1, 7, 4, 4], [6, 11, 7, 17, 15, 13, 12], [5, 5, 5, 5, 5, 5, 5], [1280, 1280, 1280, 1280, 1280, 1280, 1280], [1024, 1024, 1024, 1024, 1024, 1024, 1024], [8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0])
+	var goblin_kept := is_equal_approx(goblin_sheets[0].visual_scale, 0.36) and is_equal_approx(goblin_sheets[0].ground_offset, 107.0) and is_equal_approx(goblin_sheets[1].visual_scale, 0.414) and is_equal_approx(goblin_sheets[3].visual_scale, 0.56) and is_equal_approx(goblin_sheets[3].ground_offset, 114.0) and goblin_sheets[3].mirror_artwork and is_equal_approx(goblin_sheets[5].visual_scale, 0.55) and is_equal_approx(goblin_sheets[5].ground_offset, 124.0) and goblin_sheets[5].clip(&"invocation").release_frame == 27
+	_check(
+		"goblin stunned clips loop from their own sheets",
+		goblin_ok and goblin_kept
+	)
+
+
 func _test_archer_idle() -> void:
 	print("--- archer idle ---")
 	var sheet := UnitBattleSprite.presentation_for(&"archer")
@@ -11053,7 +11132,7 @@ func _test_slave_presentation() -> void:
 	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
 	_check(
 		"the Human Slave draws at 90 percent of his previous size and the other units keep theirs",
-		is_equal_approx(sheet.visual_scale, 0.5 * 0.9) and is_equal_approx(idle_scale, 0.45) and walking and is_equal_approx(walk_scale, 0.45) and is_equal_approx(attack_scale, 0.45) and is_equal_approx(hit_scale, 0.45) and is_equal_approx(death_scale, 0.45) and is_equal_approx(shadow_scale, 0.45) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and is_equal_approx(slave_data.body_radius, 14.0) and is_equal_approx(slave_data.move_speed, 63.0) and is_equal_approx(slave_data.attack_range, 8.0) and is_equal_approx(BattleSimulation.ESCORT_RING, 78.0) and is_equal_approx(knight_sheet.visual_scale, 0.5) and is_equal_approx(bug_sheet.visual_scale, 0.36) and is_equal_approx(queen_sheet.visual_scale, 0.56) and is_equal_approx(bucket_sheet.visual_scale, 0.44)
+		is_equal_approx(sheet.visual_scale, 0.5 * 0.9) and is_equal_approx(idle_scale, 0.45) and walking and is_equal_approx(walk_scale, 0.45) and is_equal_approx(attack_scale, 0.45) and is_equal_approx(hit_scale, 0.45) and is_equal_approx(death_scale, 0.45) and is_equal_approx(shadow_scale, 0.45) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and is_equal_approx(slave_data.body_radius, 14.0) and is_equal_approx(slave_data.move_speed, 63.0) and is_equal_approx(slave_data.attack_range, 8.0) and is_equal_approx(BattleSimulation.ESCORT_RING, 78.0) and is_equal_approx(knight_sheet.visual_scale, 0.5) and is_equal_approx(bug_sheet.visual_scale, 0.36) and is_equal_approx(queen_sheet.visual_scale, 0.56) and is_equal_approx(bucket_sheet.visual_scale, 0.44 * 0.9)
 	)
 	view.queue_free()
 
@@ -12620,11 +12699,11 @@ func _test_scumbucket_presentation() -> void:
 	var attack_path := sprites[0].sprite_frames.get_frame_texture(&"attack", 10).resource_path
 	var planted := true
 	for sprite in sprites:
-		if not is_equal_approx(sprite.position.y, -119.0 * 0.44) or not is_equal_approx(sprite.scale.x, 0.44):
+		if not is_equal_approx(sprite.position.y, -119.0 * 0.44 * 0.9) or not is_equal_approx(sprite.scale.x, 0.44 * 0.9):
 			planted = false
 	_check(
 		"Scumbucket loads his own frames beside Knight and Slimebug",
-		sprites[0].sprite_frames != knight_sprite.sprite_frames and sprites[0].sprite_frames != bug_sprite.sprite_frames and sprites[0].sprite_frames == sprites[1].sprite_frames and sprites[0].sprite_frames.get_frame_count(&"idle") == 13 and sprites[0].sprite_frames.get_frame_count(&"walk") == 17 and sprites[0].sprite_frames.get_frame_count(&"attack") == 13 and sprites[0].sprite_frames.get_frame_count(&"hit") == 13 and sprites[0].sprite_frames.get_frame_count(&"death") == 17 and attack_path.ends_with("scumbucket_attack_11.png") and planted and is_equal_approx(sprites[0].presentation.visual_scale, 0.44) and is_equal_approx(sprites[0].presentation.ground_offset, 119.0) and is_equal_approx(sprites[0].presentation.shadow_width, 58.0) and is_equal_approx(sprites[0].presentation.shadow_height, 20.0) and is_equal_approx(sprites[0].presentation.shadow_offset.x, -24.0) and is_equal_approx(sprites[0].presentation.shadow_offset.y, 2.0) and sprites[0].presentation.shadow_texture == null and is_equal_approx(sprites[0].reference_speed(), 39.0 * 11.0 / 17.0) and sprites[0].sprite_frames.get_animation_loop(&"idle") and sprites[0].sprite_frames.get_animation_loop(&"walk") and not sprites[0].sprite_frames.get_animation_loop(&"attack") and not sprites[0].sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"walk"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"death"), 24.0) and not foe_sprite.flip_h == false and foe_sprite.flip_h and not sprites[0].flip_h
+		sprites[0].sprite_frames != knight_sprite.sprite_frames and sprites[0].sprite_frames != bug_sprite.sprite_frames and sprites[0].sprite_frames == sprites[1].sprite_frames and sprites[0].sprite_frames.get_frame_count(&"idle") == 13 and sprites[0].sprite_frames.get_frame_count(&"walk") == 17 and sprites[0].sprite_frames.get_frame_count(&"attack") == 13 and sprites[0].sprite_frames.get_frame_count(&"hit") == 13 and sprites[0].sprite_frames.get_frame_count(&"death") == 17 and attack_path.ends_with("scumbucket_attack_11.png") and planted and is_equal_approx(sprites[0].presentation.visual_scale, 0.44 * 0.9) and is_equal_approx(sprites[0].presentation.ground_offset, 119.0) and is_equal_approx(sprites[0].presentation.shadow_width, 58.0) and is_equal_approx(sprites[0].presentation.shadow_height, 20.0) and is_equal_approx(sprites[0].presentation.shadow_offset.x, -24.0) and is_equal_approx(sprites[0].presentation.shadow_offset.y, 2.0) and sprites[0].presentation.shadow_texture == null and is_equal_approx(sprites[0].reference_speed(), 39.0 * 11.0 / 17.0) and sprites[0].sprite_frames.get_animation_loop(&"idle") and sprites[0].sprite_frames.get_animation_loop(&"walk") and not sprites[0].sprite_frames.get_animation_loop(&"attack") and not sprites[0].sprite_frames.get_animation_loop(&"death") and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"walk"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"attack"), 11.0) and is_equal_approx(sprites[0].sprite_frames.get_animation_speed(&"death"), 24.0) and not foe_sprite.flip_h == false and foe_sprite.flip_h and not sprites[0].flip_h
 	)
 	var radii: Array[float] = []
 	for unit in sim.units:
@@ -12645,11 +12724,11 @@ func _test_scumbucket_presentation() -> void:
 	var shadow := views[2].get_node("Shadow") as Polygon2D
 	_check(
 		"the Scumbucket shadow sits under his feet and stays an ellipse",
-		shadow != null and shadow.polygon.size() == 16 and is_equal_approx(shadow.position.x, -24.0 * 0.44) and is_equal_approx(shadow.color.a, 0.4)
+		shadow != null and shadow.polygon.size() == 16 and is_equal_approx(shadow.position.x, -24.0 * 0.44 * 0.9) and is_equal_approx(shadow.color.a, 0.4)
 	)
 	buckets[0].facing = Vector2.LEFT
 	sprites[0].sync(buckets[0], 0.1)
-	_check("the shadow offset flips with the character", sprites[0].flip_h and is_equal_approx(shadow.position.x, 24.0 * 0.44))
+	_check("the shadow offset flips with the character", sprites[0].flip_h and is_equal_approx(shadow.position.x, 24.0 * 0.44 * 0.9))
 	buckets[0].facing = Vector2.RIGHT
 	sprites[0].sync(buckets[0], 0.1)
 	buckets[1].facing = Vector2.RIGHT
@@ -12681,7 +12760,7 @@ func _test_scumbucket_presentation() -> void:
 	sprites[2].apply_body(0.4, false, 1.0)
 	_check(
 		"death plays the Scumbucket fall without an extra shrink",
-		sprites[2].animation == &"death" and views[4].z_index == UnitView.Z_DEAD and is_equal_approx(sprites[2].scale.x, 0.44)
+		sprites[2].animation == &"death" and views[4].z_index == UnitView.Z_DEAD and is_equal_approx(sprites[2].scale.x, 0.44 * 0.9)
 	)
 	sprites[2].emit_signal("animation_finished")
 	_check("a finished Scumbucket death does not resume walking", sprites[2].animation == &"death" and sprites[0].animation == &"walk" and sprites[1].animation == &"attack")
@@ -13303,6 +13382,260 @@ func _first_toxic_pool(sim: BattleSimulation) -> EnvironmentalEffect:
 	return null
 
 
+func _test_miss_feedback() -> void:
+	print("--- miss feedback ---")
+	var strike := _strike()
+	var floater := DamageFloater.new()
+	root.add_child(floater)
+	floater.spawn(12, false)
+	floater.spawn_miss()
+	var shown := floater.texts()
+	var misses_marked := floater.miss_flags()
+	floater._process(DamageFloater.DURATION + 0.05)
+	_check(
+		"MISS uses the damage floater and fades on the same lifetime",
+		shown == PackedStringArray(["12", "MISS"]) and misses_marked == [false, true] and not true in floater.critical_flags() and floater.texts().is_empty() and DamageFloater.MISS_FONT_SIZE < DamageFloater.FONT_SIZE and DamageFloater.MISS_RISE < DamageFloater.RISE and DamageFloater.MISS_COLOR.r > 0.6 and absf(DamageFloater.MISS_COLOR.r - DamageFloater.MISS_COLOR.g) < 0.04 and DamageFloater.MISS_COLOR.r < DamageFloater.NUMBER_COLOR.r
+	)
+	floater.queue_free()
+
+	var hit_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var hitter := hit_sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var victim := hit_sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	hitter.move_speed = 0.0
+	victim.move_speed = 0.0
+	victim.attack = 0
+	victim.ability_power = 0
+	victim.cooldown_remaining = 30.0
+	var hit_view := UnitView.new()
+	root.add_child(hit_view)
+	hit_view.setup(victim)
+	hit_view.set_process(false)
+	var hit_numbers: Array[int] = []
+	var hit_misses: Array[int] = []
+	hit_sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == victim.id:
+			hit_numbers.append(amount)
+			hit_view.play_hit(amount, false, impact)
+	)
+	hit_sim.attack_missed.connect(func(unit_id: int) -> void:
+		if unit_id == victim.id:
+			hit_misses.append(unit_id)
+			hit_view.show_miss()
+	)
+	var health_before := victim.health
+	for hit_step in 80:
+		hit_sim.tick()
+		if victim.health < health_before:
+			break
+	_check(
+		"a landed blow still shows its damage number",
+		victim.health < health_before and hit_misses.is_empty() and hit_view.shown_damage() == PackedStringArray([str(hit_numbers[0])]) and not true in hit_view.get_node("DamageFloater").miss_flags()
+	)
+	hit_view.queue_free()
+
+	var kill_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var killer := kill_sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var frail := kill_sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	killer.move_speed = 0.0
+	frail.move_speed = 0.0
+	frail.attack = 0
+	frail.ability_power = 0
+	frail.cooldown_remaining = 30.0
+	frail.health = 1
+	var kill_view := UnitView.new()
+	root.add_child(kill_view)
+	kill_view.setup(frail)
+	kill_view.set_process(false)
+	var kill_note := {"amount": 0}
+	var kill_misses: Array[int] = []
+	kill_sim.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id == frail.id:
+			kill_note["amount"] = amount
+			kill_view.play_hit(amount, false, impact)
+	)
+	kill_sim.attack_missed.connect(func(unit_id: int) -> void:
+		kill_misses.append(unit_id)
+	)
+	for kill_step in 80:
+		kill_sim.tick()
+		if not frail.alive:
+			break
+	_check(
+		"a killing blow still shows its damage number",
+		not frail.alive and kill_misses.is_empty() and int(kill_note["amount"]) > 0 and kill_view.shown_damage() == PackedStringArray([str(int(kill_note["amount"]))])
+	)
+	kill_view.queue_free()
+
+	var evade_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var swinger := evade_sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var dodger := evade_sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	swinger.move_speed = 0.0
+	dodger.move_speed = 0.0
+	dodger.attack = 0
+	dodger.ability_power = 0
+	dodger.cooldown_remaining = 30.0
+	dodger.evasion = 1.0
+	var evade_view := UnitView.new()
+	root.add_child(evade_view)
+	evade_view.setup(dodger)
+	evade_view.set_process(false)
+	var evade_hits: Array[int] = []
+	var evade_misses: Array[int] = []
+	evade_sim.unit_damaged.connect(func(unit_id: int, _amount: int, _attacker_id: int, _impact: int) -> void:
+		evade_hits.append(unit_id)
+	)
+	evade_sim.attack_missed.connect(func(unit_id: int) -> void:
+		evade_misses.append(unit_id)
+		if unit_id == dodger.id:
+			evade_view.show_miss()
+	)
+	for evade_step in 80:
+		evade_sim.tick()
+		if not evade_misses.is_empty():
+			break
+	var miss_floater := evade_view.get_node("DamageFloater") as DamageFloater
+	_check(
+		"an evaded blow shows MISS and does not deal damage",
+		evade_misses == [dodger.id] and evade_hits.is_empty() and dodger.health == dodger.max_health and evade_view.shown_damage() == PackedStringArray(["MISS"]) and true in miss_floater.miss_flags() and is_zero_approx(evade_view.jolt_offset().x) and miss_floater.position.y < 0.0
+	)
+	evade_view.queue_free()
+
+	var blind_found := false
+	var blind_text := false
+	var blind_health_held := false
+	for extra in 12:
+		var dry := BattleSimulation.new(BattleSetup.ARENA)
+		for pad_step in extra:
+			var pad := dry.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.FRIENDLY, Vector2(-400.0, -400.0))
+			pad.move_speed = 0.0
+			pad.attack = 0
+			pad.ability_power = 0
+			pad.cooldown_remaining = 30.0
+		var dry_knight := dry.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+		var dry_bug := dry.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+		dry_knight.move_speed = 0.0
+		dry_bug.move_speed = 0.0
+		dry_bug.attack = 0
+		dry_bug.ability_power = 0
+		dry_bug.cooldown_remaining = 30.0
+		var dry_health := dry_bug.health
+		var dry_land := 0
+		for dry_step in 80:
+			dry.tick()
+			if dry_bug.health < dry_health:
+				dry_land = dry.tick_count
+				break
+		if dry_land <= 0:
+			continue
+		var blind_sim := BattleSimulation.new(BattleSetup.ARENA)
+		for pad_again in extra:
+			var spare := blind_sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.FRIENDLY, Vector2(-400.0, -400.0))
+			spare.move_speed = 0.0
+			spare.attack = 0
+			spare.ability_power = 0
+			spare.cooldown_remaining = 30.0
+		var blind_knight := blind_sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+		var blind_bug := blind_sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+		blind_knight.move_speed = 0.0
+		blind_bug.move_speed = 0.0
+		blind_bug.attack = 0
+		blind_bug.ability_power = 0
+		blind_bug.cooldown_remaining = 30.0
+		blind_knight.refresh_blind(30.0)
+		blind_sim.tick_count = dry_land
+		if not blind_sim.direct_hit_blind_miss(blind_knight, blind_bug):
+			continue
+		blind_sim.tick_count = 0
+		var blind_view := UnitView.new()
+		root.add_child(blind_view)
+		blind_view.setup(blind_bug)
+		blind_view.set_process(false)
+		var blind_misses: Array[int] = []
+		blind_sim.attack_missed.connect(func(unit_id: int) -> void:
+			if unit_id == blind_bug.id:
+				blind_misses.append(unit_id)
+				blind_view.show_miss()
+		)
+		var blind_before := blind_bug.health
+		for blind_step in dry_land:
+			blind_sim.tick()
+		blind_found = true
+		blind_health_held = blind_bug.health == blind_before
+		blind_text = blind_misses == [blind_bug.id] and blind_view.shown_damage() == PackedStringArray(["MISS"])
+		blind_view.queue_free()
+		break
+	_check("Blind makes a failed direct attack show MISS", blind_found and blind_health_held and blind_text)
+
+	var whiff := BattleSimulation.new(BattleSetup.ARENA)
+	var whiff_knight := whiff.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var whiff_bug := whiff.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	whiff_knight.move_speed = 0.0
+	whiff_bug.move_speed = 0.0
+	whiff_bug.attack = 0
+	whiff_bug.ability_power = 0
+	whiff_bug.cooldown_remaining = 30.0
+	var whiff_misses: Array[int] = []
+	whiff.attack_missed.connect(func(unit_id: int) -> void:
+		whiff_misses.append(unit_id)
+	)
+	whiff.tick()
+	var committed := whiff_knight.attack_motion_remaining > 0.0
+	whiff_bug.position = Vector2(1200.0, 1200.0)
+	for whiff_step in 70:
+		whiff.tick()
+	_check("a swing that never connects does not show MISS", committed and whiff_misses.is_empty() and whiff_bug.health == whiff_bug.max_health)
+
+	var dead := BattleSimulation.new(BattleSetup.ARENA)
+	var dead_knight := dead.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var dead_bug := dead.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	dead_knight.move_speed = 0.0
+	dead_bug.move_speed = 0.0
+	dead_bug.attack = 0
+	dead_bug.ability_power = 0
+	dead_bug.cooldown_remaining = 30.0
+	var dead_misses: Array[int] = []
+	dead.attack_missed.connect(func(unit_id: int) -> void:
+		dead_misses.append(unit_id)
+	)
+	dead.tick()
+	var armed := dead_knight.attack_motion_remaining > 0.0
+	dead.inflict_damage(dead_bug, dead_bug.health, dead_knight.id)
+	for dead_step in 70:
+		dead.tick()
+	_check("a swing at a dead target does not show MISS", armed and not dead_bug.alive and dead_misses.is_empty())
+
+	var splash := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := splash.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var marked := splash.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var neighbor := splash.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	shooter.move_speed = 0.0
+	marked.move_speed = 0.0
+	neighbor.move_speed = 0.0
+	marked.attack = 0
+	marked.ability_power = 0
+	marked.cooldown_remaining = 30.0
+	marked.evasion = 1.0
+	neighbor.attack = 0
+	neighbor.ability_power = 0
+	neighbor.cooldown_remaining = 30.0
+	var splash_profile := ProjectileProfile.new()
+	splash_profile.speed = 800.0
+	splash_profile.splash_radius = 80.0
+	splash_profile.splash_scale = 1.0
+	var neighbor_before := neighbor.health
+	var splash_misses: Array[int] = []
+	splash.attack_missed.connect(func(unit_id: int) -> void:
+		splash_misses.append(unit_id)
+	)
+	splash.launch_projectile(Vector2(360.0, 400.0), marked.position, BattleUnit.Team.FRIENDLY, shooter.id, marked.id, splash_profile, 6)
+	for splash_step in 20:
+		splash.tick()
+	_check(
+		"area damage does not show MISS",
+		splash_misses == [marked.id] and marked.health == marked.max_health and neighbor.health < neighbor_before
+	)
+
+
 func _test_projectiles() -> void:
 	print("--- projectiles ---")
 	var sludge: ProjectileProfile = load("res://data/projectiles/sludge.tres")
@@ -13447,7 +13780,7 @@ func _test_scumbucket_projectile() -> void:
 	var still_moving := loaded and not _sheet_cells_match(sheet, 20, 21) and not _sheet_cells_match(sheet, 0, 6)
 	_check(
 		"the bone sheet is 5 by 5, frames 0 to 6 flutter, and frame 21 is the still rag",
-		loaded and sheet.get_width() == 1280 and sheet.get_height() == 1280 and sludge.sprite_sheet_columns == 5 and sludge.sprite_sheet_rows == 5 and sludge.sheet_loop_start == 0 and sludge.sheet_loop_count == 7 and sludge.sheet_settle_start == 7 and sludge.sheet_settle_count == 15 and identical and still_moving and sludge.impact_damage == 6 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0) and is_equal_approx(sludge.visual_scale, 1.15) and is_equal_approx(sludge.drawn_scale, 0.28 * 0.85) and sludge_ability.poison_chance == 0.0 and sludge_ability.poison_damage == 0 and queen.sprite_sheet.ends_with("scumqueen_projectile_original.png") and queen.release_frame == 13 and queen.impact == ProjectileProfile.Impact.GROUND and is_equal_approx(queen.poison_radius, 48.0)
+		loaded and sheet.get_width() == 1280 and sheet.get_height() == 1280 and sludge.sprite_sheet_columns == 5 and sludge.sprite_sheet_rows == 5 and sludge.sheet_loop_start == 0 and sludge.sheet_loop_count == 7 and sludge.sheet_settle_start == 7 and sludge.sheet_settle_count == 15 and identical and still_moving and sludge.impact_damage == 6 and is_equal_approx(sludge.travel_duration, 0.7) and is_equal_approx(sludge.arc_height, 72.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(sludge.impact_lifetime, 4.0) and is_equal_approx(sludge.visual_scale, 1.15) and is_equal_approx(sludge.drawn_scale, 0.28 * 0.85 * 0.9) and sludge_ability.poison_chance == 0.0 and sludge_ability.poison_damage == 0 and queen.sprite_sheet.ends_with("scumqueen_projectile_original.png") and queen.release_frame == 13 and queen.impact == ProjectileProfile.Impact.GROUND and is_equal_approx(queen.poison_radius, 48.0)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	_hold_battle(sim)
@@ -13486,7 +13819,7 @@ func _test_scumbucket_projectile() -> void:
 	aimed = aimed and _bone_on_track(view, 0, first, ground, 0) and absf(angle_difference(view.flight_rotation(0), float(Shots.track_angle(first, ground, first.progress, Vector2.ZERO)) - float(Flights.bone_angle(0)))) < 0.001
 	_check(
 		"the airborne rag loops on the flight tangent and ignores how fast the shot moves",
-		looped and independent and aimed and is_equal_approx(view.flight_scale(0), 0.28 * 0.85)
+		looped and independent and aimed and is_equal_approx(view.flight_scale(0), 0.28 * 0.85 * 0.9)
 	)
 	first.progress = first.flight_limit
 	first.position = first.origin.lerp(first.aim, first.flight_limit)
@@ -13496,7 +13829,7 @@ func _test_scumbucket_projectile() -> void:
 	first.arrived = true
 	first.hit = false
 	view.present(flying, 0.0)
-	var opened: bool = view.flight_count() == 1 and view.debris_count() == 1 and view.debris_region(0) == Flights.sheet_region(5, 5, 7, size) and view.debris_parent_name() == "SludgeDebris" and is_equal_approx(view.debris_scale(0), 0.28 * 0.85)
+	var opened: bool = view.flight_count() == 1 and view.debris_count() == 1 and view.debris_region(0) == Flights.sheet_region(5, 5, 7, size) and view.debris_parent_name() == "SludgeDebris" and is_equal_approx(view.debris_scale(0), 0.28 * 0.85 * 0.9)
 	var planted_at: Vector2 = view.debris_position(0)
 	var planted_turn: float = view.debris_rotation(0)
 	var settled_bone: Vector2 = _debris_bone(view, 0, 7)
@@ -13641,14 +13974,14 @@ func _test_scumbucket_hop() -> void:
 	var last_path := hop_sprite.sprite_frames.get_frame_texture(&"walk", 16).resource_path
 	_check(
 		"Scumbucket's walk sprite uses the new cycle and keeps his planted shadow",
-		hop_sprite.sprite_frames.get_frame_count(&"walk") == 17 and is_equal_approx(hop_sprite.sprite_frames.get_animation_speed(&"walk"), 11.0) and walk_path.ends_with("walk_cycle/scumbucket_walk_01.png") and last_path.ends_with("walk_cycle/scumbucket_walk_17.png") and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44)
+		hop_sprite.sprite_frames.get_frame_count(&"walk") == 17 and is_equal_approx(hop_sprite.sprite_frames.get_animation_speed(&"walk"), 11.0) and walk_path.ends_with("walk_cycle/scumbucket_walk_01.png") and last_path.ends_with("walk_cycle/scumbucket_walk_17.png") and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44 * 0.9)
 	)
 	var origin := bucket.position
 	_tick_for(sim, 0.34)
 	hop_sprite.sync(bucket, BattleSimulation.TICK_SECONDS)
 	_check(
 		"grounded anticipation does not move Scumbucket and holds the plant frames",
-		bucket.hop_active() and bucket.position.distance_to(origin) < 0.05 and bucket.hop_elapsed < float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS and hop_sprite.animation == &"walk" and hop_sprite.frame < ScumbucketHop.AIR_FIRST and is_equal_approx(hop_sprite.speed_scale, 0.0) and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44)
+		bucket.hop_active() and bucket.position.distance_to(origin) < 0.05 and bucket.hop_elapsed < float(ScumbucketHop.AIR_FIRST) / ScumbucketHop.FPS and hop_sprite.animation == &"walk" and hop_sprite.frame < ScumbucketHop.AIR_FIRST and is_equal_approx(hop_sprite.speed_scale, 0.0) and is_equal_approx(hop_sprite.position.y, -119.0 * 0.44 * 0.9)
 	)
 	var planted := bucket.position.x
 	_tick_for(sim, 0.2)
@@ -13817,7 +14150,7 @@ func _test_scumbucket_combat() -> void:
 	)
 	_check(
 		"Sludge uses the existing projectile profile and the attack releases on frame 11",
-		sludge != null and sludge.kind == AbilityData.Kind.RANGED and is_equal_approx(sludge.cooldown, 1.8) and sludge.projectile_speed == 0.0 and sludge.projectile_profile != null and sludge.projectile_profile.impact_damage == 6 and sludge.projectile_profile.release_frame == 11 and sheet != null and is_equal_approx(sheet.visual_scale, 0.44) and attack_clip != null and attack_clip.release_frame == 11
+		sludge != null and sludge.kind == AbilityData.Kind.RANGED and is_equal_approx(sludge.cooldown, 1.8) and sludge.projectile_speed == 0.0 and sludge.projectile_profile != null and sludge.projectile_profile.impact_damage == 6 and sludge.projectile_profile.release_frame == 11 and sheet != null and is_equal_approx(sheet.visual_scale, 0.44 * 0.9) and attack_clip != null and attack_clip.release_frame == 11
 	)
 	var fresh := ArmyState.new()
 	_check(
@@ -13947,7 +14280,7 @@ func _test_scumbucket_combat() -> void:
 	view.set_process(false)
 	view.attack_released.connect(func() -> void: framed.release_armed_throw(actor.id))
 	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
-	_check("the battle sprite is the shared component at the tuned Scumbucket scale", sprite != null and sprite.presentation != null and is_equal_approx(sprite.presentation.visual_scale, 0.44))
+	_check("the battle sprite is the shared component at the tuned Scumbucket scale", sprite != null and sprite.presentation != null and is_equal_approx(sprite.presentation.visual_scale, 0.44 * 0.9))
 	sprite.play_strike()
 	sprite.frame = 10
 	sprite.sync(actor, 0.1)
@@ -14083,10 +14416,11 @@ func _test_hobgoblin() -> void:
 		data != null and data.display_name == "Hobgoblin" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 18.0) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"hobgoblin") and UnitEvolution.recipes_for(_content, &"slimebug").is_empty() and UnitEvolution.recipes_for(_content, &"hobgoblin").is_empty()
 	)
 	var attack_clip: UnitClip = sheet.clip(&"attack") if sheet != null else null
+	var throw_clip: UnitClip = sheet.clip(&"sand_throw") if sheet != null else null
 	var walk_clip: UnitClip = sheet.clip(&"walk") if sheet != null else null
 	_check(
 		"the Hobgoblin presentation uses his own frames",
-		sheet != null and sheet.unit_id == &"hobgoblin" and is_equal_approx(sheet.visual_scale, 0.414) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 112.0) and is_equal_approx(sheet.shadow_height, 28.0) and is_equal_approx(sheet.shadow_offset.x, 4.0) and is_equal_approx(sheet.shadow_offset.y, 3.0) and sheet.shadow_texture == null and is_equal_approx(sheet.stride_length, 72.0) and attack_clip != null and attack_clip.last_frame == 13 and is_equal_approx(attack_clip.fps, 13.0) and walk_clip != null and walk_clip.last_frame == 13 and is_equal_approx(walk_clip.fps, 9.0) and sheet.clip(&"idle").last_frame == 9 and sheet.clip(&"hit").last_frame == 13 and sheet.clip(&"death").last_frame == 13
+		sheet != null and sheet.unit_id == &"hobgoblin" and is_equal_approx(sheet.visual_scale, 0.414) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(sheet.shadow_width, 112.0) and is_equal_approx(sheet.shadow_height, 28.0) and is_equal_approx(sheet.shadow_offset.x, 4.0) and is_equal_approx(sheet.shadow_offset.y, 3.0) and sheet.shadow_texture == null and is_equal_approx(sheet.stride_length, 72.0) and attack_clip != null and attack_clip.last_frame == 13 and attack_clip.contact_frame == 8 and is_equal_approx(attack_clip.fps, 13.0) and attack_clip.sheet_columns == 0 and attack_clip.sheet_path == "" and throw_clip != null and throw_clip.last_frame == 13 and throw_clip.contact_frame == 8 and is_equal_approx(throw_clip.fps, 13.0) and throw_clip.sheet_path.ends_with("hobgoblin_sand_throw_original.png") and walk_clip != null and walk_clip.last_frame == 13 and is_equal_approx(walk_clip.fps, 9.0) and sheet.clip(&"idle").last_frame == 9 and sheet.clip(&"hit").last_frame == 13 and sheet.clip(&"death").last_frame == 13
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -14103,10 +14437,13 @@ func _test_hobgoblin() -> void:
 	view.set_process(false)
 	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
 	var planted := is_equal_approx(sprite.position.y, -124.0 * 0.414) and is_equal_approx(sprite.scale.x, 0.414)
-	var attack_path := sprite.sprite_frames.get_frame_texture(&"attack", 5).resource_path
+	var attack_frame := sprite.sprite_frames.get_frame_texture(&"attack", 0)
+	var throw_frame := sprite.sprite_frames.get_frame_texture(&"sand_throw", 5) as AtlasTexture
+	var attack_art := attack_frame != null and attack_frame.resource_path.ends_with("hobgoblin_attack_01.png")
+	var throw_sheet := throw_frame != null and throw_frame.atlas != null and throw_frame.atlas.resource_path.ends_with("hobgoblin_sand_throw_original.png") and throw_frame.region == Rect2(0, 256, 256, 256)
 	_check(
 		"Hobgoblin loads beside Knight and Slimebug without borrowing their frames",
-		planted and sprite.sprite_frames != null and attack_path.ends_with("hobgoblin_attack_06.png") and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 13 and sprite.sprite_frames.get_frame_count(&"attack") == 13 and sprite.sprite_frames.get_frame_count(&"hit") == 13 and sprite.sprite_frames.get_frame_count(&"death") == 13 and is_equal_approx(sprite.reference_speed(), 72.0 * 9.0 / 13.0) and is_equal_approx(knight.radius, bug.radius) and is_equal_approx(hob.radius, knight.radius)
+		planted and sprite.sprite_frames != null and attack_art and throw_sheet and sprite.sprite_frames.get_frame_count(&"idle") == 9 and sprite.sprite_frames.get_frame_count(&"walk") == 13 and sprite.sprite_frames.get_frame_count(&"attack") == 13 and sprite.sprite_frames.get_frame_count(&"sand_throw") == 13 and sprite.sprite_frames.get_frame_count(&"hit") == 13 and sprite.sprite_frames.get_frame_count(&"death") == 13 and is_equal_approx(sprite.reference_speed(), 72.0 * 9.0 / 13.0) and is_equal_approx(knight.radius, bug.radius) and is_equal_approx(hob.radius, knight.radius)
 	)
 	var shadow := view.get_node("Shadow") as Polygon2D
 	_check("the Hobgoblin shadow sits under his stance", shadow != null and shadow.polygon.size() == 16 and is_equal_approx(shadow.position.x, 4.0 * 0.414) and is_equal_approx(shadow.color.a, 0.34))
@@ -14136,7 +14473,468 @@ func _test_hobgoblin() -> void:
 		"a Hobgoblin closes and strikes with the shared melee attack",
 		hob.position.x > hob_x + 20.0 and foe.health < foe_health and is_equal_approx(hob.attack_cooldown, 1.5 / 1.1) and knight.max_health == 96 and bug.max_health == 40
 	)
+	var sand_view: UnitView = scene.instantiate()
+	root.add_child(sand_view)
+	sand_view.setup(hob)
+	sand_view.set_process(false)
+	var sand_sprite := sand_view.get_node("UnitSprite") as UnitBattleSprite
+	var sand := sand_view.get_node("SandSpray") as HobgoblinSandSpray
+	var bug_view: UnitView = scene.instantiate()
+	root.add_child(bug_view)
+	bug_view.setup(bug)
+	bug_view.set_process(false)
+	hob.strike_animation = &"attack"
+	sand_view.play_attack()
+	sand_sprite.frame = 9
+	sand_sprite.flip_h = false
+	hob.facing = Vector2.DOWN
+	for scimitar_step in 4:
+		sand.follow(hob, sand_sprite, 0.05)
+	var quiet := sand.mote_count()
+	var scimitar_only := sand_sprite.animation == &"attack"
+	sand_sprite.emit_signal("animation_finished")
+	hob.strike_animation = &"sand_throw"
+	sand_view.play_attack()
+	var throwing := sand_sprite.animation == &"sand_throw"
+	sand_view.play_attack()
+	var one_clip := sand_sprite.animation == &"sand_throw"
+	sand_sprite.frame = 9
+	for _step in 8:
+		sand.follow(hob, sand_sprite, 0.05)
+	var during := sand.mote_count()
+	var crest := sand.reached_y()
+	var opened := sand.spread_y()
+	var cloud := sand.centroid()
+	sand_sprite.play(&"idle")
+	for _step in 8:
+		sand.follow(hob, sand_sprite, 0.05)
+	var settled := sand.mote_count()
+	sand_view.play_attack()
+	sand_sprite.frame = 10
+	sand.follow(hob, sand_sprite, 0.05)
+	sand.clear()
+	_check(
+		"Hobgoblin sand fans forward with the sword and clears after the scoop",
+		sand != null and sand.z_index == 1 and bug_view.get_node_or_null("SandSpray") == null and quiet == 0 and scimitar_only and throwing and one_clip and during >= 80 and crest < -48.0 and crest > -115.0 and opened > 10.0 and cloud.x > 14.0 and cloud.y < -12.0 and settled == 0 and sand.mote_count() == 0
+	)
+	sand_view.queue_free()
+	bug_view.queue_free()
 	view.queue_free()
+
+
+func _hold_attack_at(sim: BattleSimulation, unit: BattleUnit, fraction: float) -> float:
+	var span := sim._attack_clip_span(unit)
+	unit.attack_motion_remaining = span * (1.0 - fraction)
+	return sim.attack_animation_progress(unit)
+
+
+func _test_blind_interrupt() -> void:
+	print("--- blind interrupt ---")
+	var strike := _strike()
+	var early := [0.10, 0.44]
+	var late := [0.45, 0.60, 0.90]
+	var early_ok := true
+	var late_ok := true
+	var late_detail := ""
+	for fraction in early:
+		var sim := BattleSimulation.new(BattleSetup.ARENA)
+		var gobber := sim.add_unit(_unit(&"business_gobber"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+		var knight := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+		gobber.move_speed = 0.0
+		gobber.charm_chance = 1.0
+		knight.move_speed = 0.0
+		knight.attack = 0
+		knight.ability_power = 0
+		knight.cooldown_remaining = 60.0
+		sim.tick()
+		var progress := _hold_attack_at(sim, gobber, fraction)
+		var health_at := knight.health
+		var early_note := {"miss": false}
+		sim.attack_missed.connect(func(_id: int) -> void: early_note["miss"] = true)
+		sim.apply_blind(gobber, BattleUnit.BLIND_DURATION)
+		gobber.cooldown_remaining = 30.0
+		var held := gobber.attack_motion_remaining > 0.0 and gobber.strike_animation == &"attack"
+		for early_step in 160:
+			sim.tick()
+		var quiet := knight.health == health_at and knight.team == knight.home_team and knight.charm_remaining <= 0.0 and not bool(early_note["miss"])
+		gobber.cooldown_remaining = 0.0
+		var resumed := false
+		for resume_step in 50:
+			sim.tick()
+			if gobber.attack_motion_remaining > 0.0:
+				resumed = true
+				break
+		if progress >= BattleSimulation.BLIND_ATTACK_CANCEL or not held or not quiet or not resumed or not gobber.blinded():
+			early_ok = false
+	for fraction in late:
+		var sim := BattleSimulation.new(BattleSetup.ARENA)
+		var gobber := sim.add_unit(_unit(&"business_gobber"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+		var knight := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+		gobber.move_speed = 0.0
+		gobber.charm_chance = 1.0
+		knight.move_speed = 0.0
+		knight.attack = 0
+		knight.ability_power = 0
+		knight.cooldown_remaining = 60.0
+		sim.tick()
+		var progress := _hold_attack_at(sim, gobber, fraction)
+		var health_at := knight.health
+		var note := {"miss": false}
+		sim.attack_missed.connect(func(_id: int) -> void: note["miss"] = true)
+		sim.apply_blind(gobber, BattleUnit.BLIND_DURATION)
+		var landed := false
+		for late_step in 90:
+			sim.tick()
+			if knight.health < health_at or bool(note["miss"]):
+				landed = knight.health < health_at
+				break
+		var charmed := knight.team != knight.home_team
+		var resolved := knight.health < health_at or bool(note["miss"])
+		if sim._blind_interrupts(progress) or not resolved or (landed and not charmed):
+			late_ok = false
+			late_detail += " %.0f%% p=%.4f hit=%s miss=%s charm=%s" % [fraction * 100.0, progress, landed, bool(note["miss"]), charmed]
+	_check("Blind cancels a direct attack below 45% and lets a later one through", early_ok)
+	_check("Blind leaves a direct attack alone at 45% and above, including its charm", late_ok, late_detail)
+
+	var ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var archer := ranged.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var mark := ranged.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(480.0, 400.0))
+	archer.move_speed = 0.0
+	mark.move_speed = 0.0
+	mark.attack = 0
+	mark.ability_power = 0
+	mark.cooldown_remaining = 60.0
+	ranged.tick()
+	var early_shot := _hold_attack_at(ranged, archer, 0.10)
+	var mark_health := mark.health
+	var ranged_note := {"miss": false}
+	ranged.attack_missed.connect(func(_id: int) -> void: ranged_note["miss"] = true)
+	ranged.apply_blind(archer, BattleUnit.BLIND_DURATION)
+	archer.cooldown_remaining = 30.0
+	for ranged_step in 160:
+		ranged.tick()
+	var shot_cancelled := early_shot > 0.0 and early_shot < 0.45 and mark.health == mark_health and ranged.projectiles.is_empty() and not bool(ranged_note["miss"])
+	var late_ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var late_archer := late_ranged.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var late_mark := late_ranged.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(480.0, 400.0))
+	late_archer.move_speed = 0.0
+	late_mark.move_speed = 0.0
+	late_mark.attack = 0
+	late_mark.ability_power = 0
+	late_mark.cooldown_remaining = 60.0
+	late_ranged.tick()
+	var late_shot := _hold_attack_at(late_ranged, late_archer, 0.90)
+	var late_health := late_mark.health
+	var late_note := {"miss": false}
+	late_ranged.attack_missed.connect(func(_id: int) -> void: late_note["miss"] = true)
+	late_ranged.apply_blind(late_archer, BattleUnit.BLIND_DURATION)
+	var shot_finished := false
+	for late_ranged_step in 160:
+		late_ranged.tick()
+		if late_mark.health < late_health or bool(late_note["miss"]):
+			shot_finished = true
+			break
+	_check(
+		"Blind cancels an early ranged release and lets a late one finish",
+		shot_cancelled and late_shot >= BattleSimulation.BLIND_ATTACK_CANCEL and shot_finished
+	)
+
+	var tip_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var tipped := tip_sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(300.0, 300.0))
+	var tip_view := UnitView.new()
+	root.add_child(tip_view)
+	tip_view.setup(tipped)
+	tip_view.set_process(false)
+	tipped.refresh_blind(3.0)
+	tip_view._process(0.3)
+	var eye := tip_view.get_node_or_null("BlindIndicator") as BlindIndicator
+	var hover: Control = null
+	var tip: Control = null
+	if eye != null:
+		hover = eye.get_node("Hover") as Control
+		tip = eye.get_node("Tooltip") as Control
+	var hidden := tip != null and not tip.visible
+	if hover != null:
+		hover.mouse_entered.emit()
+	var title := ""
+	var body := ""
+	if tip != null:
+		title = tip.get_node("Lines/Title").text
+		body = tip.get_node("Lines/Body").text
+	var showing := tip != null and tip.visible and title == "Blinded" and body == "Chance to hit reduced by 70%."
+	if hover != null:
+		hover.mouse_exited.emit()
+	var gone := tip != null and not tip.visible
+	var sheet := Rect2(-Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT) * 0.5, Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT))
+	var covers := hover != null and hover.get_rect().encloses(sheet.grow(-1.0))
+	var title_size := 0
+	var body_size := 0
+	var above := false
+	if tip != null and eye != null:
+		title_size = tip.get_node("Lines/Title").get_theme_font_size("font_size")
+		body_size = tip.get_node("Lines/Body").get_theme_font_size("font_size")
+		var visual_bottom := tip.position.y * eye.scale.y + tip.size.y * eye.scale.y * tip.scale.y
+		var cell_top := -float(BlindIndicator.CELL_HEIGHT) * 0.5 * eye.scale.y
+		above = visual_bottom <= cell_top + 1.0
+	_check("the Blind eye tooltip shows on hover and hides when the pointer leaves", eye != null and hidden and showing and gone)
+	var style := tip.get_theme_stylebox("panel") as StyleBoxFlat if tip != null else null
+	if tip != null:
+		tip.visible = true
+	tip.notification(Container.NOTIFICATION_SORT_CHILDREN)
+	var lines := tip.get_node("Lines") as Control if tip != null else null
+	var pad := style != null and style.content_margin_left == 8 and style.content_margin_top == 8 and style.content_margin_right == 8 and style.content_margin_bottom == 8
+	var inset := lines != null and is_equal_approx(lines.position.x, style.get_margin(SIDE_LEFT)) and is_equal_approx(lines.position.y, style.get_margin(SIDE_TOP))
+	var tip_detail := "title %d body %d above %s pad %s inset %s" % [title_size, body_size, above, pad, inset]
+	if lines != null and style != null:
+		tip_detail += " lines %s margin %.1f size %s" % [lines.position, style.get_margin(SIDE_LEFT), tip.size]
+	_check(
+		"the Blind tooltip covers the whole eye sheet and sits above it at a readable size",
+		covers and title_size == 15 and body_size == 13 and title_size > body_size and above and tip.size.x >= 100.0 and tip.size.y >= 32.0 and pad and inset,
+		tip_detail
+	)
+	tip_view.queue_free()
+
+
+func _test_sand_blind() -> void:
+	print("--- sand blind ---")
+	var strike := _strike()
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var hob := sim.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	knight.move_speed = 0.0
+	knight.attack = 0
+	knight.ability_power = 0
+	hob.move_speed = 0.0
+	var health_before := knight.health
+	var landed := 0
+	for _step in 90:
+		sim.tick()
+		if knight.health < health_before:
+			landed = sim.tick_count
+			break
+	_check(
+		"Sand Throw blinds the enemy it hits and starts a 20 second cooldown",
+		landed > 0 and hob.strike_animation == &"sand_throw" and knight.blinded() and is_equal_approx(knight.blind_remaining, BattleUnit.BLIND_DURATION) and is_equal_approx(hob.sand_throw_cooldown, BattleUnit.SAND_THROW_COOLDOWN) and hob.attack_cooldown < 5.0 and is_equal_approx(hob.outgoing_hit_chance(), 1.0)
+	)
+	var after_first := knight.health
+	var blinded_for := knight.blind_remaining
+	hob.cooldown_remaining = 0.0
+	var second_land := 0
+	var refreshed_early := false
+	for _step in 90:
+		var previous := knight.blind_remaining
+		sim.tick()
+		if knight.health < after_first:
+			second_land = sim.tick_count
+			refreshed_early = knight.blind_remaining > previous + 0.5
+			break
+	_check(
+		"Blind does not refresh while Sand Throw is cooling down",
+		second_land > landed and hob.strike_animation == &"attack" and not refreshed_early and hob.sand_throw_cooldown > 10.0 and knight.blind_remaining < blinded_for and knight.blind_remaining > 0.0
+	)
+	hob.sand_throw_cooldown = 0.0
+	hob.cooldown_remaining = 0.0
+	var rose := false
+	for _step in 90:
+		var previous := knight.blind_remaining
+		sim.tick()
+		if knight.blind_remaining > previous + 1.0:
+			rose = true
+			break
+	_check(
+		"a ready Sand Throw refreshes Blind to 3 seconds without stacking",
+		rose and hob.strike_animation == &"sand_throw" and is_equal_approx(knight.blind_remaining, BattleUnit.BLIND_DURATION)
+	)
+	_tick_for(sim, BattleUnit.BLIND_DURATION)
+	_check("Blind expires after 3 seconds", knight.blind_remaining == 0.0 and not knight.blinded())
+	knight.refresh_blind(BattleUnit.BLIND_DURATION)
+	sim.inflict_damage(knight, knight.health, hob.id)
+	_check("dying clears Blind", not knight.alive and knight.blind_remaining == 0.0)
+
+	var rolls := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := rolls.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(120.0, 120.0))
+	var target := rolls.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(240.0, 120.0))
+	var clear_misses := 0
+	for n in 400:
+		rolls.tick_count = n + 1
+		if rolls.direct_hit_blind_miss(attacker, target):
+			clear_misses += 1
+	attacker.refresh_blind(BattleUnit.BLIND_DURATION)
+	var blind_misses := 0
+	for n in 400:
+		rolls.tick_count = n + 1
+		if rolls.direct_hit_blind_miss(attacker, target):
+			blind_misses += 1
+	rolls.tick_count = 7
+	var first_roll := rolls.direct_hit_blind_miss(attacker, target)
+	var second_roll := rolls.direct_hit_blind_miss(attacker, target)
+	attacker.clear_blind()
+	_check(
+		"Blind leaves 30 percent of the attacker's direct hit chance",
+		clear_misses == 0 and is_equal_approx(attacker.outgoing_hit_chance(), 1.0) and blind_misses > 240 and blind_misses < 320 and first_roll == second_roll and is_equal_approx(BattleUnit.BLIND_HIT_FACTOR, 0.3)
+	)
+	attacker.refresh_blind(BattleUnit.BLIND_DURATION)
+	_check("a blinded attacker hits at 30 percent chance", is_equal_approx(attacker.outgoing_hit_chance(), BattleUnit.BLIND_HIT_FACTOR))
+
+	var dry := BattleSimulation.new(BattleSetup.ARENA)
+	var dry_knight := dry.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var dry_hob := dry.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	dry_knight.move_speed = 0.0
+	dry_knight.attack = 0
+	dry_knight.ability_power = 0
+	dry_hob.move_speed = 0.0
+	var dry_health := dry_knight.health
+	var dry_land := 0
+	for _step in 90:
+		dry.tick()
+		if dry_knight.health < dry_health:
+			dry_land = dry.tick_count
+			break
+	var blind_fight := BattleSimulation.new(BattleSetup.ARENA)
+	var blind_knight := blind_fight.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var blind_hob := blind_fight.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	blind_knight.move_speed = 0.0
+	blind_knight.attack = 0
+	blind_knight.ability_power = 0
+	blind_hob.move_speed = 0.0
+	blind_hob.refresh_blind(30.0)
+	blind_fight.tick_count = dry_land
+	var expect_miss := blind_fight.direct_hit_blind_miss(blind_hob, blind_knight)
+	blind_fight.tick_count = 0
+	var blind_health := blind_knight.health
+	for _step in dry_land:
+		blind_fight.tick()
+	var missed := blind_knight.health == blind_health
+	_check(
+		"a blinded Sand Throw misses or lands with the hit-chance roll",
+		dry_land > 0 and missed == expect_miss and blind_knight.blinded() == (not expect_miss) and (blind_hob.sand_throw_cooldown > 0.0) == (not expect_miss)
+	)
+
+	var evade := BattleSimulation.new(BattleSetup.ARENA)
+	var evade_knight := evade.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var evade_hob := evade.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	evade_knight.move_speed = 0.0
+	evade_knight.attack = 0
+	evade_knight.ability_power = 0
+	evade_knight.evasion = 1.0
+	evade_hob.move_speed = 0.0
+	var evade_health := evade_knight.health
+	for _step in 90:
+		evade.tick()
+	_check(
+		"an evaded Sand Throw does not apply Blind or spend its cooldown",
+		evade_knight.health == evade_health and not evade_knight.blinded() and evade_hob.sand_throw_cooldown == 0.0
+	)
+
+	var kill := BattleSimulation.new(BattleSetup.ARENA)
+	var kill_knight := kill.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var kill_hob := kill.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	kill_knight.move_speed = 0.0
+	kill_knight.attack = 0
+	kill_knight.ability_power = 0
+	kill_knight.health = 1
+	kill_hob.move_speed = 0.0
+	for _step in 90:
+		kill.tick()
+		if not kill_knight.alive:
+			break
+	_check(
+		"a killing Sand Throw does not leave Blind behind or spend the cooldown",
+		not kill_knight.alive and kill_knight.blind_remaining == 0.0 and kill_hob.sand_throw_cooldown == 0.0
+	)
+
+	var plain := BattleSimulation.new(BattleSetup.ARENA)
+	var plain_knight := plain.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var bug := plain.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(440.0, 400.0))
+	plain_knight.move_speed = 0.0
+	bug.move_speed = 0.0
+	bug.attack = 0
+	bug.ability_power = 0
+	var bug_health := bug.health
+	for _step in 90:
+		plain.tick()
+		if bug.health < bug_health:
+			break
+	_check("a soldier who is not a Hobgoblin does not apply Blind", bug.health < bug_health and not bug.blinded() and plain_knight.sand_throw_cooldown == 0.0)
+
+	var restarted := BattleSimulation.new(BattleSetup.ARENA)
+	var fresh := restarted.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	_check("a new battle starts without Blind", fresh.blind_remaining == 0.0 and fresh.sand_throw_cooldown == 0.0 and not fresh.blinded())
+
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	var victim := shown.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(300.0, 300.0))
+	view.setup(victim)
+	view.set_process(false)
+	view._process(0.05)
+	var hidden := view.get_node_or_null("BlindIndicator") == null
+	victim.refresh_blind(30.0)
+	view._process(0.05)
+	var eye := view.get_node_or_null("BlindIndicator") as BlindIndicator
+	var had_eye := eye != null
+	var rising := false
+	var opened := false
+	var held_alpha := false
+	var same_eye := false
+	var left_open := false
+	var back_open := false
+	var looped := false
+	var fading := false
+	var gone := false
+	var dropped := false
+	if eye != null:
+		var early_alpha := eye.modulate.a
+		view._process(0.05)
+		rising = eye.modulate.a > early_alpha + 0.05
+		for _step in 8:
+			view._process(0.05)
+		opened = eye.shown_frame() == 0 and is_equal_approx(eye.modulate.a, 1.0)
+		var full_alpha := eye.modulate.a
+		victim.refresh_blind(30.0)
+		view._process(0.05)
+		same_eye = view.get_node_or_null("BlindIndicator") == eye
+		held_alpha = is_equal_approx(eye.modulate.a, full_alpha)
+		for _step in 80:
+			view._process(0.05)
+			if eye.shown_frame() != 0:
+				left_open = true
+			elif left_open:
+				back_open = true
+				break
+		for _step in 20:
+			view._process(0.05)
+			if eye.shown_frame() != 0:
+				looped = true
+		victim.blind_remaining = 0.0
+		view._process(0.05)
+		fading = eye.modulate.a < 0.99 and view.get_node_or_null("BlindIndicator") == eye
+		for _step in 10:
+			view._process(0.05)
+		gone = view.get_node_or_null("BlindIndicator") == null
+		victim.alive = true
+		victim.refresh_blind(30.0)
+		for _step in 8:
+			view._process(0.05)
+		victim.alive = false
+		view._process(0.05)
+		dropped = view.get_node_or_null("BlindIndicator") == null
+	var stun_view: UnitView = scene.instantiate()
+	root.add_child(stun_view)
+	var stun_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var stun_hob := stun_sim.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(500.0, 300.0))
+	stun_view.setup(stun_hob)
+	stun_view.set_process(false)
+	stun_view.play_stunned()
+	var stun_sprite := stun_view.get_node("UnitSprite") as UnitBattleSprite
+	var stunned := stun_sprite != null and stun_sprite.animation == &"stunned" and stun_view.get_node_or_null("BlindIndicator") == null and stun_view.get_node_or_null("SandSpray") != null
+	_check(
+		"the blind eye fades in, blinks once, and clears without touching stun",
+		hidden and had_eye and rising and opened and same_eye and held_alpha and left_open and back_open and not looped and fading and gone and dropped and stunned
+	)
+	view.queue_free()
+	stun_view.queue_free()
 
 
 func _test_business_gobber() -> void:
@@ -17654,7 +18452,7 @@ func _test_fire_arrow() -> void:
 	var bow_index := 4
 	_check(
 		"Crossbowman bolts draw 21 percent above visual scale around the same tip, and an Archer arrow does not",
-		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.21) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_equal_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale, 0.28 * 0.85) and is_equal_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale, 0.36) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.12 * 1.21) and is_equal_approx(venom.drawn_scale, 0.12 * 1.21) and is_equal_approx(down.speed, 630.0)
+		is_equal_approx(bolt.visual_scale, 0.12) and is_equal_approx(fire.visual_scale, 0.12) and is_equal_approx(poison.visual_scale, 0.12) and is_equal_approx(bolt.drawn_scale, 0.12 * 1.21) and is_equal_approx(fire.drawn_scale, bolt.drawn_scale) and is_equal_approx(poison.drawn_scale, bolt.drawn_scale) and is_equal_approx(arrow.visual_scale, 0.12) and is_zero_approx(arrow.drawn_scale) and is_zero_approx((load("res://data/projectiles/ballista_bolt.tres") as ProjectileProfile).drawn_scale) and is_equal_approx((load("res://data/projectiles/sludge.tres") as ProjectileProfile).drawn_scale, 0.28 * 0.85 * 0.9) and is_equal_approx((load("res://data/projectiles/scumqueen_throw.tres") as ProjectileProfile).drawn_scale, 0.36) and is_equal_approx(view.flight_scale(bow_index), arrow.visual_scale) and view.flight_position(bow_index).distance_to(bow_placed["centre"]) < 0.01 and is_equal_approx(normal.visual_scale, 0.12) and is_equal_approx(normal.drawn_scale, 0.12 * 1.21) and is_equal_approx(venom.drawn_scale, 0.12 * 1.21) and is_equal_approx(down.speed, 630.0)
 	)
 	view.queue_free()
 

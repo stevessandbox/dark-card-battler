@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
+[ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
+
+[sub_resource type="Resource" id="clip_stunned"]
+script = ExtResource("2_clip")
+animation = &"stunned"
+file_prefix = "footman_stunned_original"
+first_frame = 1
+last_frame = 18
+fps = 9.6
+loop = true
+sheet_columns = 6
+sheet_frame_size = 256
+sheet_path = "res://assets/units/solace_human/footman/source/footman_stunned_original.png"
+
+[resource]
+script = ExtResource("1_presentation")
+unit_id = &"footman"
+frame_root = "res://assets/units/solace_human/footman/animations"
+visual_scale = 0.5
+ground_offset = 125.0
+shadow_width = 96.0
+shadow_height = 22.0
+shadow_offset = Vector2(2, 3)
+shadow_color = Color(0, 0, 0, 0.32)
+death_holds_frame = true
+stride_length = 48.0
+stop_speed = 8.0
+clips = Array[ExtResource("2_clip")]([SubResource("clip_stunned")])

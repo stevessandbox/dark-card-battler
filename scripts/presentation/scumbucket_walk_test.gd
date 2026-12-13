@@ -251,7 +251,7 @@ func _lab_problem(frames: SpriteFrames) -> String:
 		return "production walk clip is not the 17-frame cycle"
 	if not ResourceLoader.exists(BACKUP_FRAME):
 		return "the original walk frames were removed"
-	if not is_equal_approx(_presentation.visual_scale, 0.44) or not is_equal_approx(_presentation.ground_offset, 119.0):
+	if not is_equal_approx(_presentation.visual_scale, 0.44 * 0.9) or not is_equal_approx(_presentation.ground_offset, 119.0):
 		return "production scale or ground offset was changed"
 	if not is_equal_approx(_presentation.shadow_width, 58.0) or not is_equal_approx(_presentation.shadow_height, 20.0):
 		return "production shadow size was changed"
@@ -261,9 +261,9 @@ func _lab_problem(frames: SpriteFrames) -> String:
 		return "production shadow alpha was changed"
 	if not is_equal_approx(_move_speed, 70.0):
 		return "movement speed is not 70"
-	if not is_equal_approx(_sprite.scale.x, 0.44) or not is_equal_approx(_sprite.position.y, -119.0 * 0.44):
+	if not is_equal_approx(_sprite.scale.x, 0.44 * 0.9) or not is_equal_approx(_sprite.position.y, -119.0 * 0.44 * 0.9):
 		return "sprite is not planted at the production scale"
-	if not is_equal_approx(_shadow.position.x, -24.0 * 0.44) or not is_equal_approx(_shadow.position.y, 2.0 * 0.44):
+	if not is_equal_approx(_shadow.position.x, -24.0 * 0.44 * 0.9) or not is_equal_approx(_shadow.position.y, 2.0 * 0.44 * 0.9):
 		return "shadow is not at the production offset"
 	if not is_equal_approx(_shadow.color.a, 0.4) or _shadow.polygon.size() != 16:
 		return "shadow ellipse was not built"
@@ -302,7 +302,7 @@ func _lab_problem(frames: SpriteFrames) -> String:
 	_advance_hop(0.05)
 	if not is_equal_approx(_walker.position.x, RIGHT_LIMIT) or _direction > 0.0 or not _sprite.flip_h:
 		return "the hop overshot the right limit"
-	if not is_equal_approx(_shadow.position.x, 24.0 * 0.44):
+	if not is_equal_approx(_shadow.position.x, 24.0 * 0.44 * 0.9):
 		return "the shadow did not flip with facing"
 	var turned_from := _walker.position.x
 	_advance_hop(0.05)

@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="UnitPresentation" load_steps=7 format=3]
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=8 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
 [ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
@@ -54,11 +54,23 @@ last_frame = 17
 fps = 24.0
 loop = false
 
+[sub_resource type="Resource" id="clip_stunned"]
+script = ExtResource("2_clip")
+animation = &"stunned"
+file_prefix = "scumbucket_stunned_original"
+first_frame = 2
+last_frame = 7
+fps = 8.0
+loop = true
+sheet_columns = 5
+sheet_frame_size = 256
+sheet_path = "res://assets/units/goblin/scumbucket/source/scumbucket_stunned_original.png"
+
 [resource]
 script = ExtResource("1_presentation")
 unit_id = &"scumbucket"
 frame_root = "res://assets/units/goblin/scumbucket/animations"
-visual_scale = 0.44
+visual_scale = 0.396
 ground_offset = 119.0
 shadow_width = 58.0
 shadow_height = 20.0
@@ -67,4 +79,4 @@ shadow_color = Color(0, 0, 0, 0.4)
 stride_length = 39.0
 stop_speed = 8.0
 hit_animation_threshold = 8
-clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death")])
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death"), SubResource("clip_stunned")])

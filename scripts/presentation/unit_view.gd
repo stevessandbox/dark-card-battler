@@ -82,6 +82,8 @@ const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd"
 
 var _sprite: UnitBattleSprite
 var _wheel_dust: BallistaWheelDust
+var _sand: HobgoblinSandSpray
+var _blind: BlindIndicator
 var _status_icons: _StatusIcons
 ## Seconds left on the ritual damage tint. A new hit replaces it, so the colour cannot stack.
 var _ritual_flash := 0.0
@@ -102,6 +104,12 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 		_wheel_dust = BallistaWheelDust.new()
 		_wheel_dust.name = "WheelDust"
 		add_child(_wheel_dust)
+	if unit.data != null and unit.data.id == &"hobgoblin":
+		_sand = HobgoblinSandSpray.new()
+		_sand.name = "SandSpray"
+		# In front of this body, still sorted with the soldier. Damage numbers stay above it.
+		_sand.z_index = 1
+		add_child(_sand)
 	_floater = DamageFloater.new()
 	_floater.name = "DamageFloater"
 	_floater.z_index = 3
@@ -110,8 +118,12 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	_status_icons.name = "StatusIcons"
 	_status_icons.z_index = 2
 	add_child(_status_icons)
+	if _blind != null:
+		_blind.free()
+		_blind = null
 	_place_floater()
 	_sync_status_icons(0.0)
+	_sync_blind_indicator(0.0)
 	queue_redraw()
 
 
@@ -133,6 +145,21 @@ func unit_facing() -> Vector2:
 	if _unit == null:
 		return Vector2.RIGHT
 	return _unit.facing
+
+
+## Draws a presentation that battle does not load for this unit, then leaves it on the caller.
+func attach_presentation(source: UnitPresentation) -> void:
+	if source == null or _sprite != null:
+		return
+	var sprite := UnitBattleSprite.new()
+	sprite.presentation = source.duplicate(true) as UnitPresentation
+	_sprite = sprite
+	sprite.bind(self)
+
+
+func play_stunned() -> void:
+	if _sprite != null:
+		_sprite.play_stunned()
 
 
 func play_attack() -> void:
@@ -217,6 +244,32 @@ func status_icon_textures() -> Array[String]:
 	return _status_icons.icon_textures()
 
 
+## One eye above a blinded soldier. A refresh keeps that node. Death drops it
+## at once. Expiry fades it, then frees it.
+func _sync_blind_indicator(delta: float) -> void:
+	if _unit == null:
+		return
+	if not _unit.alive:
+		if _blind != null:
+			var dead_mark := _blind
+			_blind = null
+			dead_mark.free()
+		return
+	var active := _unit.blind_remaining > 0.0
+	if not active and _blind == null:
+		return
+	if _blind == null:
+		_blind = BlindIndicator.new()
+		_blind.name = "BlindIndicator"
+		_blind.z_index = 2
+		add_child(_blind)
+	_blind.follow(active, delta, body_crown())
+	if _blind.retired():
+		var finished := _blind
+		_blind = null
+		finished.free()
+
+
 func _sync_status_icons(delta: float) -> void:
 	if _status_icons == null or _unit == null:
 		return
@@ -292,12 +345,22 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 	queue_redraw()
 
 
+## A direct attack failed its hit check. No jolt and no hit clip.
+func show_miss() -> void:
+	if _floater != null:
+		_floater.spawn_miss()
+	_place_floater()
+	queue_redraw()
+
+
 ## Multiplies the sprite. The ritual glow stays on the material, and a finished flash is white again.
 func _on_sprite_exiting() -> void:
 	_ritual_flash = 0.0
 	if _sprite != null and is_instance_valid(_sprite):
 		_sprite.self_modulate = Color.WHITE
 	_sprite = null
+	if _sand != null:
+		_sand.clear()
 
 
 func _apply_ritual_flash() -> void:
@@ -358,6 +421,7 @@ func _process(delta: float) -> void:
 
 	position = projection.project(_unit.position)
 	_sync_status_icons(delta)
+	_sync_blind_indicator(delta)
 
 	if _sprite != null:
 		if _sprite.is_striking() and _unit.flee_remaining > 0.0:
@@ -368,6 +432,8 @@ func _process(delta: float) -> void:
 		_apply_visual_jolt()
 	if _wheel_dust != null:
 		_wheel_dust.follow(_unit, _sprite, delta)
+	if _sand != null:
+		_sand.follow(_unit, _sprite, delta)
 	_place_floater()
 
 	var numbers_done := _floater == null or _floater.texts().is_empty()

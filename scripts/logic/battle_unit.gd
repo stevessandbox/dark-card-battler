@@ -255,6 +255,10 @@ var ritual_interval := 1.0
 var ritual_cooldown_time := 0.0
 ## Seconds until the next ritual. Counts from the moment the roots erupt.
 var ritual_cooldown := 0.0
+## Seconds of Blind left. A new Sand Throw replaces this. It does not stack.
+var blind_remaining := 0.0
+## Seconds until this Hobgoblin's next Sand Throw can blind. The swing itself is separate.
+var sand_throw_cooldown := 0.0
 
 
 func _init(
@@ -364,6 +368,36 @@ func add_status_stack(kind: int, damage: int, duration: float, interval: float, 
 
 func clear_status_stacks() -> void:
 	status_stacks.clear()
+
+
+const BLIND_DURATION := 3.0
+## Multiplier on a direct hit. 0.3 leaves 30% of the usual chance, a 70% reduction.
+const BLIND_HIT_FACTOR := 0.3
+const SAND_THROW_COOLDOWN := 20.0
+
+
+func blinded() -> bool:
+	return alive and blind_remaining > 0.0
+
+
+## Chance this soldier's direct hit connects, before the target's evasion.
+## Blind multiplies it. Another penalty would multiply here too.
+func outgoing_hit_chance() -> float:
+	var chance := 1.0
+	if blinded():
+		chance *= BLIND_HIT_FACTOR
+	return clampf(chance, 0.0, 1.0)
+
+
+## Starts Blind, or replaces the time left. A corpse is left alone.
+func refresh_blind(duration: float) -> void:
+	if not alive or duration <= 0.0:
+		return
+	blind_remaining = duration
+
+
+func clear_blind() -> void:
+	blind_remaining = 0.0
 
 
 ## Share of movement removed by Poisoning. Burning does not slow. The total stops at 100%.
