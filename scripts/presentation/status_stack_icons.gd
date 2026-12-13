@@ -21,6 +21,8 @@ const CONTENT_BELOW := 80.0
 ## Space from the top of the soldier to the opaque bottom of the row.
 ## Tall enough to clear the head and the health bar without sitting on either.
 const HEAD_CLEARANCE := 32.0
+## Gap between the icon cell and its tooltip, in screen pixels. Matches the Blind eye.
+const TIP_GAP := 10.0
 
 var _by_id: Dictionary = {}
 
@@ -45,6 +47,8 @@ static func row_center_y(crown: float) -> float:
 func sync(unit: BattleUnit, delta: float, crown: float) -> void:
 	var wanted: Array[int] = []
 	if unit != null and unit.alive:
+		var burning_count := _kind_count(unit, BattleUnit.StatusStack.Kind.BURNING)
+		var poisoning_count := _kind_count(unit, BattleUnit.StatusStack.Kind.POISONING)
 		for entry in unit.status_stacks:
 			var stack := entry as BattleUnit.StatusStack
 			if stack == null:
@@ -59,6 +63,8 @@ func sync(unit: BattleUnit, delta: float, crown: float) -> void:
 			var frame := frame_index(elapsed)
 			sprite.set_meta("frame", frame)
 			sprite.region_rect = frame_region(frame)
+			var stacks := burning_count if stack.kind == BattleUnit.StatusStack.Kind.BURNING else poisoning_count
+			_present_icon(sprite, stack, stacks)
 	var stale: Array[int] = []
 	for key in _by_id.keys():
 		if not wanted.has(int(key)):
@@ -132,6 +138,7 @@ func _icon_for(id: int, kind: int) -> Sprite2D:
 	sprite.set_meta("stack_id", id)
 	_by_id[id] = sprite
 	add_child(sprite)
+	_build_tip(sprite)
 	return sprite
 
 
@@ -139,3 +146,103 @@ func _sheet(kind: int) -> Texture2D:
 	if kind == BattleUnit.StatusStack.Kind.POISONING:
 		return load(DROPLET_PATH)
 	return load(FLAME_PATH)
+
+
+func _kind_count(unit: BattleUnit, kind: int) -> int:
+	var count := 0
+	for entry in unit.status_stacks:
+		var stack := entry as BattleUnit.StatusStack
+		if stack != null and stack.kind == kind:
+			count += 1
+	return count
+
+
+## The icon keeps its sheet and scale. The tooltip is a child, drawn back up to
+## screen size, and the hover control covers the whole cell the way the eye does.
+func _build_tip(sprite: Sprite2D) -> void:
+	var hover := Control.new()
+	hover.name = "Hover"
+	hover.mouse_filter = Control.MOUSE_FILTER_STOP
+	var sheet := _cell_rect()
+	hover.position = sheet.position
+	hover.size = sheet.size
+	hover.mouse_entered.connect(_show_tip.bind(sprite))
+	hover.mouse_exited.connect(_hide_tip.bind(sprite))
+	sprite.add_child(hover)
+	var tip := StatusTooltip.new()
+	tip.name = "Tooltip"
+	tip.visible = false
+	tip.z_index = 20
+	tip.scale = Vector2.ONE / SCALE
+	tip.layout_changed.connect(_on_tip_layout.bind(sprite))
+	sprite.add_child(tip)
+	_place_tip(sprite)
+
+
+func _present_icon(sprite: Sprite2D, stack: BattleUnit.StatusStack, stack_count: int) -> void:
+	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
+	if tip == null:
+		return
+	if tip.present(stack.as_application(stack_count)) and tip.visible:
+		_place_tip(sprite)
+		_fit_hover(sprite)
+
+
+func _show_tip(sprite: Sprite2D) -> void:
+	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
+	if tip == null:
+		return
+	tip.visible = true
+	tip.note_hover(true)
+	_place_tip(sprite)
+	_fit_hover(sprite)
+
+
+func _hide_tip(sprite: Sprite2D) -> void:
+	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
+	if tip == null:
+		return
+	tip.note_hover(false)
+	tip.visible = false
+	_restore_hover(sprite)
+
+
+func _on_tip_layout(sprite: Sprite2D) -> void:
+	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
+	if tip == null or not tip.visible:
+		return
+	_place_tip(sprite)
+	_fit_hover(sprite)
+
+
+func _place_tip(sprite: Sprite2D) -> void:
+	var tip := sprite.get_node_or_null("Tooltip") as Control
+	if tip == null:
+		return
+	var minimum := tip.get_combined_minimum_size()
+	tip.size = minimum
+	var top := -float(CELL) * 0.5
+	tip.position = Vector2(-minimum.x * 0.5 / SCALE, top - (TIP_GAP + minimum.y) / SCALE)
+
+
+func _fit_hover(sprite: Sprite2D) -> void:
+	var hover := sprite.get_node_or_null("Hover") as Control
+	var tip := sprite.get_node_or_null("Tooltip") as Control
+	if hover == null or tip == null:
+		return
+	var area := _cell_rect().merge(Rect2(tip.position, tip.size * tip.scale))
+	hover.position = area.position
+	hover.size = area.size
+
+
+func _restore_hover(sprite: Sprite2D) -> void:
+	var hover := sprite.get_node_or_null("Hover") as Control
+	if hover == null:
+		return
+	var sheet := _cell_rect()
+	hover.position = sheet.position
+	hover.size = sheet.size
+
+
+func _cell_rect() -> Rect2:
+	return Rect2(-Vector2(CELL, CELL) * 0.5, Vector2(CELL, CELL))

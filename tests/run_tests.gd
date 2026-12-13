@@ -14766,10 +14766,14 @@ func _test_status_sources() -> void:
 	var applied_label: Label = tip.get_node("Lines/Applied") as Label if tip != null else null
 	var caster_label: Label = tip.get_node("Lines/Caster") as Label if tip != null else null
 	var source_open := false
+	var hint_open := false
 	if applied_label != null and caster_label != null:
 		applied = applied_label.text
 		caster = caster_label.text
+		var hint_label := tip.get_node("Lines/Hint") as Label
+		var body_size: int = (tip.get_node("Lines/Body") as Label).get_theme_font_size("font_size")
 		source_open = applied_label.visible and caster_label.visible and applied_label.get_theme_font_size("font_size") == caster_label.get_theme_font_size("font_size")
+		hint_open = hint_label.visible and hint_label.text == "Press Alt for more information." and hint_label.get_theme_font_size("font_size") < body_size
 	var above := false
 	if tip != null and eye != null:
 		var visual_bottom: float = tip.position.y * eye.scale.y + tip.size.y * eye.scale.y * tip.scale.y
@@ -14784,7 +14788,8 @@ func _test_status_sources() -> void:
 	if tip != null:
 		var body_label := tip.get_node("Lines/Body") as Label
 		var applied_row := tip.get_node("Lines/Applied") as Label
-		compact_again = tip.visible and not tip.is_expanded() and body_label.text == compact and not applied_row.visible
+		var hint_again := tip.get_node("Lines/Hint") as Label
+		compact_again = tip.visible and not tip.is_expanded() and body_label.text == compact and not applied_row.visible and hint_again.visible and hint_again.text == "Press Alt for more information."
 	if hover != null:
 		hover.mouse_exited.emit()
 	var closed := false
@@ -14793,7 +14798,7 @@ func _test_status_sources() -> void:
 		closed = not tip.visible and hover.get_rect().encloses(sheet.grow(-1.0))
 	_check(
 		"holding Alt names the ability and caster, and releasing it returns to the effect",
-		quiet and still_compact and compact == "Chance to hit reduced by 70%." and covers_tip and source_open and applied == "Applied by: Sand Throw" and caster == "Caster: Hobgoblin" and above and compact_again and closed
+		quiet and still_compact and compact == "Chance to hit reduced by 70%." and covers_tip and source_open and hint_open and applied == "Applied by: Sand Throw" and caster == "Caster: Hobgoblin" and above and compact_again and closed
 	)
 	var burning := BattleUnit.StatusStack.Kind.BURNING
 	var poisoning := BattleUnit.StatusStack.Kind.POISONING
@@ -14830,11 +14835,80 @@ func _test_status_sources() -> void:
 	var panel_body: String = panel.get_node("Lines/Body").text
 	var panel_applied: String = panel.get_node("Lines/Applied").text
 	var panel_caster: String = panel.get_node("Lines/Caster").text
+	var panel_hint := panel.get_node("Lines/Hint") as Label
 	_check(
 		"Burning and Poisoning descriptions use the stack that applied them",
-		first_line == "4 damage every 1s, 5s left." and first.ability_name == "Fire Bomb" and first.caster_name == "Goblin" and second_line == "9 damage every 2s, 2 stacks, 8s left." and second.ability_name == "Torch" and third_line == "1 damage every 1s, movement reduced by 30%, 5s left." and third.ability_name == "Sludge" and panel_title == "Burning" and panel_body == second_line and panel_applied == "Applied by: Torch" and panel_caster == "Caster: Scumbucket" and marked.health == marked.max_health
+		first_line == "Stacks: 1\nDamage per tick: 4\nTick interval: 1s\nRemaining: 5s" and first.ability_name == "Fire Bomb" and first.caster_name == "Goblin" and second_line == "Stacks: 2\nDamage per tick: 9\nTick interval: 2s\nRemaining: 8s" and second.ability_name == "Torch" and third_line == "Stacks: 1\nDamage per tick: 1\nTick interval: 1s\nRemaining: 5s" and third.ability_name == "Sludge" and is_equal_approx(marked.status_slow(), 0.3) and panel_title == "Burning" and panel_body == second_line and panel_applied == "Applied by: Torch" and panel_caster == "Caster: Scumbucket" and panel_hint.visible and panel_hint.text == "Press Alt for more information." and marked.health == marked.max_health
+	)
+	var icon_view := UnitView.new()
+	root.add_child(icon_view)
+	icon_view.setup(marked)
+	icon_view.set_process(false)
+	icon_view._process(0.0)
+	var row := icon_view.get_node("StatusIcons")
+	var flame := row.get_child(0) as Sprite2D
+	var other_flame := row.get_child(1) as Sprite2D
+	var droplet := row.get_child(2) as Sprite2D
+	var flame_hover := flame.get_node("Hover") as Control
+	var flame_tip := flame.get_node("Tooltip") as StatusTooltip
+	var other_hover := other_flame.get_node("Hover") as Control
+	var other_tip := other_flame.get_node("Tooltip") as StatusTooltip
+	var drop_hover := droplet.get_node("Hover") as Control
+	var drop_tip := droplet.get_node("Tooltip") as StatusTooltip
+	var icon_sheet := Rect2(-Vector2(256, 256) * 0.5, Vector2(256, 256))
+	flame_hover.mouse_entered.emit()
+	var flame_body: String = flame_tip.get_node("Lines/Body").text
+	var flame_hint := flame_tip.get_node("Lines/Hint") as Label
+	var flame_open := flame_tip.visible and flame_body == first.as_application(2).effect_line() and flame_hint.visible and flame_hint.text == "Press Alt for more information."
+	var held_flame := InputEventKey.new()
+	held_flame.keycode = KEY_ALT
+	held_flame.pressed = true
+	flame_tip._unhandled_input(held_flame)
+	var flame_applied := flame_tip.get_node("Lines/Applied") as Label
+	var flame_caster := flame_tip.get_node("Lines/Caster") as Label
+	var flame_source := flame_tip.is_expanded() and flame_applied.text == "Applied by: Fire Bomb" and flame_caster.text == "Caster: Goblin" and flame_hint.visible
+	var release_flame := InputEventKey.new()
+	release_flame.keycode = KEY_ALT
+	release_flame.pressed = false
+	flame_tip._unhandled_input(release_flame)
+	var flame_compact := flame_tip.visible and not flame_tip.is_expanded() and not flame_applied.visible and flame_hint.visible
+	flame_hover.mouse_exited.emit()
+	var flame_closed := not flame_tip.visible and flame_hover.get_rect().encloses(icon_sheet.grow(-1.0)) and is_equal_approx(flame.scale.x, 0.1)
+	other_hover.mouse_entered.emit()
+	var other_body: String = other_tip.get_node("Lines/Body").text
+	var held_other := InputEventKey.new()
+	held_other.keycode = KEY_ALT
+	held_other.pressed = true
+	other_tip._unhandled_input(held_other)
+	var other_applied := other_tip.get_node("Lines/Applied") as Label
+	var other_caster := other_tip.get_node("Lines/Caster") as Label
+	var other_source := other_tip.visible and other_body == second.as_application(2).effect_line() and other_applied.text == "Applied by: Torch" and other_caster.text == "Caster: Scumbucket"
+	other_tip._unhandled_input(release_flame)
+	other_hover.mouse_exited.emit()
+	drop_hover.mouse_entered.emit()
+	var drop_body: String = drop_tip.get_node("Lines/Body").text
+	var held_drop := InputEventKey.new()
+	held_drop.keycode = KEY_ALT
+	held_drop.pressed = true
+	drop_tip._unhandled_input(held_drop)
+	var drop_title := drop_tip.get_node("Lines/Title") as Label
+	var drop_applied := drop_tip.get_node("Lines/Applied") as Label
+	var drop_caster := drop_tip.get_node("Lines/Caster") as Label
+	var drop_hint := drop_tip.get_node("Lines/Hint") as Label
+	var drop_source := drop_tip.visible and drop_body == third.as_application(1).effect_line() and drop_title.text == "Poisoning" and drop_applied.text == "Applied by: Sludge" and drop_caster.text == "Caster: Scumbucket" and drop_hint.visible
+	drop_tip._unhandled_input(release_flame)
+	var drop_compact := drop_tip.visible and not drop_tip.is_expanded() and drop_hint.text == "Press Alt for more information."
+	first.remaining = 2.5
+	icon_view._process(0.0)
+	var lived: String = flame_tip.get_node("Lines/Body").text
+	drop_hover.mouse_exited.emit()
+	var drop_closed := not drop_tip.visible
+	_check(
+		"Burning and Poisoning icons show their live stacks, and Alt names who applied them",
+		flame_open and flame_source and flame_compact and flame_closed and other_source and drop_source and drop_compact and lived == "Stacks: 2\nDamage per tick: 4\nTick interval: 1s\nRemaining: 2.5s" and drop_closed and marked.health == marked.max_health
 	)
 	panel.queue_free()
+	icon_view.queue_free()
 	view.queue_free()
 
 

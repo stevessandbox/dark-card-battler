@@ -83,14 +83,12 @@ func copy() -> StatusApplication:
 
 
 func _tick_line() -> String:
-	var parts: PackedStringArray = PackedStringArray()
-	parts.append("%d damage every %s" % [damage, _seconds(interval)])
-	if kind == Kind.POISONING and slow > 0.0:
-		parts.append("movement reduced by %d%%" % clampi(int(round(slow * 100.0)), 0, 100))
-	if stacks > 1:
-		parts.append("%d stacks" % stacks)
-	parts.append("%s left" % _seconds(duration))
-	return ", ".join(parts) + "."
+	return "Stacks: %d\nDamage per tick: %d\nTick interval: %s\nRemaining: %s" % [
+		maxi(stacks, 1),
+		damage,
+		_seconds(interval),
+		_seconds(duration),
+	]
 
 
 func _seconds(value: float) -> String:

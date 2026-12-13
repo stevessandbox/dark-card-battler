@@ -11,9 +11,13 @@ signal layout_changed
 
 const TITLE_SIZE := 15
 const BODY_SIZE := 13
+## Smaller and dimmer than the effect, so the instruction sits behind the status.
+const HINT_SIZE := 11
+const HINT_TEXT := "Press Alt for more information."
 const PAD := 8
 const TITLE_COLOR := Color(0.95, 0.94, 0.9)
 const BODY_COLOR := Color(0.78, 0.77, 0.74)
+const HINT_COLOR := Color(0.55, 0.54, 0.5)
 
 var _application: StatusApplication
 var _expanded := false
@@ -34,6 +38,9 @@ func _ready() -> void:
 	var caster := _label("Caster", BODY_SIZE, BODY_COLOR)
 	caster.visible = false
 	lines.add_child(caster)
+	var hint := _label("Hint", HINT_SIZE, HINT_COLOR)
+	hint.text = HINT_TEXT
+	lines.add_child(hint)
 	add_child(lines)
 	set_process_unhandled_input(true)
 
