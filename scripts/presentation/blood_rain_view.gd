@@ -81,7 +81,7 @@ func present(elapsed: float, rains: Array, ground: BattlefieldProjection = null)
 	_elapsed = elapsed
 	var living := {}
 	for rain in rains:
-		if rain == null or not rain.active or float(rain.radius) <= 0.0:
+		if rain == null or not rain.active or rain.pool_hidden or float(rain.radius) <= 0.0:
 			continue
 		living[rain.id] = rain
 		_place(rain, elapsed)

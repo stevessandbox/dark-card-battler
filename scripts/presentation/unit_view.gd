@@ -171,6 +171,11 @@ func play_invocation() -> void:
 		_sprite.play_invocation()
 
 
+## True while a channel loop is actually running. Blood Ritual does not start one.
+func ritual_wants_channel() -> bool:
+	return _unit != null and _unit.channeling
+
+
 ## The old poison squiggle stays off. Stack icons are sprites, not this mark.
 func shows_poison_mark() -> bool:
 	return false

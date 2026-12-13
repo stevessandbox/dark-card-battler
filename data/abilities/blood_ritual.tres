@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+cooldown = 30.0
+power = 0
+kind = 4
+target_count = 2
+target_range = 800.0
+burst_power = 28
+tick_power = 8
+tick_duration = 6.0
+tick_interval = 1.0
+id = &"blood_ritual"
+display_name = "Blood Ritual"
+description = "Provisional. When Invocation finishes, roots erupt under the two closest enemies within 800px. The burst is 28 before defence. Then 8 before defence every 1s for 6s, six ticks, starting one second after the burst. The cooldown starts when the roots are triggered."

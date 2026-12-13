@@ -5,7 +5,7 @@ extends GameDefinition
 ## Only describes *what* the ability is. How effects are resolved will be
 ## implemented later in the logic layer, keyed off these fields.
 
-enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
+enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN, BLOOD_RITUAL }
 
 @export var cooldown: float = 1.0
 @export var power: int = 0
@@ -51,3 +51,13 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN }
 @export var attack_speed_bonus: float = 0.0
 ## Family that receives the bonus. Empty means nobody. Combat role is not used.
 @export var affected_family_id: StringName = &""
+## Blood Ritual. Other abilities leave these at 0.
+## Targets are individual soldiers. The range is centre to centre.
+@export var target_count: int = 0
+@export var target_range: float = 0.0
+## Raw damage before defence. The hit is max(1, power - defence).
+@export var burst_power: int = 0
+@export var tick_power: int = 0
+## Seconds of periodic damage after the burst. The burst is not one of these ticks.
+@export var tick_duration: float = 0.0
+@export var tick_interval: float = 1.0

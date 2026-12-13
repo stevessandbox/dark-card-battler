@@ -148,6 +148,10 @@ func _run() -> void:
 	_test_hobgoblin()
 	_test_business_gobber()
 	_test_blood_rain()
+	_test_blood_ritual()
+	_test_blood_ritual_roots()
+	_test_ritual_orbs()
+	_test_ritual_blood_pool()
 	_test_victim_indicator()
 	_test_slimebug_flee()
 	_test_slime_trail()
@@ -14409,6 +14413,735 @@ func _test_victim_indicator() -> void:
 	field.queue_free()
 
 
+func _test_blood_ritual() -> void:
+	print("--- blood ritual ---")
+	var ability: AbilityData = _content.get_ability(&"blood_ritual")
+	var rain: AbilityData = _content.get_ability(&"blood_rain")
+	var root_sheet := load(BloodRoot.SHEET_PATH) as Texture2D
+	_check(
+		"Blood Ritual keeps its own numbers and the Blood Rain bonus stays 20 percent",
+		ability != null and ability.kind == AbilityData.Kind.BLOOD_RITUAL and ability.target_count == 2 and is_equal_approx(ability.target_range, 800.0) and ability.burst_power == 28 and ability.tick_power == 8 and is_equal_approx(ability.tick_duration, 6.0) and is_equal_approx(ability.tick_interval, 1.0) and is_equal_approx(ability.cooldown, 30.0) and rain != null and is_equal_approx(rain.attack_speed_bonus, 0.2) and root_sheet != null and root_sheet.get_width() == 1280 and root_sheet.get_height() == 1024 and BloodRoot.FRAME_COUNT == 17 and is_equal_approx(BloodRoot.PLAYBACK_FPS, 18.0) and is_equal_approx(BloodRoot.ERUPT_SECONDS, 16.0 / 18.0) and BloodRoot.shown_cell(0.0) == 16 and BloodRoot.shown_cell(BloodRoot.ERUPT_SECONDS) == 0 and is_equal_approx(BloodRootView.SCALE, 0.676 * 1.2 * 1.5)
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shaman := sim.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var distances: Array[float] = [100.0, 250.0, 400.0, 550.0, 700.0]
+	var foes: Array[BattleUnit] = []
+	for distance in distances:
+		var foe := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0 + distance, 400.0))
+		foe.move_speed = 0.0
+		foe.attack = 0
+		foe.health = 5000
+		foe.max_health = 5000
+		foes.append(foe)
+	var outside := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0 + 850.0, 400.0))
+	outside.move_speed = 0.0
+	outside.attack = 0
+	outside.health = 5000
+	outside.max_health = 5000
+	var ally := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(520.0, 400.0))
+	ally.move_speed = 0.0
+	ally.attack = 0
+	var dead := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(470.0, 400.0))
+	dead.move_speed = 0.0
+	dead.attack = 0
+	dead.alive = false
+	var swings := {"n": 0}
+	sim.unit_attacked.connect(func(attacker_id: int, _target_id: int) -> void:
+		if attacker_id == shaman.id:
+			swings["n"] = int(swings["n"]) + 1
+	)
+	var hits := {}
+	sim.unit_damaged.connect(func(unit_id: int, amount: int, attacker_id: int, _impact: int) -> void:
+		if attacker_id != shaman.id:
+			return
+		if not hits.has(unit_id):
+			hits[unit_id] = []
+		(hits[unit_id] as Array).append(amount)
+	)
+	var planted := shaman.position
+	var guard := 0
+	var saw_invoke := false
+	var held := true
+	while guard < 300:
+		sim.tick()
+		guard += 1
+		if shaman.invoking:
+			saw_invoke = true
+			if shaman.position != planted:
+				held = false
+		if saw_invoke and not shaman.invoking:
+			break
+	var opened := saw_invoke and held and not shaman.invoking and not shaman.channeling and not shaman.ritual_holding and shaman.position == planted and int(swings["n"]) == 0 and sim.blood_rains.size() == 1 and is_equal_approx(ally.attack_speed_bonus, 0.2) and sim.blood_roots.size() == 2 and is_equal_approx(shaman.ritual_cooldown, 30.0)
+	shaman.move_speed = 80.0
+	shaman.attack = 0
+	var stride := shaman.position
+	var moved_during := false
+	for _step in 12:
+		sim.tick()
+		if shaman.position != stride:
+			moved_during = true
+	var loose := moved_during and sim.blood_roots.size() == 2 and not sim.blood_roots[0].burst_done and not shaman.ritual_holding and not shaman.channeling and not shaman.invoking
+	shaman.move_speed = 0.0
+	foes[0].position += Vector2(36.0, 0.0)
+	sim.tick()
+	var tracked: BloodRoot = null
+	for root in sim.blood_roots:
+		if root.target_id == foes[0].id:
+			tracked = root
+	var followed := tracked != null and tracked.position == foes[0].position and not foes[0].impaled
+	var chosen := {}
+	for root in sim.blood_roots:
+		chosen[root.target_id] = true
+	var locked := chosen.has(foes[0].id) and chosen.has(foes[1].id) and chosen.size() == 2
+	var spared := not chosen.has(foes[2].id) and not chosen.has(foes[3].id) and not chosen.has(foes[4].id) and not chosen.has(outside.id) and not chosen.has(ally.id) and not chosen.has(dead.id)
+	while sim.blood_roots.size() == 2 and not sim.blood_roots[0].burst_done and guard < 800:
+		sim.tick()
+		guard += 1
+	var pinned := foes[0].impaled and foes[1].impaled and tracked != null and foes[0].position == tracked.position and not foes[2].impaled
+	var burst := BattleSimulation.ritual_hit(foes[0], ability.burst_power)
+	var tick_damage := BattleSimulation.ritual_hit(foes[0], ability.tick_power)
+	var burst_once := true
+	var burst_record: Array = []
+	for index in 2:
+		burst_record = hits.get(foes[index].id, [])
+		if burst_record.size() != 1 or int(burst_record[0]) != burst:
+			burst_once = false
+	var before_tick := {}
+	for index in 2:
+		before_tick[foes[index].id] = (hits.get(foes[index].id, []) as Array).size()
+	for _step in 30:
+		sim.tick()
+	var waiting := true
+	for index in 2:
+		if (hits.get(foes[index].id, []) as Array).size() != int(before_tick[foes[index].id]):
+			waiting = false
+	for _step in 40:
+		sim.tick()
+	var pulsed := true
+	var pulse_record: Array = []
+	for index in 2:
+		pulse_record = hits.get(foes[index].id, [])
+		if pulse_record.size() != 2 or int(pulse_record[1]) != tick_damage:
+			pulsed = false
+	var fifth_health := foes[4].health
+	var third_health := foes[2].health
+	var fourth_health := foes[3].health
+	var outside_health := outside.health
+	var ally_health := ally.health
+	while not sim.blood_roots.is_empty() and guard < 1600:
+		sim.tick()
+		guard += 1
+	var finished := true
+	var finish_record: Array = []
+	for index in 2:
+		finish_record = hits.get(foes[index].id, [])
+		if finish_record.size() != 7:
+			finished = false
+	var quiet := foes[4].health == fifth_health and foes[2].health == third_health and foes[3].health == fourth_health and outside.health == outside_health and ally.health == ally_health and sim.blood_roots.is_empty() and not foes[0].impaled and not foes[1].impaled and shaman.ritual_cooldown > 0.0 and sim._next_root_id == 2
+	shaman.move_speed = 56.0
+	shaman.attack = 9
+	var recovered := false
+	var home := shaman.position
+	for _step in 240:
+		sim.tick()
+		if shaman.position != home:
+			recovered = true
+	var walked := recovered and not shaman.channeling and not shaman.invoking and int(swings["n"]) > 0
+	_check(
+		"Invocation roots the two closest enemies, then the Shaman moves while the roots continue",
+		opened and loose and followed and locked and spared and pinned and burst_once and waiting and pulsed and finished and quiet and walked,
+		"opened=%s loose=%s followed=%s locked=%s spared=%s pinned=%s burst=%s waiting=%s pulsed=%s finished=%s quiet=%s walked=%s swings=%s" % [opened, loose, followed, locked, spared, pinned, burst_once, waiting, pulsed, finished, quiet, walked, int(swings["n"])]
+	)
+	var cut := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := cut.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var victim := cut.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	victim.move_speed = 0.0
+	victim.attack = 0
+	victim.health = 5000
+	victim.max_health = 5000
+	var steps := 0
+	while not caster.invoking and steps < 80:
+		cut.tick()
+		steps += 1
+	var was_casting := caster.invoking and not caster.channeling and cut.blood_roots.is_empty()
+	caster.cancel_invocation()
+	var interrupted := was_casting and not caster.invoking and cut.blood_roots.is_empty()
+	cut.tick()
+	interrupted = interrupted and caster.invoking and cut.blood_roots.is_empty()
+	var fatal := BattleSimulation.new(BattleSetup.ARENA)
+	var doomed := fatal.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var dummy := fatal.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	dummy.move_speed = 0.0
+	dummy.attack = 0
+	dummy.health = 5000
+	dummy.max_health = 5000
+	steps = 0
+	while not doomed.invoking and steps < 80:
+		fatal.tick()
+		steps += 1
+	fatal.inflict_damage(doomed, doomed.health)
+	var cleared := not doomed.alive and not doomed.channeling and not doomed.invoking and fatal.blood_roots.is_empty()
+	_check("a cancelled or dead Shaman grows no roots when Invocation has not finished", interrupted and cleared)
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var view: UnitView = scene.instantiate()
+	root.add_child(view)
+	view.set_process(false)
+	view.setup(shaman)
+	shaman.ritual_pending = true
+	shaman.channeling = false
+	view.play_invocation()
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	sprite.animation_finished.emit()
+	var stayed_cast := sprite.animation != &"channel"
+	var root_view := BloodRootView.new()
+	var root_soldiers := Node2D.new()
+	root_soldiers.y_sort_enabled = true
+	root.add_child(root_soldiers)
+	root.add_child(root_view)
+	root_view.sort_root = root_soldiers
+	var near := BloodRoot.new()
+	near.id = 3
+	near.target_id = 11
+	near.position = Vector2(180.0, 240.0)
+	var far_root := BloodRoot.new()
+	far_root.id = 4
+	far_root.target_id = 12
+	far_root.position = Vector2(640.0, 480.0)
+	far_root.elapsed = BloodRoot.ERUPT_SECONDS
+	var ground := BattlefieldProjection.new()
+	var near_host := Node2D.new()
+	near_host.position = ground.project(near.position)
+	var near_body := Node2D.new()
+	near_body.name = "UnitSprite"
+	near_body.z_index = 0
+	near_host.add_child(near_body)
+	var far_host := Node2D.new()
+	far_host.position = ground.project(far_root.position)
+	var far_body := Node2D.new()
+	far_body.name = "UnitSprite"
+	far_body.z_index = 0
+	far_host.add_child(far_body)
+	root_soldiers.add_child(near_host)
+	root_soldiers.add_child(far_host)
+	root_view.unit_hosts[near.target_id] = near_host
+	root_view.unit_hosts[far_root.target_id] = far_host
+	root_view.present([near, far_root], ground)
+	var near_sprite := root_view.effect_for(3)
+	var far_sprite := root_view.effect_for(4)
+	var near_foot := ground.project(near.position)
+	var far_foot := ground.project(far_root.position)
+	var near_center := root_view.visual_center(3)
+	var far_center := root_view.visual_center(4)
+	var knight_scale := UnitBattleSprite.presentation_for(&"knight").visual_scale
+	var slime_scale := UnitBattleSprite.presentation_for(&"slimebug").visual_scale
+	var near_anchor := near_sprite.get_parent() as Node2D if near_sprite != null else null
+	var far_anchor := far_sprite.get_parent() as Node2D if far_sprite != null else null
+	var planted_base: bool = near_anchor != null and far_anchor != null and near_anchor.get_parent() == near_host and far_anchor.get_parent() == far_host and near_anchor.get_index() < near_body.get_index() and far_anchor.get_index() < far_body.get_index() and near_anchor.z_index == 0 and is_equal_approx(near_center.y + BloodRootView.foot_drop(), near_foot.y) and is_equal_approx(far_center.y + BloodRootView.foot_drop(), far_foot.y) and is_equal_approx(near_center.x, near_foot.x) and is_equal_approx(far_center.x, far_foot.x) and near_sprite.scale.is_equal_approx(Vector2(BloodRootView.SCALE, BloodRootView.SCALE)) and not is_equal_approx(knight_scale, slime_scale)
+	var placed: bool = planted_base and root_view.shown_cell(3) == 16 and root_view.shown_cell(4) == 0 and far_host.position.y > near_host.position.y and near_anchor.get_parent() != root_soldiers
+	near.position = Vector2(20.0, 20.0)
+	near_host.position = ground.project(near.position)
+	root_view.present([near, far_root], ground)
+	var repinned := root_view.visual_center(3).is_equal_approx(ground.project(Vector2(20.0, 20.0)) + Vector2(0.0, -BloodRootView.foot_drop()))
+	view.queue_free()
+	root_view.queue_free()
+	root_soldiers.queue_free()
+	_check("Invocation does not enter a Channel loop, and each root stays behind its own target", stayed_cast and placed and repinned)
+
+
+func _test_blood_ritual_roots() -> void:
+	print("--- blood ritual roots ---")
+	var tie := BattleSimulation.new(BattleSetup.ARENA)
+	var shaman := tie.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	shaman.move_speed = 0.0
+	shaman.attack = 0
+	var spots: Array[Vector2] = [Vector2(400.0, 680.0), Vector2(680.0, 400.0), Vector2(400.0, 120.0)]
+	var close: Array[BattleUnit] = []
+	for spot in spots:
+		var foe := tie.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, spot)
+		foe.move_speed = 0.0
+		foe.attack = 0
+		foe.health = 5000
+		foe.max_health = 5000
+		close.append(foe)
+	var farther := tie.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1040.0, 400.0))
+	farther.move_speed = 0.0
+	farther.attack = 0
+	farther.health = 5000
+	farther.max_health = 5000
+	var guard := 0
+	while tie.blood_roots.is_empty() and guard < 300:
+		tie.tick()
+		guard += 1
+	var tied := {}
+	for root in tie.blood_roots:
+		tied[root.target_id] = true
+	var tie_break := tie.blood_roots.size() == 2 and tied.has(close[0].id) and tied.has(close[1].id) and close[0].id != close[1].id and not tied.has(close[2].id) and not tied.has(farther.id) and not shaman.channeling and not shaman.ritual_holding
+	_check("three enemies at one distance still produce the two lowest ids", tie_break)
+
+	var single := BattleSimulation.new(BattleSetup.ARENA)
+	var solo := single.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	solo.move_speed = 0.0
+	solo.attack = 0
+	var only := single.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	only.move_speed = 0.0
+	only.attack = 0
+	only.health = 5000
+	only.max_health = 5000
+	var beyond := single.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1400.0, 400.0))
+	beyond.move_speed = 0.0
+	beyond.attack = 0
+	guard = 0
+	while single.blood_roots.is_empty() and guard < 300:
+		single.tick()
+		guard += 1
+	var one_target := single.blood_roots.size() == 1 and single.blood_roots[0].target_id == only.id and single.blood_roots[0].target_id != beyond.id
+	_check("one eligible enemy is the only root target", one_target)
+
+	var empty := BattleSimulation.new(BattleSetup.ARENA)
+	var quiet_caster := empty.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	quiet_caster.move_speed = 0.0
+	var distant := empty.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1400.0, 400.0))
+	distant.move_speed = 0.0
+	distant.attack = 0
+	guard = 0
+	var saw_cast := false
+	while guard < 300:
+		empty.tick()
+		guard += 1
+		if quiet_caster.invoking:
+			saw_cast = true
+		if saw_cast and not quiet_caster.invoking:
+			break
+	_check(
+		"no enemy inside 800px grows no roots",
+		saw_cast and empty.blood_roots.is_empty() and is_equal_approx(quiet_caster.ritual_cooldown, 0.0) and not quiet_caster.ritual_holding and not quiet_caster.channeling
+	)
+
+	var leave := BattleSimulation.new(BattleSetup.ARENA)
+	var leaving := leave.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	leaving.move_speed = 0.0
+	leaving.attack = 0
+	var slipped := leave.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(620.0, 400.0))
+	slipped.move_speed = 0.0
+	slipped.attack = 0
+	guard = 0
+	while not leaving.invoking and guard < 80:
+		leave.tick()
+		guard += 1
+	slipped.position = Vector2(3000.0, 400.0)
+	while leaving.invoking and guard < 300:
+		leave.tick()
+		guard += 1
+	_check(
+		"enemies who leave before Invocation finishes are not rooted",
+		not leaving.invoking and leave.blood_roots.is_empty() and is_equal_approx(leaving.ritual_cooldown, 30.0) and not leaving.ritual_holding
+	)
+
+	var chase := BattleSimulation.new(BattleSetup.ARENA)
+	var hunter := chase.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	hunter.attack = 0
+	var runner := chase.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(800.0, 400.0))
+	runner.attack = 0
+	runner.move_speed = 70.0
+	runner.health = 5000
+	runner.max_health = 5000
+	guard = 0
+	while chase.blood_roots.is_empty() and guard < 300:
+		chase.tick()
+		guard += 1
+	var live_root: BloodRoot = chase.blood_roots[0] if chase.blood_roots.size() == 1 else null
+	var before := runner.position
+	var free := live_root != null and not runner.impaled and not live_root.burst_done
+	for _step in 15:
+		chase.tick()
+	var tracked_run := free and runner.position != before and live_root.position == runner.position and not runner.impaled and not live_root.burst_done
+	while live_root != null and not live_root.burst_done and guard < 500:
+		chase.tick()
+		guard += 1
+	var caught := live_root != null and runner.impaled and live_root.burst_done and runner.position == live_root.position
+	var anchor := runner.position
+	runner.move_speed = 200.0
+	for _step in 20:
+		chase.tick()
+	var stuck := caught and runner.impaled and runner.position == anchor
+	_check("the root follows until it lands, then the target stays there", tracked_run and stuck)
+
+	var dodged := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := dodged.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var slippery := dodged.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	slippery.move_speed = 0.0
+	slippery.attack = 0
+	slippery.evasion = 1.0
+	slippery.health = 5000
+	slippery.max_health = 5000
+	guard = 0
+	var snared := false
+	var pinned_early := false
+	while guard < 400:
+		dodged.tick()
+		guard += 1
+		if not dodged.blood_roots.is_empty():
+			snared = true
+			if slippery.impaled:
+				pinned_early = true
+		if snared and dodged.blood_roots.is_empty():
+			break
+	_check(
+		"an evaded burst does not pin the target",
+		snared and not pinned_early and not slippery.impaled and slippery.health == 5000 and dodged.blood_roots.is_empty()
+	)
+
+	var live := BattleSimulation.new(BattleSetup.ARENA)
+	var doomed := live.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	doomed.move_speed = 0.0
+	doomed.attack = 0
+	var partner := live.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	partner.move_speed = 0.0
+	partner.attack = 0
+	var marked := live.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	marked.move_speed = 0.0
+	marked.attack = 0
+	marked.health = 5000
+	marked.max_health = 5000
+	var blamed := {"n": 0}
+	live.unit_damaged.connect(func(_unit_id: int, _amount: int, attacker_id: int, _impact: int) -> void:
+		if attacker_id == doomed.id:
+			blamed["n"] = int(blamed["n"]) + 1
+	)
+	guard = 0
+	while live.blood_roots.is_empty() and guard < 300:
+		live.tick()
+		guard += 1
+	var armed := live.blood_roots.size() == 1
+	live.inflict_damage(doomed, doomed.health)
+	var kept := armed and not doomed.alive and live.blood_roots.size() == 1 and live.result == BattleSimulation.Result.ONGOING
+	while live.blood_roots.size() == 1 and not live.blood_roots[0].burst_done and guard < 500:
+		live.tick()
+		guard += 1
+	var after_burst := marked.health
+	var pulsed_after := false
+	for _step in 80:
+		live.tick()
+		if marked.health < after_burst:
+			pulsed_after = true
+	_check(
+		"roots keep damaging after the Shaman dies",
+		kept and marked.impaled and marked.health < 5000 and pulsed_after and int(blamed["n"]) >= 2 and not live.blood_roots.is_empty()
+	)
+	var sim_source := FileAccess.get_file_as_string("res://scripts/logic/battle_simulation.gd")
+	var view_source := FileAccess.get_file_as_string("res://scripts/presentation/battle_view.gd")
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	var no_grab := field.get_node_or_null("Stage/RitualMarks") == null and field.get_node_or_null("Stage/BloodRoots") is BloodRootView
+	field.queue_free()
+	_check(
+		"Skeleton Grab and Crimson Nettle are no longer wired into the ritual",
+		no_grab and not sim_source.contains("skeleton_grab") and not sim_source.contains("RitualMark") and not sim_source.contains("crimson_nettle") and not view_source.contains("skeleton_grab") and not view_source.contains("RitualMark") and not view_source.contains("crimson_nettle")
+	)
+
+func _test_ritual_orbs() -> void:
+	print("--- ritual orbs ---")
+	var sheet := load(GoldenOrbView.SHEET_PATH) as Texture2D
+	var left_skull := GoldenOrbView.launch_offset(0, 0.55, 124.0, false)
+	var right_skull := GoldenOrbView.launch_offset(1, 0.55, 124.0, false)
+	var mirrored := GoldenOrbView.launch_offset(1, 0.55, 124.0, true)
+	var fast := RitualVolley.flight_seconds(480.0, 0)
+	var slow := RitualVolley.flight_seconds(480.0, 1)
+	var sheet_ok: bool = sheet != null and sheet.get_width() == 1402 and sheet.get_height() == 1122 and GoldenOrbView.COLUMNS == 5 and GoldenOrbView.FRAME_COUNT == 20 and GoldenOrbView.CELL == 280 and is_equal_approx(RitualVolley.LAUNCH_SECONDS, 0.3) and left_skull.y < 0.0 and right_skull.y < 0.0 and right_skull.distance_to(left_skull) > 20.0 and mirrored.x < 0.0 and right_skull.x > 0.0 and fast < slow
+	var origin := Vector2.ZERO
+	var dest := Vector2(360.0, 0.0)
+	var first := RitualOrb.new()
+	first.duration = 1.0
+	first.elapsed = 0.2
+	first.phase = RitualVolley.PHASES[0]
+	first.frequency = RitualVolley.FREQUENCIES[0]
+	first.amplitude = RitualVolley.AMPLITUDES[0]
+	var second := RitualOrb.new()
+	second.duration = 1.0
+	second.elapsed = 0.2
+	second.phase = RitualVolley.PHASES[1]
+	second.frequency = RitualVolley.FREQUENCIES[1]
+	second.amplitude = RitualVolley.AMPLITUDES[1]
+	var split := first.sample(origin, dest).distance_to(second.sample(origin, dest)) > 10.0
+	first.elapsed = 0.0
+	var started := first.sample(origin, dest).is_equal_approx(origin)
+	first.elapsed = 1.0
+	var ended := first.sample(origin, dest).is_equal_approx(dest)
+	_check(
+		"the golden orbs launch from the skulls on separate wavering paths",
+		sheet_ok and split and started and ended
+	)
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var shaman := sim.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	shaman.move_speed = 0.0
+	shaman.attack = 0
+	var near := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(520.0, 400.0))
+	near.move_speed = 0.0
+	near.attack = 0
+	near.health = 5000
+	near.max_health = 5000
+	var far_knight := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1160.0, 400.0))
+	far_knight.move_speed = 0.0
+	far_knight.attack = 0
+	far_knight.health = 5000
+	far_knight.max_health = 5000
+	var guard := 0
+	while sim.ritual_volleys.is_empty() and guard < 300:
+		sim.tick()
+		guard += 1
+	var volley: RitualVolley = sim.ritual_volleys[0] if sim.ritual_volleys.size() == 1 else null
+	var launched: bool = volley != null and volley.orbs.size() == 2 and volley.orbs[0].target_id == near.id and volley.orbs[1].target_id == far_knight.id and not is_equal_approx(volley.orbs[0].duration, volley.orbs[1].duration) and shaman.invoking
+	near.position = Vector2(3000.0, 400.0)
+	var intruder := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
+	intruder.move_speed = 0.0
+	intruder.attack = 0
+	intruder.health = 5000
+	intruder.max_health = 5000
+	var cast_open := shaman.invoking and sim.blood_roots.is_empty()
+	while shaman.invoking and guard < 500:
+		sim.tick()
+		guard += 1
+	var held_cast: bool = cast_open and not shaman.invoking and not shaman.ritual_holding and sim.blood_roots.is_empty() and is_equal_approx(shaman.ritual_cooldown, 30.0)
+	while sim.blood_roots.size() < 2 and guard < 800:
+		sim.tick()
+		guard += 1
+	var rooted := {}
+	for root in sim.blood_roots:
+		rooted[root.target_id] = true
+	var locked: bool = launched and held_cast and sim.blood_roots.size() == 2 and rooted.has(near.id) and rooted.has(far_knight.id) and not rooted.has(intruder.id)
+	_check("orbs keep the two targets chosen at launch, and roots wait until they arrive", locked)
+
+	var late := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := late.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var marked := late.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1160.0, 400.0))
+	marked.move_speed = 0.0
+	marked.attack = 0
+	marked.health = 5000
+	marked.max_health = 5000
+	guard = 0
+	while not caster.invoking and guard < 200:
+		late.tick()
+		guard += 1
+	var saw_cast := caster.invoking
+	while caster.invoking and guard < 500:
+		late.tick()
+		guard += 1
+	var delayed: bool = saw_cast and not caster.invoking and late.blood_roots.is_empty() and is_equal_approx(caster.ritual_cooldown, 30.0) and not caster.ritual_holding
+	while late.blood_roots.is_empty() and guard < 700:
+		late.tick()
+		guard += 1
+	var followed: bool = delayed and late.blood_roots.size() == 1 and late.blood_roots[0].target_id == marked.id
+	_check("a distant orb delays the root until the telegraph arrives", followed)
+
+	var doomed := BattleSimulation.new(BattleSetup.ARENA)
+	var holder := doomed.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	holder.move_speed = 0.0
+	holder.attack = 0
+	var victim := doomed.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	victim.move_speed = 0.0
+	victim.attack = 0
+	victim.health = 40
+	victim.max_health = 40
+	var spare := doomed.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(1400.0, 400.0))
+	spare.move_speed = 0.0
+	spare.attack = 0
+	spare.health = 5000
+	spare.max_health = 5000
+	guard = 0
+	while doomed.ritual_volleys.is_empty() and guard < 300:
+		doomed.tick()
+		guard += 1
+	doomed.inflict_damage(victim, victim.health)
+	while (not doomed.ritual_volleys.is_empty() or holder.invoking) and guard < 500:
+		doomed.tick()
+		guard += 1
+	var faded: bool = not victim.alive and doomed.blood_roots.is_empty() and doomed.ritual_volleys.is_empty()
+	_check("a target that dies during the flight leaves no root and no orb", faded)
+
+	var orb_view := GoldenOrbView.new()
+	root.add_child(orb_view)
+	var shown := RitualVolley.new()
+	shown.caster_id = shaman.id
+	var traveling := RitualOrb.new()
+	traveling.target_id = near.id
+	traveling.slot = 0
+	traveling.origin = shaman.position
+	traveling.aim = Vector2(700.0, 400.0)
+	traveling.duration = 1.0
+	traveling.elapsed = 0.0
+	traveling.phase = 0.4
+	var other := RitualOrb.new()
+	other.target_id = far_knight.id
+	other.slot = 1
+	other.origin = shaman.position
+	other.aim = Vector2(700.0, 420.0)
+	other.duration = 1.2
+	other.elapsed = 0.0
+	other.phase = 2.2
+	shown.orbs.append(traveling)
+	shown.orbs.append(other)
+	orb_view.present([shown], [shaman], [], [], BattlefieldProjection.new())
+	var first_sprite := orb_view.effect_for(near.id)
+	var second_sprite := orb_view.effect_for(far_knight.id)
+	var first_light := orb_view.light_for(near.id)
+	var separated: bool = first_sprite != null and second_sprite != null and first_light != null and first_sprite.light_mask == 0 and first_light.blend_mode == Light2D.BLEND_MODE_ADD and first_light.color.is_equal_approx(GoldenOrbView.LIGHT_COLOR) and first_light.energy > 0.4 and first_sprite.get_parent().position.distance_to(second_sprite.get_parent().position) > 20.0
+	traveling.ending = true
+	traveling.arrived = true
+	traveling.end_elapsed = RitualVolley.FADE_SECONDS
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var marked_view: UnitView = scene.instantiate()
+	root.add_child(marked_view)
+	marked_view.set_process(false)
+	marked_view.setup(far_knight)
+	other.ending = true
+	other.arrived = true
+	other.elapsed = other.duration
+	orb_view.present([shown], [shaman], [marked_view], [], BattlefieldProjection.new())
+	var body := marked_view.get_node_or_null("UnitSprite") as CanvasItem
+	var glowed: bool = body != null and body.material is ShaderMaterial and float((body.material as ShaderMaterial).get_shader_parameter("glow_amount")) > 0.5 and orb_view.effect_for(near.id) == null
+	var rising := BloodRoot.new()
+	rising.target_id = far_knight.id
+	rising.elapsed = GoldenOrbView.GLOW_FADE_SECONDS
+	orb_view.present([shown], [shaman], [marked_view], [rising], BattlefieldProjection.new())
+	var faded_glow: bool = body.material == null
+	orb_view.queue_free()
+	marked_view.queue_free()
+	_check("each orb carries a golden light, and the target glow fades as the root begins", separated and glowed and faded_glow)
+
+
+func _test_ritual_blood_pool() -> void:
+	print("--- ritual blood pool ---")
+	var sheet := load(BloodPoolView.SHEET_PATH) as Texture2D
+	_check(
+		"the ritual pool is 25 frames and its full size is about 0.829",
+		sheet != null and sheet.get_width() == 1280 and sheet.get_height() == 1280 and BloodPoolView.CELL == 256 and BloodPoolView.COLUMNS == 5 and BloodPoolView.FRAME_COUNT == 25 and is_equal_approx(BloodPoolView.SCALE, 0.375 * 1.7 * 1.3) and BloodPoolView.SCALE > 0.82 and BloodPoolView.SCALE < 0.83 and BloodPoolView.frame_for_growth(0.0) == 24 and BloodPoolView.frame_for_growth(1.0) == 0 and BloodPoolView.shrink_frame(0, 0.0) == 0 and BloodPoolView.shrink_frame(0, (BloodPoolView.FRAME_COUNT - 1) / BloodPoolView.PLAYBACK_FPS) == 24 and BloodPoolView.shrink_finished(0, (BloodPoolView.FRAME_COUNT - 1) / BloodPoolView.PLAYBACK_FPS) == false and BloodPoolView.shrink_finished(0, BloodPoolView.FRAME_COUNT / BloodPoolView.PLAYBACK_FPS)
+	)
+	var pools := BloodPoolView.new()
+	var soldiers := Node2D.new()
+	soldiers.y_sort_enabled = true
+	root.add_child(soldiers)
+	root.add_child(pools)
+	pools.sort_root = soldiers
+	var ground := BattlefieldProjection.new()
+	var rising := BloodRoot.new()
+	rising.id = 1
+	rising.position = Vector2(200.0, 300.0)
+	rising.elapsed = BloodRoot.ERUPT_SECONDS * 0.5
+	pools.present([rising], 1.0, ground)
+	var quiet := pools.pool_count() == 0 and soldiers.get_child_count() == 0
+	var near := BloodRoot.new()
+	near.id = 7
+	near.burst_done = true
+	near.connected = true
+	near.position = Vector2(180.0, 240.0)
+	near.duration = 6.0
+	near.interval = 1.0
+	var far_root := BloodRoot.new()
+	far_root.id = 8
+	far_root.burst_done = true
+	far_root.connected = true
+	far_root.position = Vector2(640.0, 420.0)
+	far_root.duration = 6.0
+	far_root.interval = 1.0
+	pools.present([near, far_root], 1.0, ground)
+	var near_sprite := pools.effect_for(7)
+	var far_sprite := pools.effect_for(8)
+	var near_anchor: Node2D = null
+	var far_anchor: Node2D = null
+	if near_sprite != null:
+		near_anchor = near_sprite.get_parent() as Node2D
+	if far_sprite != null:
+		far_anchor = far_sprite.get_parent() as Node2D
+	var near_ground := ground.project(near.position)
+	var far_ground := ground.project(far_root.position)
+	var opened := near_sprite != null and far_sprite != null and pools.shown_frame(7) == 24 and pools.shown_frame(8) == 24 and near_sprite.scale.x <= BloodPoolView.SCALE + 0.0001 and near_sprite.scale.is_equal_approx(Vector2(BloodPoolView.SCALE, BloodPoolView.SCALE))
+	near.damage_hits = 1
+	pools.present([near, far_root], 1.0, ground)
+	var still_small := pools.shown_frame(7) == 24 and pools.shown_frame(8) == 24
+	pools.present([near, far_root], 1.0 + BloodPoolView.GROW_STEP_SECONDS, ground)
+	var one_hit := pools.shown_frame(7) < 24 and pools.shown_frame(7) > 0 and pools.shown_frame(8) == 24
+	var after_one := pools.shown_frame(7)
+	pools.present([near, far_root], 4.0, ground)
+	var held_hit := pools.shown_frame(7) == after_one and pools.shown_frame(8) == 24
+	near.damage_hits = 7
+	pools.present([near, far_root], 4.0 + BloodPoolView.GROW_STEP_SECONDS * 7.0, ground)
+	var filled := pools.shown_frame(7) == 0 and pools.shown_frame(8) == 24 and near_sprite.scale.x <= BloodPoolView.SCALE + 0.0001 and is_equal_approx(near_sprite.scale.x, BloodPoolView.SCALE)
+	var placed := opened and still_small and one_hit and held_hit and filled and near_anchor != null and far_anchor != null and near_anchor.get_parent() == soldiers and (near_anchor.position + near_sprite.position).is_equal_approx(near_ground) and (far_anchor.position + far_sprite.position).is_equal_approx(far_ground) and BloodPoolView.hits_to_fill(near) == 7
+	near.position = Vector2(20.0, 20.0)
+	pools.present([near, far_root], 6.0, ground)
+	var stayed := (near_anchor.position + near_sprite.position).is_equal_approx(near_ground)
+	pools.present([], 6.0, ground)
+	var shrinking := pools.pool_count() == 2 and pools.shown_frame(7) == 0 and pools.shown_frame(8) == 24
+	pools.present([], 6.5, ground)
+	var midway := pools.shown_frame(7) == BloodPoolView.shrink_frame(0, 0.5) and pools.shown_frame(7) > 0 and pools.effect_for(8) == null
+	pools.present([], 6.0 + BloodPoolView.FRAME_COUNT / BloodPoolView.PLAYBACK_FPS, ground)
+	var cleared := pools.pool_count() == 0 and soldiers.get_child_count() == 0
+	pools.queue_free()
+	soldiers.queue_free()
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	var wired := field.get_node_or_null("Stage/BloodPools") is BloodPoolView
+	field.queue_free()
+	_check(
+		"each rooted target keeps its own pool, and a removed root shrinks that pool away",
+		quiet and placed and stayed and shrinking and midway and cleared and wired
+	)
+	var fought := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := fought.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var marked := fought.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	marked.move_speed = 0.0
+	marked.attack = 0
+	marked.health = 5000
+	marked.max_health = 5000
+	var guard := 0
+	while fought.blood_roots.is_empty() and guard < 300:
+		fought.tick()
+		guard += 1
+	while fought.blood_roots.size() == 1 and not fought.blood_roots[0].burst_done and guard < 500:
+		fought.tick()
+		guard += 1
+	var burst_hits := fought.blood_roots[0].damage_hits if fought.blood_roots.size() == 1 else -1
+	var burst_health := marked.health
+	for _step in 20:
+		fought.tick()
+	var waiting_tick := fought.blood_roots.size() == 1 and fought.blood_roots[0].damage_hits == burst_hits and marked.health == burst_health
+	while fought.blood_roots.size() == 1 and fought.blood_roots[0].damage_hits < 2 and guard < 800:
+		fought.tick()
+		guard += 1
+	var pulsed := fought.blood_roots.size() == 1 and fought.blood_roots[0].damage_hits == 2 and marked.health < burst_health
+	var dodged := BattleSimulation.new(BattleSetup.ARENA)
+	var miss := dodged.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	miss.move_speed = 0.0
+	miss.attack = 0
+	var slippery := dodged.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	slippery.move_speed = 0.0
+	slippery.attack = 0
+	slippery.evasion = 1.0
+	slippery.health = 5000
+	slippery.max_health = 5000
+	guard = 0
+	var saw_root := false
+	while guard < 400:
+		dodged.tick()
+		guard += 1
+		if not dodged.blood_roots.is_empty():
+			saw_root = true
+			if dodged.blood_roots[0].damage_hits > 0:
+				saw_root = false
+		if saw_root and dodged.blood_roots.is_empty():
+			break
+	_check(
+		"the pool's hit count follows damage that landed, and an evade adds none",
+		burst_hits == 1 and waiting_tick and pulsed and saw_root and slippery.health == 5000 and dodged.blood_roots.is_empty()
+	)
+
+
 func _test_blood_rain() -> void:
 	print("--- blood rain ---")
 	var ability: AbilityData = _content.get_ability(&"blood_rain")
@@ -14424,7 +15157,16 @@ func _test_blood_rain() -> void:
 	)
 	_check(
 		"the Shaman is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 21 and cast.release_frame == 19 and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 1.8) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 17 and cast.release_frame == 15 and cast.sheet_columns == 5 and cast.sheet_frame_size == 256 and cast.sheet_path.ends_with("shaman_invocation_original.png") and is_equal_approx(cast.fps, 10.0) and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 1.4) and is_equal_approx(UnitBattleSprite.invocation_clip_seconds(&"shaman"), 1.7) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+	)
+	var invocation_frames := UnitBattleSprite._shared_frames(invocation)
+	var fire_frame := invocation_frames.get_frame_texture(&"invocation", 4) as AtlasTexture
+	var fire_image := Image.new()
+	var fire_loaded := fire_image.load(cast.sheet_path) == OK
+	var fire_pixel := fire_image.get_pixel(4 * 256 + 79, 77) if fire_loaded else Color.BLACK
+	_check(
+		"Invocation plays the original fire sheet",
+		invocation_frames.get_frame_count(&"invocation") == 17 and fire_frame != null and fire_frame.atlas.resource_path.ends_with("shaman_invocation_original.png") and fire_frame.region.position == Vector2(1024, 0) and fire_pixel.r > 0.9 and fire_pixel.g > 0.7 and fire_pixel.b < 0.4
 	)
 	var hold_sim := BattleSimulation.new(BattleSetup.ARENA)
 	var fallen := hold_sim.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -14463,20 +15205,20 @@ func _test_blood_rain() -> void:
 	outside.move_speed = 0.0
 	var steps := 0
 	var early_rain := false
-	while steps < 107:
+	while steps < 83:
 		sim.tick()
 		steps += 1
 		if not sim.blood_rains.is_empty():
 			early_rain = true
 			break
-	var before_frame := sim.blood_rains.is_empty() and shaman.invoking and shaman.invocation_elapsed < 1.8
+	var before_frame := sim.blood_rains.is_empty() and shaman.invoking and shaman.invocation_elapsed < 1.4
 	sim.tick()
 	steps += 1
 	var rain: BloodRain = sim.blood_rains[0] if sim.blood_rains.size() == 1 else null
 	var planted: Vector2 = shaman.position
 	_check(
 		"the Invocation release starts a 160px rain on the Shaman without moving him",
-		not early_rain and before_frame and steps == 108 and rain != null and rain.active and sim.blood_rains.size() == 1 and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, 1.8) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and shaman.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and shaman.attack_speed_bonus > 0.0 and is_equal_approx(shaman.blood_rain_cooldown, 30.0)
+		not early_rain and before_frame and steps == 84 and rain != null and rain.active and sim.blood_rains.size() == 1 and shaman.invoking and is_equal_approx(shaman.invocation_elapsed, 1.4) and is_equal_approx(rain.radius, 160.0) and is_equal_approx(rain.remaining, 10.0) and rain.position.distance_to(planted) < 0.01 and shaman.position.distance_to(Vector2(400.0, 400.0)) < 0.01 and shaman.attack_speed_bonus > 0.0 and is_equal_approx(shaman.blood_rain_cooldown, 30.0)
 	)
 	var cut := BattleSimulation.new(BattleSetup.ARENA)
 	var interrupted := cut.add_unit(data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))

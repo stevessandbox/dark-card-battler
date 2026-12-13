@@ -55,6 +55,9 @@ enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
 @export var ability_ids: Array[StringName] = []
 ## Signature ability, such as Blood Rain. Empty for a soldier whose only action is the basic attack.
 @export var signature_ability: AbilityData
+## Blood Ritual, when this soldier has one. Kept beside the signature so the
+## runtime can read it without the GameData autoload. Empty for every other unit.
+@export var ritual_ability: AbilityData
 ## UnitFamily id. Empty hides the type from the army screen. A family is a
 ## navigation group, not an evolution chain and not a combat role.
 @export var family_id: StringName = &""

@@ -16,6 +16,8 @@ var attack_speed_bonus := 0.0
 var active := false
 ## Tick the rain was created. That tick applies the bonus and does not consume duration.
 var born_tick := -1
+## Presentation only. A finished ritual hides the pool without ending the bonus.
+var pool_hidden := false
 
 
 func covers(unit: BattleUnit) -> bool:

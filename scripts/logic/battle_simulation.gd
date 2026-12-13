@@ -149,6 +149,9 @@ var _slave_ids: Dictionary = {}
 var _slave_chase: Dictionary = {}
 ## Active and expired Blood Rains. Expired entries stay so ids remain stable.
 var blood_rains: Array[BloodRain] = []
+var blood_roots: Array[BloodRoot] = []
+var ritual_volleys: Array[RitualVolley] = []
+var _next_root_id := 0
 ## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
 var paused := false
 var _has_evade := false
@@ -719,6 +722,14 @@ static func calculate_damage(attacker: BattleUnit, target: BattleUnit, incoming_
 	return maxi(MIN_DAMAGE, dealt)
 
 
+## Blood Ritual hit. The ability's power is the raw amount. Defence reduces it.
+## The weapon attack is not added, so the axe swing and the ritual stay separate.
+static func ritual_hit(target: BattleUnit, power: int) -> int:
+	if target == null:
+		return MIN_DAMAGE
+	return maxi(MIN_DAMAGE, power - target.defense)
+
+
 ## True when this direct hit is avoided. A target with no evasion never rolls,
 ## so those fights stay on the same path. Area damage does not call this.
 ## The roll is a pure function of the tick and the two ids.
@@ -1024,6 +1035,7 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.clear_charm()
 		unit.alive = false
 		unit.cancel_invocation()
+		_abandon_ritual(unit)
 		unit.set_attack_speed_bonus(0.0)
 		unit.flee_remaining = 0.0
 		unit.flee_panic_remaining = 0.0
@@ -2010,6 +2022,7 @@ func _quiet_kill(unit: BattleUnit) -> void:
 	unit.clear_charm()
 	unit.alive = false
 	unit.cancel_invocation()
+	_abandon_ritual(unit)
 	unit.set_attack_speed_bonus(0.0)
 	unit.flee_remaining = 0.0
 	unit.flee_panic_remaining = 0.0
@@ -2241,10 +2254,13 @@ func tick() -> void:
 	_advance_melee_strikes()
 	_apply_attacks()
 	_advance_invocations()
+	_advance_ritual_orbs()
+	_advance_ritual_roots()
 	_refresh_blood_rains()
 	_apply_effects()
 	_separate_units()
 	_advance_slime_trails()
+	_pin_impaled()
 	_update_stuck_state(TICK_SECONDS)
 	_check_result()
 	if result != Result.ONGOING and not _result_emitted:
@@ -2253,17 +2269,23 @@ func tick() -> void:
 
 
 func _begin_invocation(unit: BattleUnit) -> bool:
-	if unit == null or not unit.alive or not unit.has_blood_rain or unit.invoking:
+	if unit == null or not unit.alive or unit.invoking or unit.channeling or unit.ritual_holding:
 		return false
-	if unit.blood_rain_cooldown > 0.0 or unit.attack_motion_remaining > 0.0:
+	if unit.attack_motion_remaining > 0.0 or unit.data == null:
 		return false
-	if unit.data == null:
+	var rain_ready := unit.has_blood_rain and unit.blood_rain_cooldown <= 0.0
+	var ritual_ready := unit.has_blood_ritual and unit.ritual_cooldown <= 0.0 and not _ritual_targets(unit).is_empty()
+	if not rain_ready and not ritual_ready:
 		return false
 	var length := UnitBattleSprite.invocation_clip_seconds(unit.data.id)
 	var release := UnitBattleSprite.invocation_release_seconds(unit.data.id)
 	if length <= 0.0 or release < 0.0:
 		return false
 	unit.invoking = true
+	unit.ritual_pending = ritual_ready
+	unit.ritual_orbs_checked = false
+	if ritual_ready:
+		unit.ritual_holding = true
 	unit.invocation_elapsed = 0.0
 	unit.invocation_length = length
 	unit.invocation_release = minf(release, length)
@@ -2280,11 +2302,270 @@ func _advance_invocations() -> void:
 			unit.cancel_invocation()
 			continue
 		unit.invocation_elapsed += TICK_SECONDS
+		if unit.ritual_pending and not unit.ritual_orbs_checked and unit.invocation_elapsed + 0.0000001 >= RitualVolley.LAUNCH_SECONDS:
+			unit.ritual_orbs_checked = true
+			_launch_ritual_orbs(unit)
 		if not unit.invocation_released and unit.invocation_elapsed + 0.0000001 >= unit.invocation_release:
 			unit.invocation_released = true
-			_activate_blood_rain(unit)
+			if unit.has_blood_rain and unit.blood_rain_cooldown <= 0.0:
+				_activate_blood_rain(unit)
 		if unit.invocation_elapsed + 0.0000001 >= unit.invocation_length:
 			unit.invoking = false
+			if unit.ritual_pending and unit.alive:
+				_commit_ritual_cast(unit)
+			else:
+				unit.ritual_pending = false
+				unit.ritual_holding = false
+
+
+## Invocation finished. The cooldown starts now. Roots wait until the orbs have landed.
+func _commit_ritual_cast(unit: BattleUnit) -> void:
+	unit.ritual_pending = false
+	unit.ritual_holding = false
+	unit.channeling = false
+	unit.ritual_cooldown = unit.ritual_cooldown_time
+	if unit == null or not unit.has_blood_ritual:
+		return
+	var volley := _volley_for(unit.id)
+	if volley == null:
+		return
+	volley.committed = true
+	_release_volley(volley)
+
+
+func _launch_ritual_orbs(unit: BattleUnit) -> void:
+	if unit == null or _volley_for(unit.id) != null:
+		return
+	var targets := _ritual_targets(unit)
+	if targets.is_empty():
+		return
+	var volley := RitualVolley.new()
+	volley.caster_id = unit.id
+	var index := 0
+	for target in targets:
+		var orb := RitualOrb.new()
+		orb.target_id = target.id
+		orb.slot = index
+		orb.origin = unit.position
+		orb.aim = target.position
+		orb.duration = RitualVolley.flight_seconds(unit.position.distance_to(target.position), index)
+		orb.phase = float(RitualVolley.PHASES[posmod(index, RitualVolley.PHASES.size())])
+		orb.frequency = float(RitualVolley.FREQUENCIES[posmod(index, RitualVolley.FREQUENCIES.size())])
+		orb.amplitude = float(RitualVolley.AMPLITUDES[posmod(index, RitualVolley.AMPLITUDES.size())])
+		volley.orbs.append(orb)
+		index += 1
+	ritual_volleys.append(volley)
+
+
+func _volley_for(caster_id: int) -> RitualVolley:
+	for volley in ritual_volleys:
+		if volley.caster_id == caster_id:
+			return volley
+	return null
+
+
+func _advance_ritual_orbs() -> void:
+	var index := ritual_volleys.size() - 1
+	while index >= 0:
+		var volley := ritual_volleys[index]
+		var caster := get_unit(volley.caster_id)
+		if not volley.committed:
+			var stale := caster == null or not caster.alive or not caster.invoking or caster.invocation_elapsed + 0.0000001 < RitualVolley.LAUNCH_SECONDS
+			if stale:
+				ritual_volleys.remove_at(index)
+				index -= 1
+				continue
+		for orb in volley.orbs:
+			var target := get_unit(orb.target_id)
+			if target != null and target.alive:
+				orb.aim = target.position
+			if orb.ending:
+				orb.end_elapsed += TICK_SECONDS
+				continue
+			if target == null or not target.alive:
+				orb.ending = true
+				orb.arrived = false
+				continue
+			orb.elapsed = minf(orb.duration, orb.elapsed + TICK_SECONDS)
+			if orb.elapsed + 0.0000001 >= orb.duration:
+				orb.ending = true
+				orb.arrived = true
+		if volley.committed:
+			_release_volley(volley)
+		if _volley_finished(volley):
+			ritual_volleys.remove_at(index)
+		index -= 1
+
+
+func _release_volley(volley: RitualVolley) -> void:
+	if volley == null or volley.roots_spawned or not volley.ready_for_roots():
+		return
+	volley.roots_spawned = true
+	var caster := get_unit(volley.caster_id)
+	if caster == null:
+		return
+	for orb in volley.orbs:
+		if not orb.arrived:
+			continue
+		var target := get_unit(orb.target_id)
+		if target == null or not target.alive:
+			continue
+		var root := BloodRoot.new()
+		root.id = _next_root_id
+		_next_root_id += 1
+		root.caster_id = caster.id
+		root.target_id = target.id
+		root.position = target.position
+		root.burst_power = caster.ritual_burst_power
+		root.tick_power = caster.ritual_tick_power
+		root.interval = caster.ritual_interval
+		root.duration = caster.ritual_duration
+		blood_roots.append(root)
+
+
+func _volley_finished(volley: RitualVolley) -> bool:
+	if volley == null or not volley.roots_spawned:
+		return false
+	for orb in volley.orbs:
+		if orb.end_elapsed + 0.0000001 < RitualVolley.FADE_SECONDS:
+			return false
+	return true
+
+
+## Drops an Invocation that has not triggered roots yet. Roots already in the
+## ground keep their damage and their pins.
+func _abandon_ritual(unit: BattleUnit) -> void:
+	if unit == null:
+		return
+	unit.cancel_invocation()
+	unit.ritual_holding = false
+
+
+func _impale_target(target: BattleUnit, anchor: Vector2) -> void:
+	if target == null or not target.alive:
+		return
+	if target.ritual_holding or target.channeling or target.invoking or target.ritual_pending:
+		_abandon_ritual(target)
+	else:
+		target.cancel_invocation()
+	target.impaled = true
+	target.impale_anchor = anchor
+	target.position = anchor
+	target.attack_motion_remaining = 0.0
+	target.shove_active = false
+	_cancel_melee_strikes(target.id)
+	_release_charge_run(target)
+
+
+func _release_impale(root: BloodRoot) -> void:
+	if root == null:
+		return
+	var target := get_unit(root.target_id)
+	if target == null:
+		return
+	target.impaled = false
+
+
+func _pin_impaled() -> void:
+	for unit in units:
+		if not unit.impaled:
+			continue
+		if not unit.alive:
+			unit.impaled = false
+			continue
+		unit.position = unit.impale_anchor
+
+
+func _ritual_targets(unit: BattleUnit) -> Array[BattleUnit]:
+	var found: Array[BattleUnit] = []
+	if unit == null or unit.ritual_target_count <= 0 or unit.ritual_range <= 0.0:
+		return found
+	for other in units:
+		if other == null or other == unit or not other.alive or other.team == unit.team:
+			continue
+		if other.position.distance_squared_to(unit.position) > unit.ritual_range * unit.ritual_range:
+			continue
+		found.append(other)
+	found.sort_custom(func(a: BattleUnit, b: BattleUnit) -> bool:
+		var left := a.position.distance_squared_to(unit.position)
+		var right := b.position.distance_squared_to(unit.position)
+		if is_equal_approx(left, right):
+			return a.id < b.id
+		return left < right
+	)
+	var chosen: Array[BattleUnit] = []
+	var seen := {}
+	for other in found:
+		if seen.has(other.id):
+			continue
+		seen[other.id] = true
+		chosen.append(other)
+		if chosen.size() >= unit.ritual_target_count:
+			break
+	return chosen
+
+
+func _advance_ritual_roots() -> void:
+	var index := blood_roots.size() - 1
+	while index >= 0:
+		if index >= blood_roots.size():
+			index -= 1
+			continue
+		var root := blood_roots[index]
+		if _advance_root(root):
+			if blood_roots.find(root) == index:
+				blood_roots.remove_at(index)
+				_release_impale(root)
+		index -= 1
+
+
+func _advance_root(root: BloodRoot) -> bool:
+	if root.cancelled:
+		return true
+	root.elapsed += TICK_SECONDS
+	if not root.burst_done:
+		var target := get_unit(root.target_id)
+		if target == null or not target.alive:
+			return true
+		root.position = target.position
+		if root.elapsed + 0.0000001 < BloodRoot.ERUPT_SECONDS:
+			return false
+		root.burst_done = true
+		var caster := get_unit(root.caster_id)
+		if _direct_hit_evaded(caster, target):
+			return true
+		_impale_target(target, target.position)
+		root.position = target.impale_anchor
+		root.connected = true
+		root.remaining = root.duration
+		root.since = 0.0
+		_note_root_damage(root, target, ritual_hit(target, root.burst_power), Impact.SIGNIFICANT)
+	if not root.connected:
+		return false
+	var victim := get_unit(root.target_id)
+	if victim == null or not victim.alive:
+		return true
+	root.since += TICK_SECONDS
+	root.remaining = maxf(0.0, root.remaining - TICK_SECONDS)
+	if root.remaining <= 0.0000001:
+		root.remaining = 0.0
+	var pulse := root.since + 0.0000001 >= root.interval
+	if pulse:
+		root.since = 0.0
+	if pulse and victim.alive:
+		_note_root_damage(root, victim, ritual_hit(victim, root.tick_power), Impact.ORDINARY)
+	if not victim.alive or root.remaining <= 0.0:
+		return true
+	return false
+
+
+func _note_root_damage(root: BloodRoot, target: BattleUnit, amount: int, impact: int) -> void:
+	if root == null or target == null or not target.alive or amount <= 0:
+		return
+	var before := target.health
+	inflict_damage(target, amount, root.caster_id, impact)
+	if target.health < before:
+		root.damage_hits += 1
 
 
 func _activate_blood_rain(unit: BattleUnit) -> void:
@@ -2340,6 +2621,11 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
+	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
+	if unit.impaled and unit.alive:
+		unit.position = unit.impale_anchor
+		unit.attack_motion_remaining = 0.0
+		return
 	if unit.shove_active:
 		_advance_shove(unit, dt)
 		return
@@ -2347,7 +2633,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_refresh_slime_slow(unit, dt)
 	# Flee is the existing defensive reaction. It still starts on the same
 	# health tick and replaces a planted attack. Anything else waits the clip out.
-	var panicking := _tick_flee(unit, dt)
+	var panicking := _tick_flee(unit, dt) and not unit.ritual_holding
 	var lost_target := false
 	if panicking:
 		unit.attack_motion_remaining = 0.0
@@ -2359,7 +2645,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		# next choice waits until that commitment ends.
 		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
-		if unit.invoking or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
+		if unit.invoking or unit.channeling or unit.ritual_holding or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
@@ -2758,7 +3044,7 @@ func _separate_units() -> void:
 						_push_apart(unit, units[other_id])
 
 	for unit in units:
-		if unit.alive and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
+		if unit.alive and not unit.impaled and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
 			_relocate(unit, unit.position + correction)
 
@@ -3680,6 +3966,11 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_tick_charge_cooldown(unit, dt)
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
+	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
+	if unit.impaled and unit.alive:
+		unit.position = unit.impale_anchor
+		unit.attack_motion_remaining = 0.0
+		return
 	if unit.shove_active:
 		_advance_shove(unit, dt)
 		return
@@ -3687,7 +3978,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.stuck_time = 0.0
 	unit.sidestep_remaining = 0.0
 	_refresh_slime_slow(unit, dt)
-	var panicking := _tick_flee(unit, dt)
+	var panicking := _tick_flee(unit, dt) and not unit.ritual_holding
 	var lost_target := false
 	if panicking:
 		unit.attack_motion_remaining = 0.0
@@ -3697,7 +3988,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	else:
 		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
-		if unit.invoking or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
+		if unit.invoking or unit.channeling or unit.ritual_holding or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade

@@ -73,6 +73,9 @@ var _slime_trails: Node2D
 var _ballista_shots
 var _flight_shots
 var _blood_rain: BloodRainView
+var _blood_roots: BloodRootView
+var _golden_orbs: GoldenOrbView
+var _blood_pools: BloodPoolView
 var _toxic_pools: ToxicPoolView
 var _victim_indicators: VictimIndicatorView
 var _panning := false
@@ -172,6 +175,25 @@ func _ready() -> void:
 	_blood_rain.z_index = 0
 	_stage.add_child(_blood_rain)
 	_stage.move_child(_blood_rain, 0)
+	_blood_roots = BloodRootView.new()
+	_blood_roots.name = "BloodRoots"
+	# Each root is parented under its target, just behind that body.
+	_blood_roots.sort_root = _units_root
+	_blood_roots.unit_host = Callable(self, "_root_unit_host")
+	_blood_roots.z_index = 0
+	_stage.add_child(_blood_roots)
+	_stage.move_child(_blood_roots, _units_root.get_index())
+	_golden_orbs = GoldenOrbView.new()
+	_golden_orbs.name = "GoldenOrbs"
+	# Above the soldiers so the orb reads clearly. Its light still falls on them.
+	_golden_orbs.z_index = 2
+	_stage.add_child(_golden_orbs)
+	_blood_pools = BloodPoolView.new()
+	_blood_pools.name = "BloodPools"
+	# Anchors are parented into the y-sorted soldiers. This node only owns the sheet.
+	_blood_pools.sort_root = _units_root
+	_blood_pools.z_index = 0
+	_stage.add_child(_blood_pools)
 	_toxic_pools = ToxicPoolView.new()
 	_toxic_pools.name = "ToxicPools"
 	_toxic_pools.z_index = 0
@@ -524,6 +546,12 @@ func advance_battle(delta: float) -> void:
 	if _blood_rain != null:
 		_blood_rain.present(_simulation.elapsed, _simulation.blood_rains, projection)
 		_blood_rain.queue_redraw()
+	if _blood_roots != null:
+		_blood_roots.present(_simulation.blood_roots, projection)
+	if _golden_orbs != null:
+		_golden_orbs.present(_simulation.ritual_volleys, _simulation.units, _views, _simulation.blood_roots, projection)
+	if _blood_pools != null:
+		_blood_pools.present(_simulation.blood_roots, _simulation.elapsed, projection)
 	if _toxic_pools != null:
 		_toxic_pools.present(_simulation.effects, projection)
 	_present_slime_trails()
@@ -531,6 +559,15 @@ func advance_battle(delta: float) -> void:
 
 
 ## Parents each living Slimebug ribbon under the field and projects it with the soldiers.
+func _root_unit_host(target_id: int) -> Node2D:
+	if target_id < 0 or target_id >= _views.size():
+		return null
+	var view := _views[target_id]
+	if view == null or not is_instance_valid(view):
+		return null
+	return view
+
+
 func _present_slime_trails() -> void:
 	if _slime_trails == null or _simulation == null:
 		return

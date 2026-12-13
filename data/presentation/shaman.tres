@@ -1,4 +1,4 @@
-[gd_resource type="Resource" script_class="UnitPresentation" load_steps=8 format=3]
+[gd_resource type="Resource" script_class="UnitPresentation" load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://resources/definitions/unit_presentation.gd" id="1_presentation"]
 [ext_resource type="Script" path="res://resources/definitions/unit_clip.gd" id="2_clip"]
@@ -58,12 +58,28 @@ loop = false
 script = ExtResource("2_clip")
 animation = &"invocation"
 folder = "invocation"
-file_prefix = "goblin_shaman_invocation"
+file_prefix = "shaman_invocation_original"
 first_frame = 1
-last_frame = 21
+last_frame = 17
 fps = 10.0
 loop = false
-release_frame = 19
+release_frame = 15
+sheet_columns = 5
+sheet_frame_size = 256
+sheet_path = "res://assets/units/goblin/shaman/source/shaman_invocation_original.png"
+
+[sub_resource type="Resource" id="clip_channel"]
+script = ExtResource("2_clip")
+animation = &"channel"
+folder = "channel"
+file_prefix = "shaman_chant_original"
+first_frame = 1
+last_frame = 37
+fps = 8.0
+loop = true
+sheet_columns = 7
+sheet_frame_size = 256
+sheet_path = "res://assets/units/goblin/shaman/source/shaman_chant_original.png"
 
 [resource]
 script = ExtResource("1_presentation")
@@ -79,4 +95,4 @@ stride_length = 70.0
 stop_speed = 8.0
 hit_animation_threshold = 12
 death_holds_frame = true
-clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death"), SubResource("clip_invocation")])
+clips = Array[ExtResource("2_clip")]([SubResource("clip_idle"), SubResource("clip_walk"), SubResource("clip_attack"), SubResource("clip_hit"), SubResource("clip_death"), SubResource("clip_invocation"), SubResource("clip_channel")])

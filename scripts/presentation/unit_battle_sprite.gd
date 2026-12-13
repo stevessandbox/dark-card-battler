@@ -150,6 +150,11 @@ static func clip_for_strike(unit_id: StringName, approached: bool) -> StringName
 	return &"charge"
 
 
+## Seconds one Channel loop plays. Zero when this unit has no channel clip.
+static func channel_clip_seconds(unit_id: StringName) -> float:
+	return clip_seconds(unit_id, &"channel")
+
+
 ## Seconds the invocation clip plays. Zero when this unit has no invocation.
 static func invocation_clip_seconds(unit_id: StringName) -> float:
 	var source := presentation_for(unit_id)
@@ -344,6 +349,10 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_shown_charge_pace = unit.charge_pace
 	_apply_facing(unit.facing)
 	_poll_release()
+	if unit.channeling and not _dying and not _hitting:
+		if animation != &"channel":
+			play_channel()
+		return
 	if _attacking and _strike_clip == &"charge":
 		_apply_charge_strike_rate(unit.charge_pace)
 	if _attacking or _invoking or _hitting or _dying:
@@ -449,6 +458,17 @@ func play_invocation() -> void:
 	_invoking = true
 	speed_scale = 1.0
 	_play_clip(&"invocation")
+
+
+func play_channel() -> void:
+	if _dying or presentation == null or not sprite_frames.has_animation(&"channel"):
+		return
+	if animation == &"channel":
+		return
+	_hitting = false
+	_invoking = false
+	speed_scale = 1.0
+	_play_clip(&"channel")
 
 
 func play_hit() -> void:
@@ -789,6 +809,13 @@ func _is_backing_up(travel: Vector2) -> bool:
 	return travel.dot(facing) < 0.0
 
 
+func unit_channeling() -> bool:
+	var host := get_parent() as UnitView
+	if host == null:
+		return false
+	return host.ritual_wants_channel()
+
+
 func _faces_left() -> bool:
 	var mirrored := presentation != null and presentation.mirror_artwork
 	return flip_h != mirrored
@@ -855,6 +882,9 @@ func _on_animation_finished() -> void:
 			_charge_recover = 0.35
 	elif animation == &"invocation":
 		_invoking = false
+		if unit_channeling():
+			play_channel()
+			return
 	elif animation == &"hit":
 		_hitting = false
 	else:

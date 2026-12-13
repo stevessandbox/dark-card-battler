@@ -228,6 +228,29 @@ var invocation_elapsed := 0.0
 var invocation_length := 0.0
 var invocation_release := 0.0
 var invocation_released := false
+## True when this Invocation should trigger Blood Ritual as soon as the cast finishes.
+var ritual_pending := false
+## True after this cast has already chosen its orb targets.
+var ritual_orbs_checked := false
+## Channel loop. Blood Ritual does not enter it.
+var channeling := false
+var channel_elapsed := 0.0
+var channel_length := 0.0
+## True during a Blood Ritual Invocation. Cleared when that cast finishes.
+var ritual_holding := false
+## Pinned when a root burst makes contact. Cleared when that root is gone.
+var impaled := false
+var impale_anchor := Vector2.ZERO
+var has_blood_ritual := false
+var ritual_range := 0.0
+var ritual_target_count := 0
+var ritual_burst_power := 0
+var ritual_tick_power := 0
+var ritual_duration := 0.0
+var ritual_interval := 1.0
+var ritual_cooldown_time := 0.0
+## Seconds until the next ritual. Counts from the moment the roots erupt.
+var ritual_cooldown := 0.0
 
 
 func _init(
@@ -287,6 +310,8 @@ func _init(
 	attack_cooldown = base_cooldown / maxf(unit_data.attack_speed, 0.01)
 	if unit_data.signature_ability != null and unit_data.signature_ability.kind == AbilityData.Kind.BLOOD_RAIN:
 		configure_blood_rain(unit_data.signature_ability)
+	if unit_data.ritual_ability != null:
+		configure_blood_ritual(unit_data.ritual_ability)
 
 	health = max_health
 
@@ -351,6 +376,20 @@ func clear_hop() -> void:
 	hop_elapsed = -1.0
 
 
+## Copies a Blood Ritual definition onto this soldier. The resource itself is not modified.
+func configure_blood_ritual(ability: AbilityData) -> void:
+	if ability == null or ability.kind != AbilityData.Kind.BLOOD_RITUAL:
+		return
+	has_blood_ritual = true
+	ritual_range = maxf(0.0, ability.target_range)
+	ritual_target_count = maxi(0, ability.target_count)
+	ritual_burst_power = maxi(0, ability.burst_power)
+	ritual_tick_power = maxi(0, ability.tick_power)
+	ritual_duration = maxf(0.0, ability.tick_duration)
+	ritual_interval = ability.tick_interval if ability.tick_interval > 0.0 else 1.0
+	ritual_cooldown_time = maxf(0.0, ability.cooldown)
+
+
 ## Copies a Blood Rain definition onto this soldier. The resource itself is not modified.
 func configure_blood_rain(ability: AbilityData) -> void:
 	if ability == null or ability.kind != AbilityData.Kind.BLOOD_RAIN:
@@ -390,6 +429,13 @@ func cancel_invocation() -> void:
 	invocation_elapsed = 0.0
 	invocation_length = 0.0
 	invocation_released = false
+	ritual_pending = false
+	ritual_orbs_checked = false
+	channeling = false
+	channel_elapsed = 0.0
+	channel_length = 0.0
+	ritual_holding = false
+	impaled = false
 
 
 class StatusStack:
