@@ -255,8 +255,11 @@ var ritual_interval := 1.0
 var ritual_cooldown_time := 0.0
 ## Seconds until the next ritual. Counts from the moment the roots erupt.
 var ritual_cooldown := 0.0
-## Seconds of Blind left. A new Sand Throw replaces this. It does not stack.
+## Seconds of Blind left. A new application replaces this. It does not stack.
 var blind_remaining := 0.0
+## The application that started the current Blind, including its hit factor and source.
+## Empty when this soldier is not blinded. A refresh without a source keeps it.
+var blind_application: StatusApplication
 ## Seconds until this Hobgoblin's next Sand Throw can blind. The swing itself is separate.
 var sand_throw_cooldown := 0.0
 
@@ -349,7 +352,8 @@ func clear_poison() -> void:
 
 ## Adds one stack. A later stack does not change the ones already running.
 ## Poison-immune soldiers refuse Poisoning and still accept Burning.
-func add_status_stack(kind: int, damage: int, duration: float, interval: float, slow: float) -> bool:
+## source records who inflicted this stack. It does not change the damage.
+func add_status_stack(kind: int, damage: int, duration: float, interval: float, slow: float, source: StatusApplication = null) -> bool:
 	if not alive or kind == StatusStack.Kind.NONE:
 		return false
 	if kind == StatusStack.Kind.POISONING and poison_immune:
@@ -362,6 +366,11 @@ func add_status_stack(kind: int, damage: int, duration: float, interval: float, 
 	stack.remaining = duration
 	stack.interval = interval if interval > 0.0 else 1.0
 	stack.slow = maxf(slow, 0.0)
+	if source != null:
+		stack.ability_id = source.ability_id
+		stack.ability_name = source.ability_name
+		stack.caster_id = source.caster_id
+		stack.caster_name = source.caster_name
 	status_stacks.append(stack)
 	return true
 
@@ -381,23 +390,39 @@ func blinded() -> bool:
 
 
 ## Chance this soldier's direct hit connects, before the target's evasion.
-## Blind multiplies it. Another penalty would multiply here too.
+## Blind multiplies it by the factor stored on the application that caused it.
 func outgoing_hit_chance() -> float:
 	var chance := 1.0
 	if blinded():
-		chance *= BLIND_HIT_FACTOR
+		chance *= blind_hit_factor()
 	return clampf(chance, 0.0, 1.0)
 
 
-## Starts Blind, or replaces the time left. A corpse is left alone.
-func refresh_blind(duration: float) -> void:
+## Remaining direct-hit chance from the current Blind. The shared fallback is
+## only used when a caller blinded this soldier without an application.
+func blind_hit_factor() -> float:
+	if blind_application != null:
+		return clampf(blind_application.hit_factor, 0.0, 1.0)
+	return BLIND_HIT_FACTOR
+
+
+## Starts Blind, or replaces the time left. A source replaces the previous
+## application. A refresh without one keeps the application already stored.
+## A corpse is left alone.
+func refresh_blind(duration: float, source: StatusApplication = null) -> void:
 	if not alive or duration <= 0.0:
 		return
 	blind_remaining = duration
+	if source != null:
+		blind_application = source.copy()
+		blind_application.duration = duration
+	elif blind_application == null:
+		blind_application = StatusApplication.make_blind(BLIND_HIT_FACTOR, duration, &"", "", NO_TARGET, "")
 
 
 func clear_blind() -> void:
 	blind_remaining = 0.0
+	blind_application = null
 
 
 ## Share of movement removed by Poisoning. Burning does not slow. The total stops at 100%.
@@ -484,4 +509,28 @@ class StatusStack:
 	var interval := 1.0
 	var remaining := 0.0
 	var since := 0.0
+	var ability_id: StringName = &""
+	var ability_name := ""
+	var caster_id := -1
+	var caster_name := ""
 	var slow := 0.0
+
+
+	## A tooltip record for this stack. stack_count is how many matching stacks
+	## the caller wants named. The damage and the source stay this stack's own.
+	func as_application(stack_count: int = 1) -> StatusApplication:
+		var application := StatusApplication.new()
+		if kind == Kind.POISONING:
+			application.kind = StatusApplication.Kind.POISONING
+		elif kind == Kind.BURNING:
+			application.kind = StatusApplication.Kind.BURNING
+		application.damage = damage
+		application.duration = remaining
+		application.interval = interval
+		application.slow = slow
+		application.stacks = maxi(stack_count, 1)
+		application.ability_id = ability_id
+		application.ability_name = ability_name
+		application.caster_id = caster_id
+		application.caster_name = caster_name
+		return application

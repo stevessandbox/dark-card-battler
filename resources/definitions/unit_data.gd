@@ -58,6 +58,11 @@ enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
 ## Blood Ritual, when this soldier has one. Kept beside the signature so the
 ## runtime can read it without the GameData autoload. Empty for every other unit.
 @export var ritual_ability: AbilityData
+## Sand Throw, when this soldier has one. Empty for every other unit.
+## Combat still decides when the swing happens. Blind's strength and the name
+## shown on the status are read from this ability, so another soldier can blind
+## with a different ability and a different strength.
+@export var sand_throw: AbilityData
 ## UnitFamily id. Empty hides the type from the army screen. A family is a
 ## navigation group, not an evolution chain and not a combat role.
 @export var family_id: StringName = &""

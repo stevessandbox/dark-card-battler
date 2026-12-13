@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="AbilityData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/ability_data.gd" id="1_ability"]
+
+[resource]
+script = ExtResource("1_ability")
+blind_duration = 3.0
+blind_hit_factor = 0.3
+id = &"sand_throw"
+display_name = "Sand Throw"
+description = "A handful of sand. A hit blinds the target."

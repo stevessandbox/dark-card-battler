@@ -965,8 +965,33 @@ func _try_sand_throw(attacker: BattleUnit, target: BattleUnit) -> void:
 		return
 	if attacker.sand_throw_cooldown > 0.0:
 		return
-	apply_blind(target, BattleUnit.BLIND_DURATION)
+	var source := _blind_application(attacker)
+	apply_blind(target, source.duration, source)
 	attacker.sand_throw_cooldown = BattleUnit.SAND_THROW_COOLDOWN
+
+
+## Blind carried by this soldier's Sand Throw ability. The strength and the names
+## come from that ability and from the soldier. A soldier with no such ability
+## falls back to the shared Blind numbers and an unnamed source.
+func _blind_application(attacker: BattleUnit) -> StatusApplication:
+	var ability: AbilityData = null
+	var caster_id := BattleUnit.NO_TARGET
+	var caster_name := ""
+	if attacker != null:
+		caster_id = attacker.id
+		if attacker.data != null:
+			ability = attacker.data.sand_throw
+			caster_name = attacker.data.display_name
+	var factor := BattleUnit.BLIND_HIT_FACTOR
+	var duration := BattleUnit.BLIND_DURATION
+	var ability_id: StringName = &""
+	var ability_name := ""
+	if ability != null and ability.blind_duration > 0.0:
+		factor = ability.blind_hit_factor
+		duration = ability.blind_duration
+		ability_id = ability.id
+		ability_name = ability.display_name
+	return StatusApplication.make_blind(factor, duration, ability_id, ability_name, caster_id, caster_name)
 
 
 func _advance_charm(unit: BattleUnit, dt: float) -> void:
@@ -1319,11 +1344,11 @@ func attack_animation_progress(unit: BattleUnit) -> float:
 
 ## Starts or refreshes Blind. A swing that is still under 45% of its clip loses
 ## the pending hit. The clip itself keeps playing, and the next swing is normal.
-func apply_blind(unit: BattleUnit, duration: float = BattleUnit.BLIND_DURATION) -> void:
+func apply_blind(unit: BattleUnit, duration: float = BattleUnit.BLIND_DURATION, source: StatusApplication = null) -> void:
 	if unit == null or not unit.alive or duration <= 0.0:
 		return
 	var progress := attack_animation_progress(unit)
-	unit.refresh_blind(duration)
+	unit.refresh_blind(duration, source)
 	if _blind_interrupts(progress):
 		_drop_pending_attack(unit)
 

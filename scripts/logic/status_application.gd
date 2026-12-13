@@ -1,0 +1,100 @@
+class_name StatusApplication
+extends RefCounted
+## One status as it was applied, including the numbers and the source.
+##
+## The tooltip reads this record. Combat reads the same numbers. A later
+## application of Blind replaces the record. Burning and Poisoning each keep
+## their own, because those stacks do not replace each other.
+
+
+enum Kind { NONE, BLIND, BURNING, POISONING }
+
+var kind: int = Kind.NONE
+## Blind only. Fraction of the usual direct hit chance that remains.
+var hit_factor := 1.0
+var damage := 0
+## Blind: the duration that was applied. A tick effect: the time still left.
+var duration := 0.0
+var interval := 1.0
+var slow := 0.0
+var stacks := 1
+var ability_id: StringName = &""
+var ability_name := ""
+var caster_id := -1
+var caster_name := ""
+
+
+static func make_blind(hit_factor: float, duration: float, ability_id: StringName, ability_name: String, caster_id: int, caster_name: String) -> StatusApplication:
+	var application := StatusApplication.new()
+	application.kind = Kind.BLIND
+	application.hit_factor = clampf(hit_factor, 0.0, 1.0)
+	application.duration = maxf(duration, 0.0)
+	application.ability_id = ability_id
+	application.ability_name = ability_name
+	application.caster_id = caster_id
+	application.caster_name = caster_name
+	application.stacks = 1
+	return application
+
+
+## Whole percent of direct hit chance this Blind removes. 0.3 remaining is 70.
+func reduction_percent() -> int:
+	var removed := (1.0 - clampf(hit_factor, 0.0, 1.0)) * 100.0
+	return clampi(int(round(removed)), 0, 100)
+
+
+func status_name() -> String:
+	match kind:
+		Kind.BLIND:
+			return "Blinded"
+		Kind.BURNING:
+			return "Burning"
+		Kind.POISONING:
+			return "Poisoning"
+		_:
+			return ""
+
+
+## Compact description. The numbers come from this application.
+func effect_line() -> String:
+	match kind:
+		Kind.BLIND:
+			return "Chance to hit reduced by %d%%." % reduction_percent()
+		Kind.BURNING, Kind.POISONING:
+			return _tick_line()
+		_:
+			return ""
+
+
+func copy() -> StatusApplication:
+	var next := StatusApplication.new()
+	next.kind = kind
+	next.hit_factor = hit_factor
+	next.damage = damage
+	next.duration = duration
+	next.interval = interval
+	next.slow = slow
+	next.stacks = stacks
+	next.ability_id = ability_id
+	next.ability_name = ability_name
+	next.caster_id = caster_id
+	next.caster_name = caster_name
+	return next
+
+
+func _tick_line() -> String:
+	var parts: PackedStringArray = PackedStringArray()
+	parts.append("%d damage every %s" % [damage, _seconds(interval)])
+	if kind == Kind.POISONING and slow > 0.0:
+		parts.append("movement reduced by %d%%" % clampi(int(round(slow * 100.0)), 0, 100))
+	if stacks > 1:
+		parts.append("%d stacks" % stacks)
+	parts.append("%s left" % _seconds(duration))
+	return ", ".join(parts) + "."
+
+
+func _seconds(value: float) -> String:
+	var tenths := snappedf(value, 0.1)
+	if is_equal_approx(tenths, roundf(tenths)):
+		return "%ds" % int(round(tenths))
+	return "%.1fs" % tenths

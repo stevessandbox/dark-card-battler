@@ -61,3 +61,8 @@ enum Kind { MELEE, FIRE_BOMB, RANGED, BLOOD_RAIN, BLOOD_RITUAL }
 ## Seconds of periodic damage after the burst. The burst is not one of these ticks.
 @export var tick_duration: float = 0.0
 @export var tick_interval: float = 1.0
+## Seconds of Blind this ability applies. 0 means it does not blind.
+@export var blind_duration: float = 0.0
+## Share of the target's direct hit chance that remains while that Blind lasts.
+## 0.3 leaves 30 percent, which is a 70 percent reduction. Unused when the duration is 0.
+@export_range(0.0, 1.0, 0.01) var blind_hit_factor: float = 1.0

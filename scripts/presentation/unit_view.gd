@@ -263,6 +263,7 @@ func _sync_blind_indicator(delta: float) -> void:
 		_blind.name = "BlindIndicator"
 		_blind.z_index = 2
 		add_child(_blind)
+	_blind.show_application(_unit.blind_application)
 	_blind.follow(active, delta, body_crown())
 	if _blind.retired():
 		var finished := _blind

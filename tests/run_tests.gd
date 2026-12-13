@@ -150,6 +150,7 @@ func _run() -> void:
 	_test_hobgoblin()
 	_test_sand_blind()
 	_test_blind_interrupt()
+	_test_status_sources()
 	_test_business_gobber()
 	_test_blood_rain()
 	_test_blood_ritual()
@@ -14695,6 +14696,148 @@ func _test_blind_interrupt() -> void:
 	tip_view.queue_free()
 
 
+func _test_status_sources() -> void:
+	print("--- status sources ---")
+	var strike := _strike()
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var hob := sim.add_unit(_unit(&"hobgoblin"), strike, BattleUnit.Team.ENEMY, Vector2(80.0, 80.0))
+	var sand := sim._blind_application(hob)
+	_check(
+		"Hobgoblin Sand Throw builds Blind from that ability",
+		sand.ability_name == "Sand Throw" and sand.caster_name == "Hobgoblin" and sand.caster_id == hob.id and is_equal_approx(sand.hit_factor, 0.3) and sand.reduction_percent() == 70 and sand.effect_line() == "Chance to hit reduced by 70%."
+	)
+	var hex := AbilityData.new()
+	hex.id = &"hex"
+	hex.display_name = "Hex"
+	hex.blind_hit_factor = 0.1
+	hex.blind_duration = 3.0
+	var shade_data := UnitData.new()
+	shade_data.id = &"shade"
+	shade_data.display_name = "Shade"
+	shade_data.max_health = 40
+	shade_data.sand_throw = hex
+	var shade := sim.add_unit(shade_data, strike, BattleUnit.Team.ENEMY, Vector2(120.0, 80.0))
+	var hex_blind := sim._blind_application(shade)
+	var knight := sim.add_unit(_unit(&"knight"), strike, BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	sim.apply_blind(knight, hex_blind.duration, hex_blind)
+	_check(
+		"a different ability applies its own Blind strength",
+		is_equal_approx(knight.outgoing_hit_chance(), 0.1) and knight.blind_application.reduction_percent() == 90 and knight.blind_application.effect_line() == "Chance to hit reduced by 90%." and knight.blind_application.ability_name == "Hex" and knight.blind_application.caster_name == "Shade"
+	)
+	knight.refresh_blind(2.0)
+	var kept := is_equal_approx(knight.blind_hit_factor(), 0.1) and knight.blind_application.ability_name == "Hex" and knight.blind_application.caster_name == "Shade"
+	sim.apply_blind(knight, sand.duration, sand)
+	_check(
+		"a later Blind replaces the earlier source",
+		kept and knight.blind_application.ability_name == "Sand Throw" and knight.blind_application.caster_name == "Hobgoblin" and knight.blind_application.effect_line() == "Chance to hit reduced by 70%." and is_equal_approx(knight.outgoing_hit_chance(), BattleUnit.BLIND_HIT_FACTOR)
+	)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(knight)
+	view.set_process(false)
+	view._process(0.3)
+	var eye := view.get_node_or_null("BlindIndicator") as BlindIndicator
+	var hover: Control = eye.get_node("Hover") as Control if eye != null else null
+	var tip: StatusTooltip = eye.get_node("Tooltip") as StatusTooltip if eye != null else null
+	var quiet := tip != null and not tip.is_expanded()
+	if tip != null:
+		var ignored := InputEventKey.new()
+		ignored.keycode = KEY_ALT
+		ignored.pressed = true
+		tip._unhandled_input(ignored)
+	var still_compact := tip != null and not tip.is_expanded()
+	if hover != null:
+		hover.mouse_entered.emit()
+	var compact := ""
+	if tip != null:
+		compact = tip.get_node("Lines/Body").text
+	var tip_rect := Rect2()
+	var covers_tip := false
+	if tip != null and hover != null:
+		tip_rect = Rect2(tip.position, tip.size * tip.scale)
+		covers_tip = hover.get_rect().encloses(tip_rect.grow(-1.0))
+	if tip != null:
+		var held := InputEventKey.new()
+		held.keycode = KEY_ALT
+		held.pressed = true
+		tip._unhandled_input(held)
+	var applied := ""
+	var caster := ""
+	var applied_label: Label = tip.get_node("Lines/Applied") as Label if tip != null else null
+	var caster_label: Label = tip.get_node("Lines/Caster") as Label if tip != null else null
+	var source_open := false
+	if applied_label != null and caster_label != null:
+		applied = applied_label.text
+		caster = caster_label.text
+		source_open = applied_label.visible and caster_label.visible and applied_label.get_theme_font_size("font_size") == caster_label.get_theme_font_size("font_size")
+	var above := false
+	if tip != null and eye != null:
+		var visual_bottom: float = tip.position.y * eye.scale.y + tip.size.y * eye.scale.y * tip.scale.y
+		var cell_top: float = -float(BlindIndicator.CELL_HEIGHT) * 0.5 * eye.scale.y
+		above = visual_bottom <= cell_top + 1.0
+	if tip != null:
+		var released := InputEventKey.new()
+		released.keycode = KEY_ALT
+		released.pressed = false
+		tip._unhandled_input(released)
+	var compact_again := false
+	if tip != null:
+		var body_label := tip.get_node("Lines/Body") as Label
+		var applied_row := tip.get_node("Lines/Applied") as Label
+		compact_again = tip.visible and not tip.is_expanded() and body_label.text == compact and not applied_row.visible
+	if hover != null:
+		hover.mouse_exited.emit()
+	var closed := false
+	if tip != null and hover != null:
+		var sheet := Rect2(-Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT) * 0.5, Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT))
+		closed = not tip.visible and hover.get_rect().encloses(sheet.grow(-1.0))
+	_check(
+		"holding Alt names the ability and caster, and releasing it returns to the effect",
+		quiet and still_compact and compact == "Chance to hit reduced by 70%." and covers_tip and source_open and applied == "Applied by: Sand Throw" and caster == "Caster: Hobgoblin" and above and compact_again and closed
+	)
+	var burning := BattleUnit.StatusStack.Kind.BURNING
+	var poisoning := BattleUnit.StatusStack.Kind.POISONING
+	var bomb := StatusApplication.new()
+	bomb.ability_id = &"fire_bomb"
+	bomb.ability_name = "Fire Bomb"
+	bomb.caster_id = 4
+	bomb.caster_name = "Goblin"
+	var torch := StatusApplication.new()
+	torch.ability_id = &"torch"
+	torch.ability_name = "Torch"
+	torch.caster_id = 5
+	torch.caster_name = "Scumbucket"
+	var marked := sim.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.FRIENDLY, Vector2(420.0, 300.0))
+	marked.add_status_stack(burning, 4, 5.0, 1.0, 0.0, bomb)
+	marked.add_status_stack(burning, 9, 8.0, 2.0, 0.0, torch)
+	var venom := StatusApplication.new()
+	venom.ability_id = &"sludge"
+	venom.ability_name = "Sludge"
+	venom.caster_name = "Scumbucket"
+	marked.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3, venom)
+	var first: BattleUnit.StatusStack = marked.status_stacks[0]
+	var second: BattleUnit.StatusStack = marked.status_stacks[1]
+	var third: BattleUnit.StatusStack = marked.status_stacks[2]
+	var first_line := first.as_application().effect_line()
+	var second_line := second.as_application(2).effect_line()
+	var third_line := third.as_application().effect_line()
+	var panel := StatusTooltip.new()
+	root.add_child(panel)
+	panel.present(second.as_application(2))
+	panel.note_hover(true)
+	panel.set_expanded(true)
+	var panel_title: String = panel.get_node("Lines/Title").text
+	var panel_body: String = panel.get_node("Lines/Body").text
+	var panel_applied: String = panel.get_node("Lines/Applied").text
+	var panel_caster: String = panel.get_node("Lines/Caster").text
+	_check(
+		"Burning and Poisoning descriptions use the stack that applied them",
+		first_line == "4 damage every 1s, 5s left." and first.ability_name == "Fire Bomb" and first.caster_name == "Goblin" and second_line == "9 damage every 2s, 2 stacks, 8s left." and second.ability_name == "Torch" and third_line == "1 damage every 1s, movement reduced by 30%, 5s left." and third.ability_name == "Sludge" and panel_title == "Burning" and panel_body == second_line and panel_applied == "Applied by: Torch" and panel_caster == "Caster: Scumbucket" and marked.health == marked.max_health
+	)
+	panel.queue_free()
+	view.queue_free()
+
+
 func _test_sand_blind() -> void:
 	print("--- sand blind ---")
 	var strike := _strike()
@@ -14715,6 +14858,12 @@ func _test_sand_blind() -> void:
 	_check(
 		"Sand Throw blinds the enemy it hits and starts a 20 second cooldown",
 		landed > 0 and hob.strike_animation == &"sand_throw" and knight.blinded() and is_equal_approx(knight.blind_remaining, BattleUnit.BLIND_DURATION) and is_equal_approx(hob.sand_throw_cooldown, BattleUnit.SAND_THROW_COOLDOWN) and hob.attack_cooldown < 5.0 and is_equal_approx(hob.outgoing_hit_chance(), 1.0)
+	)
+	var recorded := knight.blind_application
+	var sand_ability: AbilityData = hob.data.sand_throw if hob.data != null else null
+	_check(
+		"a landed Sand Throw stores that ability's hit reduction and its caster",
+		recorded != null and sand_ability != null and is_equal_approx(recorded.hit_factor, sand_ability.blind_hit_factor) and is_equal_approx(sand_ability.blind_hit_factor, BattleUnit.BLIND_HIT_FACTOR) and is_equal_approx(sand_ability.blind_duration, BattleUnit.BLIND_DURATION) and recorded.ability_name == "Sand Throw" and recorded.ability_id == &"sand_throw" and recorded.caster_name == "Hobgoblin" and recorded.caster_id == hob.id and is_equal_approx(knight.outgoing_hit_chance(), recorded.hit_factor) and knight.blind_application.effect_line() == "Chance to hit reduced by 70%."
 	)
 	var after_first := knight.health
 	var blinded_for := knight.blind_remaining

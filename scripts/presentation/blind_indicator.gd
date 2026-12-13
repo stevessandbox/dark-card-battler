@@ -44,10 +44,7 @@ func _ready() -> void:
 	_build_tooltip()
 
 
-## About 30% under the previous 22 and 18, with the title still larger.
-const TIP_TITLE_SIZE := 15
-const TIP_BODY_SIZE := 13
-const TIP_PAD := 8
+## Gap between the sheet and the panel, in screen pixels.
 const TIP_GAP := 10.0
 
 
@@ -57,83 +54,100 @@ func _build_tooltip() -> void:
 	var hover := Control.new()
 	hover.name = "Hover"
 	hover.mouse_filter = Control.MOUSE_FILTER_STOP
-	hover.position = -Vector2(CELL_SIZE, CELL_HEIGHT) * 0.5
-	hover.size = Vector2(CELL_SIZE, CELL_HEIGHT)
+	var sheet := _sheet_rect()
+	hover.position = sheet.position
+	hover.size = sheet.size
 	hover.mouse_entered.connect(_show_tooltip)
 	hover.mouse_exited.connect(_hide_tooltip)
 	add_child(hover)
-	var tip := PanelContainer.new()
+	var tip := StatusTooltip.new()
 	tip.name = "Tooltip"
 	tip.visible = false
-	tip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tip.z_index = 20
 	# Undo the eye's draw scale so the panel and type stay at a readable size.
 	tip.scale = Vector2.ONE / DRAWN_SCALE
-	_apply_tip_padding(tip)
-	var lines := VBoxContainer.new()
-	lines.name = "Lines"
-	lines.add_theme_constant_override("separation", 6)
-	var title := Label.new()
-	title.name = "Title"
-	title.text = "Blinded"
-	title.add_theme_font_size_override("font_size", TIP_TITLE_SIZE)
-	title.add_theme_color_override("font_color", Color(0.95, 0.94, 0.9))
-	var body := Label.new()
-	body.name = "Body"
-	body.text = "Chance to hit reduced by 70%."
-	body.add_theme_font_size_override("font_size", TIP_BODY_SIZE)
-	body.add_theme_color_override("font_color", Color(0.78, 0.77, 0.74))
-	lines.add_child(title)
-	lines.add_child(body)
-	tip.add_child(lines)
+	tip.layout_changed.connect(_on_tip_layout)
 	add_child(tip)
 	_place_tooltip()
 
 
-## The panel style supplies the border and fill. Its content margin is the padding.
-func _apply_tip_padding(tip: PanelContainer) -> void:
-	var source := tip.get_theme_stylebox("panel")
-	var style := source.duplicate() as StyleBoxFlat if source is StyleBoxFlat else StyleBoxFlat.new()
-	if not (source is StyleBoxFlat):
-		style.bg_color = Color(0.12, 0.14, 0.22, 1.0)
-		style.border_color = Color(0.3, 0.38, 0.6, 1.0)
-		style.set_border_width_all(2)
-		style.set_corner_radius_all(8)
-	style.content_margin_left = TIP_PAD
-	style.content_margin_top = TIP_PAD
-	style.content_margin_right = TIP_PAD
-	style.content_margin_bottom = TIP_PAD
-	tip.add_theme_stylebox_override("panel", style)
-	tip.add_theme_constant_override("margin_left", TIP_PAD)
-	tip.add_theme_constant_override("margin_top", TIP_PAD)
-	tip.add_theme_constant_override("margin_right", TIP_PAD)
-	tip.add_theme_constant_override("margin_bottom", TIP_PAD)
+## Writes the current application into the panel. The eye calls this whenever
+## Blind is showing, so a refresh that changes the source updates the words.
+func show_application(application: StatusApplication) -> void:
+	var tip := _tooltip()
+	if tip == null:
+		return
+	if tip.present(application) and tip.visible:
+		_place_tooltip()
+		_fit_hover()
 
 
 ## Sits just above the sheet so the panel stays with the eye and off the body.
+## The size follows the words, so the compact panel and the Alt panel both fit.
 func _place_tooltip() -> void:
-	var tip := get_node_or_null("Tooltip") as Control
+	var tip := _tooltip()
 	if tip == null:
 		return
 	var minimum := tip.get_combined_minimum_size()
-	if minimum.x > tip.size.x or minimum.y > tip.size.y:
-		tip.size = minimum
-	var height := maxf(tip.size.y, minimum.y)
-	var width := maxf(tip.size.x, minimum.x)
+	tip.size = minimum
 	var top := -float(CELL_HEIGHT) * 0.5
-	tip.position = Vector2(-width * 0.5 / DRAWN_SCALE, top - (TIP_GAP + height) / DRAWN_SCALE)
+	tip.position = Vector2(-minimum.x * 0.5 / DRAWN_SCALE, top - (TIP_GAP + minimum.y) / DRAWN_SCALE)
 
 
 func _show_tooltip() -> void:
-	var tip := get_node_or_null("Tooltip")
-	if tip != null:
-		tip.visible = true
+	var tip := _tooltip()
+	if tip == null:
+		return
+	tip.visible = true
+	tip.note_hover(true)
+	_place_tooltip()
+	_fit_hover()
 
 
 func _hide_tooltip() -> void:
-	var tip := get_node_or_null("Tooltip")
-	if tip != null:
-		tip.visible = false
+	var tip := _tooltip()
+	if tip == null:
+		return
+	tip.note_hover(false)
+	tip.visible = false
+	_restore_hover()
+
+
+func _on_tip_layout() -> void:
+	var tip := _tooltip()
+	if tip == null or not tip.visible:
+		return
+	_place_tooltip()
+	_fit_hover()
+
+
+func _tooltip() -> StatusTooltip:
+	return get_node_or_null("Tooltip") as StatusTooltip
+
+
+func _sheet_rect() -> Rect2:
+	return Rect2(-Vector2(CELL_SIZE, CELL_HEIGHT) * 0.5, Vector2(CELL_SIZE, CELL_HEIGHT))
+
+
+## While the panel is open, the pointer can rest on it as well as on the eye.
+## The panel itself ignores the mouse, so this control keeps the hover.
+func _fit_hover() -> void:
+	var hover := get_node_or_null("Hover") as Control
+	var tip := _tooltip()
+	if hover == null or tip == null:
+		return
+	var area := _sheet_rect().merge(Rect2(tip.position, tip.size * tip.scale))
+	hover.position = area.position
+	hover.size = area.size
+
+
+func _restore_hover() -> void:
+	var hover := get_node_or_null("Hover") as Control
+	if hover == null:
+		return
+	var sheet := _sheet_rect()
+	hover.position = sheet.position
+	hover.size = sheet.size
 
 
 ## active is true while Blind still has time left. crown is the body's top, in local pixels.
