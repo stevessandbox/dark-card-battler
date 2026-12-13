@@ -1009,6 +1009,7 @@ func _connect_simulation() -> void:
 	_simulation.unit_attacked.connect(_on_unit_attacked)
 	_simulation.unit_invoked.connect(_on_unit_invoked)
 	_simulation.unit_damaged.connect(_on_unit_damaged)
+	_simulation.ritual_damaged.connect(_on_ritual_damaged)
 	_simulation.unit_shoved.connect(_on_unit_shoved)
 	_simulation.unit_died.connect(_on_unit_died)
 	_simulation.battle_ended.connect(_on_battle_ended)
@@ -1544,6 +1545,15 @@ func _on_unit_shoved(unit_id: int, direction: Vector2) -> void:
 	if unit_id < 0 or unit_id >= _views.size():
 		return
 	_views[unit_id].play_shove_reaction(direction)
+
+
+func _on_ritual_damaged(unit_id: int) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	var view := _views[unit_id]
+	if view == null or not is_instance_valid(view):
+		return
+	view.flash_ritual_damage()
 
 
 func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = BattleSimulation.Impact.ORDINARY) -> void:

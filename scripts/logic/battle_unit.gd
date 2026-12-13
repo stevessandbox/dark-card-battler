@@ -238,6 +238,10 @@ var channel_elapsed := 0.0
 var channel_length := 0.0
 ## True during a Blood Ritual Invocation. Cleared when that cast finishes.
 var ritual_holding := false
+## True from the moment a Blood Ritual orb arrives until that root is gone.
+## This only holds the soldier's position. It does not stop attacks or other actions.
+var root_bound := false
+var root_anchor := Vector2.ZERO
 ## Pinned when a root burst makes contact. Cleared when that root is gone.
 var impaled := false
 var impale_anchor := Vector2.ZERO

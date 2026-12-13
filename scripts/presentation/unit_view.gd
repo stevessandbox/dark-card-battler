@@ -21,6 +21,9 @@ const JOLT_DISTANCE := 4.0
 const JOLT_DURATION := 0.12
 const DEATH_DURATION := 0.7
 const DEATH_END_SCALE := 0.6
+## Brief red multiply on a root hit. Long enough to read, short enough to clear before the next tick.
+const RITUAL_FLASH_SECONDS := 0.15
+const RITUAL_FLASH_COLOR := Color(1.0, 0.08, 0.06)
 
 ## Narrower than a body (28 px) so neighbouring health bars never overlap.
 const BAR_SIZE := Vector2(24.0, 4.0)
@@ -80,6 +83,8 @@ const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd"
 var _sprite: UnitBattleSprite
 var _wheel_dust: BallistaWheelDust
 var _status_icons: _StatusIcons
+## Seconds left on the ritual damage tint. A new hit replaces it, so the colour cannot stack.
+var _ritual_flash := 0.0
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -92,6 +97,7 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 	if _sprite != null:
 		_sprite.bind(self)
 		_sprite.attack_released.connect(func() -> void: attack_released.emit())
+		_sprite.tree_exiting.connect(_on_sprite_exiting)
 	if unit.data != null and unit.data.id == &"ballista":
 		_wheel_dust = BallistaWheelDust.new()
 		_wheel_dust.name = "WheelDust"
@@ -286,6 +292,24 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 	queue_redraw()
 
 
+## Multiplies the sprite. The ritual glow stays on the material, and a finished flash is white again.
+func _on_sprite_exiting() -> void:
+	_ritual_flash = 0.0
+	if _sprite != null and is_instance_valid(_sprite):
+		_sprite.self_modulate = Color.WHITE
+	_sprite = null
+
+
+func _apply_ritual_flash() -> void:
+	if _sprite == null or not is_instance_valid(_sprite):
+		_ritual_flash = 0.0
+		return
+	var weight := 0.0
+	if RITUAL_FLASH_SECONDS > 0.0:
+		weight = clampf(_ritual_flash / RITUAL_FLASH_SECONDS, 0.0, 1.0)
+	_sprite.self_modulate = Color.WHITE.lerp(RITUAL_FLASH_COLOR, weight)
+
+
 func jolt_offset() -> Vector2:
 	return _jolt_offset()
 
@@ -294,6 +318,19 @@ func shown_damage() -> PackedStringArray:
 	if _floater == null:
 		return PackedStringArray()
 	return _floater.texts()
+
+
+## The body's hit clip when a Blood Ritual orb arrives. Playback stays with that clip.
+func play_ritual_arrival() -> void:
+	if _unit == null or _unit.health <= 0 or _sprite == null or not is_instance_valid(_sprite):
+		return
+	_sprite.play_hit()
+
+
+## Tints this soldier red. Another successful root hit starts the tint over.
+func flash_ritual_damage() -> void:
+	_ritual_flash = RITUAL_FLASH_SECONDS
+	_apply_ritual_flash()
 
 
 func play_death() -> void:
@@ -312,6 +349,8 @@ func _process(delta: float) -> void:
 	if _jolt_remaining > 0.0:
 		_jolt_remaining = maxf(0.0, _jolt_remaining - delta)
 		needs_redraw = true
+	if _ritual_flash > 0.0:
+		_ritual_flash = maxf(0.0, _ritual_flash - delta)
 
 	if _death_progress >= 0.0 and _death_progress < 1.0 and not _holds_death_frame():
 		_death_progress = minf(1.0, _death_progress + delta / DEATH_DURATION)
@@ -325,6 +364,7 @@ func _process(delta: float) -> void:
 			_sprite.cancel_strike()
 		_sprite.sync(_unit, delta)
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
+		_apply_ritual_flash()
 		_apply_visual_jolt()
 	if _wheel_dust != null:
 		_wheel_dust.follow(_unit, _sprite, delta)

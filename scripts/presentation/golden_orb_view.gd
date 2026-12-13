@@ -42,6 +42,8 @@ var _glow_for: Dictionary = {}
 var _glow_sprite: Dictionary = {}
 var _saved_material: Dictionary = {}
 var _light_texture: Texture2D
+## Orbs that have already started their target's hit clip. One play per orb.
+var _arrival_played: Dictionary = {}
 
 
 func orb_count() -> int:
@@ -111,6 +113,7 @@ func present(volleys: Array, units: Array, views: Array, roots: Array, ground: B
 			continue
 		_drop(target_id)
 	_apply_glow(views, _glow_amounts(volleys, roots))
+	_play_arrival_hits(volleys, views)
 
 
 static func _glow_amounts(volleys: Array, roots: Array) -> Dictionary:
@@ -131,6 +134,40 @@ static func _glow_amounts(volleys: Array, roots: Array) -> Dictionary:
 			continue
 		amounts[root.target_id] = 1.0 - root.elapsed / GLOW_FADE_SECONDS
 	return amounts
+
+
+## Starts the target's hit clip on the first presentation after that orb arrives.
+func _play_arrival_hits(volleys: Array, views: Array) -> void:
+	var seen := {}
+	for entry in volleys:
+		var volley := entry as RitualVolley
+		if volley == null:
+			continue
+		for orb in volley.orbs:
+			var key := orb.get_instance_id()
+			seen[key] = true
+			if not orb.arrived or _arrival_played.has(key):
+				continue
+			_arrival_played[key] = true
+			_play_target_hit(views, orb.target_id)
+	var stale: Array[int] = []
+	for key in _arrival_played.keys():
+		stale.append(int(key))
+	for key in stale:
+		if seen.has(key):
+			continue
+		_arrival_played.erase(key)
+
+
+func _play_target_hit(views: Array, target_id: int) -> void:
+	for entry in views:
+		var view := entry as UnitView
+		if view == null or not is_instance_valid(view):
+			continue
+		if view.battle_unit_id() != target_id:
+			continue
+		view.play_ritual_arrival()
+		return
 
 
 func _visual_position(orb: RitualOrb, caster: BattleUnit, projection: BattlefieldProjection) -> Vector2:
@@ -305,6 +342,7 @@ func clear() -> void:
 		glowing.append(int(key))
 	for unit_id in glowing:
 		_clear_glow(unit_id)
+	_arrival_played.clear()
 
 
 func _exit_tree() -> void:

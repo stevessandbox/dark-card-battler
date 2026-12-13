@@ -151,6 +151,8 @@ func _run() -> void:
 	_test_blood_ritual()
 	_test_blood_ritual_roots()
 	_test_ritual_orbs()
+	_test_ritual_arrival_hit()
+	_test_ritual_flash()
 	_test_ritual_restart()
 	_test_ritual_blood_pool()
 	_test_victim_indicator()
@@ -14483,13 +14485,14 @@ func _test_blood_ritual() -> void:
 			moved_during = true
 	var loose := moved_during and sim.blood_roots.size() == 2 and not sim.blood_roots[0].burst_done and not shaman.ritual_holding and not shaman.channeling and not shaman.invoking
 	shaman.move_speed = 0.0
+	var stood := foes[0].position
 	foes[0].position += Vector2(36.0, 0.0)
 	sim.tick()
 	var tracked: BloodRoot = null
 	for root in sim.blood_roots:
 		if root.target_id == foes[0].id:
 			tracked = root
-	var followed := tracked != null and tracked.position == foes[0].position and not foes[0].impaled
+	var stayed := tracked != null and foes[0].position == stood and tracked.position == stood and foes[0].root_bound and not foes[0].impaled
 	var chosen := {}
 	for root in sim.blood_roots:
 		chosen[root.target_id] = true
@@ -14538,7 +14541,7 @@ func _test_blood_ritual() -> void:
 		finish_record = hits.get(foes[index].id, [])
 		if finish_record.size() != 7:
 			finished = false
-	var quiet := foes[4].health == fifth_health and foes[2].health == third_health and foes[3].health == fourth_health and outside.health == outside_health and ally.health == ally_health and sim.blood_roots.is_empty() and not foes[0].impaled and not foes[1].impaled and shaman.ritual_cooldown > 0.0 and sim._next_root_id == 2
+	var quiet := foes[4].health == fifth_health and foes[2].health == third_health and foes[3].health == fourth_health and outside.health == outside_health and ally.health == ally_health and sim.blood_roots.is_empty() and not foes[0].impaled and not foes[1].impaled and not foes[0].root_bound and not foes[1].root_bound and shaman.ritual_cooldown > 0.0 and sim._next_root_id == 2
 	shaman.move_speed = 56.0
 	shaman.attack = 9
 	var recovered := false
@@ -14550,8 +14553,8 @@ func _test_blood_ritual() -> void:
 	var walked := recovered and not shaman.channeling and not shaman.invoking and int(swings["n"]) > 0
 	_check(
 		"Invocation roots the two closest enemies, then the Shaman moves while the roots continue",
-		opened and loose and followed and locked and spared and pinned and burst_once and waiting and pulsed and finished and quiet and walked,
-		"opened=%s loose=%s followed=%s locked=%s spared=%s pinned=%s burst=%s waiting=%s pulsed=%s finished=%s quiet=%s walked=%s swings=%s" % [opened, loose, followed, locked, spared, pinned, burst_once, waiting, pulsed, finished, quiet, walked, int(swings["n"])]
+		opened and loose and stayed and locked and spared and pinned and burst_once and waiting and pulsed and finished and quiet and walked,
+		"opened=%s loose=%s stayed=%s locked=%s spared=%s pinned=%s burst=%s waiting=%s pulsed=%s finished=%s quiet=%s walked=%s swings=%s" % [opened, loose, stayed, locked, spared, pinned, burst_once, waiting, pulsed, finished, quiet, walked, int(swings["n"])]
 	)
 	var cut := BattleSimulation.new(BattleSetup.ARENA)
 	var caster := cut.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -14752,20 +14755,27 @@ func _test_blood_ritual_roots() -> void:
 		guard += 1
 	var live_root: BloodRoot = chase.blood_roots[0] if chase.blood_roots.size() == 1 else null
 	var before := runner.position
-	var free := live_root != null and not runner.impaled and not live_root.burst_done
+	var free := live_root != null and runner.root_bound and not runner.impaled and not live_root.burst_done
 	for _step in 15:
 		chase.tick()
-	var tracked_run := free and runner.position != before and live_root.position == runner.position and not runner.impaled and not live_root.burst_done
+	var held := free and runner.position == before and live_root.position == before and not runner.impaled and not live_root.burst_done
 	while live_root != null and not live_root.burst_done and guard < 500:
 		chase.tick()
 		guard += 1
-	var caught := live_root != null and runner.impaled and live_root.burst_done and runner.position == live_root.position
+	var caught := live_root != null and runner.impaled and live_root.burst_done and runner.position == before and runner.position == live_root.position
 	var anchor := runner.position
 	runner.move_speed = 200.0
 	for _step in 20:
 		chase.tick()
-	var stuck := caught and runner.impaled and runner.position == anchor
-	_check("the root follows until it lands, then the target stays there", tracked_run and stuck)
+	var stuck := caught and runner.impaled and runner.root_bound and runner.position == anchor
+	while not chase.blood_roots.is_empty() and guard < 1600:
+		chase.tick()
+		guard += 1
+	var parked := runner.position
+	runner.position += Vector2(48.0, 0.0)
+	chase.tick()
+	var freed := chase.blood_roots.is_empty() and not runner.impaled and not runner.root_bound and runner.position != parked
+	_check("the target stops when the orb arrives and walks again when the root is gone", held and stuck and freed)
 
 	var dodged := BattleSimulation.new(BattleSetup.ARENA)
 	var caster := dodged.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -14780,18 +14790,21 @@ func _test_blood_ritual_roots() -> void:
 	guard = 0
 	var snared := false
 	var pinned_early := false
+	var held_while_rooted := false
 	while guard < 400:
 		dodged.tick()
 		guard += 1
 		if not dodged.blood_roots.is_empty():
 			snared = true
+			if slippery.root_bound:
+				held_while_rooted = true
 			if slippery.impaled:
 				pinned_early = true
 		if snared and dodged.blood_roots.is_empty():
 			break
 	_check(
 		"an evaded burst does not pin the target",
-		snared and not pinned_early and not slippery.impaled and slippery.health == 5000 and dodged.blood_roots.is_empty()
+		snared and held_while_rooted and not pinned_early and not slippery.impaled and not slippery.root_bound and slippery.health == 5000 and dodged.blood_roots.is_empty()
 	)
 
 	var live := BattleSimulation.new(BattleSetup.ARENA)
@@ -15022,6 +15035,168 @@ func _test_ritual_orbs() -> void:
 	orb_view.queue_free()
 	marked_view.queue_free()
 	_check("each orb carries a crimson light, and the target glow fades as the root begins", separated and glowed and faded_glow)
+
+
+func _test_ritual_arrival_hit() -> void:
+	print("--- ritual arrival hit ---")
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var near_view: UnitView = scene.instantiate()
+	var far_view: UnitView = scene.instantiate()
+	root.add_child(near_view)
+	root.add_child(far_view)
+	near_view.set_process(false)
+	far_view.set_process(false)
+	var holders := BattleSimulation.new(BattleSetup.ARENA)
+	var shaman := holders.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var near := holders.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	var far := holders.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 400.0))
+	near_view.setup(near)
+	far_view.setup(far)
+	var near_sprite := near_view.get_node("UnitSprite") as UnitBattleSprite
+	var far_sprite := far_view.get_node("UnitSprite") as UnitBattleSprite
+	var orbs := GoldenOrbView.new()
+	root.add_child(orbs)
+	var volley := RitualVolley.new()
+	volley.caster_id = shaman.id
+	var landed := RitualOrb.new()
+	landed.target_id = near.id
+	landed.arrived = true
+	landed.ending = true
+	landed.elapsed = landed.duration
+	landed.origin = shaman.position
+	landed.aim = near.position
+	var flying := RitualOrb.new()
+	flying.target_id = far.id
+	flying.elapsed = 0.2
+	flying.duration = 1.0
+	flying.origin = shaman.position
+	flying.aim = far.position
+	volley.orbs.append(landed)
+	volley.orbs.append(flying)
+	var views: Array = [near_view, far_view]
+	orbs.present([volley], [shaman], views, [], BattlefieldProjection.new())
+	var started: bool = near_sprite.animation == &"hit" and near_sprite.frame == 0 and near_sprite.is_hit_reacting() and far_sprite.animation != &"hit" and near_view.shown_damage().is_empty() and near_sprite.self_modulate.is_equal_approx(Color.WHITE)
+	near_sprite.frame = 2
+	flying.arrived = true
+	flying.ending = true
+	flying.elapsed = flying.duration
+	orbs.present([volley], [shaman], views, [], BattlefieldProjection.new())
+	var separate: bool = near_sprite.animation == &"hit" and near_sprite.frame == 2 and far_sprite.animation == &"hit" and far_sprite.frame == 0 and far_sprite.is_hit_reacting()
+	far_sprite.frame = 1
+	orbs.present([volley], [shaman], views, [], BattlefieldProjection.new())
+	var once: bool = near_sprite.frame == 2 and far_sprite.frame == 1 and far_sprite.animation == &"hit"
+	flying.arrived = false
+	var missed := RitualOrb.new()
+	missed.target_id = far.id
+	missed.ending = true
+	missed.arrived = false
+	missed.origin = shaman.position
+	missed.aim = far.position
+	var miss_volley := RitualVolley.new()
+	miss_volley.caster_id = shaman.id
+	miss_volley.orbs.append(landed)
+	miss_volley.orbs.append(missed)
+	far_sprite.animation_finished.emit()
+	orbs.present([miss_volley], [shaman], views, [], BattlefieldProjection.new())
+	var quiet: bool = far_sprite.animation != &"hit"
+	near_sprite.animation_finished.emit()
+	var again := RitualOrb.new()
+	again.target_id = near.id
+	again.arrived = true
+	again.ending = true
+	again.elapsed = again.duration
+	again.origin = shaman.position
+	again.aim = near.position
+	var next := RitualVolley.new()
+	next.caster_id = shaman.id
+	next.orbs.append(again)
+	orbs.present([next], [shaman], views, [], BattlefieldProjection.new())
+	var replayed: bool = near_sprite.animation == &"hit" and near_sprite.frame == 0 and near_sprite.is_hit_reacting() and far_sprite.animation != &"hit"
+	orbs.queue_free()
+	near_view.queue_free()
+	far_view.queue_free()
+	_check(
+		"each orb plays its target's hit clip once, as soon as that orb arrives",
+		started and separate and once and quiet and replayed
+	)
+
+
+func _test_ritual_flash() -> void:
+	print("--- ritual flash ---")
+	var scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var marked: UnitView = scene.instantiate()
+	var other: UnitView = scene.instantiate()
+	root.add_child(marked)
+	root.add_child(other)
+	marked.set_process(false)
+	other.set_process(false)
+	var holders := BattleSimulation.new(BattleSetup.ARENA)
+	var first := holders.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
+	var second := holders.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	marked.setup(first)
+	other.setup(second)
+	var body := marked.get_node("UnitSprite") as CanvasItem
+	var other_body := other.get_node("UnitSprite") as CanvasItem
+	var kept := ShaderMaterial.new()
+	body.material = kept
+	marked.flash_ritual_damage()
+	var lit: Color = body.self_modulate
+	var strong: bool = body.material == kept and lit.r > 0.9 and lit.g < 0.2 and lit.b < 0.2 and other_body.self_modulate.is_equal_approx(Color.WHITE)
+	marked._process(0.08)
+	var fading: Color = body.self_modulate
+	marked.flash_ritual_damage()
+	var refreshed: bool = fading.g > body.self_modulate.g and body.self_modulate.g < 0.2 and body.material == kept
+	marked._process(UnitView.RITUAL_FLASH_SECONDS)
+	var restored: bool = body.self_modulate.is_equal_approx(Color.WHITE) and other_body.self_modulate.is_equal_approx(Color.WHITE) and is_equal_approx(UnitView.RITUAL_FLASH_SECONDS, 0.15)
+	body.free()
+	marked._process(0.05)
+	var cleared: bool = marked.get_node_or_null("UnitSprite") == null
+	other.queue_free()
+	marked.queue_free()
+	var fought := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := fought.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var victim := fought.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	victim.move_speed = 0.0
+	victim.attack = 0
+	victim.health = 5000
+	victim.max_health = 5000
+	var flashes := {"n": 0, "id": -1}
+	fought.ritual_damaged.connect(func(unit_id: int) -> void:
+		flashes["n"] = int(flashes["n"]) + 1
+		flashes["id"] = unit_id
+	)
+	var guard := 0
+	while int(flashes["n"]) < 2 and guard < 500:
+		fought.tick()
+		guard += 1
+	var landed: bool = int(flashes["n"]) == 2 and int(flashes["id"]) == victim.id and victim.health < 5000
+	var dodged := BattleSimulation.new(BattleSetup.ARENA)
+	var miss := dodged.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	miss.move_speed = 0.0
+	miss.attack = 0
+	var slippery := dodged.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	slippery.move_speed = 0.0
+	slippery.attack = 0
+	slippery.evasion = 1.0
+	slippery.health = 5000
+	slippery.max_health = 5000
+	var misses := {"n": 0}
+	dodged.ritual_damaged.connect(func(_unit_id: int) -> void:
+		misses["n"] = int(misses["n"]) + 1
+	)
+	guard = 0
+	var saw_cast := false
+	while guard < 400:
+		dodged.tick()
+		guard += 1
+		if miss.invoking:
+			saw_cast = true
+	_check(
+		"a successful root hit flashes only that target, and an evade does not",
+		strong and refreshed and restored and cleared and landed and saw_cast and int(misses["n"]) == 0 and slippery.health == 5000
+	)
 
 
 func _test_ritual_restart() -> void:

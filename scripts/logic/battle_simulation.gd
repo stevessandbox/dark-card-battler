@@ -31,6 +31,8 @@ signal unit_invoked(unit_id: int)
 signal unit_shoved(unit_id: int, direction: Vector2)
 ## Fired when Blood Rain becomes active. The bonus is applied in the same tick.
 signal blood_rain_started(rain_id: int, caster_id: int)
+## Fired when a Blood Ritual root actually reduces a target's health.
+signal ritual_damaged(unit_id: int)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
 ## How hard a damage event should look. Ordinary is the default, so existing
@@ -2414,6 +2416,7 @@ func _release_volley(volley: RitualVolley) -> void:
 		_next_root_id += 1
 		root.caster_id = caster.id
 		root.target_id = target.id
+		_bind_root_movement(target)
 		root.position = target.position
 		root.burst_power = caster.ritual_burst_power
 		root.tick_power = caster.ritual_tick_power
@@ -2442,6 +2445,25 @@ func _abandon_ritual(unit: BattleUnit) -> void:
 	unit.ritual_holding = false
 
 
+## Holds a soldier on the spot where the orb arrived. Later roots do not move that spot.
+func _bind_root_movement(target: BattleUnit) -> void:
+	if target == null or not target.alive:
+		return
+	if not target.root_bound:
+		target.root_anchor = target.position
+	target.root_bound = true
+	target.position = target.root_anchor
+
+
+func _release_root_movement(target: BattleUnit) -> void:
+	if target == null:
+		return
+	for other in blood_roots:
+		if other.target_id == target.id:
+			return
+	target.root_bound = false
+
+
 func _impale_target(target: BattleUnit, anchor: Vector2) -> void:
 	if target == null or not target.alive:
 		return
@@ -2465,16 +2487,19 @@ func _release_impale(root: BloodRoot) -> void:
 	if target == null:
 		return
 	target.impaled = false
+	_release_root_movement(target)
 
 
 func _pin_impaled() -> void:
 	for unit in units:
-		if not unit.impaled:
-			continue
 		if not unit.alive:
 			unit.impaled = false
+			unit.root_bound = false
 			continue
-		unit.position = unit.impale_anchor
+		if unit.impaled:
+			unit.position = unit.impale_anchor
+		elif unit.root_bound:
+			unit.position = unit.root_anchor
 
 
 func _ritual_targets(unit: BattleUnit) -> Array[BattleUnit]:
@@ -2528,6 +2553,8 @@ func _advance_root(root: BloodRoot) -> bool:
 		var target := get_unit(root.target_id)
 		if target == null or not target.alive:
 			return true
+		if target.root_bound:
+			target.position = target.root_anchor
 		root.position = target.position
 		if root.elapsed + 0.0000001 < BloodRoot.ERUPT_SECONDS:
 			return false
@@ -2567,6 +2594,7 @@ func _note_root_damage(root: BloodRoot, target: BattleUnit, amount: int, impact:
 	inflict_damage(target, amount, root.caster_id, impact)
 	if target.health < before:
 		root.damage_hits += 1
+		ritual_damaged.emit(target.id)
 
 
 func _activate_blood_rain(unit: BattleUnit) -> void:
@@ -2623,6 +2651,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
+	if unit.root_bound and unit.alive:
+		unit.position = unit.root_anchor
 	if unit.impaled and unit.alive:
 		unit.position = unit.impale_anchor
 		unit.attack_motion_remaining = 0.0
@@ -3045,7 +3075,7 @@ func _separate_units() -> void:
 						_push_apart(unit, units[other_id])
 
 	for unit in units:
-		if unit.alive and not unit.impaled and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
+		if unit.alive and not unit.impaled and not unit.root_bound and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
 			_relocate(unit, unit.position + correction)
 
@@ -3832,6 +3862,8 @@ func _body_inside(point: Vector2, radius: float) -> bool:
 ## A soldier who has not yet crossed into the arena keeps an outside position.
 ## The first step that lands inside marks them entered, and every later step stays in.
 func _relocate(unit: BattleUnit, point: Vector2) -> void:
+	if unit.root_bound or unit.impaled:
+		return
 	var before := unit.position
 	if unit.bounds_entered:
 		unit.position = _clamp_to_arena(point, unit.radius)
@@ -3968,6 +4000,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	unit.attack_motion_remaining = maxf(0.0, unit.attack_motion_remaining - dt)
 	unit.blood_rain_cooldown = maxf(0.0, unit.blood_rain_cooldown - dt)
 	unit.ritual_cooldown = maxf(0.0, unit.ritual_cooldown - dt)
+	if unit.root_bound and unit.alive:
+		unit.position = unit.root_anchor
 	if unit.impaled and unit.alive:
 		unit.position = unit.impale_anchor
 		unit.attack_motion_remaining = 0.0

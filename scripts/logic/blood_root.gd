@@ -1,6 +1,6 @@
 class_name BloodRoot
 extends RefCounted
-## One Blood Ritual eruption. It follows its target until the spike lands, then stays.
+## One Blood Ritual eruption. The target is held in place from the moment the orb arrives.
 ##
 ## The sheet paints the root sinking. Playback runs those frames backwards, so
 ## the root grows out of the ground. The burst lands when the spike is fully up.
