@@ -18810,6 +18810,17 @@ func _test_battlefield_layout() -> void:
 		var stepped: float = fitted * field.viewport_settings.zoom_step
 		field.set_view_zoom(stepped)
 		var stepped_up: bool = is_equal_approx(field.view_zoom(), stepped) and field.view_zoom() > fitted + 0.01 and not is_equal_approx(field.view_zoom(), 0.85)
+		var wheel_tip := StatusTooltip.new()
+		wheel_tip.name = "Tooltip"
+		var wheel_host := Node2D.new()
+		var wheel_hover := Control.new()
+		wheel_hover.name = "Hover"
+		wheel_host.add_child(wheel_hover)
+		wheel_host.add_child(wheel_tip)
+		var wheel_button := Button.new()
+		var wheel_open: bool = not field._wheel_blocked_by(null) and not field._wheel_blocked_by(wheel_tip) and not field._wheel_blocked_by(wheel_hover) and field._wheel_blocked_by(wheel_button)
+		wheel_host.free()
+		wheel_button.free()
 		field.set_view_zoom(9.0)
 		var capped: bool = is_equal_approx(field.view_zoom(), field.viewport_settings.max_zoom)
 		field.reset_view()
@@ -18817,7 +18828,7 @@ func _test_battlefield_layout() -> void:
 		var available: Rect2 = field.available_viewport()
 		_check(
 			"%dx%d zoom starts at the fit and steps without a snap" % [layout_size.x, layout_size.y],
-			held_floor and stepped_up and capped and not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted) and _arena_inside(field, screen, available),
+			held_floor and stepped_up and capped and wheel_open and not field.has_custom_view() and is_equal_approx(field.view_zoom(), fitted) and _arena_inside(field, screen, available),
 			"fit %.3f step %.3f" % [fitted, stepped]
 		)
 		field.set_environment(forest)

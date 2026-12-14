@@ -492,13 +492,26 @@ func _pointer_over_ui() -> bool:
 	return get_viewport().gui_get_hovered_control() != null
 
 
+## Status pictures and their panels are not menus. The wheel still zooms there.
+## Any other control, such as a button, keeps the wheel.
+func _wheel_blocked_by(control: Control) -> bool:
+	var node: Node = control
+	while node != null:
+		if node is StatusTooltip:
+			return false
+		if node.name == "Hover" and node.get_parent() != null and node.get_parent().get_node_or_null("Tooltip") is StatusTooltip:
+			return false
+		node = node.get_parent()
+	return control != null
+
+
 func _handle_camera_input(event: InputEvent) -> bool:
 	if is_dragging():
 		return false
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			if not button.pressed or _pointer_over_ui():
+			if not button.pressed or _wheel_blocked_by(get_viewport().gui_get_hovered_control()):
 				return false
 			var old_zoom := view_zoom()
 			var step := viewport_settings.zoom_step if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / viewport_settings.zoom_step
