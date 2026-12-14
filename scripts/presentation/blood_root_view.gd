@@ -17,6 +17,8 @@ const GROUND_PAD := 26.0
 ## Opacity of the root where it crosses the target's drawn pixels. Outside that
 ## silhouette the original sprite stays fully opaque.
 const OVERLAP_ALPHA := 0.375
+## View pixels the painted base sits below the target's feet.
+const EMERGENCE_DROP := 10.0
 const _THROUGH := preload("res://scripts/presentation/root_through.gdshader")
 ## Y-sorted soldier layer. Used when a target view is not available.
 var sort_root: Node2D
@@ -86,8 +88,8 @@ static func foot_drop() -> float:
 	return (float(BloodRoot.CELL) * 0.5 - GROUND_PAD) * SCALE
 
 
-## Places one root per living target and drops the rest. The painted base sits on
-## the target's feet. The anchor is parented under that unit, just before the
+## Places one root per living target and drops the rest. The painted base sits
+## EMERGENCE_DROP below the target's feet. The anchor is parented under that unit, just before the
 ## body, so the whole spike stays behind its own target and in that unit's
 ## y-sort slot. A lower z index would draw the spike behind every soldier,
 ## including ones standing farther from the camera. Where the target's current
@@ -104,7 +106,7 @@ func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 		var sprite := _ensure(root.id)
 		var cell := BloodRoot.shown_cell(root.elapsed)
 		sprite.texture = _cells[cell]
-		sprite.position = Vector2(0.0, -foot_drop())
+		sprite.position = Vector2(0.0, -foot_drop() + EMERGENCE_DROP)
 		var anchor := sprite.get_parent() as Node2D
 		var host := _host_for(root.target_id)
 		_attach(anchor, host)

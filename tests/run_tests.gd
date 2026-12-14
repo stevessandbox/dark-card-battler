@@ -16344,12 +16344,12 @@ func _test_blood_ritual() -> void:
 	var slime_scale := UnitBattleSprite.presentation_for(&"slimebug").visual_scale
 	var near_anchor := near_sprite.get_parent() as Node2D if near_sprite != null else null
 	var far_anchor := far_sprite.get_parent() as Node2D if far_sprite != null else null
-	var planted_base: bool = near_anchor != null and far_anchor != null and near_anchor.get_parent() == near_host and far_anchor.get_parent() == far_host and near_anchor.get_index() < near_body.get_index() and far_anchor.get_index() < far_body.get_index() and near_anchor.z_index == 0 and is_equal_approx(near_center.y + BloodRootView.foot_drop(), near_foot.y) and is_equal_approx(far_center.y + BloodRootView.foot_drop(), far_foot.y) and is_equal_approx(near_center.x, near_foot.x) and is_equal_approx(far_center.x, far_foot.x) and near_sprite.scale.is_equal_approx(Vector2(BloodRootView.SCALE, BloodRootView.SCALE)) and not is_equal_approx(knight_scale, slime_scale)
+	var planted_base: bool = near_anchor != null and far_anchor != null and near_anchor.get_parent() == near_host and far_anchor.get_parent() == far_host and near_anchor.get_index() < near_body.get_index() and far_anchor.get_index() < far_body.get_index() and near_anchor.z_index == 0 and is_equal_approx(near_center.y + BloodRootView.foot_drop(), near_foot.y + BloodRootView.EMERGENCE_DROP) and is_equal_approx(far_center.y + BloodRootView.foot_drop(), far_foot.y + BloodRootView.EMERGENCE_DROP) and is_equal_approx(near_center.x, near_foot.x) and is_equal_approx(far_center.x, far_foot.x) and near_sprite.scale.is_equal_approx(Vector2(BloodRootView.SCALE, BloodRootView.SCALE)) and not is_equal_approx(knight_scale, slime_scale)
 	var placed: bool = planted_base and root_view.shown_cell(3) == 16 and root_view.shown_cell(4) == 0 and far_host.position.y > near_host.position.y and near_anchor.get_parent() != root_soldiers
 	near.position = Vector2(20.0, 20.0)
 	near_host.position = ground.project(near.position)
 	root_view.present([near, far_root], ground)
-	var repinned := root_view.visual_center(3).is_equal_approx(ground.project(Vector2(20.0, 20.0)) + Vector2(0.0, -BloodRootView.foot_drop()))
+	var repinned := root_view.visual_center(3).is_equal_approx(ground.project(Vector2(20.0, 20.0)) + Vector2(0.0, -BloodRootView.foot_drop() + BloodRootView.EMERGENCE_DROP))
 	var near_cell := near_sprite.texture as AtlasTexture if near_sprite != null else null
 	var far_cell := far_sprite.texture as AtlasTexture if far_sprite != null else null
 	var full_cell := Vector2(BloodRoot.CELL, BloodRoot.CELL)
