@@ -95,14 +95,8 @@ const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd"
 const _StatusMark := preload("res://scripts/presentation/status_mark.gd")
 const FRENZY_MARK_PATH := "res://assets/art/blood_frenzy_indicator.png"
 const FRENZY_AURA_MARK_PATH := "res://assets/units/goblin/shaman/source/shaman_blood_frenzy_indicator_original.png"
-## 1254px sheet. About 50px above the bar, so the glow reads without covering him.
-const FRENZY_AURA_MARK_SCALE := 0.04
 const BRIBE_MARK_PATH := "res://assets/art/bribed_indicator.png"
-## 30 percent smaller than the previous 0.06 handshake, still large enough to read.
-const BRIBE_MARK_SCALE := 0.042
 const TESTAMENT_MARK_PATH := "res://assets/art/last_testament_indicator.png"
-## Square orb. One scale on both axes keeps the artwork's proportions. About 63px.
-const TESTAMENT_MARK_SCALE := 0.05
 
 var _sprite: UnitBattleSprite
 var _wheel_dust: BallistaWheelDust
@@ -305,45 +299,58 @@ func _sync_status_icons(delta: float) -> void:
 	_status_icons.sync(_unit, delta, body_crown())
 
 
-func _sync_status_marks() -> void:
+func _sync_status_marks(delta: float) -> void:
 	if _unit == null:
 		return
-	var frenzy: StatusApplication = _unit.frenzy_application if _unit.alive else null
+	if not _unit.alive:
+		_dismiss_mark(_frenzy_mark)
+		_dismiss_mark(_frenzy_aura_mark)
+		_dismiss_mark(_bribe_mark)
+		return
+	var frenzy: StatusApplication = _unit.frenzy_application
 	var bribed := shows_charm()
 	var bribe: StatusApplication = _unit.charm_application if bribed else null
 	if bribed and bribe == null:
 		bribe = StatusApplication.make_bribe(&"bribe", "Bribe", BattleUnit.NO_TARGET, "")
 	# The handshake sits on the centre line. Frenzy steps aside only while both show.
 	var frenzy_slot := 1 if bribed else 0
-	_frenzy_mark = _follow_mark(_frenzy_mark, "FrenzyMark", FRENZY_MARK_PATH, frenzy, frenzy_slot, 0.03)
+	_frenzy_mark = _follow_mark(_frenzy_mark, "FrenzyMark", FRENZY_MARK_PATH, frenzy, frenzy_slot, delta)
 	if _unit.frenzy_bonus > 0.0 or (_frenzy_aura_mark != null and is_instance_valid(_frenzy_aura_mark)):
 		var emitted: StatusApplication = null
-		if _unit.alive and _unit.frenzy_bonus > 0.0 and not _unit.ritual_holding:
+		if _unit.frenzy_bonus > 0.0 and not _unit.ritual_holding:
 			emitted = StatusApplication.make_frenzy_aura(_unit.frenzy_bonus)
-		_frenzy_aura_mark = _follow_mark(_frenzy_aura_mark, "FrenzyAuraMark", FRENZY_AURA_MARK_PATH, emitted, 0, FRENZY_AURA_MARK_SCALE)
-	_bribe_mark = _follow_mark(_bribe_mark, "BribeMark", BRIBE_MARK_PATH, bribe, 0, BRIBE_MARK_SCALE)
+		_frenzy_aura_mark = _follow_mark(_frenzy_aura_mark, "FrenzyAuraMark", FRENZY_AURA_MARK_PATH, emitted, 0, delta)
+	_bribe_mark = _follow_mark(_bribe_mark, "BribeMark", BRIBE_MARK_PATH, bribe, 0, delta)
 
 
-func _follow_mark(mark, node_name: String, path: String, application: StatusApplication, slot: int, drawn_scale: float):
+func _follow_mark(mark, node_name: String, path: String, application: StatusApplication, slot: int, delta: float):
 	if mark == null or not is_instance_valid(mark):
 		mark = _StatusMark.new()
 		mark.name = node_name
 		mark.z_index = 2
-		mark.setup(path, drawn_scale)
+		mark.setup(path)
 		add_child(mark)
-	mark.follow(application, body_crown(), slot)
+	mark.follow(application, body_crown(), slot, delta)
 	return mark
 
 
+func _dismiss_mark(mark) -> void:
+	if mark != null and is_instance_valid(mark):
+		mark.dismiss()
+
+
 ## Golden orb while Last Testament's barrier is up. The tooltip leaves with it.
-func _sync_testament_mark() -> void:
+func _sync_testament_mark(delta: float) -> void:
+	if _unit != null and not _unit.alive:
+		_dismiss_mark(_testament_mark)
+		return
 	var application: StatusApplication = null
 	if _unit != null and _unit.testament_warded():
 		var caster := ""
 		if _unit.data != null:
 			caster = _unit.data.display_name
 		application = StatusApplication.make_testament(_unit.testament_barrier, _unit.testament_barrier_max, _unit.testament_remaining, caster)
-	_testament_mark = _follow_mark(_testament_mark, "TestamentMark", TESTAMENT_MARK_PATH, application, 0, TESTAMENT_MARK_SCALE)
+	_testament_mark = _follow_mark(_testament_mark, "TestamentMark", TESTAMENT_MARK_PATH, application, 0, delta)
 
 
 ## Centres every visible picture mark as one row, 8px above the health bar.
@@ -581,8 +588,8 @@ func _process(delta: float) -> void:
 	position = projection.project(_unit.position)
 	_sync_status_icons(delta)
 	_sync_blind_indicator(delta)
-	_sync_status_marks()
-	_sync_testament_mark()
+	_sync_status_marks(delta)
+	_sync_testament_mark(delta)
 	_layout_status_marks()
 
 	if _sprite != null:

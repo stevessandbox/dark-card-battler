@@ -4134,9 +4134,11 @@ func _test_charm_indicator() -> void:
 	enemy.charm_remaining = 10.0
 	await _paint_unit(friendly_view)
 	await _paint_unit(enemy_view)
+	friendly_view._process(OverheadIndicator.FADE_SECONDS)
+	enemy_view._process(OverheadIndicator.FADE_SECONDS)
 	var friendly_mark := friendly_view.get_node_or_null("BribeMark") as Sprite2D
 	var enemy_mark := enemy_view.get_node_or_null("BribeMark") as Sprite2D
-	var shown := friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and enemy_view.shows_charm() and enemy_view.charm_caption().is_empty() and friendly_mark != null and friendly_mark.visible and enemy_mark != null and enemy_mark.visible and is_equal_approx(friendly_mark.scale.x, UnitView.BRIBE_MARK_SCALE) and is_equal_approx(friendly_mark.scale.y, UnitView.BRIBE_MARK_SCALE) and is_zero_approx(friendly_mark.position.x) and is_zero_approx(enemy_mark.position.x)
+	var shown := friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and enemy_view.shows_charm() and enemy_view.charm_caption().is_empty() and friendly_mark != null and friendly_mark.visible and enemy_mark != null and enemy_mark.visible and is_equal_approx(friendly_mark.scale.x, friendly_mark.scale.y) and is_equal_approx(friendly_mark.scale.y * friendly_mark.texture.get_height(), OverheadIndicator.HEIGHT) and is_equal_approx(friendly_mark.modulate.a, 1.0) and is_zero_approx(friendly_mark.position.x) and is_zero_approx(enemy_mark.position.x)
 	var raised := plain_floater.position.y
 	friendly.charm_remaining = 9.84
 	await _paint_unit(friendly_view)
@@ -4146,10 +4148,12 @@ func _test_charm_indicator() -> void:
 	var held := friendly_view.charm_caption().is_empty() and friendly_mark.visible
 	friendly.charm_remaining = 10.0
 	await _paint_unit(friendly_view)
-	var refreshed := friendly_view.charm_caption().is_empty() and friendly_view.shows_charm() and friendly_mark.visible
+	var refreshed := friendly_view.charm_caption().is_empty() and friendly_view.shows_charm() and friendly_mark.visible and is_equal_approx(friendly_mark.modulate.a, 1.0)
 	friendly.charm_remaining = 0.0
 	await _paint_unit(friendly_view)
-	var expired := not friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and not friendly_mark.visible and is_equal_approx(plain_floater.position.y, plain_y)
+	var charm_fading := friendly_mark.visible and friendly_mark.modulate.a > 0.9
+	friendly_view._process(OverheadIndicator.FADE_SECONDS)
+	var expired := not friendly_view.shows_charm() and friendly_view.charm_caption().is_empty() and charm_fading and not friendly_mark.visible and is_equal_approx(plain_floater.position.y, plain_y)
 	enemy.charm_remaining = 4.2
 	await _paint_unit(enemy_view)
 	sim.inflict_damage(enemy, enemy.health)
@@ -13188,7 +13192,7 @@ func _test_status_icons() -> void:
 	sprite.position.x += 30.0
 	var planted := is_equal_approx(icon_node.global_position.x, icon_global.x)
 	view._process(1.0 / icons.FRAME_FPS)
-	var advanced := view.status_icon_frames()[0] == 1 and view.status_icon_frames()[2] == 1
+	var advanced := view.status_icon_frames()[0] == 1 and view.status_icon_frames()[2] == 1 and is_equal_approx((icon_node as Sprite2D).scale.x, (icon_node as Sprite2D).scale.y) and is_equal_approx((icon_node as Sprite2D).scale.y * icons.CELL, OverheadIndicator.HEIGHT)
 	for _step in 20:
 		view._process(1.0 / icons.FRAME_FPS)
 	var looped := view.status_icon_frames()[0] == 0 and icons.frame_region(20) == Rect2(0, 1024, 256, 256) and icons.frame_region(0) == Rect2(0, 0, 256, 256) and is_equal_approx(icons.FRAME_FPS, 12.0)
@@ -13196,12 +13200,16 @@ func _test_status_icons() -> void:
 	first.remaining = 0.01
 	_tick_for(field, 0.05)
 	view._process(0.0)
-	var dropped_one := view.status_icon_count() == 2 and view.status_icon_kinds() == [burning, poisoning]
+	var fading_one := view.status_icon_count() == 3
+	view._process(OverheadIndicator.FADE_SECONDS)
+	var dropped_one := fading_one and view.status_icon_count() == 2 and view.status_icon_kinds() == [burning, poisoning]
 	for entry in soldier.status_stacks:
 		(entry as BattleUnit.StatusStack).remaining = 0.01
 	_tick_for(field, 0.05)
 	view._process(0.0)
-	var dropped_rest := view.status_icon_count() == 0
+	var fading_rest := view.status_icon_count() == 2
+	view._process(OverheadIndicator.FADE_SECONDS)
+	var dropped_rest := fading_rest and view.status_icon_count() == 0
 	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
 	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
 	soldier.add_status_stack(poisoning, 1, 5.0, 1.0, 0.3)
@@ -14780,8 +14788,7 @@ func _test_blind_interrupt() -> void:
 	if hover != null:
 		hover.mouse_exited.emit()
 	var gone := tip != null and not tip.visible
-	var sheet := Rect2(-Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT) * 0.5, Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT))
-	var covers := hover != null and hover.get_rect().encloses(sheet.grow(-1.0))
+	var covers := hover != null and hover.get_rect().encloses(BlindIndicator.eye_rect().grow(-1.0))
 	var title_size := 0
 	var body_size := 0
 	var above := false
@@ -14867,9 +14874,10 @@ func _test_status_sources() -> void:
 		compact = tip.get_node("Lines/Body").text
 	var tip_rect := Rect2()
 	var covers_tip := false
+	var sheet_eye := BlindIndicator.eye_rect()
 	if tip != null and hover != null:
 		tip_rect = Rect2(tip.position, tip.size * tip.scale)
-		covers_tip = hover.get_rect().encloses(tip_rect.grow(-1.0))
+		covers_tip = hover.get_rect().encloses(sheet_eye.grow(-1.0)) and not hover.get_rect().encloses(tip_rect.grow(-1.0))
 	if tip != null:
 		var held := InputEventKey.new()
 		held.keycode = KEY_ALT
@@ -14908,8 +14916,7 @@ func _test_status_sources() -> void:
 		hover.mouse_exited.emit()
 	var closed := false
 	if tip != null and hover != null:
-		var sheet := Rect2(-Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT) * 0.5, Vector2(BlindIndicator.CELL_SIZE, BlindIndicator.CELL_HEIGHT))
-		closed = not tip.visible and hover.get_rect().encloses(sheet.grow(-1.0))
+		closed = not tip.visible and hover.get_rect().encloses(BlindIndicator.eye_rect().grow(-1.0))
 	_check(
 		"holding Alt names the ability and caster, and releasing it returns to the effect",
 		quiet and still_compact and compact == "Chance to hit reduced by 70%." and covers_tip and source_open and hint_open and applied == "Applied by: Sand Throw" and caster == "Caster: Hobgoblin" and above and compact_again and closed
@@ -14987,7 +14994,15 @@ func _test_status_sources() -> void:
 	flame_tip._unhandled_input(release_flame)
 	var flame_compact := flame_tip.visible and not flame_tip.is_expanded() and not flame_applied.visible and flame_hint.visible
 	flame_hover.mouse_exited.emit()
-	var flame_closed := not flame_tip.visible and flame_hover.get_rect().encloses(icon_sheet.grow(-1.0)) and is_equal_approx(flame.scale.x, 0.1)
+	var stack_icons = load("res://scripts/presentation/status_stack_icons.gd")
+	var own_hit: Rect2 = stack_icons.hit_rect()
+	var flame_box: Rect2 = flame_hover.get_rect()
+	var inside_cell := icon_sheet.grow(0.5).encloses(flame_box)
+	var matched_hit := is_equal_approx(flame_box.position.x, own_hit.position.x) and is_equal_approx(flame_box.position.y, own_hit.position.y) and is_equal_approx(flame_box.size.x, own_hit.size.x) and is_equal_approx(flame_box.size.y, own_hit.size.y)
+	var flame_to_next := other_hover.get_global_rect().get_center().x - flame_hover.get_global_rect().get_center().x
+	var next_to_drop := drop_hover.get_global_rect().get_center().x - other_hover.get_global_rect().get_center().x
+	var separated := flame_to_next + 0.01 >= flame_hover.get_global_rect().size.x and next_to_drop + 0.01 >= other_hover.get_global_rect().size.x
+	var flame_closed := not flame_tip.visible and inside_cell and matched_hit and separated and is_equal_approx(flame.scale.x, flame.scale.y) and is_equal_approx(flame.scale.y * 256.0, OverheadIndicator.HEIGHT)
 	other_hover.mouse_entered.emit()
 	var other_body: String = other_tip.get_node("Lines/Body").text
 	var held_other := InputEventKey.new()
@@ -15899,7 +15914,7 @@ func _test_justiciar_healing() -> void:
 	var ward_view := UnitView.new()
 	root.add_child(ward_view)
 	ward_view.setup(brother)
-	ward_view._process(0.0)
+	ward_view._process(OverheadIndicator.FADE_SECONDS)
 	var orb := ward_view.get_node_or_null("TestamentMark") as Sprite2D
 	var ward_tip: StatusTooltip = (orb.get_node_or_null("Tooltip") if orb != null else null) as StatusTooltip
 	var ward_title := ""
@@ -15914,10 +15929,12 @@ func _test_justiciar_healing() -> void:
 	if orb != null and orb.texture != null:
 		orb_bottom = orb.position.y + float(orb.texture.get_height()) * orb.scale.y * 0.5
 		orb_bar = -ward_view.body_crown() - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
-	var orb_up := brother.testament_warded() and orb != null and orb.visible and is_equal_approx(orb.scale.x, UnitView.TESTAMENT_MARK_SCALE) and is_equal_approx(orb.scale.y, orb.scale.x) and is_zero_approx(orb.position.x) and orb.texture != null and orb.texture.resource_path.ends_with("last_testament_indicator.png") and ward_title == "Last Testament" and ward_body.contains("absorbs incoming damage") and ward_body.contains("full health") and ward_body.contains("Barrier: 150/150") and ward_applied == "Applied by: Last Testament" and is_equal_approx(orb_bottom, orb_bar - UnitView.STATUS_BAR_GAP)
+	var orb_up := brother.testament_warded() and orb != null and orb.visible and is_equal_approx(orb.scale.x, orb.scale.y) and is_equal_approx(orb.scale.y * orb.texture.get_height(), OverheadIndicator.HEIGHT) and is_equal_approx(orb.modulate.a, 1.0) and is_zero_approx(orb.position.x) and orb.texture != null and orb.texture.resource_path.ends_with("last_testament_indicator.png") and ward_title == "Last Testament" and ward_body.contains("absorbs incoming damage") and ward_body.contains("full health") and ward_body.contains("Barrier: 150/150") and ward_applied == "Applied by: Last Testament" and is_equal_approx(orb_bottom, orb_bar - UnitView.STATUS_BAR_GAP)
 	brother.testament_barrier = 0
-	ward_view._process(0.0)
-	var orb_down := not brother.testament_warded() and orb != null and not orb.visible
+	ward_view._process(0.05)
+	var orb_fading := orb != null and orb.visible and orb.modulate.a < 0.99 and orb.modulate.a > 0.2
+	ward_view._process(OverheadIndicator.FADE_SECONDS)
+	var orb_down := not brother.testament_warded() and orb_fading and orb != null and not orb.visible
 	var dead_view := UnitView.new()
 	root.add_child(dead_view)
 	dead_view.setup(doomed)
@@ -17231,13 +17248,24 @@ func _test_blood_frenzy() -> void:
 	var glow_core := glow_image.get_pixel(glow_image.get_width() / 2, glow_image.get_height() / 2) if glow_loaded else Color(0, 0, 0, 0)
 	var glow_height := float(glow.drawn_height()) if glow != null else 0.0
 	var glow_center := UnitView.status_mark_center(source_view.body_crown(), glow_height)
-	var glow_on: bool = glow != null and glow.visible and glow.texture != null and not (glow.texture is AtlasTexture) and is_equal_approx(glow.scale.x, UnitView.FRENZY_AURA_MARK_SCALE) and is_equal_approx(glow.position.y, glow_center.y) and is_zero_approx(glow.position.x)
+	var glow_on: bool = glow != null and glow.visible and glow.texture != null and not (glow.texture is AtlasTexture) and is_equal_approx(glow.scale.x, glow.scale.y) and is_equal_approx(glow.scale.y * glow.texture.get_height(), OverheadIndicator.HEIGHT) and is_equal_approx(glow.position.y, glow_center.y) and is_zero_approx(glow.position.x)
+	source_view._process(OverheadIndicator.FADE_SECONDS)
+	var glow_settled: bool = glow != null and is_equal_approx(glow.modulate.a, 1.0)
+	source_view._process(0.05)
+	var glow_held: bool = glow_settled and is_equal_approx(glow.modulate.a, 1.0)
 	shaman.ritual_holding = true
 	source_view._process(0.05)
-	var glow_off: bool = glow != null and not glow.visible
+	var glow_mid: float = glow.modulate.a if glow != null else 0.0
+	var glow_fading: bool = glow != null and glow.visible and glow_mid < 0.99 and glow_mid > 0.2
 	shaman.ritual_holding = false
 	source_view._process(0.05)
-	var glow_back: bool = glow != null and glow.visible
+	var glow_reversed: bool = glow_fading and glow.visible and glow.modulate.a > glow_mid
+	shaman.ritual_holding = true
+	source_view._process(OverheadIndicator.FADE_SECONDS)
+	var glow_off: bool = glow_reversed and glow != null and not glow.visible
+	shaman.ritual_holding = false
+	source_view._process(0.05)
+	var glow_back: bool = glow != null and glow.visible and glow.modulate.a > 0.0
 	shaman.alive = false
 	source_view._process(0.05)
 	var glow_dead: bool = glow != null and not glow.visible
@@ -17245,7 +17273,7 @@ func _test_blood_frenzy() -> void:
 	source_view._process(0.05)
 	_check(
 		"the Shaman's glowing dagger shows while the aura is up, and hides for a ritual or his death",
-		glow_on and glow_off and glow_back and glow_dead and glow.visible and source_view.get_node_or_null("BloodAura") == null and source_view.get_node_or_null("FrenzyMark") != null and not source_view.get_node_or_null("FrenzyMark").visible and glow_title == "Blood Frenzy Aura" and glow_body == "Emitting an aura that increases the attack speed of nearby allies by 5%." and glow_hint_hidden and glow_alt_closed and glow_sheet != null and glow_sheet.get_width() == 1254 and glow_sheet.get_height() == 1254 and glow_corner.a < 0.05 and glow_core.a > 0.9 and UnitView.FRENZY_AURA_MARK_PATH.ends_with("shaman_blood_frenzy_indicator_original.png"),
+		glow_on and glow_held and glow_off and glow_back and glow_dead and glow.visible and source_view.get_node_or_null("BloodAura") == null and source_view.get_node_or_null("FrenzyMark") != null and not source_view.get_node_or_null("FrenzyMark").visible and glow_title == "Blood Frenzy Aura" and glow_body == "Emitting an aura that increases the attack speed of nearby allies by 5%." and glow_hint_hidden and glow_alt_closed and glow_sheet != null and glow_sheet.get_width() == 1254 and glow_sheet.get_height() == 1254 and glow_corner.a < 0.05 and glow_core.a > 0.9 and UnitView.FRENZY_AURA_MARK_PATH.ends_with("shaman_blood_frenzy_indicator_original.png"),
 		"title %s body %s" % [glow_title, glow_body]
 	)
 	source_view.queue_free()
@@ -17271,7 +17299,7 @@ func _test_blood_frenzy() -> void:
 	root.add_child(mark_view)
 	mark_view.setup(ally)
 	mark_view.set_process(false)
-	mark_view._process(0.05)
+	mark_view._process(OverheadIndicator.FADE_SECONDS)
 	var frenzy_mark := mark_view.get_node_or_null("FrenzyMark") as CanvasItem
 	var frenzy_tip: StatusTooltip = frenzy_mark.get_node_or_null("Tooltip") if frenzy_mark != null else null
 	var frenzy_title := ""
@@ -17296,10 +17324,14 @@ func _test_blood_frenzy() -> void:
 	sim.inflict_damage(shaman, shaman.health, foe.id)
 	sim.inflict_damage(second, second.health, foe.id)
 	sim.tick()
+	var dagger := frenzy_mark as Sprite2D
+	var dagger_up := dagger != null and dagger.texture != null and is_equal_approx(dagger.scale.x, dagger.scale.y) and is_equal_approx(dagger.scale.y * dagger.texture.get_height(), OverheadIndicator.HEIGHT) and is_equal_approx(dagger.modulate.a, 1.0)
 	mark_view._process(0.05)
+	var dagger_fading := dagger_up and dagger.visible and dagger.modulate.a < 0.99
+	mark_view._process(OverheadIndicator.FADE_SECONDS)
 	_check(
 		"the Blood Frenzy mark follows the aura and leaves when the Shamans die",
-		frenzy_mark != null and (frenzy_mark as Sprite2D) != null and (frenzy_mark as Sprite2D).texture != null and (frenzy_mark as Sprite2D).texture.resource_path.ends_with("blood_frenzy_indicator.png") and frenzy_title == "Blood Frenzy" and frenzy_body == "Attack speed increased by 5%." and frenzy_applied == "Applied by: Blood Frenzy" and frenzy_caster == "Caster: Goblin Shaman" and compact_again and is_equal_approx(ally.attack_speed_bonus, 0.0) and ally.frenzy_application == null and not frenzy_mark.visible
+		dagger != null and dagger.texture != null and dagger.texture.resource_path.ends_with("blood_frenzy_indicator.png") and frenzy_title == "Blood Frenzy" and frenzy_body == "Attack speed increased by 5%." and frenzy_applied == "Applied by: Blood Frenzy" and frenzy_caster == "Caster: Goblin Shaman" and compact_again and is_equal_approx(ally.attack_speed_bonus, 0.0) and ally.frenzy_application == null and dagger_fading and not frenzy_mark.visible
 	)
 	mark_view.queue_free()
 

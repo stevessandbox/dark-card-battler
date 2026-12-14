@@ -12,10 +12,10 @@ const COLUMNS := 5
 const CELL := 256
 const FRAME_COUNT := 21
 const FRAME_FPS := 12.0
-## The drawn mark sits inside the cell. This scale keeps several of them readable.
-const SCALE := 0.1
-## Wider than the opaque mark, so neighbouring icons do not touch.
-const STEP := 12.0
+## Full cell drawn at the shared overhead height. The droplet and flame keep their shape.
+const SCALE := OverheadIndicator.HEIGHT / float(CELL)
+## Same gap, relative to the old 0.1 scale, so neighbours still clear one another.
+const STEP := 12.0 * SCALE / 0.1
 ## Opaque pixels reach about this far below the cell centre.
 const CONTENT_BELOW := 80.0
 ## Opaque bottom of the row. The health bar's top is 10px above the crown,
@@ -65,14 +65,19 @@ func sync(unit: BattleUnit, delta: float, crown: float) -> void:
 			sprite.region_rect = frame_region(frame)
 			var stacks := burning_count if stack.kind == BattleUnit.StatusStack.Kind.BURNING else poisoning_count
 			_present_icon(sprite, stack, stacks)
+			OverheadIndicator.advance(sprite, true, delta)
+	if unit == null or not unit.alive:
+		_drop_all()
+		return
 	var stale: Array[int] = []
 	for key in _by_id.keys():
 		if not wanted.has(int(key)):
 			stale.append(int(key))
 	for id in stale:
 		var gone: Sprite2D = _by_id[id]
-		_by_id.erase(id)
-		gone.free()
+		if OverheadIndicator.advance(gone, false, delta):
+			_by_id.erase(id)
+			gone.free()
 	var count := wanted.size()
 	var center_y := row_center_y(crown)
 	for index in count:
@@ -83,6 +88,14 @@ func sync(unit: BattleUnit, delta: float, crown: float) -> void:
 
 func icon_count() -> int:
 	return _by_id.size()
+
+
+func _drop_all() -> void:
+	for key in _by_id.keys():
+		var sprite: Sprite2D = _by_id[key]
+		_by_id.erase(key)
+		if is_instance_valid(sprite):
+			sprite.free()
 
 
 func icon_kinds() -> Array[int]:
@@ -130,6 +143,7 @@ func _icon_for(id: int, kind: int) -> Sprite2D:
 	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	sprite.region_enabled = true
 	sprite.scale = Vector2(SCALE, SCALE)
+	sprite.modulate = Color(1.0, 1.0, 1.0, 0.0)
 	sprite.texture = _sheet(kind)
 	sprite.region_rect = frame_region(0)
 	sprite.set_meta("kind", kind)
@@ -158,12 +172,13 @@ func _kind_count(unit: BattleUnit, kind: int) -> int:
 
 
 ## The icon keeps its sheet and scale. The tooltip is a child, drawn back up to
-## screen size, and the hover control covers the whole cell the way the eye does.
+## screen size. The hover control stays inside this icon's own cell.
 func _build_tip(sprite: Sprite2D) -> void:
 	var hover := Control.new()
 	hover.name = "Hover"
 	hover.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sheet := _cell_rect()
+	hover.z_index = 2
+	var sheet := hit_rect()
 	hover.position = sheet.position
 	hover.size = sheet.size
 	hover.mouse_entered.connect(_show_tip.bind(sprite))
@@ -172,11 +187,23 @@ func _build_tip(sprite: Sprite2D) -> void:
 	var tip := StatusTooltip.new()
 	tip.name = "Tooltip"
 	tip.visible = false
-	tip.z_index = 20
+	tip.z_index = 1
 	tip.scale = Vector2.ONE / SCALE
+	tip.mouse_exited.connect(_hide_tip.bind(sprite))
 	tip.layout_changed.connect(_on_tip_layout.bind(sprite))
 	sprite.add_child(tip)
 	_place_tip(sprite)
+
+
+## Local hit rect. Narrower than the transparent cell, so neighbours meet at the midpoint
+## and the top stops where the picture marks begin. The drawn sprite is unchanged.
+static func hit_rect() -> Rect2:
+	var cell := _cell_rect()
+	var width := minf(cell.size.x, STEP / SCALE)
+	var mark_bottom := UnitView.BAR_GAP + UnitView.BAR_SIZE.y + UnitView.STATUS_BAR_GAP + UnitView.STATUS_STACK_LIFT
+	var cell_top := HEAD_CLEARANCE + CONTENT_BELOW * SCALE + OverheadIndicator.HEIGHT * 0.5
+	var top_inset := maxf(0.0, cell_top - mark_bottom) / SCALE
+	return Rect2(Vector2(-width * 0.5, cell.position.y + top_inset), Vector2(width, cell.size.y - top_inset))
 
 
 func _present_icon(sprite: Sprite2D, stack: BattleUnit.StatusStack, stack_count: int) -> void:
@@ -185,26 +212,26 @@ func _present_icon(sprite: Sprite2D, stack: BattleUnit.StatusStack, stack_count:
 		return
 	if tip.present(stack.as_application(stack_count)) and tip.visible:
 		_place_tip(sprite)
-		_fit_hover(sprite)
 
 
 func _show_tip(sprite: Sprite2D) -> void:
 	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
 	if tip == null:
 		return
+	OverheadIndicator.close_other_tooltips(tip)
 	tip.visible = true
 	tip.note_hover(true)
 	_place_tip(sprite)
-	_fit_hover(sprite)
 
 
 func _hide_tip(sprite: Sprite2D) -> void:
 	var tip := sprite.get_node_or_null("Tooltip") as StatusTooltip
-	if tip == null:
+	if tip == null or not tip.visible:
+		return
+	if OverheadIndicator.pointer_inside(tip):
 		return
 	tip.note_hover(false)
 	tip.visible = false
-	_restore_hover(sprite)
 
 
 func _on_tip_layout(sprite: Sprite2D) -> void:
@@ -212,7 +239,6 @@ func _on_tip_layout(sprite: Sprite2D) -> void:
 	if tip == null or not tip.visible:
 		return
 	_place_tip(sprite)
-	_fit_hover(sprite)
 
 
 func _place_tip(sprite: Sprite2D) -> void:
@@ -225,24 +251,5 @@ func _place_tip(sprite: Sprite2D) -> void:
 	tip.position = Vector2(-minimum.x * 0.5 / SCALE, top - (TIP_GAP + minimum.y) / SCALE)
 
 
-func _fit_hover(sprite: Sprite2D) -> void:
-	var hover := sprite.get_node_or_null("Hover") as Control
-	var tip := sprite.get_node_or_null("Tooltip") as Control
-	if hover == null or tip == null:
-		return
-	var area := _cell_rect().merge(Rect2(tip.position, tip.size * tip.scale))
-	hover.position = area.position
-	hover.size = area.size
-
-
-func _restore_hover(sprite: Sprite2D) -> void:
-	var hover := sprite.get_node_or_null("Hover") as Control
-	if hover == null:
-		return
-	var sheet := _cell_rect()
-	hover.position = sheet.position
-	hover.size = sheet.size
-
-
-func _cell_rect() -> Rect2:
+static func _cell_rect() -> Rect2:
 	return Rect2(-Vector2(CELL, CELL) * 0.5, Vector2(CELL, CELL))

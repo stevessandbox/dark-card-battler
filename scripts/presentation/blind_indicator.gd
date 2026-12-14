@@ -15,11 +15,11 @@ const OPEN_FRAME := 0
 const BLINK_FIRST := 1
 const BLINK_LAST := 5
 const BLINK_FPS := 12.0
-const FADE_SECONDS := 0.22
+const FADE_SECONDS := OverheadIndicator.FADE_SECONDS
 ## First blink after the fade finishes, then one blink this often while Blind holds.
 const FIRST_BLINK := 1.5
 const BLINK_PERIOD := 3.0
-const DRAWN_SCALE := 0.12
+const DRAWN_SCALE := OverheadIndicator.HEIGHT / float(CELL_HEIGHT)
 ## Opaque eye inside the tall cell, in sheet pixels. The sprite stays centred on the cell.
 const EYE_CENTER := Vector2(180.0, 344.0)
 
@@ -54,7 +54,8 @@ func _build_tooltip() -> void:
 	var hover := Control.new()
 	hover.name = "Hover"
 	hover.mouse_filter = Control.MOUSE_FILTER_STOP
-	var sheet := _sheet_rect()
+	hover.z_index = 2
+	var sheet := eye_rect()
 	hover.position = sheet.position
 	hover.size = sheet.size
 	hover.mouse_entered.connect(_show_tooltip)
@@ -63,7 +64,8 @@ func _build_tooltip() -> void:
 	var tip := StatusTooltip.new()
 	tip.name = "Tooltip"
 	tip.visible = false
-	tip.z_index = 20
+	tip.z_index = 1
+	tip.mouse_exited.connect(_hide_tooltip)
 	# Undo the eye's draw scale so the panel and type stay at a readable size.
 	tip.scale = Vector2.ONE / DRAWN_SCALE
 	tip.layout_changed.connect(_on_tip_layout)
@@ -79,7 +81,6 @@ func show_application(application: StatusApplication) -> void:
 		return
 	if tip.present(application) and tip.visible:
 		_place_tooltip()
-		_fit_hover()
 
 
 ## Sits just above the sheet so the panel stays with the eye and off the body.
@@ -98,19 +99,20 @@ func _show_tooltip() -> void:
 	var tip := _tooltip()
 	if tip == null:
 		return
+	OverheadIndicator.close_other_tooltips(tip)
 	tip.visible = true
 	tip.note_hover(true)
 	_place_tooltip()
-	_fit_hover()
 
 
 func _hide_tooltip() -> void:
 	var tip := _tooltip()
-	if tip == null:
+	if tip == null or not tip.visible:
+		return
+	if OverheadIndicator.pointer_inside(tip):
 		return
 	tip.note_hover(false)
 	tip.visible = false
-	_restore_hover()
 
 
 func _on_tip_layout() -> void:
@@ -118,7 +120,6 @@ func _on_tip_layout() -> void:
 	if tip == null or not tip.visible:
 		return
 	_place_tooltip()
-	_fit_hover()
 
 
 func _tooltip() -> StatusTooltip:
@@ -129,25 +130,10 @@ func _sheet_rect() -> Rect2:
 	return Rect2(-Vector2(CELL_SIZE, CELL_HEIGHT) * 0.5, Vector2(CELL_SIZE, CELL_HEIGHT))
 
 
-## While the panel is open, the pointer can rest on it as well as on the eye.
-## The panel itself ignores the mouse, so this control keeps the hover.
-func _fit_hover() -> void:
-	var hover := get_node_or_null("Hover") as Control
-	var tip := _tooltip()
-	if hover == null or tip == null:
-		return
-	var area := _sheet_rect().merge(Rect2(tip.position, tip.size * tip.scale))
-	hover.position = area.position
-	hover.size = area.size
-
-
-func _restore_hover() -> void:
-	var hover := get_node_or_null("Hover") as Control
-	if hover == null:
-		return
-	var sheet := _sheet_rect()
-	hover.position = sheet.position
-	hover.size = sheet.size
+## Opaque open eye, in the centred cell. The clear margin around it is not a hit target.
+static func eye_rect() -> Rect2:
+	var origin := -Vector2(CELL_SIZE, CELL_HEIGHT) * 0.5
+	return Rect2(origin + Vector2(11.0, 202.0), Vector2(339.0, 286.0))
 
 
 ## active is true while Blind still has time left. crown is the body's top, in local pixels.

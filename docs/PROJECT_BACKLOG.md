@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 14 December 2026 (updated with Justiciar, Business Gobber and Goblin Shaman combat/presentation work)*
+*Last consolidated: 15 December 2026 (Scumqueen footprint milestone completed; map/battlefield work promoted as the next focus)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,749 checks, 0 failed (after the latest Justiciar, Business Gobber and Goblin Shaman presentation updates; visual follow-ups remain subject to in-game inspection).
+-   **Latest reported test result:** 1,757 checks, 0 failed (after the Goblin Shaman Dark Root Burst silhouette/translucency and positioning updates; the latest report still notes a missing `blood_pool.png` log message).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -357,6 +357,19 @@ Potential shared concepts to investigate:
 -   Push resistance.
 -   Formation cohesion.
 -   Displacement recovery.
+
+### Global melee attack-range experiment
+
+- [x] Increase configured attack ranges for all melee units by 15%.
+      Ranged-unit ranges remain unchanged. Reported examples: standard
+      melee range 18 → 20.7, Ravager 14 → 16.1, Warden 36 → 41.4, and
+      Human Slave 8 → 9.2.
+- [x] Keep movement speed, body size and formation spacing unchanged.
+      Combat engagement, target search and formation contact use the
+      updated `attack_range`.
+- [ ] Continue evaluating battlefield overlap and melee spacing in
+      actual battles. Watch for units engaging at visually awkward
+      distances or formations stopping earlier than intended.
 
 ### Melee approach positioning and friendly-unit congestion
 
@@ -773,7 +786,7 @@ narrative consequences rather than graphic depiction.
 -   [x] Implemented opportunistic Slave combat: 200px engagement radius around their own Scumqueen, 300px maximum pursuit leash, target priorities for threats to the queen and Slave self-defence, and return-to-slot behaviour. Target-claim slack of 80 is provisional. A Slave may defend herself in immediate melee reach without pursuing indefinitely.
 -   [x] Improved shared local movement avoidance with sampled travel, a 0.4s moving-blocker lookahead, committed detour side, smoothed waypoints and limited side reversal after a stall. This addresses moving-friendly route jitter; it is shared movement logic, not a Scumqueen-only workaround.
 -   [x] Investigated apparent Slave/cauldron overlap with debug collision circles. Collision separation was respected: closest centre gap 58.2 against combined radii 50, leaving 8.2px clearance. The visible cauldron extends roughly 52–55 world units from the Scumqueen's ground point, and her arms reach about 58; Slave artwork also extends beyond its 14px collision radius. Shared draw order contributes to the visual overlap.
--   [ ] **Pending Cursor task:** increase Scumqueen `body_radius` from 36 to approximately 52 and move her escort ring from 60 to 76, preserving the existing personal-space allowance. Keep Slave/ordinary infantry radius 14. Verify melee units can still approach and surround her naturally; do not change movement speeds or avoidance in the same task.
+-   [x] Completed the Scumqueen collision-footprint/escort-spacing adjustment. The initial overlap/congestion task is considered complete for now; keep observing melee access and visual spacing during future battlefield testing.
 -   [ ] After the radius adjustment, visually reassess sprite overlap and consider foot-position-based sprite sorting as a separate presentation improvement. Do not use draw order as a substitute for correct physical spacing.
 -   [x] Implemented linked death: when a Scumqueen dies, her Toxic Pool is created first, then only her surviving linked Slaves are quietly killed before battle resolution. Their `unit_died` signal plays the death animation without `unit_damaged`, hit reactions or damage numbers. Already-dead Slaves are skipped; other Scumqueens' entourages remain independent.
 -   [x] Visually tested the Scumqueen Field encounter, including three Slaves, poison, Toxic Pool and linked death. The pool appears at her death position before the Slaves' death clips; battle resolution occurs after their alive counts are updated.
@@ -1213,15 +1226,28 @@ The playable caster is the Goblin Shaman. Goblin Chieftain remains the name of a
 - [x] Centre the pool beneath the Shaman, follow his movement, render
       it on the ground behind units and health bars, use 50% opacity, and
       advance it using simulation time so tactical pause freezes it.
-- [x] Tune the Goblin attack-speed aura to a 160 px radius based on the
-      painted pool boundary. Eligibility uses each unit's ground
-      position; approximately 95% of the pool pixels fall within the
-      effective radius.
-- [x] Preserve the +20% Goblin attack-speed bonus, 10-second duration,
-      30-second cooldown, entry/exit/re-entry behaviour and blood-drop
-      indicators. Latest reported suite: 1,275 checks, 0 failed.
+- [x] Implement Blood Frenzy as a +5% attack-speed aura with a 250 px
+      radius. The Shaman does not receive his own bonus; eligible nearby
+      allies do. The bonus is suspended during Blood Ritual and resumes
+      when the cast ends.
+- [x] Replace the ground-ring aura presentation with a glowing dagger
+      indicator above the Shaman, in the shared overhead status row
+      (approximately 50 px tall and 8 px above the health bar). It is
+      visible while the Shaman is alive and the aura is active, and hidden
+      during Blood Ritual and on death. Its tooltip is **Blood Frenzy Aura**:
+      "Emitting an aura that increases the attack speed of nearby allies by
+      5%." It has no Alt-expanded details.
+- [x] Preserve the plain dagger indicator on buffed allies, with the
+      existing "Attack speed increased by 5%." tooltip and Alt details.
+- [x] Update Dark Root Burst presentation: the original root remains
+      behind each target; pixels overlapping the target's current sprite
+      silhouette are redrawn at 37.5% opacity using the same animation
+      frame, scale and position. The root and overlap overlay were moved
+      10 px downward together so the base sits just beneath the target's
+      feet. Per-target masks and normal depth sorting are preserved.
 - [ ] Polish the Shaman's Death animation to preserve the blood-from-
       the-eyes detail established by Invocation.
+
 ### Knight animation integration and verification
 
 - [x] Create the Knight character artwork and core animation sheets.
@@ -1479,7 +1505,7 @@ The Reliquary should feel tactile, ancient and mysterious.
 This is a suggested sequence, not a requirement to implement every item
 before revisiting priorities.
 
-1.  [ ] Complete the current Scumqueen footprint/escort-spacing adjustment and verify melee access.
+1.  [x] Complete the Scumqueen footprint/escort-spacing adjustment and verify melee access (completed; continue observing during future battles).
 2.  [ ] Refine Slave formation cohesion, including the proposed forward-facing triangle and 63 speed, after the collision footprint is validated.
 3.  [ ] Define the evolution discovery/unlock framework before adding
     more campaign-gated evolution content.
@@ -1534,13 +1560,15 @@ end.
 
 ## Current next action
 
-**Current next implementation milestone: Scumqueen collision footprint adjustment.**
+**Current focus: Map and battlefield design.**
 
-1. Preserve a Git checkpoint after the completed linked-death and moving-unit avoidance milestones.
-2. Increase Scumqueen `body_radius` from 36 to approximately 52 and move her escort ring from 60 to 76, keeping Slave and ordinary infantry radii at 14.
-3. Verify that the cauldron is better protected from visual overlap while melee units can still approach and surround her.
-4. Run the full headless suite:
-   `godot --headless --path . -s res://tests/run_tests.gd`
-5. Record modified files and the updated test result.
+The Scumqueen footprint/escort-spacing adjustment is complete for now. The next workstream is to plan the map and battlefield experience before committing to implementation details.
 
-**After the footprint adjustment:** revisit Slave speed (proposed 63 versus Scumqueen 60) and the forward-facing triangular formation as a separate, visually verified formation-cohesion step. Melee approach positioning/congestion, combat immunity/resistance feedback and expanded Scumqueen environmental-immunity rules remain future work. Fog of war and larger-map exploration are approved future design directions, not immediate implementation tasks.
+-   [ ] Define the intended battlefield scale, layout and playable boundaries.
+-   [ ] Explore how the camera should navigate the battlefield (pan, zoom and edge behaviour).
+-   [ ] Decide how deployment areas, reinforcements and reserves should work on larger maps.
+-   [ ] Establish whether and when fog of war, scouting and territorial control enter the experience.
+-   [ ] Consider how terrain, obstacles and environmental hazards fit into the battlefield without prematurely expanding the first implementation milestone.
+-   [ ] Break the agreed direction into small implementation milestones and validation scenarios.
+
+Keep the map/battlefield design discussion separate from committing to a full feature set. The previously approved directions for larger battlefields, fog of war, scouting, territorial control and forward deployment remain exploratory until their scope and sequence are agreed. Slave speed/formation refinement, melee approach positioning, combat immunity/resistance feedback and expanded Scumqueen environmental-immunity rules remain future work.

@@ -25,7 +25,7 @@ var _hovering := false
 
 
 func _ready() -> void:
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	_apply_padding()
 	var lines := VBoxContainer.new()
 	lines.name = "Lines"
@@ -42,7 +42,17 @@ func _ready() -> void:
 	hint.text = HINT_TEXT
 	lines.add_child(hint)
 	add_child(lines)
+	_ignore_child_mouse(self)
 	set_process_unhandled_input(true)
+
+
+## The panel itself takes the pointer. Labels would otherwise sit above it and steal the exit.
+func _ignore_child_mouse(node: Node) -> void:
+	for child in node.get_children():
+		var control := child as Control
+		if control != null:
+			control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ignore_child_mouse(child)
 
 
 ## True when the words changed and the panel needs to be placed again.
