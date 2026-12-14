@@ -17076,8 +17076,8 @@ func _test_blood_frenzy() -> void:
 	print("--- blood frenzy ---")
 	var shaman_data := _unit(&"shaman")
 	_check(
-		"Blood Frenzy is five percent within 120, and Blood Rain stays at twenty",
-		shaman_data != null and is_equal_approx(shaman_data.frenzy_bonus, 0.05) and is_equal_approx(shaman_data.frenzy_radius, 120.0) and is_equal_approx(shaman_data.signature_ability.attack_speed_bonus, 0.2)
+		"Blood Frenzy is five percent within 250, and Blood Rain stays at twenty",
+		shaman_data != null and is_equal_approx(shaman_data.frenzy_bonus, 0.05) and is_equal_approx(shaman_data.frenzy_radius, 250.0) and is_equal_approx(shaman_data.signature_ability.attack_speed_bonus, 0.2)
 	)
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var shaman := sim.add_unit(shaman_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
@@ -17094,7 +17094,10 @@ func _test_blood_frenzy() -> void:
 	foe.move_speed = 0.0
 	foe.health = 800
 	foe.max_health = 800
-	var far := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(700.0, 400.0))
+	var widened := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(600.0, 400.0))
+	widened.move_speed = 0.0
+	widened.attack = 0
+	var far := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(651.0, 400.0))
 	far.move_speed = 0.0
 	far.attack = 0
 	sim.tick()
@@ -17118,7 +17121,7 @@ func _test_blood_frenzy() -> void:
 			gaps_match = false
 	_check(
 		"allies inside Blood Frenzy attack faster, and allies outside do not",
-		is_equal_approx(ally.attack_speed_bonus, 0.05) and is_equal_approx(ally.effective_attack_cooldown(), quicker) and is_equal_approx(far.attack_speed_bonus, 0.0) and far.frenzy_application == null and is_equal_approx(shaman.attack_speed_bonus, 0.0) and shaman.frenzy_application == null and gaps_match,
+		is_equal_approx(ally.attack_speed_bonus, 0.05) and is_equal_approx(ally.effective_attack_cooldown(), quicker) and is_equal_approx(widened.attack_speed_bonus, 0.05) and is_equal_approx(far.attack_speed_bonus, 0.0) and far.frenzy_application == null and is_equal_approx(shaman.attack_speed_bonus, 0.0) and shaman.frenzy_application == null and gaps_match,
 		"gaps %s expected %.2f bonus %.3f" % [gaps, expected, ally.attack_speed_bonus]
 	)
 	shaman.ritual_holding = true
@@ -17138,26 +17141,55 @@ func _test_blood_frenzy() -> void:
 		"Blood Frenzy pauses for the ritual cast and returns when the cast ends or the Shaman dies",
 		paused and resumed and stayed_down and is_equal_approx(ally.attack_speed_bonus, 0.05)
 	)
-	var aura := BloodAura.new()
-	root.add_child(aura)
-	aura.follow(shaman, 1.0)
-	var aura_on := aura.visible and aura.alpha() > 0.7
+	var source_scene: PackedScene = load("res://scenes/battle/unit_view.tscn")
+	var source_view: UnitView = source_scene.instantiate()
+	root.add_child(source_view)
+	source_view.setup(shaman)
+	source_view.set_process(false)
+	source_view._process(0.05)
+	var glow = source_view.get_node_or_null("FrenzyAuraMark")
+	var glow_tip: StatusTooltip = glow.get_node_or_null("Tooltip") if glow != null else null
+	var glow_title := ""
+	var glow_body := ""
+	var glow_hint_hidden := false
+	var glow_alt_closed := false
+	if glow_tip != null:
+		glow_title = (glow_tip.get_node("Lines/Title") as Label).text
+		glow_body = (glow_tip.get_node("Lines/Body") as Label).text
+		var glow_hint := glow_tip.get_node("Lines/Hint") as Label
+		glow_hint_hidden = not glow_hint.visible
+		glow_tip.note_hover(true)
+		var glow_alt := InputEventKey.new()
+		glow_alt.pressed = true
+		glow_alt.keycode = KEY_ALT
+		glow_tip._unhandled_input(glow_alt)
+		var glow_applied := glow_tip.get_node("Lines/Applied") as Label
+		glow_alt_closed = not glow_tip.is_expanded() and not glow_applied.visible
+	var glow_sheet := load(UnitView.FRENZY_AURA_MARK_PATH) as Texture2D
+	var glow_image := Image.new()
+	var glow_loaded := glow_sheet != null and glow_image.load(UnitView.FRENZY_AURA_MARK_PATH) == OK
+	var glow_corner := glow_image.get_pixel(0, 0) if glow_loaded else Color(1, 1, 1, 1)
+	var glow_core := glow_image.get_pixel(glow_image.get_width() / 2, glow_image.get_height() / 2) if glow_loaded else Color(0, 0, 0, 0)
+	var glow_height := float(glow.drawn_height()) if glow != null else 0.0
+	var glow_center := UnitView.status_mark_center(source_view.body_crown(), glow_height)
+	var glow_on: bool = glow != null and glow.visible and glow.texture != null and not (glow.texture is AtlasTexture) and is_equal_approx(glow.scale.x, UnitView.FRENZY_AURA_MARK_SCALE) and is_equal_approx(glow.position.y, glow_center.y) and is_zero_approx(glow.position.x)
 	shaman.ritual_holding = true
-	aura.follow(shaman, 1.0)
-	var aura_off := aura.alpha() < 0.05
+	source_view._process(0.05)
+	var glow_off: bool = glow != null and not glow.visible
 	shaman.ritual_holding = false
-	aura.follow(shaman, 1.0)
-	var aura_back := aura.alpha() > 0.7
+	source_view._process(0.05)
+	var glow_back: bool = glow != null and glow.visible
 	shaman.alive = false
-	aura.follow(shaman, 1.0)
-	var aura_dead := aura.alpha() < 0.05
+	source_view._process(0.05)
+	var glow_dead: bool = glow != null and not glow.visible
 	shaman.alive = true
-	var aura_sheet := load(BloodAura.SHEET_PATH) as Texture2D
+	source_view._process(0.05)
 	_check(
-		"the blood aura sheet fades out for a ritual cast and fades back when the cast ends",
-		aura_on and aura_off and aura_back and aura_dead and BloodAura.FRAME_COUNT == 24 and BloodAura.COLUMNS == 6 and BloodAura.CELL == 256 and is_equal_approx(aura.scale.x, 1.0) and is_equal_approx(aura.scale.y, 1.0) and aura.position == Vector2.ZERO and BloodAura.SHEET_PATH.ends_with("shaman_aura_original.png") and aura_sheet != null and aura_sheet.get_width() == 1536 and aura_sheet.get_height() == 1024
+		"the Shaman's glowing dagger shows while the aura is up, and hides for a ritual or his death",
+		glow_on and glow_off and glow_back and glow_dead and glow.visible and source_view.get_node_or_null("BloodAura") == null and source_view.get_node_or_null("FrenzyMark") != null and not source_view.get_node_or_null("FrenzyMark").visible and glow_title == "Blood Frenzy Aura" and glow_body == "Emitting an aura that increases the attack speed of nearby allies by 5%." and glow_hint_hidden and glow_alt_closed and glow_sheet != null and glow_sheet.get_width() == 1254 and glow_sheet.get_height() == 1254 and glow_corner.a < 0.05 and glow_core.a > 0.9 and UnitView.FRENZY_AURA_MARK_PATH.ends_with("shaman_blood_frenzy_indicator_original.png"),
+		"title %s body %s" % [glow_title, glow_body]
 	)
-	aura.queue_free()
+	source_view.queue_free()
 	var second := sim.add_unit(shaman_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 470.0))
 	second.move_speed = 0.0
 	second.attack = 0
@@ -17208,7 +17240,7 @@ func _test_blood_frenzy() -> void:
 	mark_view._process(0.05)
 	_check(
 		"the Blood Frenzy mark follows the aura and leaves when the Shamans die",
-		frenzy_mark != null and frenzy_title == "Blood Frenzy" and frenzy_body == "Attack speed increased by 5%." and frenzy_applied == "Applied by: Blood Frenzy" and frenzy_caster == "Caster: Goblin Shaman" and compact_again and is_equal_approx(ally.attack_speed_bonus, 0.0) and ally.frenzy_application == null and not frenzy_mark.visible
+		frenzy_mark != null and (frenzy_mark as Sprite2D) != null and (frenzy_mark as Sprite2D).texture != null and (frenzy_mark as Sprite2D).texture.resource_path.ends_with("blood_frenzy_indicator.png") and frenzy_title == "Blood Frenzy" and frenzy_body == "Attack speed increased by 5%." and frenzy_applied == "Applied by: Blood Frenzy" and frenzy_caster == "Caster: Goblin Shaman" and compact_again and is_equal_approx(ally.attack_speed_bonus, 0.0) and ally.frenzy_application == null and not frenzy_mark.visible
 	)
 	mark_view.queue_free()
 
@@ -17317,14 +17349,14 @@ func _test_blood_rain() -> void:
 	while shaman.ritual_holding and ritual_wait < 80:
 		sim.tick()
 		ritual_wait += 1
-	var on_axis := not shaman.ritual_holding and goblin.attack_speed_bonus > 0.0 and is_equal_approx(outside.attack_speed_bonus, 0.0) and frenzy_paused
+	var on_axis := not shaman.ritual_holding and goblin.attack_speed_bonus > 0.0 and is_equal_approx(outside.attack_speed_bonus, 0.05) and frenzy_paused
 	var diagonal := Vector2(160.0, 160.0).normalized()
 	goblin.position = planted + diagonal * 159.0
 	sim.tick()
 	var on_circle: bool = on_axis and goblin.attack_speed_bonus > 0.0
 	goblin.position = planted + diagonal * 161.0
 	sim.tick()
-	var past_circle: bool = is_equal_approx(goblin.attack_speed_bonus, 0.0)
+	var past_circle: bool = is_equal_approx(goblin.attack_speed_bonus, 0.05)
 	goblin.position = planted + Vector2(0.0, -160.0)
 	sim.tick()
 	var damage_before := BattleSimulation.calculate_damage(goblin, human)
@@ -17333,8 +17365,8 @@ func _test_blood_rain() -> void:
 	var health_before := goblin.health
 	var base_wait := goblin.attack_cooldown
 	_check(
-		"the circle is exactly 160px, Goblins and the Shaman take the rain, and a human inside 120 takes Blood Frenzy",
-		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.05) and is_equal_approx(outside.attack_speed_bonus, 0.0) and is_equal_approx(shaman.attack_speed_bonus, 0.2)
+		"the circle is exactly 160px, Goblins and the Shaman take the rain, and a human inside 250 takes Blood Frenzy",
+		on_circle and past_circle and is_equal_approx(goblin.attack_speed_bonus, 0.2) and is_equal_approx(future.attack_speed_bonus, 0.2) and is_equal_approx(human.attack_speed_bonus, 0.05) and is_equal_approx(outside.attack_speed_bonus, 0.05) and is_equal_approx(shaman.attack_speed_bonus, 0.2)
 	)
 	var boosted := goblin.effective_attack_cooldown()
 	goblin.position = planted + Vector2(40.0, 0.0)

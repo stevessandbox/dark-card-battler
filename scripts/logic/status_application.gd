@@ -7,7 +7,7 @@ extends RefCounted
 ## their own, because those stacks do not replace each other.
 
 
-enum Kind { NONE, BLIND, BURNING, POISONING, FRENZY, BRIBED, TESTAMENT }
+enum Kind { NONE, BLIND, BURNING, POISONING, FRENZY, BRIBED, TESTAMENT, FRENZY_AURA }
 
 var kind: int = Kind.NONE
 ## Blind only. Fraction of the usual direct hit chance that remains.
@@ -33,6 +33,17 @@ static func make_blind(hit_factor: float, duration: float, ability_id: StringNam
 	application.ability_name = ability_name
 	application.caster_id = caster_id
 	application.caster_name = caster_name
+	application.stacks = 1
+	return application
+
+
+## The Shaman's own mark. He does not receive the ally buff. slow is the fraction he emits.
+static func make_frenzy_aura(bonus: float) -> StatusApplication:
+	var application := StatusApplication.new()
+	application.kind = Kind.FRENZY_AURA
+	application.slow = maxf(bonus, 0.0)
+	application.ability_id = &"blood_frenzy"
+	application.ability_name = "Blood Frenzy Aura"
 	application.stacks = 1
 	return application
 
@@ -92,6 +103,8 @@ func status_name() -> String:
 			return "Poisoning"
 		Kind.FRENZY:
 			return "Blood Frenzy"
+		Kind.FRENZY_AURA:
+			return "Blood Frenzy Aura"
 		Kind.BRIBED:
 			return "Bribed"
 		Kind.TESTAMENT:
@@ -109,12 +122,19 @@ func effect_line() -> String:
 			return _tick_line()
 		Kind.FRENZY:
 			return "Attack speed increased by %d%%." % clampi(int(round(slow * 100.0)), 0, 100)
+		Kind.FRENZY_AURA:
+			return "Emitting an aura that increases the attack speed of nearby allies by %d%%." % clampi(int(round(slow * 100.0)), 0, 100)
 		Kind.BRIBED:
 			return "Temporarily fighting for the opposing side."
 		Kind.TESTAMENT:
 			return "A protective barrier that absorbs incoming damage. Surviving the duration restores him to full health.\nBarrier: %d/%d\nRemaining: %s" % [damage, maxi(stacks, damage), _seconds(duration)]
 		_:
 			return ""
+
+
+## Alt adds the ability and the caster. The Shaman's own aura mark stays compact.
+func shows_alt() -> bool:
+	return kind != Kind.FRENZY_AURA
 
 
 func copy() -> StatusApplication:

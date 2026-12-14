@@ -94,6 +94,9 @@ var _charm_paint_requests := 0
 const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd")
 const _StatusMark := preload("res://scripts/presentation/status_mark.gd")
 const FRENZY_MARK_PATH := "res://assets/art/blood_frenzy_indicator.png"
+const FRENZY_AURA_MARK_PATH := "res://assets/units/goblin/shaman/source/shaman_blood_frenzy_indicator_original.png"
+## 1254px sheet. About 50px above the bar, so the glow reads without covering him.
+const FRENZY_AURA_MARK_SCALE := 0.04
 const BRIBE_MARK_PATH := "res://assets/art/bribed_indicator.png"
 ## 30 percent smaller than the previous 0.06 handshake, still large enough to read.
 const BRIBE_MARK_SCALE := 0.042
@@ -107,9 +110,9 @@ var _sand: HobgoblinSandSpray
 var _blind: BlindIndicator
 var _status_icons: _StatusIcons
 var _frenzy_mark
+var _frenzy_aura_mark
 var _bribe_mark
 var _testament_mark: Sprite2D
-var _blood_aura: BloodAura
 ## Seconds left on the ritual damage tint. A new hit replaces it, so the colour cannot stack.
 var _ritual_flash := 0.0
 
@@ -129,10 +132,6 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 		_wheel_dust = BallistaWheelDust.new()
 		_wheel_dust.name = "WheelDust"
 		add_child(_wheel_dust)
-	if unit.frenzy_bonus > 0.0:
-		_blood_aura = BloodAura.new()
-		_blood_aura.name = "BloodAura"
-		add_child(_blood_aura)
 	if unit.data != null and unit.data.id == &"hobgoblin":
 		_sand = HobgoblinSandSpray.new()
 		_sand.name = "SandSpray"
@@ -317,6 +316,11 @@ func _sync_status_marks() -> void:
 	# The handshake sits on the centre line. Frenzy steps aside only while both show.
 	var frenzy_slot := 1 if bribed else 0
 	_frenzy_mark = _follow_mark(_frenzy_mark, "FrenzyMark", FRENZY_MARK_PATH, frenzy, frenzy_slot, 0.03)
+	if _unit.frenzy_bonus > 0.0 or (_frenzy_aura_mark != null and is_instance_valid(_frenzy_aura_mark)):
+		var emitted: StatusApplication = null
+		if _unit.alive and _unit.frenzy_bonus > 0.0 and not _unit.ritual_holding:
+			emitted = StatusApplication.make_frenzy_aura(_unit.frenzy_bonus)
+		_frenzy_aura_mark = _follow_mark(_frenzy_aura_mark, "FrenzyAuraMark", FRENZY_AURA_MARK_PATH, emitted, 0, FRENZY_AURA_MARK_SCALE)
 	_bribe_mark = _follow_mark(_bribe_mark, "BribeMark", BRIBE_MARK_PATH, bribe, 0, BRIBE_MARK_SCALE)
 
 
@@ -346,7 +350,7 @@ func _sync_testament_mark() -> void:
 ## A Burning or Poisoning row already uses that band, so the pictures step above it.
 func _layout_status_marks() -> void:
 	var row: Array = []
-	for mark in [_bribe_mark, _frenzy_mark, _testament_mark]:
+	for mark in [_bribe_mark, _frenzy_mark, _frenzy_aura_mark, _testament_mark]:
 		if mark != null and is_instance_valid(mark) and mark.visible:
 			row.append(mark)
 	if row.is_empty():
@@ -588,8 +592,6 @@ func _process(delta: float) -> void:
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
 		_apply_ritual_flash()
 		_apply_visual_jolt()
-	if _blood_aura != null:
-		_blood_aura.follow(_unit, delta)
 	if _wheel_dust != null:
 		_wheel_dust.follow(_unit, _sprite, delta)
 	if _sand != null:

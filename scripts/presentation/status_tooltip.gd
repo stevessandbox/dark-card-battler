@@ -60,12 +60,17 @@ func present(application: StatusApplication) -> bool:
 	var body := get_node("Lines/Body") as Label
 	var applied := get_node("Lines/Applied") as Label
 	var caster := get_node("Lines/Caster") as Label
-	var changed := title.text != next_title or body.text != next_body or applied.text != next_applied or caster.text != next_caster
+	var hint := get_node("Lines/Hint") as Label
+	var show_hint := application != null and application.shows_alt()
+	var changed := title.text != next_title or body.text != next_body or applied.text != next_applied or caster.text != next_caster or hint.visible != show_hint
 	_application = application
 	title.text = next_title
 	body.text = next_body
 	applied.text = next_applied
 	caster.text = next_caster
+	hint.visible = show_hint
+	if not show_hint:
+		_expanded = false
 	_show_source()
 	return changed
 
@@ -81,6 +86,8 @@ func note_hover(hovering: bool) -> void:
 
 
 func set_expanded(expanded: bool) -> void:
+	if _application != null and not _application.shows_alt():
+		expanded = false
 	if _expanded == expanded:
 		return
 	_expanded = expanded
@@ -102,7 +109,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _show_source() -> void:
-	var show := _expanded and _application != null
+	var show := _expanded and _application != null and _application.shows_alt()
 	var applied := get_node_or_null("Lines/Applied") as CanvasItem
 	var caster := get_node_or_null("Lines/Caster") as CanvasItem
 	if applied != null:
