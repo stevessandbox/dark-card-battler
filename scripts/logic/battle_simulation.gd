@@ -91,6 +91,9 @@ const PHALANX_INCOMING_SCALE := 0.85
 # exact. PERSONAL_SPACE must stay smaller than any unit's attack_range, otherwise
 # the push would fight a unit trying to stand in range of its target.
 const PERSONAL_SPACE := 10.0
+## A gap this close to the hold is smaller than a float step can close.
+## Standing there used to leave an ungrouped soldier outside weapon reach for good.
+const HOLD_ARRIVE := 0.01
 const SEPARATION_STRENGTH := 0.5
 const MAX_SEPARATION_PER_TICK := 3.0
 ## Extra pixels past both bodies before a step counts as blocked by a friendly.
@@ -1492,6 +1495,17 @@ func _hold_edge(unit: BattleUnit) -> float:
 	if unit.preferred_distance > 0.0:
 		return minf(unit.preferred_distance, reach)
 	return reach
+
+
+## Closes a leftover that a position step cannot represent. The soldier is then
+## standing on the hold, so the attack check can succeed. A wider gap still walks.
+func _arrive_at_hold(unit: BattleUnit, direction: Vector2, edge_distance: float, hold: float) -> float:
+	var gap := edge_distance - hold
+	if gap <= 0.0 or gap > HOLD_ARRIVE:
+		return edge_distance
+	if direction.length_squared() > 0.0001:
+		_relocate(unit, unit.position + direction * gap)
+	return hold
 
 
 ## Distance that counts as standing in a fight. Ranged units keep their weapon
@@ -3195,6 +3209,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	var direction := offset / distance if distance > 0.0001 else _fallback_direction(unit.id)
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
+	var hold := _hold_edge(unit)
+	edge_distance = _arrive_at_hold(unit, direction, edge_distance, hold)
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
 		return
@@ -3205,7 +3221,6 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 	_tick_charge_anticipation(unit, dt)
 	_advance_charge_pace(unit, edge_distance)
 	_maybe_start_charge(unit, unit.target_id, target_position, edge_distance)
-	var hold := _hold_edge(unit)
 	if unit.leader_id != BattleUnit.NO_TARGET and _slave_holds_ground(unit):
 		if edge_distance <= hold:
 			unit.stuck_time = 0.0
@@ -4606,16 +4621,11 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var direction := offset / distance if distance > 0.0001 else group.facing
 	unit.facing = direction
 	var edge_distance := distance - unit.radius - target_radius
+	var hold := _hold_edge(unit)
+	edge_distance = _arrive_at_hold(unit, direction, edge_distance, hold)
 	if _is_ranged(unit):
 		_update_ranged_soldier(unit, group, direction, edge_distance, dt)
 		return
-	var hold := _hold_edge(unit)
-	# A leftover shorter than the movement snap never closes, so the soldier
-	# would stand just outside range until the enemy stepped in.
-	var gap := edge_distance - hold
-	if gap > 0.0 and gap <= 0.01:
-		_relocate(unit, unit.position + direction * gap)
-		edge_distance = hold
 	_tick_charge_anticipation(unit, dt)
 	_advance_charge_pace(unit, edge_distance)
 	_maybe_start_charge(unit, target_id, target_position, edge_distance)

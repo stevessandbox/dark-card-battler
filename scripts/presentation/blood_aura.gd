@@ -2,13 +2,13 @@ class_name BloodAura
 extends Sprite2D
 ## The Shaman's blood aura, drawn around his feet.
 ##
-## The sheet is 1536×1024, six columns of 256. All 24 cells are the swirl.
-## It loops while he is alive and fades out for the whole Blood Ritual cast.
+## The sheet is 1536×1024, six columns of 256. All 24 cells are the ring.
+## It turns while he is alive and fades out for the whole Blood Ritual cast.
 ## The fade follows ritual_holding and alive every frame, so a death or an
 ## interrupted cast cannot leave it stuck on or off.
 
 
-const SHEET_PATH := "res://assets/animation/blood_aura/blood_aura.png"
+const SHEET_PATH := "res://assets/units/goblin/shaman/source/shaman_aura_original.png"
 const CELL := 256
 const COLUMNS := 6
 const FRAME_COUNT := 24

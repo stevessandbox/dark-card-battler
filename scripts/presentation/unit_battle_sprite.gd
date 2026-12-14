@@ -311,7 +311,8 @@ func _clip_reference(clip_name: StringName) -> float:
 	if clip.loop_from_frame > clip.first_frame and clip.loop_from_frame <= clip.last_frame:
 		frames = clip.last_frame - clip.loop_from_frame + 1
 	var stride := clip.stride_length if clip.stride_length > 0.0 else presentation.stride_length
-	return stride * clip.fps / float(frames)
+	var rate := clip.distance_fps if clip.distance_fps > 0.0 else clip.fps
+	return stride * rate / float(frames)
 
 
 func bind(view: UnitView) -> void:

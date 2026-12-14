@@ -16,6 +16,10 @@ extends Resource
 ## is added to the next frame that is shown, so the clip keeps the same length.
 @export var skipped_frames: PackedInt32Array = PackedInt32Array()
 @export var fps: float = 8.0
+## Frames per second used to match this clip to the distance it travels.
+## Zero uses fps. A lower fps can play a heavier cycle while this rate
+## keeps the stride lock from speeding the pictures back up.
+@export var distance_fps: float = 0.0
 @export var loop: bool = false
 ## 1-based file index where a repeating section starts. Zero keeps the whole clip
 ## on the loop flag above. Frames before this index play once, then the frames

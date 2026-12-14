@@ -45,6 +45,7 @@ func _run() -> void:
 	_test_target_reassessment()
 	_test_target_search_cadence()
 	_test_target_reacquisition()
+	_test_melee_arrival()
 	_test_hit_feedback()
 	_test_miss_feedback()
 	_test_hit_severity()
@@ -1945,6 +1946,68 @@ func _one_soldier(unit_id: StringName, ability: AbilityData, centre: Vector2) ->
 	var unit := sim.add_unit(_unit(unit_id), ability, BattleUnit.Team.FRIENDLY, centre)
 	var group := sim.add_group(formation, Vector2.RIGHT, [unit.id])
 	return {"sim": sim, "unit": unit, "group": group}
+
+
+func _sliver_pair(unit_id: StringName) -> Dictionary:
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := sim.add_unit(_unit(unit_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(1200.0, 400.0))
+	var span := soldier.radius + BattleUnit.DEFAULT_RADIUS + soldier.attack_range
+	var foe := sim.add_unit(_harmless(), null, BattleUnit.Team.ENEMY, Vector2(1200.0 + span, 400.03))
+	return {"sim": sim, "unit": soldier, "foe": foe}
+
+
+func _swing_started(sim: BattleSimulation, unit: BattleUnit, ticks: int) -> bool:
+	var left := ticks
+	while left > 0:
+		sim.tick()
+		if unit.attack_motion_remaining > 0.0:
+			return true
+		left -= 1
+	return false
+
+
+func _test_melee_arrival() -> void:
+	print("--- melee arrival ---")
+	var knight_case := _sliver_pair(&"knight")
+	var knight_battle: BattleSimulation = knight_case["sim"]
+	var knight: BattleUnit = knight_case["unit"]
+	var knight_foe: BattleUnit = knight_case["foe"]
+	var knight_over := knight.position.distance_to(knight_foe.position) - knight.radius - knight_foe.radius - knight.attack_range
+	var knight_swung := _swing_started(knight_battle, knight, 5)
+	_check(
+		"an ungrouped Knight attacks from a fraction of a pixel outside range",
+		knight_over > 0.0 and knight_over < BattleSimulation.HOLD_ARRIVE and knight_swung and knight.target_id == knight_foe.id,
+		"over %.8f motion %.3f target %d" % [knight_over, knight.attack_motion_remaining, knight.target_id]
+	)
+
+	var bug_case := _sliver_pair(&"slimebug")
+	var bug_battle: BattleSimulation = bug_case["sim"]
+	var bug: BattleUnit = bug_case["unit"]
+	var bug_foe: BattleUnit = bug_case["foe"]
+	bug.health = 19
+	bug.flee_used = true
+	var bug_over := bug.position.distance_to(bug_foe.position) - bug.radius - bug_foe.radius - bug.attack_range
+	var bug_swung := _swing_started(bug_battle, bug, 5)
+	_check(
+		"a Slimebug that has finished fleeing attacks from that same sliver",
+		bug_over > 0.0 and bug_over < BattleSimulation.HOLD_ARRIVE and bug_swung and bug.flee_remaining == 0.0 and bug.flee_used and bug.target_id == bug_foe.id,
+		"over %.8f motion %.3f flee %.3f" % [bug_over, bug.attack_motion_remaining, bug.flee_remaining]
+	)
+
+	var switch_case := _sliver_pair(&"knight")
+	var switch_battle: BattleSimulation = switch_case["sim"]
+	var switcher: BattleUnit = switch_case["unit"]
+	var living: BattleUnit = switch_case["foe"]
+	var gone := switch_battle.add_unit(_harmless(), null, BattleUnit.Team.ENEMY, Vector2(200.0, 200.0))
+	gone.health = 0
+	gone.alive = false
+	switcher.target_id = gone.id
+	var switched := _swing_started(switch_battle, switcher, 5)
+	_check(
+		"a dead target is dropped and the next enemy at that sliver is attacked",
+		switched and switcher.target_id == living.id and not gone.alive,
+		"target %d motion %.3f" % [switcher.target_id, switcher.attack_motion_remaining]
+	)
 
 
 func _test_target_reacquisition() -> void:
@@ -5057,7 +5120,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle lasts 768 ticks", sim.tick_count == 768, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 686 ticks", sim.tick_count == 686, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
@@ -15610,8 +15673,15 @@ func _test_justiciar_healing() -> void:
 	var sheet := UnitBattleSprite.presentation_for(&"justiciar")
 	_check(
 		"the Justiciar converts 20 percent of dealt damage and can cast Last Testament once",
-		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 350.0) and is_equal_approx(sheet.clip(&"walk").fps, 60.0 * 29.0 / 105.0 * 0.9) and is_equal_approx(sheet.clip(&"walk").stride_length, 105.0 * 14.0 / 29.0) and is_equal_approx(zeal.move_speed, 54.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.testament_barrier == 150 and is_equal_approx(zeal.testament_cooldown, 60.0) and is_equal_approx(zeal.body_radius, 17.64 * 1.15) and is_equal_approx(sheet.visual_scale, 0.567) and is_equal_approx(sheet.shadow_width, 117.6 * 1.38) and is_equal_approx(sheet.shadow_height, 26.0 * 1.38) and is_equal_approx(sheet.ground_offset, 114.47619) and sheet.clip(&"walk").last_frame == 14 and sheet.clip(&"walk").first_frame == 1 and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and not sheet.clip(&"last_testament").loop and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
+		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 350.0) and is_equal_approx(sheet.clip(&"walk").fps, 60.0 * 29.0 / 105.0 * 0.9 * 0.95) and is_equal_approx(sheet.clip(&"walk").distance_fps, 60.0 * 29.0 / 105.0 * 0.9) and is_equal_approx(sheet.clip(&"walk").stride_length, 105.0 * 14.0 / 29.0) and is_equal_approx(zeal.move_speed, 54.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.testament_barrier == 150 and is_equal_approx(zeal.testament_cooldown, 60.0) and is_equal_approx(zeal.body_radius, 17.64 * 1.15) and is_equal_approx(sheet.visual_scale, 0.567) and is_equal_approx(sheet.shadow_width, 117.6 * 1.38 * 0.93) and is_equal_approx(sheet.shadow_height, 26.0 * 1.38 * 0.93) and is_equal_approx(sheet.ground_offset, 114.47619) and sheet.clip(&"walk").last_frame == 14 and sheet.clip(&"walk").first_frame == 1 and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and not sheet.clip(&"last_testament").loop and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
 	)
+	var walker := UnitBattleSprite.new()
+	walker.presentation = sheet
+	_check(
+		"the Justiciar walk plays five percent slower while his stride still matches his move speed",
+		is_equal_approx(walker.reference_speed(), zeal.move_speed) and is_equal_approx(sheet.clip(&"walk").fps, sheet.clip(&"walk").distance_fps * 0.95) and sheet.clip(&"walk").first_frame == 1 and sheet.clip(&"walk").last_frame == 14 and is_equal_approx(zeal.move_speed, 54.0) and is_equal_approx(sheet.clip(&"attack").fps, 12.0)
+	)
+	walker.free()
 	var swing := sheet.clip(&"attack")
 	var swing_sheet := load(swing.sheet_path) as Texture2D
 	var slash_cell := 6
@@ -17082,9 +17152,10 @@ func _test_blood_frenzy() -> void:
 	aura.follow(shaman, 1.0)
 	var aura_dead := aura.alpha() < 0.05
 	shaman.alive = true
+	var aura_sheet := load(BloodAura.SHEET_PATH) as Texture2D
 	_check(
 		"the blood aura sheet fades out for a ritual cast and fades back when the cast ends",
-		aura_on and aura_off and aura_back and aura_dead and BloodAura.FRAME_COUNT == 24 and BloodAura.COLUMNS == 6 and BloodAura.CELL == 256 and is_equal_approx(aura.scale.x, 1.0) and is_equal_approx(aura.scale.y, 1.0) and aura.position == Vector2.ZERO
+		aura_on and aura_off and aura_back and aura_dead and BloodAura.FRAME_COUNT == 24 and BloodAura.COLUMNS == 6 and BloodAura.CELL == 256 and is_equal_approx(aura.scale.x, 1.0) and is_equal_approx(aura.scale.y, 1.0) and aura.position == Vector2.ZERO and BloodAura.SHEET_PATH.ends_with("shaman_aura_original.png") and aura_sheet != null and aura_sheet.get_width() == 1536 and aura_sheet.get_height() == 1024
 	)
 	aura.queue_free()
 	var second := sim.add_unit(shaman_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 470.0))
