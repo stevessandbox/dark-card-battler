@@ -14,6 +14,10 @@ extends Node2D
 const SCALE := 0.676 * 1.2 * 1.5
 ## Empty rows under the raised spike (cell 0, opaque bottom at y=229).
 const GROUND_PAD := 26.0
+## Opacity of the root where it crosses the target's drawn pixels. Outside that
+## silhouette the original sprite stays fully opaque.
+const OVERLAP_ALPHA := 0.375
+const _THROUGH := preload("res://scripts/presentation/root_through.gdshader")
 ## Y-sorted soldier layer. Used when a target view is not available.
 var sort_root: Node2D
 ## Target id to the unit view that should hide this root behind its own body.
@@ -23,6 +27,13 @@ var unit_host: Callable = Callable()
 
 var _cells: Array[AtlasTexture] = []
 var _anchors: Dictionary = {}
+var _veils: Dictionary = {}
+
+
+func _init() -> void:
+	# Unit views advance their frame at the default priority. Sampling after that
+	# keeps the mask on the sprite that is about to be drawn.
+	process_priority = 10
 
 
 func root_count() -> int:
@@ -36,6 +47,16 @@ func effect_for(root_id: int) -> Sprite2D:
 	if anchor == null:
 		return null
 	return anchor.get_node_or_null("Root") as Sprite2D
+
+
+## Same cell as the rear root, drawn only through the target's silhouette.
+func veil_for(root_id: int) -> Sprite2D:
+	if not _veils.has(root_id):
+		return null
+	var anchor := _veils[root_id] as Node2D
+	if anchor == null or not is_instance_valid(anchor):
+		return null
+	return anchor.get_node_or_null("RootVeil") as Sprite2D
 
 
 ## Centre of the sprite in the host parent's space. The painted base is one foot_drop below it.
@@ -69,7 +90,8 @@ static func foot_drop() -> float:
 ## the target's feet. The anchor is parented under that unit, just before the
 ## body, so the whole spike stays behind its own target and in that unit's
 ## y-sort slot. A lower z index would draw the spike behind every soldier,
-## including ones standing farther from the camera.
+## including ones standing farther from the camera. Where the target's current
+## frame is opaque, the same cell is drawn again at OVERLAP_ALPHA.
 func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 	var projection := ground if ground != null else BattlefieldProjection.new()
 	_ensure_cells()
@@ -95,7 +117,9 @@ func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 			anchor.show_behind_parent = body == null
 			if body != null and anchor.get_index() > body.get_index():
 				host.move_child(anchor, body.get_index())
+			_place_veil(root.id, host, body, sprite)
 		else:
+			_hide_veil(root.id)
 			anchor.position = projection.project(root.position)
 			anchor.z_index = UnitView.Z_ALIVE
 			anchor.z_as_relative = true
@@ -107,6 +131,22 @@ func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 		if living.has(root_id):
 			continue
 		_drop(root_id)
+
+
+func _process(_delta: float) -> void:
+	for root_id in _veils.keys():
+		var veil := veil_for(int(root_id))
+		if veil == null or not veil.visible:
+			continue
+		var anchor := veil.get_parent() as Node2D
+		if anchor == null:
+			continue
+		var host := anchor.get_parent() as Node2D
+		var rear := effect_for(int(root_id))
+		if host == null or rear == null:
+			continue
+		var body := host.get_node_or_null("UnitSprite") as Node2D
+		_sync_veil(veil, body, rear)
 
 
 func _ensure_cells() -> void:
@@ -166,7 +206,108 @@ func _ensure(root_id: int) -> Sprite2D:
 	return sprite
 
 
+func _place_veil(root_id: int, host: Node2D, body: Node2D, rear: Sprite2D) -> void:
+	if not (body is AnimatedSprite2D):
+		_hide_veil(root_id)
+		return
+	var veil := _ensure_veil(root_id)
+	var anchor := veil.get_parent() as Node2D
+	_attach(anchor, host)
+	anchor.visible = true
+	anchor.position = Vector2.ZERO
+	anchor.z_index = 0
+	anchor.z_as_relative = true
+	anchor.show_behind_parent = false
+	var slot := body.get_index() + 1
+	if anchor.get_index() < body.get_index():
+		slot = body.get_index()
+	slot = clampi(slot, 0, host.get_child_count() - 1)
+	if anchor.get_index() != slot:
+		host.move_child(anchor, slot)
+	_sync_veil(veil, body, rear)
+
+
+func _sync_veil(veil: Sprite2D, body: Node2D, rear: Sprite2D) -> void:
+	var frame := _frame_texture(body as AnimatedSprite2D)
+	if frame == null or rear == null:
+		veil.visible = false
+		return
+	veil.visible = true
+	veil.texture = rear.texture
+	veil.scale = rear.scale
+	veil.position = rear.position
+	veil.modulate = Color.WHITE
+	var mat := veil.material as ShaderMaterial
+	var atlas := frame
+	var region := Rect2(Vector2.ZERO, frame.get_size())
+	if frame is AtlasTexture:
+		var cut := frame as AtlasTexture
+		atlas = cut.atlas
+		region = cut.region
+	var sprite := body as AnimatedSprite2D
+	var inv := sprite.get_global_transform().affine_inverse()
+	mat.set_shader_parameter("silhouette", atlas)
+	mat.set_shader_parameter("atlas_size", atlas.get_size())
+	mat.set_shader_parameter("region", Vector4(region.position.x, region.position.y, region.size.x, region.size.y))
+	mat.set_shader_parameter("inv_x", inv.x)
+	mat.set_shader_parameter("inv_y", inv.y)
+	mat.set_shader_parameter("inv_origin", inv.origin)
+	mat.set_shader_parameter("sprite_offset", sprite.offset)
+	mat.set_shader_parameter("flip", 1.0 if sprite.flip_h else 0.0)
+	mat.set_shader_parameter("overlap", OVERLAP_ALPHA)
+
+
+func _frame_texture(body: AnimatedSprite2D) -> Texture2D:
+	if body == null or body.sprite_frames == null:
+		return null
+	var anim := body.animation
+	if anim == &"" or not body.sprite_frames.has_animation(anim):
+		return null
+	var count := body.sprite_frames.get_frame_count(anim)
+	if count <= 0:
+		return null
+	return body.sprite_frames.get_frame_texture(anim, clampi(body.frame, 0, count - 1))
+
+
+func _ensure_veil(root_id: int) -> Sprite2D:
+	if _veils.has(root_id):
+		var stored: Variant = _veils[root_id]
+		if is_instance_valid(stored):
+			return (stored as Node2D).get_node("RootVeil") as Sprite2D
+		_veils.erase(root_id)
+	var anchor := Node2D.new()
+	anchor.name = "RootVeilAnchor%d" % root_id
+	anchor.z_as_relative = true
+	anchor.visible = false
+	var sprite := Sprite2D.new()
+	sprite.name = "RootVeil"
+	sprite.centered = true
+	sprite.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	sprite.scale = Vector2(SCALE, SCALE)
+	var mat := ShaderMaterial.new()
+	mat.shader = _THROUGH
+	sprite.material = mat
+	anchor.add_child(sprite)
+	_veils[root_id] = anchor
+	return sprite
+
+
+func _hide_veil(root_id: int) -> void:
+	var veil := veil_for(root_id)
+	if veil == null:
+		return
+	veil.visible = false
+	var anchor := veil.get_parent() as Node2D
+	if anchor != null:
+		anchor.visible = false
+
+
 func _drop(root_id: int) -> void:
+	if _veils.has(root_id):
+		var veil_node: Variant = _veils[root_id]
+		_veils.erase(root_id)
+		if is_instance_valid(veil_node):
+			(veil_node as Node).free()
 	if not _anchors.has(root_id):
 		return
 	var stored: Variant = _anchors[root_id]

@@ -16357,6 +16357,57 @@ func _test_blood_ritual() -> void:
 	root_view.present([], ground)
 	var cleaned: bool = root_view.root_count() == 0 and near_host.get_node_or_null("RootAnchor3") == null and far_host.get_node_or_null("RootAnchor4") == null
 	_check("each root draws the full cell behind only its own target", behind and cleaned)
+	var veil_field := BattleSimulation.new(BattleSetup.ARENA)
+	var veil_knight := veil_field.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(480.0, 360.0))
+	var veil_bug := veil_field.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 520.0))
+	var knight_view: UnitView = scene.instantiate()
+	var bug_view: UnitView = scene.instantiate()
+	root_soldiers.add_child(knight_view)
+	root_soldiers.add_child(bug_view)
+	knight_view.set_process(false)
+	bug_view.set_process(false)
+	knight_view.setup(veil_knight)
+	bug_view.setup(veil_bug)
+	var knight_body := knight_view.get_node("UnitSprite") as UnitBattleSprite
+	var bug_body := bug_view.get_node("UnitSprite") as UnitBattleSprite
+	knight_body.flip_h = true
+	bug_body.flip_h = false
+	var knight_root := BloodRoot.new()
+	knight_root.id = 9
+	knight_root.target_id = veil_knight.id
+	knight_root.elapsed = BloodRoot.ERUPT_SECONDS
+	var bug_root := BloodRoot.new()
+	bug_root.id = 10
+	bug_root.target_id = veil_bug.id
+	root_view.unit_hosts[veil_knight.id] = knight_view
+	root_view.unit_hosts[veil_bug.id] = bug_view
+	root_view.present([knight_root, bug_root], ground)
+	var knight_rear := root_view.effect_for(9)
+	var bug_rear := root_view.effect_for(10)
+	var knight_veil := root_view.veil_for(9)
+	var bug_veil := root_view.veil_for(10)
+	var knight_mat := knight_veil.material as ShaderMaterial if knight_veil != null else null
+	var bug_mat := bug_veil.material as ShaderMaterial if bug_veil != null else null
+	var knight_frame := knight_body.sprite_frames.get_frame_texture(knight_body.animation, knight_body.frame)
+	var bug_frame := bug_body.sprite_frames.get_frame_texture(bug_body.animation, bug_body.frame)
+	var knight_atlas: Texture2D = knight_frame
+	var bug_atlas: Texture2D = bug_frame
+	var knight_region := Rect2(Vector2.ZERO, knight_frame.get_size())
+	if knight_frame is AtlasTexture:
+		knight_atlas = (knight_frame as AtlasTexture).atlas
+		knight_region = (knight_frame as AtlasTexture).region
+	if bug_frame is AtlasTexture:
+		bug_atlas = (bug_frame as AtlasTexture).atlas
+	var knight_inv := knight_body.get_global_transform().affine_inverse()
+	var knight_region_param: Vector4 = knight_mat.get_shader_parameter("region") if knight_mat != null else Vector4.ZERO
+	var knight_inv_x: Vector2 = knight_mat.get_shader_parameter("inv_x") if knight_mat != null else Vector2.ZERO
+	var knight_inv_origin: Vector2 = knight_mat.get_shader_parameter("inv_origin") if knight_mat != null else Vector2.ZERO
+	var through: bool = knight_rear != null and bug_rear != null and knight_veil != null and bug_veil != null and knight_mat != null and bug_mat != null and knight_mat != bug_mat and knight_rear.material == null and bug_rear.material == null and knight_rear.modulate.is_equal_approx(Color.WHITE) and knight_veil.texture == knight_rear.texture and bug_veil.texture == bug_rear.texture and knight_veil.texture != bug_veil.texture and knight_veil.scale.is_equal_approx(knight_rear.scale) and bug_veil.scale.is_equal_approx(bug_rear.scale) and knight_veil.position.is_equal_approx(knight_rear.position) and bug_veil.position.is_equal_approx(bug_rear.position) and knight_veil.modulate.is_equal_approx(Color.WHITE) and is_equal_approx(float(knight_mat.get_shader_parameter("overlap")), BloodRootView.OVERLAP_ALPHA) and BloodRootView.OVERLAP_ALPHA > 0.35 and BloodRootView.OVERLAP_ALPHA < 0.40 and is_equal_approx(float(knight_mat.get_shader_parameter("flip")), 1.0) and is_equal_approx(float(bug_mat.get_shader_parameter("flip")), 0.0) and knight_mat.get_shader_parameter("silhouette") == knight_atlas and bug_mat.get_shader_parameter("silhouette") == bug_atlas and knight_atlas != bug_atlas and is_equal_approx(knight_region_param.x, knight_region.position.x) and is_equal_approx(knight_region_param.z, knight_region.size.x) and knight_inv_x.is_equal_approx(knight_inv.x) and knight_inv_origin.is_equal_approx(knight_inv.origin) and knight_rear.get_parent().get_index() < knight_body.get_index() and knight_veil.get_parent().get_index() > knight_body.get_index() and bug_veil.get_parent().get_parent() == bug_view and knight_veil.get_parent().z_index == 0 and bug_veil.get_parent().z_index == 0 and knight_veil.get_parent().z_as_relative and bug_veil.get_parent().z_as_relative
+	root_view.present([], ground)
+	var veils_gone: bool = root_view.veil_for(9) == null and root_view.veil_for(10) == null and knight_view.get_node_or_null("RootVeilAnchor9") == null and bug_view.get_node_or_null("RootVeilAnchor10") == null and knight_view.get_node_or_null("RootAnchor9") == null
+	_check("each root shows through only its own target's silhouette", through and veils_gone)
+	knight_view.queue_free()
+	bug_view.queue_free()
 	view.queue_free()
 	root_view.queue_free()
 	root_soldiers.queue_free()
