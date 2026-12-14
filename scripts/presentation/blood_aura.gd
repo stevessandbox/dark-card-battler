@@ -13,7 +13,8 @@ const CELL := 256
 const COLUMNS := 6
 const FRAME_COUNT := 24
 const PLAYBACK_FPS := 12.0
-const DRAWN_SCALE := 0.36
+## Full cell. The sheet is inspected at this size before any later shrink.
+const DRAWN_SCALE := 1.0
 const PEAK_ALPHA := 0.82
 const FADE_SECONDS := 0.35
 
@@ -26,7 +27,7 @@ func _ready() -> void:
 	centered = true
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	z_index = -1
-	position = Vector2(0.0, -16.0)
+	position = Vector2.ZERO
 	scale = Vector2(DRAWN_SCALE, DRAWN_SCALE)
 	_atlas = AtlasTexture.new()
 	_atlas.atlas = load(SHEET_PATH) as Texture2D

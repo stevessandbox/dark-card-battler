@@ -38,6 +38,12 @@ const CHARM_LINE := 14.0
 ## Space between the Charm line and the bottom of the charge symbol.
 ## 7px keeps that 18px symbol on its existing centre.
 const OVERHEAD_GAP := 7.0
+## Status pictures sit this far above the top of the health bar.
+const STATUS_BAR_GAP := 8.0
+## Side gap when more than one status picture is showing.
+const STATUS_MARK_GAP := 6.0
+## Burning and Poisoning already occupy the 8px band. Picture marks step over them.
+const STATUS_STACK_LIFT := 22.0
 ## The charge target used to draw a small gold symbol. The animated victim
 ## indicator now uses the same commitment, so the gold symbol is not painted.
 
@@ -325,27 +331,43 @@ func _follow_mark(mark, node_name: String, path: String, application: StatusAppl
 	return mark
 
 
-## Golden orb while Last Testament's barrier is up. Hidden the moment it ends.
+## Golden orb while Last Testament's barrier is up. The tooltip leaves with it.
 func _sync_testament_mark() -> void:
-	var warded := _unit != null and _unit.testament_warded()
-	if not warded:
-		if _testament_mark != null:
-			_testament_mark.visible = false
+	var application: StatusApplication = null
+	if _unit != null and _unit.testament_warded():
+		var caster := ""
+		if _unit.data != null:
+			caster = _unit.data.display_name
+		application = StatusApplication.make_testament(_unit.testament_barrier, _unit.testament_barrier_max, _unit.testament_remaining, caster)
+	_testament_mark = _follow_mark(_testament_mark, "TestamentMark", TESTAMENT_MARK_PATH, application, 0, TESTAMENT_MARK_SCALE)
+
+
+## Centres every visible picture mark as one row, 8px above the health bar.
+## A Burning or Poisoning row already uses that band, so the pictures step above it.
+func _layout_status_marks() -> void:
+	var row: Array = []
+	for mark in [_bribe_mark, _frenzy_mark, _testament_mark]:
+		if mark != null and is_instance_valid(mark) and mark.visible:
+			row.append(mark)
+	if row.is_empty():
 		return
-	if _testament_mark == null or not is_instance_valid(_testament_mark):
-		_testament_mark = Sprite2D.new()
-		_testament_mark.name = "TestamentMark"
-		_testament_mark.centered = true
-		_testament_mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
-		_testament_mark.texture = load(TESTAMENT_MARK_PATH) as Texture2D
-		_testament_mark.scale = Vector2(TESTAMENT_MARK_SCALE, TESTAMENT_MARK_SCALE)
-		_testament_mark.z_index = 3
-		add_child(_testament_mark)
-	_testament_mark.visible = true
-	var height := TESTAMENT_MARK_SCALE * 1254.0
-	if _testament_mark.texture != null:
-		height = _testament_mark.texture.get_height() * TESTAMENT_MARK_SCALE
-	_testament_mark.position = overhead_mark_center(body_crown(), height)
+	var lift := 0.0
+	if _status_icons != null and _status_icons.icon_count() > 0:
+		lift = STATUS_STACK_LIFT
+	var widths: Array[float] = []
+	var total := 0.0
+	for mark in row:
+		var width := float(mark.drawn_width())
+		widths.append(width)
+		total += width
+	if row.size() > 1:
+		total += STATUS_MARK_GAP * float(row.size() - 1)
+	var cursor := -total * 0.5
+	for index in row.size():
+		var mark = row[index]
+		var center := status_mark_center(body_crown(), float(mark.drawn_height()))
+		mark.position = center + Vector2(cursor + widths[index] * 0.5, -lift)
+		cursor += widths[index] + STATUS_MARK_GAP
 
 
 ## The poison token last painted. Tests use it to confirm a redraw.
@@ -418,12 +440,13 @@ func play_shove_reaction(direction: Vector2) -> void:
 	_sprite.play_impact()
 
 
-func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
-	if _unit != null and _unit.testament_casting():
+func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY, absorbed: bool = false) -> void:
+	# The activation pose keeps the body. A swallowed hit still prints ABSORB.
+	if _unit != null and _unit.testament_casting() and not absorbed:
 		return
 	# An active hit clip owns the body. Another blow only adds its number.
 	# A killing blow leaves the body for the death clip.
-	var living := _unit != null and _unit.health > 0
+	var living := _unit != null and _unit.health > 0 and not (_unit.testament_casting() and absorbed)
 	if living and _sprite != null and _sprite.is_hit_reacting():
 		pass
 	elif living and _plays_significant_clip(impact) and not _unit.testament_casting():
@@ -435,12 +458,23 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 		_jolt_remaining = JOLT_DURATION
 		_apply_visual_jolt()
 	if _floater != null:
-		_floater.spawn(amount, is_critical)
+		if absorbed:
+			_floater.spawn_absorb(amount)
+		else:
+			_floater.spawn(amount, is_critical)
 	_place_floater()
 	queue_redraw()
 
 
 ## A direct attack failed its hit check. No jolt and no hit clip.
+## Green +N for Divine Healing. Zero is still shown, as +0.
+func show_heal(amount: int) -> void:
+	if _floater != null:
+		_floater.spawn_heal(amount)
+	_place_floater()
+	queue_redraw()
+
+
 func show_miss() -> void:
 	if _floater != null:
 		_floater.spawn_miss()
@@ -545,6 +579,7 @@ func _process(delta: float) -> void:
 	_sync_blind_indicator(delta)
 	_sync_status_marks()
 	_sync_testament_mark()
+	_layout_status_marks()
 
 	if _sprite != null:
 		if _sprite.is_striking() and _unit.flee_remaining > 0.0:
@@ -688,6 +723,12 @@ func _charge_committed() -> bool:
 static func overhead_mark_center(crown: float, mark_height: float) -> Vector2:
 	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
 	return Vector2(0.0, bar_top - CHARM_LINE - OVERHEAD_GAP - mark_height * 0.5)
+
+
+## Centre of a status picture whose bottom sits STATUS_BAR_GAP above the health bar.
+static func status_mark_center(crown: float, mark_height: float) -> Vector2:
+	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
+	return Vector2(0.0, bar_top - STATUS_BAR_GAP - mark_height * 0.5)
 
 
 ## Records whether this body is the committed charge target. The picture is the

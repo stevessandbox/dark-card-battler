@@ -18,9 +18,9 @@ const SCALE := 0.1
 const STEP := 12.0
 ## Opaque pixels reach about this far below the cell centre.
 const CONTENT_BELOW := 80.0
-## Space from the top of the soldier to the opaque bottom of the row.
-## Tall enough to clear the head and the health bar without sitting on either.
-const HEAD_CLEARANCE := 32.0
+## Opaque bottom of the row. The health bar's top is 10px above the crown,
+## so 18px leaves the icons 8px above that bar.
+const HEAD_CLEARANCE := 18.0
 ## Gap between the icon cell and its tooltip, in screen pixels. Matches the Blind eye.
 const TIP_GAP := 10.0
 

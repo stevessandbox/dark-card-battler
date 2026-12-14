@@ -36,7 +36,7 @@ func follow(application: StatusApplication, crown: float, slot: int) -> void:
 		return
 	visible = true
 	var height := _sheet.y * _drawn_scale
-	position = UnitView.overhead_mark_center(crown, height) + Vector2(float(slot) * 22.0, 0.0)
+	position = UnitView.status_mark_center(crown, height) + Vector2(float(slot) * 22.0, 0.0)
 	if tip != null and tip.present(application) and tip.visible:
 		_place_tooltip()
 		_fit_hover()
@@ -116,6 +116,14 @@ func _restore_hover() -> void:
 	var sheet := _sheet_rect()
 	hover.position = sheet.position
 	hover.size = sheet.size
+
+
+func drawn_width() -> float:
+	return _sheet.x * _drawn_scale
+
+
+func drawn_height() -> float:
+	return _sheet.y * _drawn_scale
 
 
 func _sheet_rect() -> Rect2:

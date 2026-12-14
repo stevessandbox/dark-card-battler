@@ -5743,7 +5743,7 @@ func _test_body_and_standoff() -> void:
 			if not is_equal_approx(data.body_radius, 28.0):
 				shipped_radius = false
 		elif data.id == &"justiciar":
-			if not is_equal_approx(data.body_radius, 14.7):
+			if not is_equal_approx(data.body_radius, 17.64 * 1.15):
 				shipped_radius = false
 		elif not is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS):
 			shipped_radius = false
@@ -9292,7 +9292,7 @@ func _test_human_stunned() -> void:
 		UnitBattleSprite.presentation_for(&"slave"),
 	]
 	var goblin_ok := _stunned_ranges_match(goblin_sheets, [3, 5, 2, 1, 7, 4, 4], [6, 11, 7, 17, 15, 13, 12], [5, 5, 5, 5, 5, 5, 5], [1280, 1280, 1280, 1280, 1280, 1280, 1280], [1024, 1024, 1024, 1024, 1024, 1024, 1024], [8.0, 8.0, 8.0, 8.0, 8.0, 8.0, 8.0])
-	var goblin_kept := is_equal_approx(goblin_sheets[0].visual_scale, 0.36) and is_equal_approx(goblin_sheets[0].ground_offset, 107.0) and is_equal_approx(goblin_sheets[1].visual_scale, 0.414) and is_equal_approx(goblin_sheets[3].visual_scale, 0.56) and is_equal_approx(goblin_sheets[3].ground_offset, 114.0) and goblin_sheets[3].mirror_artwork and is_equal_approx(goblin_sheets[5].visual_scale, 0.55) and is_equal_approx(goblin_sheets[5].ground_offset, 124.0) and goblin_sheets[5].clip(&"invocation").release_frame == 27
+	var goblin_kept := is_equal_approx(goblin_sheets[0].visual_scale, 0.36) and is_equal_approx(goblin_sheets[0].ground_offset, 107.0) and is_equal_approx(goblin_sheets[1].visual_scale, 0.414) and is_equal_approx(goblin_sheets[3].visual_scale, 0.56) and is_equal_approx(goblin_sheets[3].ground_offset, 114.0) and goblin_sheets[3].mirror_artwork and is_equal_approx(goblin_sheets[5].visual_scale, 0.55) and is_equal_approx(goblin_sheets[5].ground_offset, 124.0 - 5.0 / 0.55) and goblin_sheets[5].clip(&"invocation").release_frame == 27
 	_check(
 		"goblin stunned clips loop from their own sheets",
 		goblin_ok and goblin_kept
@@ -13075,7 +13075,7 @@ func _test_status_icons() -> void:
 	var crown := view.body_crown()
 	var bar_top := -crown - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
 	var visual_bottom := places[0].y + icons.CONTENT_BELOW * icons.SCALE
-	var overhead := places[0].y < -crown and is_equal_approx(visual_bottom, -crown - icons.HEAD_CLEARANCE) and is_equal_approx(places[0].y, icons.row_center_y(crown)) and visual_bottom < bar_top - 12.0
+	var overhead := places[0].y < -crown and is_equal_approx(visual_bottom, -crown - icons.HEAD_CLEARANCE) and is_equal_approx(places[0].y, icons.row_center_y(crown)) and is_equal_approx(bar_top - visual_bottom, 8.0)
 	soldier.attack_speed_bonus = 0.2
 	soldier.charm_remaining = 4.0
 	view._process(0.0)
@@ -15567,7 +15567,7 @@ func _test_justiciar_healing() -> void:
 	var sheet := UnitBattleSprite.presentation_for(&"justiciar")
 	_check(
 		"the Justiciar converts 20 percent of dealt damage and can cast Last Testament once",
-		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 350.0) and is_equal_approx(sheet.clip(&"walk").fps, 60.0 * 29.0 / 105.0) and is_equal_approx(sheet.clip(&"walk").stride_length, 105.0 * 14.0 / 29.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.testament_barrier == 150 and is_equal_approx(zeal.testament_cooldown, 60.0) and is_equal_approx(zeal.body_radius, 14.7) and is_equal_approx(sheet.visual_scale, 0.525) and is_equal_approx(sheet.ground_offset, 114.47619) and sheet.clip(&"walk").last_frame == 14 and sheet.clip(&"walk").first_frame == 1 and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and not sheet.clip(&"last_testament").loop and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
+		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 350.0) and is_equal_approx(sheet.clip(&"walk").fps, 60.0 * 29.0 / 105.0 * 0.9) and is_equal_approx(sheet.clip(&"walk").stride_length, 105.0 * 14.0 / 29.0) and is_equal_approx(zeal.move_speed, 54.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.testament_barrier == 150 and is_equal_approx(zeal.testament_cooldown, 60.0) and is_equal_approx(zeal.body_radius, 17.64 * 1.15) and is_equal_approx(sheet.visual_scale, 0.567) and is_equal_approx(sheet.shadow_width, 117.6 * 1.38) and is_equal_approx(sheet.shadow_height, 26.0 * 1.38) and is_equal_approx(sheet.ground_offset, 114.47619) and sheet.clip(&"walk").last_frame == 14 and sheet.clip(&"walk").first_frame == 1 and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and not sheet.clip(&"last_testament").loop and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -15643,6 +15643,10 @@ func _test_justiciar_healing() -> void:
 	reach.heal_flashed.connect(func(unit_id: int) -> void:
 		flashed.append(unit_id)
 	)
+	var numbered: Array[String] = []
+	reach.heal_numbered.connect(func(unit_id: int, amount: int) -> void:
+		numbered.append("%d:%d" % [unit_id, amount])
+	)
 	var reach_given := reach.share_healing(reach_priest, 30)
 	var flashed_inside := flashed.has(reach_inside.id)
 	var flashed_full := flashed.has(reach_full.id)
@@ -15650,7 +15654,7 @@ func _test_justiciar_healing() -> void:
 	var flashed_self := flashed.has(reach_priest.id)
 	_check(
 		"Divine Healing flashes every ally inside 350px and restores health only to the wounded",
-		reach_inside.position.distance_to(reach_priest.position) > 220.0 and reach_inside.position.distance_to(reach_priest.position) <= 350.0 and reach_outside.position.distance_to(reach_priest.position) > 350.0 and reach_given == 6 and reach_inside.health == reach_inside.max_health - 6 and reach_full.health == reach_full.max_health and reach_outside.health == reach_outside.max_health - 12 and flashed_inside and flashed_full and not flashed_outside and not flashed_self
+		reach_inside.position.distance_to(reach_priest.position) > 220.0 and reach_inside.position.distance_to(reach_priest.position) <= 350.0 and reach_outside.position.distance_to(reach_priest.position) > 350.0 and reach_given == 6 and reach_inside.health == reach_inside.max_health - 6 and reach_full.health == reach_full.max_health and reach_outside.health == reach_outside.max_health - 12 and flashed_inside and flashed_full and not flashed_outside and not flashed_self and numbered.has("%d:6" % reach_inside.id) and numbered.has("%d:0" % reach_full.id) and numbered.size() == 2
 	)
 
 	var vow := BattleSimulation.new(BattleSetup.ARENA)
@@ -15707,18 +15711,86 @@ func _test_justiciar_healing() -> void:
 	var raised := doomed.testament_warded() and doomed.health == 20 and doomed.testament_barrier == 150
 	interrupted.inflict_damage(doomed, 149, bully.id)
 	var almost := doomed.alive and doomed.health == 20 and doomed.testament_barrier == 1
+	var break_view := UnitView.new()
+	root.add_child(break_view)
+	break_view.setup(doomed)
+	var break_texts: Array[String] = []
+	interrupted.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id != doomed.id:
+			return
+		if doomed.testament_warded():
+			break_view.play_hit(amount, false, impact, true)
+		elif doomed.testament_break_hit:
+			break_view.play_hit(0, false, impact)
+		else:
+			break_view.play_hit(amount, false, impact)
+		var floater := break_view.get_node_or_null("DamageFloater") as DamageFloater
+		if floater != null:
+			break_texts = []
+			for shown in floater.texts():
+				break_texts.append(shown)
+	)
+	var soak := BattleSimulation.new(BattleSetup.ARENA)
+	var guarded := soak.add_unit(zeal, _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 200.0))
+	guarded.health = 20
+	guarded.move_speed = 0.0
+	soak.tick()
+	var soak_view := UnitView.new()
+	root.add_child(soak_view)
+	soak_view.setup(guarded)
+	var heard := {"melee": "", "ranged": "", "blast": ""}
+	soak.unit_damaged.connect(func(unit_id: int, amount: int, _attacker_id: int, impact: int) -> void:
+		if unit_id != guarded.id or not guarded.testament_warded():
+			return
+		soak_view.play_hit(amount, false, impact, true)
+		var floater := soak_view.get_node_or_null("DamageFloater") as DamageFloater
+		if floater == null or floater.texts().is_empty():
+			return
+		var latest := String(floater.texts()[floater.texts().size() - 1])
+		if String(heard["melee"]) == "":
+			heard["melee"] = latest
+		elif String(heard["ranged"]) == "":
+			heard["ranged"] = latest
+		else:
+			heard["blast"] = latest
+	)
+	guarded.testament_pose = 0.0
+	var health_before := guarded.health
+	soak.inflict_damage(guarded, 18, bully.id)
+	soak.inflict_damage(guarded, 7, BattleUnit.NO_TARGET)
+	soak.inflict_damage(guarded, 11, BattleUnit.NO_TARGET, BattleSimulation.Impact.SIGNIFICANT)
+	var soaked := guarded.alive and guarded.health == health_before and guarded.testament_barrier == 150 - 36 and String(heard["melee"]) == "ABSORB (18)" and String(heard["ranged"]) == "ABSORB (7)" and String(heard["blast"]) == "ABSORB (11)"
 	interrupted.inflict_damage(doomed, 80, bully.id, BattleSimulation.Impact.SIGNIFICANT)
+	var break_floater := break_view.get_node_or_null("DamageFloater") as DamageFloater
+	var break_note := {"plain": false}
+	if break_floater != null:
+		for break_line in break_floater.texts():
+			if break_line == "80" or String(break_line).begins_with("ABSORB"):
+				break_note["plain"] = true
 	_check(
 		"breaking the barrier kills the Justiciar and does not leave the extra damage on his health",
-		raised and almost and not doomed.alive and doomed.health == 0 and doomed.testament_barrier == 0,
-		"raised %s almost %s alive %s hp %d barrier %d" % [raised, almost, doomed.alive, doomed.health, doomed.testament_barrier]
+		raised and almost and not doomed.alive and doomed.health == 0 and doomed.testament_barrier == 0 and soaked and not bool(break_note["plain"]),
+		"raised %s almost %s alive %s hp %d barrier %d soaked %s texts %s" % [raised, almost, doomed.alive, doomed.health, doomed.testament_barrier, soaked, break_texts]
 	)
 	var ward_view := UnitView.new()
 	root.add_child(ward_view)
 	ward_view.setup(brother)
 	ward_view._process(0.0)
 	var orb := ward_view.get_node_or_null("TestamentMark") as Sprite2D
-	var orb_up := brother.testament_warded() and orb != null and orb.visible and is_equal_approx(orb.scale.x, UnitView.TESTAMENT_MARK_SCALE) and is_equal_approx(orb.scale.y, orb.scale.x) and is_zero_approx(orb.position.x) and orb.texture != null and orb.texture.resource_path.ends_with("last_testament_indicator.png")
+	var ward_tip: StatusTooltip = (orb.get_node_or_null("Tooltip") if orb != null else null) as StatusTooltip
+	var ward_title := ""
+	var ward_body := ""
+	var ward_applied := ""
+	if ward_tip != null:
+		ward_title = (ward_tip.get_node("Lines/Title") as Label).text
+		ward_body = (ward_tip.get_node("Lines/Body") as Label).text
+		ward_applied = (ward_tip.get_node("Lines/Applied") as Label).text
+	var orb_bottom := 0.0
+	var orb_bar := 0.0
+	if orb != null and orb.texture != null:
+		orb_bottom = orb.position.y + float(orb.texture.get_height()) * orb.scale.y * 0.5
+		orb_bar = -ward_view.body_crown() - UnitView.BAR_GAP - UnitView.BAR_SIZE.y
+	var orb_up := brother.testament_warded() and orb != null and orb.visible and is_equal_approx(orb.scale.x, UnitView.TESTAMENT_MARK_SCALE) and is_equal_approx(orb.scale.y, orb.scale.x) and is_zero_approx(orb.position.x) and orb.texture != null and orb.texture.resource_path.ends_with("last_testament_indicator.png") and ward_title == "Last Testament" and ward_body.contains("absorbs incoming damage") and ward_body.contains("full health") and ward_body.contains("Barrier: 150/150") and ward_applied == "Applied by: Last Testament" and is_equal_approx(orb_bottom, orb_bar - UnitView.STATUS_BAR_GAP)
 	brother.testament_barrier = 0
 	ward_view._process(0.0)
 	var orb_down := not brother.testament_warded() and orb != null and not orb.visible
@@ -16959,7 +17031,7 @@ func _test_blood_frenzy() -> void:
 	shaman.alive = true
 	_check(
 		"the blood aura sheet fades out for a ritual cast and fades back when the cast ends",
-		aura_on and aura_off and aura_back and aura_dead and BloodAura.FRAME_COUNT == 24 and BloodAura.COLUMNS == 6 and BloodAura.CELL == 256
+		aura_on and aura_off and aura_back and aura_dead and BloodAura.FRAME_COUNT == 24 and BloodAura.COLUMNS == 6 and BloodAura.CELL == 256 and is_equal_approx(aura.scale.x, 1.0) and is_equal_approx(aura.scale.y, 1.0) and aura.position == Vector2.ZERO
 	)
 	aura.queue_free()
 	var second := sim.add_unit(shaman_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 470.0))
@@ -17032,7 +17104,7 @@ func _test_blood_rain() -> void:
 	)
 	_check(
 		"the Shaman is a Goblin who invokes Blood Rain and is not recruitable",
-		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 29 and cast.release_frame == 27 and cast.sheet_columns == 6 and cast.sheet_frame_size == 256 and cast.sheet_path.ends_with("shaman_invocation_original.png") and is_equal_approx(cast.fps, 12.0) and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 26.0 / 12.0) and is_equal_approx(UnitBattleSprite.invocation_clip_seconds(&"shaman"), 29.0 / 12.0) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
+		data != null and data.display_name == "Goblin Shaman" and data.family_id == &"goblin_infantry" and data.ability_ids[0] == &"strike" and data.signature_ability == ability and not fresh.is_available(&"shaman") and UnitEvolution.recipes_for(_content, &"shaman").is_empty() and cast != null and cast.last_frame == 29 and cast.release_frame == 27 and cast.sheet_columns == 6 and cast.sheet_frame_size == 256 and cast.sheet_path.ends_with("shaman_invocation_original.png") and is_equal_approx(cast.fps, 12.0) and is_equal_approx(UnitBattleSprite.invocation_release_seconds(&"shaman"), 26.0 / 12.0) and is_equal_approx(UnitBattleSprite.invocation_clip_seconds(&"shaman"), 29.0 / 12.0) and UnitBattleSprite.invocation_release_seconds(&"shaman") < UnitBattleSprite.invocation_clip_seconds(&"shaman") and gait != null and gait.first_frame == 6 and gait.last_frame == 21 and is_equal_approx(gait.fps, 9.0) and gait.loop and is_equal_approx(invocation.visual_scale, 0.55) and is_equal_approx(invocation.ground_offset, 124.0 - 5.0 / 0.55) and is_equal_approx(invocation.stride_length, 70.0) and death_clip != null and death_clip.last_frame == 25 and is_equal_approx(death_clip.fps, 12.0) and not death_clip.loop and invocation.death_holds_frame
 	)
 	var invocation_frames := UnitBattleSprite._shared_frames(invocation)
 	var offering := invocation_frames.get_frame_texture(&"invocation", 9) as AtlasTexture

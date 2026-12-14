@@ -1022,6 +1022,7 @@ func _connect_simulation() -> void:
 	_simulation.unit_dodged.connect(_on_unit_dodged)
 	_simulation.unit_healed.connect(_on_unit_healed)
 	_simulation.heal_flashed.connect(_on_heal_flashed)
+	_simulation.heal_numbered.connect(_on_heal_numbered)
 	_simulation.charm_traced.connect(_on_charm_traced)
 	_simulation.ritual_damaged.connect(_on_ritual_damaged)
 	_simulation.unit_shoved.connect(_on_unit_shoved)
@@ -1617,6 +1618,15 @@ func _on_heal_flashed(unit_id: int) -> void:
 	_show_gentle_heal(unit_id)
 
 
+func _on_heal_numbered(unit_id: int, amount: int) -> void:
+	if unit_id < 0 or unit_id >= _views.size():
+		return
+	var view := _views[unit_id]
+	if view == null or not is_instance_valid(view):
+		return
+	view.show_heal(amount)
+
+
 func _on_unit_healed(unit_id: int, _amount: int) -> void:
 	_show_gentle_heal(unit_id)
 
@@ -1679,7 +1689,15 @@ func _on_unit_damaged(unit_id: int, amount: int, attacker_id: int = BattleUnit.N
 		var away := _simulation.units[unit_id].position - _simulation.units[attacker_id].position
 		if away.length_squared() > 0.0001:
 			view.set_recoil_direction(away.normalized())
-	view.play_hit(amount, false, impact)
+	var soldier: BattleUnit = null
+	if _simulation != null and unit_id >= 0 and unit_id < _simulation.units.size():
+		soldier = _simulation.units[unit_id]
+	if soldier != null and soldier.testament_warded():
+		view.play_hit(amount, false, impact, true)
+	elif soldier != null and soldier.testament_break_hit:
+		view.play_hit(0, false, impact)
+	else:
+		view.play_hit(amount, false, impact)
 	if attacker_id < 0 or _simulation == null or attacker_id >= _simulation.units.size():
 		return
 	if BriberyEffect.plays_for(_simulation.units[attacker_id], amount):

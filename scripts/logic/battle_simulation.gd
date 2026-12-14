@@ -22,6 +22,8 @@ signal unit_dodged(target_id: int, away: Vector2)
 signal unit_healed(unit_id: int, amount: int)
 ## A Divine Healing pulse should flash on this ally. Health may stay unchanged.
 signal heal_flashed(unit_id: int)
+## Amount is the HP actually restored. Zero means the ally was included and gained nothing.
+signal heal_numbered(unit_id: int, amount: int)
 ## Development trace for a Charm-capable swing. The line names which of the
 ## four outcomes happened. Units with no Charm chance never emit it.
 signal charm_traced(line: String)
@@ -1207,10 +1209,12 @@ func resolve_impact(attacker_id: int, requested: int = Impact.ORDINARY) -> int:
 func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = Impact.ORDINARY) -> void:
 	if unit == null or not unit.alive or amount <= 0:
 		return
+	var broke_barrier := false
 	if unit.testament_warded():
 		# The barrier takes the blow. Leftover damage does not reach his health.
 		# Spending the last point breaks the barrier and kills him.
 		if amount >= unit.testament_barrier:
+			broke_barrier = true
 			unit.testament_barrier = 0
 			unit.testament_remaining = 0.0
 			unit.testament_pose = 0.0
@@ -1223,7 +1227,10 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		unit.health = maxi(0, unit.health - amount)
 	if ScumbucketHop.applies(unit):
 		unit.clear_hop()
+	if broke_barrier:
+		unit.testament_break_hit = true
 	unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
+	unit.testament_break_hit = false
 	if unit.health == 0:
 		_release_attacker(unit)
 		unit.clear_charm()
@@ -1272,7 +1279,8 @@ func _flash_healing(attacker: BattleUnit) -> void:
 
 
 ## Gives the pool to as many as heal_targets wounded allies inside heal_radius.
-## The attacker is not a recipient. Full allies and anyone outside the radius get nothing.
+## The attacker is not a recipient. A full ally inside the radius is told +0.
+## Anyone outside the radius, and wounded allies past heal_targets, are not numbered.
 ## Points are handed out one at a time, so the total never exceeds the pool or the missing health.
 func share_healing(attacker: BattleUnit, dealt: int) -> int:
 	if attacker == null or not attacker.alive or attacker.heal_share <= 0.0 or attacker.heal_targets <= 0:
@@ -1281,13 +1289,15 @@ func share_healing(attacker: BattleUnit, dealt: int) -> int:
 	if pool <= 0:
 		return 0
 	_flash_healing(attacker)
+	var full_ids: Array[int] = []
 	var candidates: Array[BattleUnit] = []
 	for unit in units:
 		if unit == null or not unit.alive or unit.id == attacker.id or unit.team != attacker.team:
 			continue
-		if unit.health >= unit.max_health:
-			continue
 		if attacker.position.distance_to(unit.position) > attacker.heal_radius:
+			continue
+		if unit.health >= unit.max_health:
+			full_ids.append(unit.id)
 			continue
 		candidates.append(unit)
 	candidates.sort_custom(func(a: BattleUnit, b: BattleUnit) -> bool:
@@ -1327,6 +1337,10 @@ func share_healing(attacker: BattleUnit, dealt: int) -> int:
 		given[best.id] = int(given.get(best.id, 0)) + 1
 	for unit_id in given.keys():
 		unit_healed.emit(int(unit_id), int(given[unit_id]))
+	for unit_id in full_ids:
+		heal_numbered.emit(unit_id, 0)
+	for unit in candidates:
+		heal_numbered.emit(unit.id, int(given.get(unit.id, 0)))
 	return restored
 
 

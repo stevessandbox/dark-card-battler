@@ -7,7 +7,7 @@ extends RefCounted
 ## their own, because those stacks do not replace each other.
 
 
-enum Kind { NONE, BLIND, BURNING, POISONING, FRENZY, BRIBED }
+enum Kind { NONE, BLIND, BURNING, POISONING, FRENZY, BRIBED, TESTAMENT }
 
 var kind: int = Kind.NONE
 ## Blind only. Fraction of the usual direct hit chance that remains.
@@ -50,6 +50,20 @@ static func make_frenzy(bonus: float, ability_id: StringName, ability_name: Stri
 	return application
 
 
+## Last Testament. damage is the barrier HP still up. stacks is its full size.
+## duration is the seconds still left.
+static func make_testament(barrier: int, barrier_max: int, remaining: float, caster_name: String) -> StatusApplication:
+	var application := StatusApplication.new()
+	application.kind = Kind.TESTAMENT
+	application.damage = maxi(barrier, 0)
+	application.stacks = maxi(barrier_max, 0)
+	application.duration = maxf(remaining, 0.0)
+	application.ability_id = &"last_testament"
+	application.ability_name = "Last Testament"
+	application.caster_name = caster_name
+	return application
+
+
 ## Charm from a Bribe. The names are the ability and the soldier who landed it.
 static func make_bribe(ability_id: StringName, ability_name: String, caster_id: int, caster_name: String) -> StatusApplication:
 	var application := StatusApplication.new()
@@ -80,6 +94,8 @@ func status_name() -> String:
 			return "Blood Frenzy"
 		Kind.BRIBED:
 			return "Bribed"
+		Kind.TESTAMENT:
+			return "Last Testament"
 		_:
 			return ""
 
@@ -95,6 +111,8 @@ func effect_line() -> String:
 			return "Attack speed increased by %d%%." % clampi(int(round(slow * 100.0)), 0, 100)
 		Kind.BRIBED:
 			return "Temporarily fighting for the opposing side."
+		Kind.TESTAMENT:
+			return "A protective barrier that absorbs incoming damage. Surviving the duration restores him to full health.\nBarrier: %d/%d\nRemaining: %s" % [damage, maxi(stacks, damage), _seconds(duration)]
 		_:
 			return ""
 

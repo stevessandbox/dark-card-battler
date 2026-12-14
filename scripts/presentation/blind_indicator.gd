@@ -153,7 +153,7 @@ func _restore_hover() -> void:
 ## active is true while Blind still has time left. crown is the body's top, in local pixels.
 func follow(active: bool, delta: float, crown: float) -> void:
 	var eye_height := (487.0 - 202.0) * DRAWN_SCALE
-	var mark := UnitView.overhead_mark_center(crown, eye_height)
+	var mark := UnitView.status_mark_center(crown, eye_height)
 	var cell_center := Vector2(float(CELL_SIZE) * 0.5, float(CELL_HEIGHT) * 0.5)
 	position = mark + (cell_center - EYE_CENTER) * DRAWN_SCALE
 	if active:

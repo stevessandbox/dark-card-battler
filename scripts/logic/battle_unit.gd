@@ -79,6 +79,9 @@ var testament_cooldown_left := 0.0
 var testament_remaining := 0.0
 ## Seconds left on the activation animation. He plants only for this, then fights.
 var testament_pose := 0.0
+## True only while the damage signal for a barrier-breaking hit is being delivered.
+## The view uses it to skip an ordinary damage number. The leftover does not reach health.
+var testament_break_hit := false
 ## Attack-speed fraction this soldier grants to other allies inside frenzy_radius.
 var frenzy_bonus := 0.0
 var frenzy_radius := 0.0
