@@ -182,7 +182,7 @@ func _ready() -> void:
 	_stage.move_child(_blood_rain, 0)
 	_blood_roots = BloodRootView.new()
 	_blood_roots.name = "BloodRoots"
-	# Each root is parented under its target, just behind that body.
+	# Each root is parented under its target, behind that body.
 	_blood_roots.sort_root = _units_root
 	_blood_roots.unit_host = Callable(self, "_root_unit_host")
 	_blood_roots.z_index = 0

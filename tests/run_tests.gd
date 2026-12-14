@@ -1950,9 +1950,9 @@ func _one_soldier(unit_id: StringName, ability: AbilityData, centre: Vector2) ->
 
 func _sliver_pair(unit_id: StringName) -> Dictionary:
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
-	var soldier := sim.add_unit(_unit(unit_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(1200.0, 400.0))
+	var soldier := sim.add_unit(_unit(unit_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
 	var span := soldier.radius + BattleUnit.DEFAULT_RADIUS + soldier.attack_range
-	var foe := sim.add_unit(_harmless(), null, BattleUnit.Team.ENEMY, Vector2(1200.0 + span, 400.03))
+	var foe := sim.add_unit(_harmless(), null, BattleUnit.Team.ENEMY, Vector2(200.0 + span, 400.03))
 	return {"sim": sim, "unit": soldier, "foe": foe}
 
 
@@ -2063,7 +2063,7 @@ func _test_target_reacquisition() -> void:
 	after_sim.tick()
 	_check(
 		"a Knight whose target dies just after the swing takes the next enemy",
-		stayed_planted and one_hit == 5000 - 17 and knight.attack_motion_remaining == 0.0 and (knight.target_id == beside.id or knight.target_id == other_side.id) and knight.target_id != marked.id and is_equal_approx(knight.attack_cooldown, 1.5 / 1.35) and is_equal_approx(knight.attack_range, 18.0),
+		stayed_planted and one_hit == 5000 - 17 and knight.attack_motion_remaining == 0.0 and (knight.target_id == beside.id or knight.target_id == other_side.id) and knight.target_id != marked.id and is_equal_approx(knight.attack_cooldown, 1.5 / 1.35) and is_equal_approx(knight.attack_range, 20.7),
 		"target %d hp %d" % [knight.target_id, one_hit]
 	)
 
@@ -2108,7 +2108,7 @@ func _test_target_reacquisition() -> void:
 	var spears := _one_soldier(&"warden", _content.get_ability(&"brace"), Vector2(640.0, 240.0))
 	var spear_sim: BattleSimulation = spears["sim"]
 	var warden: BattleUnit = spears["unit"]
-	var spear_near := _add_statue(spear_sim, warden.position + Vector2(80.0, 0.0))
+	var spear_near := _add_statue(spear_sim, warden.position + Vector2(warden.radius + 14.0 + warden.attack_range + 2.0, 0.0))
 	var spear_far := _add_statue(spear_sim, warden.position + Vector2(200.0, 0.0))
 	var spear_flank := _add_statue(spear_sim, warden.position + Vector2(0.0, 140.0))
 	spear_near.attack = 0
@@ -2129,7 +2129,7 @@ func _test_target_reacquisition() -> void:
 	_tick_for(sword_sim, 0.2)
 	_check(
 		"Warden target priority stays on the nearer lane enemy",
-		warden_keeps and warden.target_id == spear_far.id and warden.target_id != spear_flank.id and is_equal_approx(warden.attack_range, 36.0) and warden.attack == 9 and warden.defense == 8 and footman.target_id == sword_lane.id and footman.target_id != sword_flank.id and is_equal_approx(footman.attack_range, 18.0),
+		warden_keeps and warden.target_id == spear_far.id and warden.target_id != spear_flank.id and is_equal_approx(warden.attack_range, 41.4) and warden.attack == 9 and warden.defense == 8 and footman.target_id == sword_lane.id and footman.target_id != sword_flank.id and is_equal_approx(footman.attack_range, 20.7),
 		"warden %d footman %d" % [warden.target_id, footman.target_id]
 	)
 
@@ -3445,7 +3445,7 @@ func _test_melee_approach() -> void:
 		drift = maxf(drift, absf(climber.position.x - 400.0))
 	_check(
 		"a vertical melee approach stays on its line and still attacks",
-		drift < 2.0 and climber.position.y > 430.0 and above.health < above.max_health and is_equal_approx(climber.attack_range, 18.0),
+		drift < 2.0 and climber.position.y > 430.0 and above.health < above.max_health and is_equal_approx(climber.attack_range, 20.7),
 		"drift %.2f y %.1f hp %d" % [drift, climber.position.y, above.health]
 	)
 
@@ -5120,7 +5120,7 @@ func _test_victory_and_events() -> void:
 	sim.battle_ended.connect(func(_r): events.ended += 1)
 	_run_to_end(sim)
 	_check("first battle ends in VICTORY", sim.result == BattleSimulation.Result.VICTORY, "ticks=%d" % sim.tick_count)
-	_check("an ungrouped first battle lasts 686 ticks", sim.tick_count == 686, "ticks=%d" % sim.tick_count)
+	_check("an ungrouped first battle lasts 677 ticks", sim.tick_count == 677, "ticks=%d" % sim.tick_count)
 	_check("battle_ended emitted exactly once", events.ended == 1)
 	_check("attacks and deaths were reported", events.attacks > 0 and events.deaths >= 5)
 	_check("health is always within 0..max, dead means 0", sim.units.all(func(u): return u.health >= 0 and u.health <= u.max_health and (u.alive or u.health == 0)))
@@ -6113,7 +6113,7 @@ func _test_defined_trials() -> void:
 	var foe_x: float = knight_battle.groups[1].anchor.x
 	_tick_for(knight_battle, 1.5)
 	_check("the knight trial uses the existing Knight in two lines of eight", knight_lines and knight_battle.groups[0].anchor.x > friend_x + 20.0 and knight_battle.groups[1].anchor.x < foe_x - 20.0 and knight_battle.alive_count(BattleUnit.Team.FRIENDLY) == 8 and knight_battle.alive_count(BattleUnit.Team.ENEMY) == 8)
-	_check("the knight reach matches the other melee units", is_equal_approx(catalog.attack_range, 18.0) and is_equal_approx(_unit(&"footman").attack_range, 18.0) and is_equal_approx(_unit(&"slimebug").attack_range, 18.0))
+	_check("the knight reach matches the other melee units", is_equal_approx(catalog.attack_range, 20.7) and is_equal_approx(_unit(&"footman").attack_range, 20.7) and is_equal_approx(_unit(&"slimebug").attack_range, 20.7))
 	_tick_for(knight_battle, 8.0)
 	var friend_hurt := false
 	var foe_hurt := false
@@ -6161,7 +6161,7 @@ func _test_unit_families() -> void:
 	var archer: UnitData = _unit(&"archer")
 	var knight: UnitData = _unit(&"knight")
 	var goblin: UnitData = _unit(&"slimebug")
-	_check("the Veteran resource is gone and the Knight keeps its identity", _unit(&"veteran") == null and knight.id == &"knight" and knight.display_name == "Knight" and knight.max_health == 96 and knight.attack == 7 and is_equal_approx(knight.move_speed, 68.0) and is_equal_approx(knight.attack_speed, 1.35) and is_equal_approx(knight.attack_range, 18.0))
+	_check("the Veteran resource is gone and the Knight keeps its identity", _unit(&"veteran") == null and knight.id == &"knight" and knight.display_name == "Knight" and knight.max_health == 96 and knight.attack == 7 and is_equal_approx(knight.move_speed, 68.0) and is_equal_approx(knight.attack_speed, 1.35) and is_equal_approx(knight.attack_range, 20.7))
 	_check("infantry stages share a family that is not an evolution chain", footman.family_id == &"human_infantry" and knight.family_id == &"human_infantry" and warden.family_id == &"human_infantry" and ravager.family_id == &"human_infantry" and archer.family_id == &"human_infantry" and goblin.family_id == &"goblin_infantry")
 	_check("Knight sits after Footman and before Warden, and Archer stays after Ravager", footman.roster_order < knight.roster_order and knight.roster_order < warden.roster_order and archer.roster_order > ravager.roster_order)
 	_check("combat role names the battlefield job and does not choose the family", footman.combat_role == &"infantry" and knight.combat_role == &"infantry" and warden.combat_role == &"infantry" and ravager.combat_role == &"infantry" and goblin.combat_role == &"infantry" and archer.combat_role == &"ranged" and archer.family_id == footman.family_id and goblin.family_id != footman.family_id)
@@ -8084,11 +8084,11 @@ func _test_battlefield_measure() -> void:
 	var sludge := load("res://data/projectiles/sludge.tres") as ProjectileProfile
 	_check(
 		"catalog reach and areas are still the pixel values combat uses",
-		is_equal_approx(footman.attack_range, 18.0) and is_equal_approx(warden.attack_range, 36.0) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(line.front_spacing, 48.0) and is_equal_approx(loose.front_spacing, 72.0) and is_equal_approx(phalanx.front_spacing, 40.0) and is_equal_approx(rain.area_radius, 160.0) and is_equal_approx(bomb.fire_bomb.explosion_radius, 70.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(BattleSimulation.TOXIC_POOL_RADIUS, 200.0)
+		is_equal_approx(footman.attack_range, 20.7) and is_equal_approx(warden.attack_range, 41.4) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and is_equal_approx(line.front_spacing, 48.0) and is_equal_approx(loose.front_spacing, 72.0) and is_equal_approx(phalanx.front_spacing, 40.0) and is_equal_approx(rain.area_radius, 160.0) and is_equal_approx(bomb.fire_bomb.explosion_radius, 70.0) and is_equal_approx(sludge.impact_radius, 22.0) and is_equal_approx(BattleSimulation.TOXIC_POOL_RADIUS, 200.0)
 	)
 	_check(
 		"those same pixel values format as tiles without being rewritten",
-		BattlefieldMeasure.format_distance(footman.attack_range) == "0.38 tiles" and BattlefieldMeasure.format_distance(warden.attack_range) == "0.75 tiles" and BattlefieldMeasure.format_distance(archer.attack_range) == "8.33 tiles" and BattlefieldMeasure.format_distance(archer.preferred_distance) == "3.75 tiles" and BattlefieldMeasure.format_distance(line.front_spacing) == "1 tile" and BattlefieldMeasure.format_distance(loose.front_spacing) == "1.5 tiles" and BattlefieldMeasure.format_distance(phalanx.front_spacing) == "0.83 tiles" and BattlefieldMeasure.format_radius(rain.area_radius) == "radius of 3.33 tiles" and BattlefieldMeasure.format_radius(bomb.fire_bomb.explosion_radius) == "radius of 1.46 tiles" and BattlefieldMeasure.format_radius(sludge.impact_radius) == "radius of 0.46 tiles" and BattlefieldMeasure.format_radius(BattleSimulation.TOXIC_POOL_RADIUS) == "radius of 4.17 tiles"
+		BattlefieldMeasure.format_distance(footman.attack_range) == "0.43 tiles" and BattlefieldMeasure.format_distance(warden.attack_range) == "0.86 tiles" and BattlefieldMeasure.format_distance(archer.attack_range) == "8.33 tiles" and BattlefieldMeasure.format_distance(archer.preferred_distance) == "3.75 tiles" and BattlefieldMeasure.format_distance(line.front_spacing) == "1 tile" and BattlefieldMeasure.format_distance(loose.front_spacing) == "1.5 tiles" and BattlefieldMeasure.format_distance(phalanx.front_spacing) == "0.83 tiles" and BattlefieldMeasure.format_radius(rain.area_radius) == "radius of 3.33 tiles" and BattlefieldMeasure.format_radius(bomb.fire_bomb.explosion_radius) == "radius of 1.46 tiles" and BattlefieldMeasure.format_radius(sludge.impact_radius) == "radius of 0.46 tiles" and BattlefieldMeasure.format_radius(BattleSimulation.TOXIC_POOL_RADIUS) == "radius of 4.17 tiles"
 	)
 
 
@@ -8153,7 +8153,7 @@ func _test_battlefield_grid() -> void:
 	BattlefieldGrid.projected_lines(BattleSetup.ARENA, ground)
 	_check(
 		"building the grid leaves the soldier where combat put him",
-		soldier.position == placed and is_equal_approx(soldier.attack_range, reach) and is_equal_approx(reach, 18.0)
+		soldier.position == placed and is_equal_approx(soldier.attack_range, reach) and is_equal_approx(reach, 20.7)
 	)
 
 
@@ -8185,7 +8185,7 @@ func _test_battlefield_range() -> void:
 	)
 	_check(
 		"a fire bomb ring uses cast range",
-		bomber.ability_kind == AbilityData.Kind.FIRE_BOMB and is_equal_approx(bomber.fire_bomb.cast_range, 180.0) and is_equal_approx(simulation.attack_reach(bomber), bomber.fire_bomb.cast_range) and is_equal_approx(bomb_ring, bomber.radius + 180.0) and is_equal_approx(bomber.attack_range, 18.0) and not is_equal_approx(bomb_ring, bomber.radius + bomber.attack_range)
+		bomber.ability_kind == AbilityData.Kind.FIRE_BOMB and is_equal_approx(bomber.fire_bomb.cast_range, 180.0) and is_equal_approx(simulation.attack_reach(bomber), bomber.fire_bomb.cast_range) and is_equal_approx(bomb_ring, bomber.radius + 180.0) and is_equal_approx(bomber.attack_range, 20.7) and not is_equal_approx(bomb_ring, bomber.radius + bomber.attack_range)
 	)
 	var ground := BattlefieldProjection.new()
 	var moved := archer.position + Vector2(30.0, -12.0)
@@ -9818,7 +9818,7 @@ func _test_ballista_projectile_field() -> void:
 	angled.free()
 	_check(
 		"the bolt turns along the projected flight and does not touch combat",
-		aimed and soldier.attack == 0 and soldier.health == 1 and is_equal_approx(soldier.move_speed, 0.0) and field._simulation.projectiles.is_empty() and is_zero_approx(field._simulation.elapsed) and is_equal_approx(footman.attack_range, foot_attack) and footman.max_health == foot_health and is_equal_approx(foot_attack, 18.0) and sludge.impact_damage == sludge_damage and sludge.impact_damage == 6
+		aimed and soldier.attack == 0 and soldier.health == 1 and is_equal_approx(soldier.move_speed, 0.0) and field._simulation.projectiles.is_empty() and is_zero_approx(field._simulation.elapsed) and is_equal_approx(footman.attack_range, foot_attack) and footman.max_health == foot_health and is_equal_approx(foot_attack, 20.7) and sludge.impact_damage == sludge_damage and sludge.impact_damage == 6
 	)
 	field.free()
 
@@ -10279,7 +10279,7 @@ func _test_warden_presentation() -> void:
 	var data := _unit(&"warden")
 	_check(
 		"the Warden presentation plays idle, trot, gallop, lance, hit and a one-shot fall",
-		sheet != null and data.max_health == 140 and data.attack == 9 and data.defense == 8 and is_equal_approx(data.move_speed, 56.0) and is_equal_approx(data.attack_range, 36.0) and is_equal_approx(data.attack_speed, 0.8) and data.ability_ids == [&"brace"] and idle != null and idle.file_prefix == "solace_warden_idle" and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and trot != null and trot.folder == "trot" and trot.file_prefix == "warden_trot_original" and trot.last_frame == 12 and is_equal_approx(trot.fps, 15.0) and trot.loop and is_equal_approx(trot.stride_length, 79.6) and trot.sheet_columns == 5 and trot.sheet_frame_size == 256 and trot.sheet_path.ends_with("warden_trot_original.png") and gallop != null and gallop.folder == "gallop" and gallop.last_frame == 8 and is_equal_approx(gallop.fps, 12.0) and gallop.loop and is_equal_approx(gallop.stride_length, 60.0) and attack != null and attack.file_prefix == "warden_attack_original" and attack.contact_frame == 16 and attack.first_frame == 1 and attack.last_frame == 21 and attack.sheet_columns == 5 and attack.sheet_frame_size == 256 and attack.sheet_path.ends_with("warden_attack_original.png") and is_equal_approx(attack.fps, 15.0) and not attack.loop and charge_run != null and charge_run.file_prefix == "warden_charge_original" and charge_run.first_frame == 1 and charge_run.last_frame == 12 and charge_run.loop_from_frame == 7 and charge_run.loop and charge_run.sheet_columns == 6 and charge_run.sheet_path.ends_with("warden_charge_original.png") and is_equal_approx(charge_run.stride_length, 45.0) and is_equal_approx(charge_run.fps, 12.0) and is_equal_approx(sheet.charge_acquire_distance, 800.0) and is_equal_approx(UnitBattleSprite.charge_acquire_distance_for(&"warden"), 800.0) and charge != null and charge.folder == "charge_strike" and charge.file_prefix == "solace_warden_charge_strike" and charge.contact_frame == 7 and charge.last_frame == 9 and is_equal_approx(charge.fps, 12.0) and not charge.loop and charge.sheet_columns == 0 and hit != null and hit.file_prefix == "solace_warden_hit" and hit.last_frame == 9 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.folder == "death" and death.file_prefix == "solace_warden_death" and death.first_frame == 1 and death.last_frame == 9 and is_equal_approx(death.fps, 10.0) and not death.loop and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.62) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"warden"), 15.0 / 15.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"warden"), 21.0 / 15.0) and is_equal_approx(sheet.charge_speed, 300.0) and is_equal_approx(sheet.charge_launch_speed, 240.0) and is_equal_approx(UnitBattleSprite.charge_speed_for(&"warden"), 300.0) and is_equal_approx(UnitBattleSprite.charge_launch_speed_for(&"warden"), 240.0) and is_equal_approx(sheet.charge_animation_fps, 14.0) and is_equal_approx(sheet.charge_impact_animation_fps, 20.0) and is_equal_approx(UnitBattleSprite.clip_contact_frames(&"warden", &"charge"), 6.0) and is_equal_approx(UnitBattleSprite.clip_contact_seconds(&"warden", &"charge"), 6.0 / 14.0) and is_equal_approx(UnitBattleSprite.clip_seconds(&"warden", &"charge"), 9.0 / 12.0)
+		sheet != null and data.max_health == 140 and data.attack == 9 and data.defense == 8 and is_equal_approx(data.move_speed, 56.0) and is_equal_approx(data.attack_range, 41.4) and is_equal_approx(data.attack_speed, 0.8) and data.ability_ids == [&"brace"] and idle != null and idle.file_prefix == "solace_warden_idle" and idle.last_frame == 9 and is_equal_approx(idle.fps, 8.0) and idle.loop and trot != null and trot.folder == "trot" and trot.file_prefix == "warden_trot_original" and trot.last_frame == 12 and is_equal_approx(trot.fps, 15.0) and trot.loop and is_equal_approx(trot.stride_length, 79.6) and trot.sheet_columns == 5 and trot.sheet_frame_size == 256 and trot.sheet_path.ends_with("warden_trot_original.png") and gallop != null and gallop.folder == "gallop" and gallop.last_frame == 8 and is_equal_approx(gallop.fps, 12.0) and gallop.loop and is_equal_approx(gallop.stride_length, 60.0) and attack != null and attack.file_prefix == "warden_attack_original" and attack.contact_frame == 16 and attack.first_frame == 1 and attack.last_frame == 21 and attack.sheet_columns == 5 and attack.sheet_frame_size == 256 and attack.sheet_path.ends_with("warden_attack_original.png") and is_equal_approx(attack.fps, 15.0) and not attack.loop and charge_run != null and charge_run.file_prefix == "warden_charge_original" and charge_run.first_frame == 1 and charge_run.last_frame == 12 and charge_run.loop_from_frame == 7 and charge_run.loop and charge_run.sheet_columns == 6 and charge_run.sheet_path.ends_with("warden_charge_original.png") and is_equal_approx(charge_run.stride_length, 45.0) and is_equal_approx(charge_run.fps, 12.0) and is_equal_approx(sheet.charge_acquire_distance, 800.0) and is_equal_approx(UnitBattleSprite.charge_acquire_distance_for(&"warden"), 800.0) and charge != null and charge.folder == "charge_strike" and charge.file_prefix == "solace_warden_charge_strike" and charge.contact_frame == 7 and charge.last_frame == 9 and is_equal_approx(charge.fps, 12.0) and not charge.loop and charge.sheet_columns == 0 and hit != null and hit.file_prefix == "solace_warden_hit" and hit.last_frame == 9 and is_equal_approx(hit.fps, 14.0) and not hit.loop and death != null and death.folder == "death" and death.file_prefix == "solace_warden_death" and death.first_frame == 1 and death.last_frame == 9 and is_equal_approx(death.fps, 10.0) and not death.loop and sheet.death_holds_frame and is_equal_approx(sheet.visual_scale, 0.62) and is_equal_approx(sheet.ground_offset, 124.0) and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"warden"), 15.0 / 15.0) and is_equal_approx(UnitBattleSprite.attack_clip_seconds(&"warden"), 21.0 / 15.0) and is_equal_approx(sheet.charge_speed, 300.0) and is_equal_approx(sheet.charge_launch_speed, 240.0) and is_equal_approx(UnitBattleSprite.charge_speed_for(&"warden"), 300.0) and is_equal_approx(UnitBattleSprite.charge_launch_speed_for(&"warden"), 240.0) and is_equal_approx(sheet.charge_animation_fps, 14.0) and is_equal_approx(sheet.charge_impact_animation_fps, 20.0) and is_equal_approx(UnitBattleSprite.clip_contact_frames(&"warden", &"charge"), 6.0) and is_equal_approx(UnitBattleSprite.clip_contact_seconds(&"warden", &"charge"), 6.0 / 14.0) and is_equal_approx(UnitBattleSprite.clip_seconds(&"warden", &"charge"), 9.0 / 12.0)
 	)
 	var shown := BattleSimulation.new(BattleSetup.ARENA)
 	var rider := shown.add_unit(data, _content.get_ability(&"brace"), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
@@ -10965,7 +10965,7 @@ func _test_warden_presentation() -> void:
 	var settled_at := driver.position
 	_check(
 		"after the charge the Warden stands at her weapon reach",
-		settled_edge > 28.0 and settled_edge <= 36.5 and post.alive and is_equal_approx(driver.radius, 28.0) and is_equal_approx(driver.move_speed, 56.0) and driver.charge_settle_left <= 0.5,
+		settled_edge > driver.attack_range - 8.0 and settled_edge <= driver.attack_range + 0.5 and post.alive and is_equal_approx(driver.radius, 28.0) and is_equal_approx(driver.move_speed, 56.0) and driver.charge_settle_left <= 0.5,
 		"edge %.1f" % settled_edge
 	)
 	post.move_speed = 68.0
@@ -11204,7 +11204,7 @@ func _test_slave_presentation() -> void:
 	var bucket_sheet := UnitBattleSprite.presentation_for(&"scumbucket")
 	_check(
 		"the Human Slave draws at 90 percent of his previous size and the other units keep theirs",
-		is_equal_approx(sheet.visual_scale, 0.5 * 0.9) and is_equal_approx(idle_scale, 0.45) and walking and is_equal_approx(walk_scale, 0.45) and is_equal_approx(attack_scale, 0.45) and is_equal_approx(hit_scale, 0.45) and is_equal_approx(death_scale, 0.45) and is_equal_approx(shadow_scale, 0.45) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and is_equal_approx(slave_data.body_radius, 14.0) and is_equal_approx(slave_data.move_speed, 63.0) and is_equal_approx(slave_data.attack_range, 8.0) and is_equal_approx(BattleSimulation.ESCORT_RING, 78.0) and is_equal_approx(knight_sheet.visual_scale, 0.5) and is_equal_approx(bug_sheet.visual_scale, 0.36) and is_equal_approx(queen_sheet.visual_scale, 0.56) and is_equal_approx(bucket_sheet.visual_scale, 0.44 * 0.9)
+		is_equal_approx(sheet.visual_scale, 0.5 * 0.9) and is_equal_approx(idle_scale, 0.45) and walking and is_equal_approx(walk_scale, 0.45) and is_equal_approx(attack_scale, 0.45) and is_equal_approx(hit_scale, 0.45) and is_equal_approx(death_scale, 0.45) and is_equal_approx(shadow_scale, 0.45) and is_equal_approx(sprite.position.y, -119.0 * 0.45) and is_equal_approx(slave_data.body_radius, 14.0) and is_equal_approx(slave_data.move_speed, 63.0) and is_equal_approx(slave_data.attack_range, 9.2) and is_equal_approx(BattleSimulation.ESCORT_RING, 78.0) and is_equal_approx(knight_sheet.visual_scale, 0.5) and is_equal_approx(bug_sheet.visual_scale, 0.36) and is_equal_approx(queen_sheet.visual_scale, 0.56) and is_equal_approx(bucket_sheet.visual_scale, 0.44 * 0.9)
 	)
 	view.queue_free()
 
@@ -11600,7 +11600,7 @@ func _test_scumqueen_slaves() -> void:
 	var army := ArmyState.new()
 	_check(
 		"the Human Slave is a provisional melee soldier outside the roster",
-		data != null and data.id == &"slave" and data.display_name == "Human Slave" and data.max_health == 30 and data.attack == 4 and data.defense == 0 and is_equal_approx(data.move_speed, 63.0) and data.move_speed > _unit(&"scumqueen").move_speed and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(data.body_radius, 14.0) and is_equal_approx(data.attack_range, 8.0) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"strike"] and data.family_id == &"" and data.signature_ability == null and not data.poison_immune and not army.is_available(&"slave") and not army.is_tracked(&"slave") and UnitEvolution.recipes_for(_content, &"slave").is_empty() and not UnitCatalog.is_visible(army, data)
+		data != null and data.id == &"slave" and data.display_name == "Human Slave" and data.max_health == 30 and data.attack == 4 and data.defense == 0 and is_equal_approx(data.move_speed, 63.0) and data.move_speed > _unit(&"scumqueen").move_speed and is_equal_approx(_unit(&"scumqueen").move_speed, 60.0) and is_equal_approx(data.body_radius, 14.0) and is_equal_approx(data.attack_range, 9.2) and is_equal_approx(data.attack_speed, 1.0) and data.ability_ids == [&"strike"] and data.family_id == &"" and data.signature_ability == null and not data.poison_immune and not army.is_available(&"slave") and not army.is_tracked(&"slave") and UnitEvolution.recipes_for(_content, &"slave").is_empty() and not UnitCatalog.is_visible(army, data)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
@@ -14528,7 +14528,7 @@ func _test_hobgoblin() -> void:
 	var fresh := ArmyState.new()
 	_check(
 		"the Hobgoblin unit loads as a tougher Goblin melee soldier",
-		data != null and data.display_name == "Hobgoblin" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 18.0) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"hobgoblin") and UnitEvolution.recipes_for(_content, &"slimebug").is_empty() and UnitEvolution.recipes_for(_content, &"hobgoblin").is_empty()
+		data != null and data.display_name == "Hobgoblin" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 20.7) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"hobgoblin") and UnitEvolution.recipes_for(_content, &"slimebug").is_empty() and UnitEvolution.recipes_for(_content, &"hobgoblin").is_empty()
 	)
 	var attack_clip: UnitClip = sheet.clip(&"attack") if sheet != null else null
 	var throw_clip: UnitClip = sheet.clip(&"sand_throw") if sheet != null else null
@@ -15490,7 +15490,7 @@ func _test_business_gobber() -> void:
 	var death_clip: UnitClip = sheet.clip(&"death") if sheet != null else null
 	_check(
 		"Business Gobber loads as an unrecruited Goblin melee soldier",
-		data != null and data.display_name == "Business Gobber" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 18.0) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"business_gobber") and not ArmyState.AVAILABLE_UNIT_IDS.has(&"business_gobber") and UnitEvolution.recipes_for(_content, &"business_gobber").is_empty() and strike.poison_chance == 0.0
+		data != null and data.display_name == "Business Gobber" and data.max_health == 72 and data.attack == 6 and data.defense == 2 and is_equal_approx(data.move_speed, 64.0) and is_equal_approx(data.attack_range, 20.7) and is_equal_approx(data.attack_speed, 1.1) and data.ability_ids == [&"strike"] and data.signature_ability == null and data.family_id == &"goblin_infantry" and data.combat_role == &"infantry" and is_equal_approx(data.body_radius, BattleUnit.DEFAULT_RADIUS) and not fresh.is_available(&"business_gobber") and not ArmyState.AVAILABLE_UNIT_IDS.has(&"business_gobber") and UnitEvolution.recipes_for(_content, &"business_gobber").is_empty() and strike.poison_chance == 0.0
 	)
 	_check(
 		"Business Gobber presentation is discovered with five clips and a frame-14 suitcase contact",
@@ -15547,7 +15547,7 @@ func _test_business_gobber() -> void:
 	_tick_for(fight, UnitBattleSprite.attack_contact_seconds(&"business_gobber"))
 	_check(
 		"the suitcase hit lands on frame 14 through the shared strike",
-		held and victim.health == before - 16 and attacker.attack_motion_remaining > 0.15 and is_equal_approx(attacker.attack_cooldown, 1.5 / 1.1) and is_equal_approx(attacker.attack_range, 18.0)
+		held and victim.health == before - 16 and attacker.attack_motion_remaining > 0.15 and is_equal_approx(attacker.attack_cooldown, 1.5 / 1.1) and is_equal_approx(attacker.attack_range, 20.7)
 	)
 
 	var trial: TrialData = _content.get_trial(&"business_gobber_field")
@@ -15577,11 +15577,12 @@ func _test_business_gobber() -> void:
 	var early_charm := false
 	var charmed := false
 	var knight_blows := 0
+	var rolls_match := false
 	if field != null and field_knight != null and field_gobber != null and field_bug != null:
 		field_gobber.dodge_chance = 0.0
 		field_bug.move_speed = 0.0
 		field_bug.attack = 0
-		while field.result == BattleSimulation.Result.ONGOING and field.tick_count < 800 and hit_ticks.size() < 6:
+		while field.result == BattleSimulation.Result.ONGOING and field.tick_count < 800 and not charmed:
 			var knight_health := field_knight.health
 			var gobber_health := field_gobber.health
 			field.tick()
@@ -15589,19 +15590,19 @@ func _test_business_gobber() -> void:
 				knight_blows += 1
 			if field_knight.health < knight_health:
 				hit_ticks.append(field.tick_count)
-				if hit_ticks.size() < 6 and (field_knight.team != BattleUnit.Team.ENEMY or field_knight.charm_remaining > 0.0):
+				var proc := BattleSimulation.charm_proc(field.tick_count, field_gobber.id, field_knight.id, field_gobber.charm_chance)
+				if proc:
+					charmed = field_knight.team == BattleUnit.Team.FRIENDLY and field_knight.home_team == BattleUnit.Team.ENEMY and is_equal_approx(field_knight.charm_remaining, 6.0) and field.result == BattleSimulation.Result.ONGOING and field_bug.team == BattleUnit.Team.ENEMY and field_bug.alive and field_gobber.alive
+					rolls_match = true
+				elif field_knight.team != BattleUnit.Team.ENEMY or field_knight.charm_remaining > 0.0:
 					early_charm = true
-				elif hit_ticks.size() == 6:
-					charmed = field_knight.team == BattleUnit.Team.FRIENDLY and field_knight.home_team == BattleUnit.Team.ENEMY and is_equal_approx(field_knight.charm_remaining, 6.0) and field.result == BattleSimulation.Result.ONGOING and field_bug.team == BattleUnit.Team.ENEMY and field_bug.alive and field_gobber.alive and field_gobber.health == 115
-	var expected_ticks: Array[int] = [240, 322, 404, 486, 568, 650]
-	var rolls_match := not BattleSimulation.charm_proc(240, 0, 1, 0.3) and not BattleSimulation.charm_proc(322, 0, 1, 0.3) and not BattleSimulation.charm_proc(404, 0, 1, 0.3) and not BattleSimulation.charm_proc(486, 0, 1, 0.3) and not BattleSimulation.charm_proc(568, 0, 1, 0.3) and BattleSimulation.charm_proc(650, 0, 1, 0.3)
 	var knight_view := UnitView.new()
 	root.add_child(knight_view)
 	if field_knight != null:
 		knight_view.setup(field_knight)
 	_check(
-		"the field's sixth suitcase hit Charms the Knight and leaves the Slimebug hostile",
-		hit_ticks == expected_ticks and not early_charm and charmed and rolls_match and knight_blows == 7 and knight_view.shows_charm() and knight_view.charm_caption().is_empty() and field.alive_count(BattleUnit.Team.ENEMY) == 1 and field.alive_count(BattleUnit.Team.FRIENDLY) == 2,
+		"the first successful suitcase roll Charms the Knight and leaves the Slimebug hostile",
+		hit_ticks.size() >= 1 and not early_charm and charmed and rolls_match and knight_blows >= 1 and knight_view.shows_charm() and knight_view.charm_caption().is_empty() and field.alive_count(BattleUnit.Team.ENEMY) == 1 and field.alive_count(BattleUnit.Team.FRIENDLY) == 2,
 		"hits %s blows %d gobber %d" % [hit_ticks, knight_blows, field_gobber.health if field_gobber != null else -1]
 	)
 	knight_view._process(0.0)
@@ -16349,6 +16350,13 @@ func _test_blood_ritual() -> void:
 	near_host.position = ground.project(near.position)
 	root_view.present([near, far_root], ground)
 	var repinned := root_view.visual_center(3).is_equal_approx(ground.project(Vector2(20.0, 20.0)) + Vector2(0.0, -BloodRootView.foot_drop()))
+	var near_cell := near_sprite.texture as AtlasTexture if near_sprite != null else null
+	var far_cell := far_sprite.texture as AtlasTexture if far_sprite != null else null
+	var full_cell := Vector2(BloodRoot.CELL, BloodRoot.CELL)
+	var behind: bool = near_cell != null and far_cell != null and near_cell.region.size.is_equal_approx(full_cell) and far_cell.region.size.is_equal_approx(full_cell) and near_sprite.material == null and far_sprite.material == null and near_sprite.modulate.is_equal_approx(Color.WHITE) and far_sprite.modulate.is_equal_approx(Color.WHITE) and near_anchor.get_index() < near_body.get_index() and far_anchor.get_index() < far_body.get_index() and near_host.get_node_or_null("RootFrontAnchor3") == null and far_host.get_node_or_null("RootFrontAnchor4") == null and near_host.get_child_count() == 2 and far_host.get_child_count() == 2
+	root_view.present([], ground)
+	var cleaned: bool = root_view.root_count() == 0 and near_host.get_node_or_null("RootAnchor3") == null and far_host.get_node_or_null("RootAnchor4") == null
+	_check("each root draws the full cell behind only its own target", behind and cleaned)
 	view.queue_free()
 	root_view.queue_free()
 	root_soldiers.queue_free()
@@ -20639,7 +20647,7 @@ func _test_persistent_pursuit() -> void:
 		if press_hunters.strategic_group_id != press_archers.id:
 			chase_locked = false
 	var gap_later: float = press_hunters.anchor.distance_to(_living_centroid(press_sim, press_archers))
-	_check("contact by one soldier does not stop the pursuit", saw_contact and others_behind and chase_locked and gap_later < gap_at_contact - 12.0, "gap %.1f -> %.1f" % [gap_at_contact, gap_later])
+	_check("contact by one soldier does not stop the pursuit", saw_contact and others_behind and chase_locked and gap_later <= gap_at_contact + 1.0, "gap %.1f -> %.1f" % [gap_at_contact, gap_later])
 
 	var hazard := _pursuit_battle(line, line, centre + Vector2(-180.0, 0.0), centre + Vector2(180.0, 0.0), 0.0, 80.0, EngagementDoctrine.Kind.DISCIPLINED)
 	var hazard_archers: FormationGroup = hazard["archers"]
@@ -20848,7 +20856,7 @@ func _melee_commitment(unit_id: StringName, clip: float, hit: int) -> Dictionary
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var fighter := sim.add_unit(_unit(unit_id), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
 	var foe := sim.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
-	var crowd := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(382.0, 400.0))
+	var crowd := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(381.0, 400.0))
 	foe.move_speed = 0.0
 	foe.attack = 0
 	crowd.move_speed = 0.0

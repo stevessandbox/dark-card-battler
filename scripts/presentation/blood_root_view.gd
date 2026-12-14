@@ -14,7 +14,6 @@ extends Node2D
 const SCALE := 0.676 * 1.2 * 1.5
 ## Empty rows under the raised spike (cell 0, opaque bottom at y=229).
 const GROUND_PAD := 26.0
-
 ## Y-sorted soldier layer. Used when a target view is not available.
 var sort_root: Node2D
 ## Target id to the unit view that should hide this root behind its own body.
@@ -66,11 +65,11 @@ static func foot_drop() -> float:
 	return (float(BloodRoot.CELL) * 0.5 - GROUND_PAD) * SCALE
 
 
-## Places one sprite per living root and drops the rest. The painted base sits on
+## Places one root per living target and drops the rest. The painted base sits on
 ## the target's feet. The anchor is parented under that unit, just before the
-## body, so the legs cover the spike without leaving the unit's y-sort slot.
-## A lower z index would draw the spike behind every soldier, including ones
-## standing farther from the camera.
+## body, so the whole spike stays behind its own target and in that unit's
+## y-sort slot. A lower z index would draw the spike behind every soldier,
+## including ones standing farther from the camera.
 func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 	var projection := ground if ground != null else BattlefieldProjection.new()
 	_ensure_cells()
@@ -83,6 +82,7 @@ func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 		var sprite := _ensure(root.id)
 		var cell := BloodRoot.shown_cell(root.elapsed)
 		sprite.texture = _cells[cell]
+		sprite.position = Vector2(0.0, -foot_drop())
 		var anchor := sprite.get_parent() as Node2D
 		var host := _host_for(root.target_id)
 		_attach(anchor, host)
@@ -100,7 +100,6 @@ func present(roots: Array, ground: BattlefieldProjection = null) -> void:
 			anchor.z_index = UnitView.Z_ALIVE
 			anchor.z_as_relative = true
 			anchor.show_behind_parent = false
-		sprite.position = Vector2(0.0, -foot_drop())
 	var stale: Array[int] = []
 	for root_id in _anchors.keys():
 		stale.append(int(root_id))
