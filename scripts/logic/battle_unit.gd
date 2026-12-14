@@ -68,10 +68,24 @@ var heal_targets := 0
 ## Below this fraction of max health, Last Testament can begin. 0 never begins it.
 var testament_ratio := 0.0
 var testament_seconds := 0.0
-## Set when a cast begins. A completed or interrupted cast does not start another.
-var testament_used := false
-## Seconds left on the current cast. 0 means he is not casting.
+## Barrier hit points granted when Last Testament begins. 0 means it never begins.
+var testament_barrier_max := 0
+## Hit points left on the current barrier. 0 means no barrier is up.
+var testament_barrier := 0
+## Seconds before another barrier can appear. The count starts as the barrier appears.
+var testament_cooldown := 0.0
+var testament_cooldown_left := 0.0
+## Seconds left on the current barrier. 0 means the barrier is not up.
 var testament_remaining := 0.0
+## Seconds left on the activation animation. He plants only for this, then fights.
+var testament_pose := 0.0
+## Attack-speed fraction this soldier grants to other allies inside frenzy_radius.
+var frenzy_bonus := 0.0
+var frenzy_radius := 0.0
+## Set while this soldier is inside a living Shaman's Blood Frenzy. Null outside it.
+var frenzy_application: StatusApplication
+## Set for the whole Charm. Null when the soldier is not Charmed.
+var charm_application: StatusApplication
 ## Copied from this unit's own data. The family does not grant it.
 var poison_immune := false
 ## Copied from this unit's own data. A boss spawn can set it as well.
@@ -311,6 +325,10 @@ func _init(
 	heal_targets = maxi(0, unit_data.heal_targets)
 	testament_ratio = clampf(unit_data.testament_ratio, 0.0, 1.0)
 	testament_seconds = maxf(0.0, unit_data.testament_seconds)
+	testament_barrier_max = maxi(0, unit_data.testament_barrier)
+	testament_cooldown = maxf(0.0, unit_data.testament_cooldown)
+	frenzy_bonus = maxf(0.0, unit_data.frenzy_bonus)
+	frenzy_radius = maxf(0.0, unit_data.frenzy_radius)
 	poison_immune = unit_data.poison_immune
 	charm_immune = unit_data.charm_immune
 	charm_chance = clampf(unit_data.charm_chance, 0.0, 1.0)
@@ -351,8 +369,19 @@ func hop_active() -> bool:
 	return hop_elapsed >= 0.0
 
 
+## True while the activation animation is playing. Combat resumes when it ends.
+func testament_posing() -> bool:
+	return alive and testament_pose > 0.0
+
+
+## True while the barrier still has hit points and time left.
+func testament_warded() -> bool:
+	return alive and testament_barrier > 0 and testament_remaining > 0.0
+
+
+## The short activation. Older callers used this name for the whole cast.
 func testament_casting() -> bool:
-	return alive and testament_remaining > 0.0
+	return testament_posing()
 
 
 func poisoned() -> bool:
@@ -362,6 +391,7 @@ func poisoned() -> bool:
 ## Drops the timer only. The caller moves living counts when the side actually changes.
 func clear_charm() -> void:
 	charm_remaining = 0.0
+	charm_application = null
 
 
 ## Drops the status and tells the view to redraw. A second call does nothing.
@@ -378,7 +408,7 @@ func clear_poison() -> void:
 ## Poison-immune soldiers refuse Poisoning and still accept Burning.
 ## source records who inflicted this stack. It does not change the damage.
 func add_status_stack(kind: int, damage: int, duration: float, interval: float, slow: float, source: StatusApplication = null) -> bool:
-	if not alive or kind == StatusStack.Kind.NONE:
+	if not alive or kind == StatusStack.Kind.NONE or testament_warded():
 		return false
 	if kind == StatusStack.Kind.POISONING and poison_immune:
 		return false
@@ -434,7 +464,7 @@ func blind_hit_factor() -> float:
 ## application. A refresh without one keeps the application already stored.
 ## A corpse is left alone.
 func refresh_blind(duration: float, source: StatusApplication = null) -> void:
-	if not alive or duration <= 0.0:
+	if not alive or duration <= 0.0 or testament_warded():
 		return
 	blind_remaining = duration
 	if source != null:

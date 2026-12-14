@@ -41,4 +41,13 @@ offset_left = 536.0
 offset_top = 8.0
 offset_right = 740.0
 offset_bottom = 36.0
-text = "Die during cast"
+text = "Break the barrier"
+
+[node name="Chip" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 0
+offset_left = 756.0
+offset_top = 8.0
+offset_right = 900.0
+offset_bottom = 36.0
+text = "Chip 40"

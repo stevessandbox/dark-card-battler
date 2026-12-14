@@ -12,7 +12,7 @@ formation_id = &"line"
 doctrine = 1
 centre = Vector2(420, 400)
 facing = Vector2(1, 0)
-health_override = 120
+health_override = 220
 
 [sub_resource type="Resource" id="block_knight"]
 script = ExtResource("2_block")
@@ -41,4 +41,4 @@ category_id = &"unit"
 blocks = Array[TrialBlock]([SubResource("block_gobber"), SubResource("block_knight"), SubResource("block_bug")])
 id = &"business_gobber_field"
 display_name = "Business Gobber Field"
-description = "A development battle of one Business Gobber against a Knight and a Slimebug. Not a campaign encounter, and not an evolution recipe. Press C to make her next landed hit Charm. The catalog stays at 30 percent for six seconds."
+description = "A development battle of one Business Gobber against a Knight and a Slimebug. Not a campaign encounter, and not an evolution recipe. Her health is raised so the fight lasts through a natural 30 percent Charm. Press C to make her next landed hit Charm. The catalog stays at 30 percent for six seconds."

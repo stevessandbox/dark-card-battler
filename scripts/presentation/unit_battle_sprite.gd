@@ -359,10 +359,10 @@ func sync(unit: BattleUnit, delta: float) -> void:
 	_shown_charge_pace = unit.charge_pace
 	_apply_facing(unit.facing)
 	_poll_release()
-	if unit.testament_casting() and not _dying:
+	if unit.testament_posing() and not _dying:
 		_apply_facing(unit.facing)
 		cancel_strike()
-		if animation != &"last_testament" or not is_playing():
+		if animation != &"last_testament":
 			play_testament()
 		return
 	if unit.channeling and not _dying and not _hitting:

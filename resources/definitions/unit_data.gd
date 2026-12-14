@@ -52,8 +52,18 @@ enum SizeClass { SMALL, MEDIUM, LARGE, HUGE, COLOSSAL }
 @export var heal_targets: int = 0
 ## Health fraction that starts Last Testament. 0.3 is below 30 percent. 0 never starts it.
 @export_range(0.0, 1.0, 0.01) var testament_ratio: float = 0.0
-## Seconds the stationary cast must last. Healing happens only if he is alive at the end.
+## Seconds the barrier lasts. When it expires with hit points left, he is fully healed.
 @export var testament_seconds: float = 0.0
+## Hit points of that barrier. Incoming damage spends these and does not reach his health.
+## Breaking the barrier kills him. 0 means Last Testament does not raise a barrier.
+@export var testament_barrier: int = 0
+## Seconds before Last Testament can begin again. The count starts when the barrier appears.
+@export var testament_cooldown: float = 0.0
+## Attack-speed fraction granted to nearby allies. 0.05 is 5 percent. 0 is no aura.
+## Several auras keep the highest fraction. They do not add.
+@export var frenzy_bonus: float = 0.0
+## Centre-to-centre reach of that aura. The caster is not a recipient.
+@export var frenzy_radius: float = 0.0
 ## This soldier cannot be poisoned. It is not inherited by the family.
 @export var poison_immune: bool = false
 ## This soldier cannot be charmed. It is not inherited by the family.

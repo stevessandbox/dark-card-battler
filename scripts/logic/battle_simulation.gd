@@ -20,6 +20,11 @@ signal attack_missed(target_id: int)
 signal unit_dodged(target_id: int, away: Vector2)
 ## Healing was applied. amount is the health actually restored.
 signal unit_healed(unit_id: int, amount: int)
+## A Divine Healing pulse should flash on this ally. Health may stay unchanged.
+signal heal_flashed(unit_id: int)
+## Development trace for a Charm-capable swing. The line names which of the
+## four outcomes happened. Units with no Charm chance never emit it.
+signal charm_traced(line: String)
 signal unit_died(unit_id: int)
 signal battle_ended(result: Result)
 ## Fired when an enemy wave has been added, before those soldiers act.
@@ -881,6 +886,15 @@ static func poison_proc(tick: int, attacker_id: int, target_id: int, chance: flo
 ## True when this melee hit's Charm chance succeeds. A chance of 0 never
 ## Charms and a chance of 1 always does. The mix differs from evasion and poison,
 ## so those rolls stay independent. Only a landed melee hit calls this.
+func _trace_charm(attacker: BattleUnit, target: BattleUnit, kind: String) -> void:
+	if attacker == null or attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
+		return
+	var who := "the target"
+	if target != null and target.data != null:
+		who = target.data.display_name
+	charm_traced.emit("%s — %s" % [kind, who])
+
+
 static func charm_proc(tick: int, attacker_id: int, target_id: int, chance: float) -> bool:
 	if chance <= 0.0:
 		return false
@@ -939,7 +953,7 @@ static func _poison_roll(tick: int, attacker_id: int, target_id: int) -> int:
 ## timer and does not postpone the next pulse. Immune and dead soldiers are
 ## unchanged. Returns true only when the status is now on the target.
 func apply_poison(unit: BattleUnit, damage: int, duration: float, interval: float) -> bool:
-	if unit == null or not unit.alive or unit.poison_immune:
+	if unit == null or not unit.alive or unit.poison_immune or unit.testament_warded():
 		return false
 	if damage <= 0 or duration <= 0.0:
 		return false
@@ -973,21 +987,24 @@ func _advance_poison(unit: BattleUnit, dt: float) -> void:
 ## Converts a living soldier to new_team for duration seconds, or refreshes that
 ## timer when they are already on new_team. home_team is never rewritten.
 ## A dead or immune soldier is left untouched. Returns true when the timer is set.
-func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CHARM_DURATION) -> bool:
+func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CHARM_DURATION, source: StatusApplication = null) -> bool:
 	if result != Result.ONGOING:
 		return false
 	var unit := get_unit(target_id)
-	if unit == null or not unit.alive or unit.charm_immune or duration <= 0.0:
+	if unit == null or not unit.alive or unit.charm_immune or unit.testament_warded() or duration <= 0.0:
 		return false
 	if new_team == unit.team:
 		if unit.charm_remaining <= 0.0:
 			return false
 		unit.charm_remaining = duration
+		if source != null:
+			unit.charm_application = source.copy()
 		return true
 	_alive_counts[unit.team] -= 1
 	_alive_counts[new_team] += 1
 	unit.team = new_team
 	unit.charm_remaining = duration
+	unit.charm_application = source.copy() if source != null else StatusApplication.make_bribe(&"bribe", "Bribe", BattleUnit.NO_TARGET, "")
 	_release_formation_member(unit)
 	_drop_same_side_target(unit)
 	_empty_search_tick.erase(unit.id)
@@ -1061,6 +1078,7 @@ func _advance_charm(unit: BattleUnit, dt: float) -> void:
 	if unit.charm_remaining > 0.0000001:
 		return
 	unit.charm_remaining = 0.0
+	unit.charm_application = null
 	if not unit.alive or unit.team == unit.home_team:
 		return
 	_alive_counts[unit.team] -= 1
@@ -1189,7 +1207,20 @@ func resolve_impact(attacker_id: int, requested: int = Impact.ORDINARY) -> int:
 func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit.NO_TARGET, impact: int = Impact.ORDINARY) -> void:
 	if unit == null or not unit.alive or amount <= 0:
 		return
-	unit.health = maxi(0, unit.health - amount)
+	if unit.testament_warded():
+		# The barrier takes the blow. Leftover damage does not reach his health.
+		# Spending the last point breaks the barrier and kills him.
+		if amount >= unit.testament_barrier:
+			unit.testament_barrier = 0
+			unit.testament_remaining = 0.0
+			unit.testament_pose = 0.0
+			unit.health = 0
+		else:
+			unit.testament_barrier -= amount
+			unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
+			return
+	else:
+		unit.health = maxi(0, unit.health - amount)
 	if ScumbucketHop.applies(unit):
 		unit.clear_hop()
 	unit_damaged.emit(unit.id, amount, attacker_id, resolve_impact(attacker_id, impact))
@@ -1197,6 +1228,8 @@ func inflict_damage(unit: BattleUnit, amount: int, attacker_id: int = BattleUnit
 		_release_attacker(unit)
 		unit.clear_charm()
 		unit.testament_remaining = 0.0
+		unit.testament_barrier = 0
+		unit.testament_pose = 0.0
 		unit.alive = false
 		unit.cancel_invocation()
 		_abandon_ritual(unit)
@@ -1227,6 +1260,17 @@ func _heal_from_hit(attacker: BattleUnit, target: BattleUnit, health_before: int
 	share_healing(attacker, health_before - target.health)
 
 
+## Shows the healing flash on every living ally inside heal_radius, including
+## allies who are already at full health. The caster is not included.
+func _flash_healing(attacker: BattleUnit) -> void:
+	for unit in units:
+		if unit == null or not unit.alive or unit.id == attacker.id or unit.team != attacker.team:
+			continue
+		if attacker.position.distance_to(unit.position) > attacker.heal_radius:
+			continue
+		heal_flashed.emit(unit.id)
+
+
 ## Gives the pool to as many as heal_targets wounded allies inside heal_radius.
 ## The attacker is not a recipient. Full allies and anyone outside the radius get nothing.
 ## Points are handed out one at a time, so the total never exceeds the pool or the missing health.
@@ -1236,6 +1280,7 @@ func share_healing(attacker: BattleUnit, dealt: int) -> int:
 	var pool := healing_amount(dealt, attacker.heal_share)
 	if pool <= 0:
 		return 0
+	_flash_healing(attacker)
 	var candidates: Array[BattleUnit] = []
 	for unit in units:
 		if unit == null or not unit.alive or unit.id == attacker.id or unit.team != attacker.team:
@@ -1285,36 +1330,54 @@ func share_healing(attacker: BattleUnit, dealt: int) -> int:
 	return restored
 
 
-## Starts Last Testament once, holds him for testament_seconds, then fully heals him if he is alive.
+## Raises Last Testament when he is below the ratio and the cooldown is ready.
+## The barrier absorbs damage for testament_seconds. Surviving it fully heals him.
+## The activation animation plants him only for that clip. He then fights normally.
 func _advance_testament(unit: BattleUnit, dt: float) -> void:
 	if unit == null:
 		return
 	if not unit.alive:
 		unit.testament_remaining = 0.0
+		unit.testament_barrier = 0
+		unit.testament_pose = 0.0
 		return
+	if unit.testament_cooldown_left > 0.0:
+		unit.testament_cooldown_left = maxf(0.0, unit.testament_cooldown_left - dt)
+	if unit.testament_pose > 0.0:
+		unit.testament_pose = maxf(0.0, unit.testament_pose - dt)
 	if unit.testament_remaining > 0.0:
 		unit.testament_remaining = maxf(0.0, unit.testament_remaining - dt)
 		if unit.testament_remaining <= 0.0000001:
 			unit.testament_remaining = 0.0
+			unit.testament_barrier = 0
+			unit.testament_pose = 0.0
 			var missing := unit.max_health - unit.health
 			if missing > 0:
 				unit.health = unit.max_health
 				unit_healed.emit(unit.id, missing)
 		return
-	if unit.testament_used or unit.testament_seconds <= 0.0 or unit.testament_ratio <= 0.0:
+	if unit.testament_seconds <= 0.0 or unit.testament_ratio <= 0.0 or unit.testament_barrier_max <= 0:
+		return
+	if unit.testament_cooldown_left > 0.0:
 		return
 	if float(unit.health) >= float(unit.max_health) * unit.testament_ratio:
 		return
-	unit.testament_used = true
+	unit.testament_barrier = unit.testament_barrier_max
 	unit.testament_remaining = unit.testament_seconds
+	unit.testament_cooldown_left = unit.testament_cooldown
+	var pose := UnitBattleSprite.clip_seconds(unit.data.id if unit.data != null else &"", &"last_testament")
+	unit.testament_pose = pose
 	unit.attack_motion_remaining = 0.0
+	unit.shove_active = false
 	_cancel_melee_strikes(unit.id)
 
 
+## Plants him for the activation clip only. The barrier does not hold him after that.
 func _hold_for_testament(unit: BattleUnit) -> bool:
-	if unit == null or not unit.testament_casting():
+	if unit == null or not unit.testament_posing():
 		return false
 	unit.attack_motion_remaining = 0.0
+	unit.shove_active = false
 	_cancel_melee_strikes(unit.id)
 	_release_charge_run(unit)
 	return true
@@ -1512,7 +1575,7 @@ func attack_animation_progress(unit: BattleUnit) -> float:
 ## Starts or refreshes Blind. A swing that is still under 45% of its clip loses
 ## the pending hit. The clip itself keeps playing, and the next swing is normal.
 func apply_blind(unit: BattleUnit, duration: float = BattleUnit.BLIND_DURATION, source: StatusApplication = null) -> void:
-	if unit == null or not unit.alive or duration <= 0.0:
+	if unit == null or not unit.alive or unit.testament_warded() or duration <= 0.0:
 		return
 	var progress := attack_animation_progress(unit)
 	unit.refresh_blind(duration, source)
@@ -1879,11 +1942,14 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 		return
 	var target := units[strike.target_id]
 	if not bool(living.get(target.id, false)) or target.team == attacker.team:
+		_trace_charm(attacker, target, "Did not land")
 		return
 	var gap := attacker.position.distance_to(target.position) - attacker.radius - target.radius
 	if gap > _attack_reach(attacker) + REACH_EPSILON:
+		_trace_charm(attacker, target, "Did not land")
 		return
 	if _direct_hit_stopped(attacker, target):
+		_trace_charm(attacker, target, "Did not land")
 		return
 	var amount := calculate_damage(attacker, target, _incoming_damage_scale(target))
 	var impact := Impact.ORDINARY
@@ -1903,10 +1969,19 @@ func _resolve_melee_strike(strike: MeleeStrike, living: Dictionary) -> void:
 		_arm_charge_cooldown(attacker)
 	if strike.sand_throw:
 		_try_sand_throw(attacker, target)
-	if amount <= 0 or not target.alive or attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
+	if attacker.charm_chance <= 0.0 or attacker.charm_duration <= 0.0:
 		return
-	if charm_proc(tick_count, attacker.id, target.id, attacker.charm_chance):
-		apply_charm(target.id, attacker.team, attacker.charm_duration)
+	if amount <= 0 or not target.alive:
+		_trace_charm(attacker, target, "Landed, killing blow")
+		return
+	if not charm_proc(tick_count, attacker.id, target.id, attacker.charm_chance):
+		_trace_charm(attacker, target, "Landed, roll failed")
+		return
+	_trace_charm(attacker, target, "Roll succeeded")
+	if apply_charm(target.id, attacker.team, attacker.charm_duration, _bribe_application(attacker)):
+		_trace_charm(attacker, target, "Charm applied")
+	else:
+		_trace_charm(attacker, target, "Roll succeeded, not applied")
 
 
 ## Arms the configured throw at the target's current ground position.
@@ -2937,6 +3012,44 @@ func _note_root_damage(root: BloodRoot, target: BattleUnit, amount: int, impact:
 		ritual_damaged.emit(target.id)
 
 
+## Highest Blood Frenzy touching this ally. The caster is excluded. Two Shamans
+## do not add. The application records the Shaman who supplied that fraction.
+func _frenzy_for(unit: BattleUnit) -> float:
+	if unit == null or not unit.alive:
+		return 0.0
+	var best := 0.0
+	var chosen: BattleUnit = null
+	for caster in units:
+		if caster == null or caster == unit or not caster.alive or caster.frenzy_bonus <= 0.0:
+			continue
+		if caster.ritual_holding:
+			continue
+		if caster.team != unit.team or caster.position.distance_to(unit.position) > caster.frenzy_radius:
+			continue
+		var distance := caster.position.distance_to(unit.position)
+		var chosen_distance := chosen.position.distance_to(unit.position) if chosen != null else 0.0
+		var better := chosen == null or caster.frenzy_bonus > best or (is_equal_approx(caster.frenzy_bonus, best) and (distance < chosen_distance or (is_equal_approx(distance, chosen_distance) and caster.id < chosen.id)))
+		if better:
+			best = caster.frenzy_bonus
+			chosen = caster
+	if chosen == null:
+		unit.frenzy_application = null
+		return 0.0
+	var caster_name := chosen.data.display_name if chosen.data != null else ""
+	unit.frenzy_application = StatusApplication.make_frenzy(best, &"blood_frenzy", "Blood Frenzy", chosen.id, caster_name)
+	return best
+
+
+func _bribe_application(attacker: BattleUnit) -> StatusApplication:
+	var caster_id := BattleUnit.NO_TARGET
+	var caster_name := ""
+	if attacker != null:
+		caster_id = attacker.id
+		if attacker.data != null:
+			caster_name = attacker.data.display_name
+	return StatusApplication.make_bribe(&"bribe", "Bribe", caster_id, caster_name)
+
+
 func _activate_blood_rain(unit: BattleUnit) -> void:
 	if unit == null or not unit.alive or not unit.has_blood_rain:
 		return
@@ -2975,6 +3088,9 @@ func _refresh_blood_rains() -> void:
 			for rain in blood_rains:
 				if rain.covers(unit):
 					bonus = maxf(bonus, rain.attack_speed_bonus)
+			bonus = maxf(bonus, _frenzy_for(unit))
+		else:
+			unit.frenzy_application = null
 		unit.set_attack_speed_bonus(bonus)
 
 
@@ -3422,7 +3538,7 @@ func _separate_units() -> void:
 						_push_apart(unit, units[other_id])
 
 	for unit in units:
-		if unit.alive and not unit.impaled and not unit.root_bound and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
+		if unit.alive and not unit.testament_posing() and not unit.impaled and not unit.root_bound and unit.attack_motion_remaining <= 0.0 and unit.charge_hold <= 0.0:
 			var correction := _separation[unit.id].limit_length(MAX_SEPARATION_PER_TICK)
 			_relocate(unit, unit.position + correction)
 
@@ -4102,7 +4218,7 @@ static func shove_fraction(t: float) -> float:
 ## Firing recoil passes announce false so the attack clip keeps playing, and
 ## passes its own duration so knockback stays on SHOVE_SECONDS.
 func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float, announce: bool = true, seconds: float = SHOVE_SECONDS) -> bool:
-	if unit == null or not unit.alive or distance <= 0.0 or direction.length_squared() < 0.0001:
+	if unit == null or not unit.alive or unit.testament_warded() or distance <= 0.0 or direction.length_squared() < 0.0001:
 		return false
 	if unit.shove_active:
 		return false
@@ -4118,7 +4234,7 @@ func begin_displacement(unit: BattleUnit, direction: Vector2, distance: float, a
 
 
 func _advance_shove(unit: BattleUnit, dt: float) -> void:
-	if not unit.alive:
+	if not unit.alive or unit.testament_warded():
 		unit.shove_active = false
 		return
 	var span := unit.shove_seconds if unit.shove_seconds > 0.0 else SHOVE_SECONDS
@@ -4140,7 +4256,7 @@ func _advance_shove(unit: BattleUnit, dt: float) -> void:
 ## battlefield edge. Returns the distance actually moved. Dead units stay put.
 ## Other effects supply the distance; this does not choose one.
 func displace_unit(unit: BattleUnit, direction: Vector2, distance: float) -> float:
-	if unit == null or not unit.alive or distance <= 0.0 or direction.length_squared() < 0.0001:
+	if unit == null or not unit.alive or unit.testament_warded() or distance <= 0.0 or direction.length_squared() < 0.0001:
 		return 0.0
 	var dir := direction.normalized()
 	var room := _slide_limit(unit, dir, distance)

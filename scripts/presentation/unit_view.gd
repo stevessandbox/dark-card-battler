@@ -32,13 +32,12 @@ const RITUAL_FLASH_COLOR := Color(1.0, 0.08, 0.06)
 ## Narrower than a body (28 px) so neighbouring health bars never overlap.
 const BAR_SIZE := Vector2(24.0, 4.0)
 const BAR_GAP := 6.0
-## One text line above the health bar. The damage number uses it only while Charm shows.
+## Reserved line above the health bar. The charge symbol still clears it.
+## Charm no longer paints a countdown in that line.
 const CHARM_LINE := 14.0
 ## Space between the Charm line and the bottom of the charge symbol.
 ## 7px keeps that 18px symbol on its existing centre.
 const OVERHEAD_GAP := 7.0
-const CHARM_FONT_SIZE := 12
-const CHARM_COLOR := Color(0.98, 0.45, 0.72)
 ## The charge target used to draw a small gold symbol. The animated victim
 ## indicator now uses the same commitment, so the gold symbol is not painted.
 
@@ -74,6 +73,7 @@ var _floater: DamageFloater
 var _drawn_health := -1
 var _drawn_facing := Vector2.ZERO
 var _drawn_bonus := -1.0
+var _drawn_barrier := -1
 var _drawn_poison_token := 0
 ## Last painted Charm tenth. -1 means the indicator is hidden.
 var _drawn_charm_tenths := -1
@@ -86,12 +86,24 @@ var _charge_mark_wait := false
 var _charge_mark_shown := false
 var _charm_paint_requests := 0
 const _StatusIcons := preload("res://scripts/presentation/status_stack_icons.gd")
+const _StatusMark := preload("res://scripts/presentation/status_mark.gd")
+const FRENZY_MARK_PATH := "res://assets/art/blood_frenzy_indicator.png"
+const BRIBE_MARK_PATH := "res://assets/art/bribed_indicator.png"
+## 30 percent smaller than the previous 0.06 handshake, still large enough to read.
+const BRIBE_MARK_SCALE := 0.042
+const TESTAMENT_MARK_PATH := "res://assets/art/last_testament_indicator.png"
+## Square orb. One scale on both axes keeps the artwork's proportions. About 63px.
+const TESTAMENT_MARK_SCALE := 0.05
 
 var _sprite: UnitBattleSprite
 var _wheel_dust: BallistaWheelDust
 var _sand: HobgoblinSandSpray
 var _blind: BlindIndicator
 var _status_icons: _StatusIcons
+var _frenzy_mark
+var _bribe_mark
+var _testament_mark: Sprite2D
+var _blood_aura: BloodAura
 ## Seconds left on the ritual damage tint. A new hit replaces it, so the colour cannot stack.
 var _ritual_flash := 0.0
 
@@ -111,6 +123,10 @@ func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
 		_wheel_dust = BallistaWheelDust.new()
 		_wheel_dust.name = "WheelDust"
 		add_child(_wheel_dust)
+	if unit.frenzy_bonus > 0.0:
+		_blood_aura = BloodAura.new()
+		_blood_aura.name = "BloodAura"
+		add_child(_blood_aura)
 	if unit.data != null and unit.data.id == &"hobgoblin":
 		_sand = HobgoblinSandSpray.new()
 		_sand.name = "SandSpray"
@@ -284,22 +300,67 @@ func _sync_status_icons(delta: float) -> void:
 	_status_icons.sync(_unit, delta, body_crown())
 
 
+func _sync_status_marks() -> void:
+	if _unit == null:
+		return
+	var frenzy: StatusApplication = _unit.frenzy_application if _unit.alive else null
+	var bribed := shows_charm()
+	var bribe: StatusApplication = _unit.charm_application if bribed else null
+	if bribed and bribe == null:
+		bribe = StatusApplication.make_bribe(&"bribe", "Bribe", BattleUnit.NO_TARGET, "")
+	# The handshake sits on the centre line. Frenzy steps aside only while both show.
+	var frenzy_slot := 1 if bribed else 0
+	_frenzy_mark = _follow_mark(_frenzy_mark, "FrenzyMark", FRENZY_MARK_PATH, frenzy, frenzy_slot, 0.03)
+	_bribe_mark = _follow_mark(_bribe_mark, "BribeMark", BRIBE_MARK_PATH, bribe, 0, BRIBE_MARK_SCALE)
+
+
+func _follow_mark(mark, node_name: String, path: String, application: StatusApplication, slot: int, drawn_scale: float):
+	if mark == null or not is_instance_valid(mark):
+		mark = _StatusMark.new()
+		mark.name = node_name
+		mark.z_index = 2
+		mark.setup(path, drawn_scale)
+		add_child(mark)
+	mark.follow(application, body_crown(), slot)
+	return mark
+
+
+## Golden orb while Last Testament's barrier is up. Hidden the moment it ends.
+func _sync_testament_mark() -> void:
+	var warded := _unit != null and _unit.testament_warded()
+	if not warded:
+		if _testament_mark != null:
+			_testament_mark.visible = false
+		return
+	if _testament_mark == null or not is_instance_valid(_testament_mark):
+		_testament_mark = Sprite2D.new()
+		_testament_mark.name = "TestamentMark"
+		_testament_mark.centered = true
+		_testament_mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		_testament_mark.texture = load(TESTAMENT_MARK_PATH) as Texture2D
+		_testament_mark.scale = Vector2(TESTAMENT_MARK_SCALE, TESTAMENT_MARK_SCALE)
+		_testament_mark.z_index = 3
+		add_child(_testament_mark)
+	_testament_mark.visible = true
+	var height := TESTAMENT_MARK_SCALE * 1254.0
+	if _testament_mark.texture != null:
+		height = _testament_mark.texture.get_height() * TESTAMENT_MARK_SCALE
+	_testament_mark.position = overhead_mark_center(body_crown(), height)
+
+
 ## The poison token last painted. Tests use it to confirm a redraw.
 func observed_poison_token() -> int:
 	return _drawn_poison_token
 
 
-## True while this living soldier is Charmed. A corpse never shows the countdown.
+## True while this living soldier is Charmed. The Bribed mark is the only indicator.
 func shows_charm() -> bool:
 	return _unit != null and _unit.alive and _unit.charm_remaining > 0.0 and _death_progress < 0.0
 
 
-## "♥ 9.8s", or empty when the indicator is hidden. One decimal place.
+## Charm has no overhead caption. The handshake mark carries the status.
 func charm_caption() -> String:
-	var tenths := _charm_tenths()
-	if tenths < 0:
-		return ""
-	return "♥ %.1fs" % (float(tenths) / 10.0)
+	return ""
 
 
 ## How many times a Charm change has been painted. Unchanged tenths do not add one.
@@ -320,7 +381,19 @@ func play_gentle_heal() -> void:
 		effect = GentleHeal.new()
 		effect.name = "GentleHeal"
 		add_child(effect)
+	effect.fit_to(_recipient_visual_scale())
 	effect.restart()
+
+
+## Presented soldiers use their visual scale. A placeholder uses its body
+## height against the Knight sprite, which is the healing effect's reference.
+func _recipient_visual_scale() -> float:
+	if _sprite != null and _sprite.presentation != null:
+		return _sprite.presentation.visual_scale
+	var body := GentleHeal.KNIGHT_BODY_HEIGHT
+	if _unit != null:
+		body = _unit.radius * 2.0
+	return GentleHeal.KNIGHT_VISUAL * body / GentleHeal.KNIGHT_BODY_HEIGHT
 
 
 ## Money over this soldier. A second hit restarts the same effect.
@@ -336,6 +409,8 @@ func play_bribery() -> void:
 
 ## The body's hit clip, with no damage number. A unit without that clip only slides.
 func play_shove_reaction(direction: Vector2) -> void:
+	if _unit != null and _unit.testament_casting():
+		return
 	if direction.length_squared() > 0.0001:
 		_recoil_direction = direction
 	if _unit == null or _unit.health <= 0 or _sprite == null:
@@ -344,6 +419,8 @@ func play_shove_reaction(direction: Vector2) -> void:
 
 
 func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimulation.Impact.ORDINARY) -> void:
+	if _unit != null and _unit.testament_casting():
+		return
 	# An active hit clip owns the body. Another blow only adds its number.
 	# A killing blow leaves the body for the death clip.
 	var living := _unit != null and _unit.health > 0
@@ -466,6 +543,8 @@ func _process(delta: float) -> void:
 	position = projection.project(_unit.position)
 	_sync_status_icons(delta)
 	_sync_blind_indicator(delta)
+	_sync_status_marks()
+	_sync_testament_mark()
 
 	if _sprite != null:
 		if _sprite.is_striking() and _unit.flee_remaining > 0.0:
@@ -474,6 +553,8 @@ func _process(delta: float) -> void:
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
 		_apply_ritual_flash()
 		_apply_visual_jolt()
+	if _blood_aura != null:
+		_blood_aura.follow(_unit, delta)
 	if _wheel_dust != null:
 		_wheel_dust.follow(_unit, _sprite, delta)
 	if _sand != null:
@@ -486,7 +567,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 
-	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token or _charm_tenths() != _drawn_charm_tenths or shows_charge_mark() != _charge_marked:
+	if _unit.health != _drawn_health or _unit.facing != _drawn_facing or _unit.flee_panic_remaining > 0.0 or not is_equal_approx(_unit.attack_speed_bonus, _drawn_bonus) or _unit.poison_token != _drawn_poison_token or _charm_tenths() != _drawn_charm_tenths or shows_charge_mark() != _charge_marked or _unit.testament_barrier != _drawn_barrier:
 		needs_redraw = true
 	if needs_redraw:
 		queue_redraw()
@@ -503,6 +584,9 @@ func _draw() -> void:
 	if charm_tenths != _drawn_charm_tenths:
 		_charm_paint_requests += 1
 	_drawn_charm_tenths = charm_tenths
+	_drawn_barrier = _unit.testament_barrier
+	if _unit.testament_warded():
+		draw_arc(Vector2.ZERO, _unit.radius + 8.0, 0.0, TAU, 40, Color(0.95, 0.84, 0.45, 0.9), 2.5, true)
 	if _sprite != null:
 		_sprite.queue_status()
 		return
@@ -539,7 +623,6 @@ func _draw() -> void:
 		draw_line(jolt + facing_visual * radius * 0.3, jolt + facing_visual * (radius + 7.0), ring_color, 3.0, true)
 
 		_paint_bar(self, radius, alpha)
-		_paint_charm(self, radius, alpha)
 
 	_paint_panic(self, radius)
 	_paint_charge_mark(self, radius)
@@ -552,7 +635,6 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 	var alpha := _shown_alpha()
 	if _death_progress < 0.0:
 		_paint_bar(canvas, crown, alpha)
-		_paint_charm(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
 	_paint_charge_mark(canvas, crown)
 
@@ -652,22 +734,6 @@ func _paint_bar(canvas: CanvasItem, crown: float, alpha: float) -> void:
 	canvas.draw_rect(Rect2(bar_origin, Vector2(BAR_SIZE.x * ratio, BAR_SIZE.y)), fill)
 
 
-## Centred on the health bar, one line above it. The baseline sits clear of the bar.
-func _paint_charm(canvas: CanvasItem, crown: float, alpha: float) -> void:
-	var text := charm_caption()
-	if text.is_empty():
-		return
-	var font := ThemeDB.fallback_font
-	var width := 64.0
-	var bar_top := -crown - BAR_GAP - BAR_SIZE.y
-	var origin := Vector2(-width * 0.5, bar_top - 3.0)
-	var ink := CHARM_COLOR
-	ink.a = alpha
-	var shade := Color(0.1, 0.04, 0.08, alpha)
-	canvas.draw_string_outline(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, CHARM_FONT_SIZE, 3, shade)
-	canvas.draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_CENTER, width, CHARM_FONT_SIZE, ink)
-
-
 func _dodge_offset() -> Vector2:
 	if not _dodge_active or _dodge_direction.length_squared() < 0.0001:
 		return Vector2.ZERO
@@ -710,8 +776,7 @@ func _place_floater() -> void:
 	var crown := _unit.radius
 	if _sprite != null:
 		crown = _sprite.visual_crown()
-	var lift := CHARM_LINE if shows_charm() else 0.0
-	_floater.position = Vector2(0.0, -crown - BAR_GAP - BAR_SIZE.y - 6.0 - lift)
+	_floater.position = Vector2(0.0, -crown - BAR_GAP - BAR_SIZE.y - 6.0)
 
 
 ## Logical offset mapped into this soldier's local view space.

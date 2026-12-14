@@ -94,6 +94,8 @@ var _trial_id: StringName = &""
 ## Business Gobber field only. C makes her next landed hit Charm, then the
 ## chance returns to the catalog value so later hits stay at 30 percent.
 var _field_charm_armed := false
+var _charm_log: Label
+var _charm_lines: PackedStringArray = PackedStringArray()
 var _start_delay_remaining := 0.0
 var _started := false
 ## unit id -> centre of that type's formation block. Empty when the fight opens.
@@ -962,6 +964,9 @@ func begin_trial(trial_id: StringName) -> void:
 	_formation_ids.clear()
 	_clear_drag()
 	_trial_id = trial_id
+	_field_charm_armed = false
+	_charm_lines = PackedStringArray()
+	_refresh_charm_log()
 	_encounter = null
 	_start_delay_remaining = START_DELAY
 	_simulation = simulation
@@ -1016,6 +1021,8 @@ func _connect_simulation() -> void:
 	_simulation.attack_missed.connect(_on_attack_missed)
 	_simulation.unit_dodged.connect(_on_unit_dodged)
 	_simulation.unit_healed.connect(_on_unit_healed)
+	_simulation.heal_flashed.connect(_on_heal_flashed)
+	_simulation.charm_traced.connect(_on_charm_traced)
 	_simulation.ritual_damaged.connect(_on_ritual_damaged)
 	_simulation.unit_shoved.connect(_on_unit_shoved)
 	_simulation.unit_died.connect(_on_unit_died)
@@ -1606,13 +1613,53 @@ func _on_attack_missed(unit_id: int) -> void:
 	view.show_miss()
 
 
+func _on_heal_flashed(unit_id: int) -> void:
+	_show_gentle_heal(unit_id)
+
+
 func _on_unit_healed(unit_id: int, _amount: int) -> void:
+	_show_gentle_heal(unit_id)
+
+
+func _show_gentle_heal(unit_id: int) -> void:
 	if unit_id < 0 or unit_id >= _views.size():
 		return
 	var view := _views[unit_id]
 	if view == null or not is_instance_valid(view):
 		return
 	view.play_gentle_heal()
+
+
+func _on_charm_traced(line: String) -> void:
+	if _trial_id != &"business_gobber_field":
+		return
+	_charm_lines.append(line)
+	while _charm_lines.size() > 8:
+		_charm_lines.remove_at(0)
+	_refresh_charm_log()
+
+
+func _refresh_charm_log() -> void:
+	if _trial_id != &"business_gobber_field":
+		if _charm_log != null:
+			_charm_log.visible = false
+		return
+	if _charm_log == null:
+		var layer := CanvasLayer.new()
+		layer.name = "CharmLogLayer"
+		layer.layer = 30
+		_charm_log = Label.new()
+		_charm_log.name = "CharmLog"
+		_charm_log.position = Vector2(16.0, 88.0)
+		_charm_log.add_theme_font_size_override("font_size", 20)
+		_charm_log.add_theme_color_override("font_color", Color(1.0, 0.95, 0.72))
+		_charm_log.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.9))
+		_charm_log.add_theme_constant_override("shadow_offset_x", 1)
+		_charm_log.add_theme_constant_override("shadow_offset_y", 1)
+		layer.add_child(_charm_log)
+		add_child(layer)
+	_charm_log.visible = true
+	_charm_log.text = "\n".join(_charm_lines)
 
 
 func _on_unit_dodged(unit_id: int, away: Vector2) -> void:

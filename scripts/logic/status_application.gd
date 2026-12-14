@@ -7,7 +7,7 @@ extends RefCounted
 ## their own, because those stacks do not replace each other.
 
 
-enum Kind { NONE, BLIND, BURNING, POISONING }
+enum Kind { NONE, BLIND, BURNING, POISONING, FRENZY, BRIBED }
 
 var kind: int = Kind.NONE
 ## Blind only. Fraction of the usual direct hit chance that remains.
@@ -37,6 +37,31 @@ static func make_blind(hit_factor: float, duration: float, ability_id: StringNam
 	return application
 
 
+## Blood Frenzy. slow holds the attack-speed fraction, so 0.05 is 5 percent.
+static func make_frenzy(bonus: float, ability_id: StringName, ability_name: String, caster_id: int, caster_name: String) -> StatusApplication:
+	var application := StatusApplication.new()
+	application.kind = Kind.FRENZY
+	application.slow = maxf(bonus, 0.0)
+	application.ability_id = ability_id
+	application.ability_name = ability_name
+	application.caster_id = caster_id
+	application.caster_name = caster_name
+	application.stacks = 1
+	return application
+
+
+## Charm from a Bribe. The names are the ability and the soldier who landed it.
+static func make_bribe(ability_id: StringName, ability_name: String, caster_id: int, caster_name: String) -> StatusApplication:
+	var application := StatusApplication.new()
+	application.kind = Kind.BRIBED
+	application.ability_id = ability_id
+	application.ability_name = ability_name
+	application.caster_id = caster_id
+	application.caster_name = caster_name
+	application.stacks = 1
+	return application
+
+
 ## Whole percent of direct hit chance this Blind removes. 0.3 remaining is 70.
 func reduction_percent() -> int:
 	var removed := (1.0 - clampf(hit_factor, 0.0, 1.0)) * 100.0
@@ -51,6 +76,10 @@ func status_name() -> String:
 			return "Burning"
 		Kind.POISONING:
 			return "Poisoning"
+		Kind.FRENZY:
+			return "Blood Frenzy"
+		Kind.BRIBED:
+			return "Bribed"
 		_:
 			return ""
 
@@ -62,6 +91,10 @@ func effect_line() -> String:
 			return "Chance to hit reduced by %d%%." % reduction_percent()
 		Kind.BURNING, Kind.POISONING:
 			return _tick_line()
+		Kind.FRENZY:
+			return "Attack speed increased by %d%%." % clampi(int(round(slow * 100.0)), 0, 100)
+		Kind.BRIBED:
+			return "Temporarily fighting for the opposing side."
 		_:
 			return ""
 
