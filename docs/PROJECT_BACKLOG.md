@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 11 December 2026 (updated with Ballista combat/presentation integration and current visual follow-ups)*
+*Last consolidated: 14 December 2026 (updated with Justiciar, Business Gobber and Goblin Shaman combat/presentation work)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,532 checks, 0 failed (after Ballista wheel-art and presentation updates; the latest near-wheel dust and persistent impact-remnant visual task is in progress).
+-   **Latest reported test result:** 1,749 checks, 0 failed (after the latest Justiciar, Business Gobber and Goblin Shaman presentation updates; visual follow-ups remain subject to in-game inspection).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -785,9 +785,11 @@ narrative consequences rather than graphic depiction.
     human slaves who fight for her. On death, spreads poisonous filth
     over an area.
 -   **Business Gobber:** evolves from multiple Scumbuckets (exact
-    quantity undecided). Attacks with a suitcase; each hit has a proposed
-    20% chance to bribe an enemy unit to fight for the Goblins for
-    10 seconds.
+    quantity undecided). Attacks with a suitcase; each eligible landed
+    hit has a 30% chance to Charm an enemy unit for 6 seconds, temporarily
+    changing its allegiance so it fights for the Goblins. On expiry it
+    returns to its original allegiance. The Bribed handshake indicator
+    is the sole Charm marker; no heart or countdown is shown over the unit.
 -   **Goblin Chieftain:** 10 Hobgoblins → 1 Goblin Chieftain. High health
     and damage, with an aura that buffs nearby Goblins.
 
@@ -980,17 +982,55 @@ not the current Solace roster. No Solace recipe produces Ravager.
     faith is rejected by the Solace army. During a defining battle he
     proves himself; the troops accept him and his faith, triggering an
     army-wide buff. Additional Justiciars become available afterwards.
--   **Divine Zeal:** each attack converts 20% of damage dealt into a
-    shared healing pool distributed among up to 5 nearby wounded allies.
+-   **Divine Zeal / Divine Healing:** each landed attack converts 20% of
+    actual health removed into a shared healing pool for up to 5 nearby
+    wounded allies. Current range is 350px; the Justiciar is excluded.
+    A brief gentle-heal visual and green heal number appear on every
+    living friendly unit in range, including full-health allies (shown
+    as +0); actual HP restoration is still limited to wounded allies.
 -   **Reckless Zealot:** actively seeks combat and does not retreat
     simply because his health is low.
--   **Last Testament:** below 30% health, begins a 6-second healing cast;
-    if he survives the cast, fully restores his own health. Once per
-    combat.
+-   **Last Testament:** automatically activates below 30% health and
+    grants a 150-HP barrier for 6 seconds. He resumes combat after the
+    brief activation pose. The barrier absorbs incoming melee, ranged
+    and AoE damage and prevents hostile status effects. If it breaks
+    before the 6 seconds expire, the Justiciar dies immediately; excess
+    damage does not spill into health. If it survives the full duration,
+    the barrier disappears and fully restores his health. It can trigger
+    again after a 60-second cooldown if he is still below the threshold.
 -   Appearance direction: blackened steel, restrained antique gold,
     gold cross/sunburst chest insignia, black shoulder mantle,
     greatsword and small circular shield. Original and recruitable
     Justiciars share the same visual identity.
+
+**Justiciar implementation and presentation status (14 December 2026):**
+
+-   [x] Implemented Last Testament as a 150-HP barrier lasting 6 seconds,
+    automatically triggered below 30% health, with a 60-second cooldown.
+    Barrier-break damage kills without spilling into health; a fully
+    absorbed hit displays gold `ABSORB (amount)` instead of ordinary
+    damage text. The barrier has a golden orb status indicator and tooltip.
+-   [x] Implemented Divine Healing at 350px range. The healing pool is
+    20% of actual health removed and is distributed among up to five
+    wounded allies. A green number, including `+0`, and a gentle-heal
+    flash are shown for every living ally in range, including those at
+    full health. The flash is ground/foot anchored and scaled relative
+    to recipient size; continue to visually verify placement in crowded
+    battles.
+-   [x] Integrated the Justiciar walk loop using sheet cells 8–21.
+    Current movement speed is 54, walk animation rate is approximately
+    14.914 fps, and stride is 50.69 world units per cycle. Visual scale
+    is 0.567; body radius is 20.286; the shadow is 162.288 × 35.88
+    source units. The sprite ground offset is tuned to place the boots
+    on the shadow. Revisit only if larger battlefield testing reveals
+    foot sliding, overlap or navigation problems.
+-   [x] Bribed, Blood Frenzy and Last Testament indicators share a
+    centred row 8px above the health bar; the row shifts upward when
+    burning/poison indicators require a second row.
+-   [ ] Revisit the Business Gobber's immediate post-Charm attack
+    transition: after a successful Bribe, prevent her from completing
+    another attack against the newly charmed unit before she recognises
+    the allegiance change. The exact timing/implementation remains open.
 -   Exact healing radius/distribution, cast presentation, army-wide
     buff, unlock event and balance remain to be finalized.
 
@@ -1193,6 +1233,18 @@ The playable caster is the Goblin Shaman. Goblin Chieftain remains the name of a
 - [x] Verify attack contact timing, hit behaviour, death completion and
       final-pose handling; compare battlefield scale against Footman,
       Slimebug and Hobgoblin.
+
+### Recent combat-feedback presentation updates (14 December 2026)
+
+-   [x] Position status indicators in a centred row 8px above each
+    unit's health bar. When burning/poison indicators occupy a second
+    row, shift the primary row upward to avoid overlap.
+-   [x] During Last Testament, show gold `ABSORB (amount)` instead of
+    ordinary damage text when the barrier fully absorbs a hit. A hit
+    that breaks the barrier kills the Justiciar and does not spill
+    excess damage into health.
+-   [x] Remove the extra heart and countdown display from charmed units;
+    the Bribed handshake is the sole Charm indicator.
 
 ### Per-unit visual scaling and sprite integration
 

@@ -11485,11 +11485,50 @@ func _test_scumqueen_vessel() -> void:
 	shot.position += Vector2(80.0, 50.0)
 	view.present(flying, step)
 	bubbled = bubbled and view.debris_region(0) == Flights.sheet_region(7, 6, 15, size) and view.debris_position(0).distance_to(planted_at) < 0.01 and is_zero_approx(view.debris_rotation(0))
+	var anchored: Vector2 = view.debris_position(0)
+	var stayed_solid := true
+	var fade_steps := 0
+	while fade_steps < 100 and view.debris_count() == 1 and is_equal_approx(view.debris_alpha(0), 1.0):
+		view.present(flying, 0.05)
+		fade_steps += 1
+		if view.debris_count() == 1 and view.debris_position(0).distance_to(anchored) > 0.01:
+			stayed_solid = false
+	var easing: bool = view.debris_count() == 1 and view.debris_alpha(0) < 1.0 and view.debris_position(0).distance_to(anchored) < 0.01
+	while fade_steps < 120 and view.debris_count() == 1:
+		view.present(flying, Flights.LANDING_FADE)
+		fade_steps += 1
 	_check(
 		"the impact plays once, then the bubbling loop stays anchored to the landing",
-		looped and phases and bubbled
+		looped and phases and bubbled and stayed_solid and easing and view.debris_count() == 0 and fade_steps < 120
 	)
 	view.queue_free()
+
+	var fade_battle := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(fade_battle)
+	var fade_queen := fade_battle.add_unit(_unit(&"scumqueen"), ability, BattleUnit.Team.FRIENDLY, Vector2(180.0, 360.0))
+	fade_queen.move_speed = 0.0
+	_quiet_slaves(fade_battle)
+	var standing := _still_soldier(&"knight", BattleUnit.Team.ENEMY, Vector2(480.0, 360.0), fade_battle)
+	var pot := fade_battle.launch_projectile(fade_queen.position, standing.position, fade_queen.team, fade_queen.id, standing.id, profile, 0)
+	var fade_view = Flights.new()
+	root.add_child(fade_view)
+	fade_view.projection = BattlefieldProjection.new()
+	fade_view.launch(pot)
+	var pots: Array = [pot]
+	while pot.active and fade_battle.tick_count < 200:
+		fade_battle.tick()
+		fade_view.present(pots, BattleSimulation.TICK_SECONDS)
+	var cloud: EnvironmentalEffect = null if fade_battle.effects.is_empty() else fade_battle.effects[0]
+	var health_before := standing.health
+	fade_view.present(pots, 8.0)
+	_tick_for(fade_battle, 1.0)
+	var during: bool = standing.health == health_before - 2 and cloud != null and cloud.active and cloud.position.distance_to(standing.position) < 0.01 and cloud.damage_per_tick == 2 and fade_view.debris_count() == 0
+	_tick_for(fade_battle, 0.5)
+	_check(
+		"fading the landed vessel leaves the poison pool and its next pulse alone",
+		pot.arrived and not pot.hit and during and standing.health == health_before - 2 and cloud.active and cloud.show_visual == false
+	)
+	fade_view.queue_free()
 
 
 func _test_scumqueen_slaves() -> void:
@@ -13863,7 +13902,11 @@ func _test_scumbucket_projectile() -> void:
 	second.arrived = true
 	second.hit = true
 	view.present(flying, 0.0)
-	_check("a hit removes the rag and leaves no ground debris", view.flight_count() == 0 and view.debris_count() == 0 and view.lodged_count() == 0)
+	var hit_fading: bool = view.flight_count() == 0 and view.debris_count() == 0 and view.lodged_count() == 0 and view.fading_count() == 1 and is_equal_approx(view.fading_alpha(0), 1.0)
+	view.present(flying, Flights.LANDING_FADE * 0.5)
+	hit_fading = hit_fading and view.fading_count() == 1 and is_equal_approx(view.fading_alpha(0), 0.5) and view.debris_count() == 0
+	view.present(flying, Flights.LANDING_FADE)
+	_check("a hit removes the rag and leaves no ground debris", hit_fading and view.flight_count() == 0 and view.debris_count() == 0 and view.lodged_count() == 0 and view.fading_count() == 0)
 	view.queue_free()
 	var strike := BattleSimulation.new(BattleSetup.ARENA)
 	_hold_battle(strike)
@@ -15568,6 +15611,16 @@ func _test_justiciar_healing() -> void:
 	_check(
 		"the Justiciar converts 20 percent of dealt damage and can cast Last Testament once",
 		zeal != null and is_equal_approx(zeal.heal_share, 0.2) and is_equal_approx(zeal.heal_radius, 350.0) and is_equal_approx(sheet.clip(&"walk").fps, 60.0 * 29.0 / 105.0 * 0.9) and is_equal_approx(sheet.clip(&"walk").stride_length, 105.0 * 14.0 / 29.0) and is_equal_approx(zeal.move_speed, 54.0) and zeal.heal_targets == 5 and is_equal_approx(zeal.testament_ratio, 0.3) and is_equal_approx(zeal.testament_seconds, 6.0) and zeal.testament_barrier == 150 and is_equal_approx(zeal.testament_cooldown, 60.0) and is_equal_approx(zeal.body_radius, 17.64 * 1.15) and is_equal_approx(sheet.visual_scale, 0.567) and is_equal_approx(sheet.shadow_width, 117.6 * 1.38) and is_equal_approx(sheet.shadow_height, 26.0 * 1.38) and is_equal_approx(sheet.ground_offset, 114.47619) and sheet.clip(&"walk").last_frame == 14 and sheet.clip(&"walk").first_frame == 1 and zeal.ability_ids[0] == &"strike" and sheet != null and sheet.clip(&"last_testament") != null and sheet.clip(&"last_testament").last_frame == 13 and not sheet.clip(&"last_testament").loop and BattleSimulation.healing_amount(5, 0.2) == 1 and BattleSimulation.healing_amount(3, 0.2) == 1 and BattleSimulation.healing_amount(2, 0.2) == 0 and not FileAccess.get_file_as_string("res://scripts/presentation/main_menu.gd").contains("justiciar_field")
+	)
+	var swing := sheet.clip(&"attack")
+	var swing_sheet := load(swing.sheet_path) as Texture2D
+	var slash_cell := 6
+	var recover_cell := 28
+	var slash_paint := Image.new()
+	var slash_loaded := swing_sheet != null and slash_paint.load(swing.sheet_path) == OK and slash_paint.get_pixel(128, 256 + 80).a > 0.2 and slash_paint.get_pixel(1024 + 128, 1024 + 80).a > 0.2 and slash_paint.get_pixel(1280 + 128, 1024 + 128).a <= 0.04
+	_check(
+		"the Justiciar swing plays the 29 painted cells and connects on the slash",
+		swing != null and swing.sheet_columns == 6 and swing.sheet_frame_size == 256 and swing.first_frame == 1 and swing.last_frame == 29 and swing.contact_frame == 7 and is_equal_approx(swing.fps, 12.0) and not swing.loop and swing.sheet_path.ends_with("justiciar_attack_original.png") and swing_sheet != null and swing_sheet.get_width() == 1536 and swing_sheet.get_height() == 1280 and slash_cell == swing.contact_frame - 1 and recover_cell == swing.last_frame - 1 and slash_loaded and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"justiciar"), 0.5) and is_equal_approx(UnitBattleSprite.clip_seconds(&"justiciar", &"attack"), 29.0 / 12.0)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)

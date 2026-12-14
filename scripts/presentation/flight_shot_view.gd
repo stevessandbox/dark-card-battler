@@ -13,6 +13,9 @@ const _BoltView = preload("res://scripts/presentation/ballista_shot_view.gd")
 const CLIP_SHADER := "res://scripts/presentation/ballista_ground_clip.gdshader"
 ## Playback of a projectile sheet. Independent of how fast the shot travels.
 const SHEET_FPS := 12.0
+## A landed shot eases out, then the sprite is removed. Flight stays solid.
+## Poison pools and slime patches are effects, so this fade does not touch them.
+const LANDING_FADE := 0.35
 ## Bone-and-cloth sheet. The bone centre of each cell, and the painted shaft
 ## angle, keep the bone on the flight tangent while the cloth changes cell.
 const BONE_SHEET := "res://assets/units/goblin/scumbucket/source/scumbucket_projectile.png"
@@ -21,6 +24,7 @@ var projection: BattlefieldProjection
 var _flights: Array[Dictionary] = []
 var _lodged: Array[Sprite2D] = []
 var _debris: Array[Dictionary] = []
+var _fading: Array[Dictionary] = []
 var _debris_host: Node2D
 static var _bone_offsets: Array[Vector2] = []
 static var _bone_angles: Array[float] = []
@@ -38,9 +42,14 @@ func clear() -> void:
 		var pile: Node = record["node"]
 		if is_instance_valid(pile):
 			pile.queue_free()
+	for record in _fading:
+		var fading_node: Node = record["node"]
+		if is_instance_valid(fading_node):
+			fading_node.queue_free()
 	_flights.clear()
 	_lodged.clear()
 	_debris.clear()
+	_fading.clear()
 	if _debris_host != null and is_instance_valid(_debris_host):
 		_debris_host.queue_free()
 		_debris_host = null
@@ -88,13 +97,17 @@ func resolve(shot: Projectile) -> void:
 	flying.queue_free()
 
 
-## A body hit, or a ground hit, drops the flying sprite and leaves no rag.
-## A ground miss with a settling range plays that range. Anything else lodges.
+## A body hit drops the flying sprite. A ground hit with no resting range fades
+## in place. A ground landing with a settling range plays that range. Anything
+## else lodges. The fade starts only once the shot has already landed.
 func complete(shot: Projectile) -> void:
 	if shot == null or not tracks(shot.id):
 		return
-	if shot.struck_id >= 0 or (shot.hit and _has_settle(shot) and shot.sheet_rest_count <= 0):
+	if shot.struck_id >= 0:
 		release(shot)
+		return
+	if shot.hit and _has_settle(shot) and shot.sheet_rest_count <= 0:
+		_begin_landing_fade(shot)
 		return
 	if _has_settle(shot) and shot.arrived and (not shot.hit or shot.sheet_rest_count > 0):
 		_begin_debris(shot)
@@ -133,6 +146,7 @@ func present(shots: Array, delta: float = 0.0) -> void:
 				node.queue_free()
 			_flights.remove_at(index)
 	_advance_debris(delta)
+	_advance_fading(delta)
 
 
 func flight_count() -> int:
@@ -275,6 +289,18 @@ func debris_count() -> int:
 	return _debris.size()
 
 
+func debris_alpha(index: int) -> float:
+	return (_debris[index]["node"] as CanvasItem).modulate.a
+
+
+func fading_count() -> int:
+	return _fading.size()
+
+
+func fading_alpha(index: int) -> float:
+	return (_fading[index]["node"] as CanvasItem).modulate.a
+
+
 func debris_position(index: int) -> Vector2:
 	return (_debris[index]["node"] as Sprite2D).position
 
@@ -352,6 +378,9 @@ func _begin_debris(shot: Projectile) -> void:
 	record["settling"] = true
 	record["held"] = false
 	record["life"] = shot.impact_lifetime
+	record["fading"] = false
+	record["fade"] = 0.0
+	sprite.modulate.a = 1.0
 	_drop(shot.id)
 	_debris.append(record)
 	# One pose, at the impact. Later frames only change the cell.
@@ -365,15 +394,26 @@ func _advance_debris(delta: float) -> void:
 	while index < _debris.size():
 		var record: Dictionary = _debris[index]
 		var shot: Projectile = record["shot"]
+		if bool(record.get("fading", false)):
+			record["fade"] = float(record["fade"]) + maxf(delta, 0.0)
+			if _apply_landing_fade(record):
+				_debris.remove_at(index)
+				continue
+			index += 1
+			continue
 		record["elapsed"] = float(record["elapsed"]) + maxf(delta, 0.0)
 		var life := float(record["life"])
 		if life <= 0.0:
 			life = float(maxi(shot.sheet_settle_count, 1)) / SHEET_FPS
 		if float(record["elapsed"]) >= life:
-			var node: Node = record["node"]
-			if is_instance_valid(node):
-				node.queue_free()
-			_debris.remove_at(index)
+			record["fading"] = true
+			record["fade"] = float(record["elapsed"]) - life
+			record["elapsed"] = life
+			record["held"] = true
+			if _apply_landing_fade(record):
+				_debris.remove_at(index)
+				continue
+			index += 1
 			continue
 		if shot != null and is_instance_valid(record["node"]) and not bool(record.get("held", false)):
 			var frame := _shown_frame(record, shot)
@@ -397,6 +437,42 @@ func _settle_resting_vessel(record: Dictionary, shot: Projectile) -> void:
 	if ticks >= span:
 		sprite.rotation = 0.0
 		record["settled"] = true
+
+
+## A ground hit that does not play a resting rag still leaves the landed
+## drawing, then eases it out. It is not debris and it does not replay the settle.
+func _begin_landing_fade(shot: Projectile) -> void:
+	var record := _record(shot.id)
+	if record.is_empty():
+		return
+	var sprite: CanvasItem = record["node"]
+	sprite.modulate.a = 1.0
+	_drop(shot.id)
+	_fading.append({"node": sprite, "fade": 0.0})
+
+
+func _advance_fading(delta: float) -> void:
+	var index := 0
+	while index < _fading.size():
+		var record: Dictionary = _fading[index]
+		record["fade"] = float(record["fade"]) + maxf(delta, 0.0)
+		if _apply_landing_fade(record):
+			_fading.remove_at(index)
+			continue
+		index += 1
+
+
+## True once the sprite has finished easing out and has been freed.
+func _apply_landing_fade(record: Dictionary) -> bool:
+	var node: CanvasItem = record["node"]
+	var fade := float(record["fade"])
+	if not is_instance_valid(node) or fade >= LANDING_FADE:
+		if is_instance_valid(node):
+			node.queue_free()
+		return true
+	var along := clampf(fade / LANDING_FADE, 0.0, 1.0)
+	node.modulate.a = 1.0 - smoothstep(0.0, 1.0, along)
+	return false
 
 
 func _ensure_debris_host() -> Node2D:
