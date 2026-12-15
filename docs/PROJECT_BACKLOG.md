@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 15 December 2026 (exclusive Attack targeting verified; melee navigation workstream prioritised)*
+*Last consolidated: 16 December 2026 (direction pivot to a small, turn-based 2D tactical survival campaign; three-character prototype scope recorded)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,990 checks, 0 failed (after exclusive direct-Attack targeting changes; Cursor reports the existing missing `blood_pool.png` log line is not a failed check).
+-   **Latest reported test result:** 1,999 checks, 0 failed (after the melee blocked-approach/contact-positioning change; Cursor reports the existing missing `blood_pool.png` log line is not a failed check). This is the last reported result from the previous real-time combat branch, not validation of the new tactical prototype.
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -174,6 +174,9 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 ------------------------------------------------------------------------
 
 ## 3. Combat mechanics and battlefield systems
+
+> **Major direction update — 16 December 2026:** The current preferred direction is shifting away from the original real-time auto-battler structure toward a smaller, turn-based 2D tactical survival game. The older real-time systems and completed work remain documented as project history and potentially reusable content/technology, but they are no longer the assumed foundation for the next gameplay milestone. Do not continue expanding real-time formation, melee-navigation or command systems by default. First define and prototype the new individual-unit tactical loop. Preserve existing character models, animations, unit data, special behaviours, factions, campaign and narrative work wherever useful; this is not an instruction to discard them or assume a complete restart.
+
 
 ### Melee engagement capacity, target distribution and opportunistic attacks
 
@@ -488,7 +491,7 @@ Potential shared concepts to investigate:
 
 ### Melee navigation, target approach positioning and congestion
 
-**New immediate workstream (15 December 2026):** improve melee navigation when a designated enemy is positioned behind or within a tightly packed group. In current battles, attackers can struggle to reach such targets and repeatedly attempt to push/walk through intervening soldiers, producing prolonged shuffling and congestion. The issue is especially noticeable when the designated target is close to other units.
+**Previous real-time workstream (15 December 2026; no longer the immediate project priority):** improve melee navigation when a designated enemy is positioned behind or within a tightly packed group. In current battles, attackers can struggle to reach such targets and repeatedly attempt to push/walk through intervening soldiers, producing prolonged shuffling and congestion. The issue is especially noticeable when the designated target is close to other units.
 
 **Investigation first — no implementation assumptions yet:**
 
@@ -533,6 +536,8 @@ Potential shared concepts to investigate:
 -   [ ] Run large-scale performance tests if the chosen approach adds per-unit route or candidate-position evaluation.
 
 **Design goal:** a short, sensible detour around a crowded formation is preferable to repeatedly trying to occupy blocked space. The navigation system should find a practical attack opportunity while leaving combat target selection authoritative and unchanged.
+
+**Latest implementation report (16 December 2026):** Cursor implemented a blocked-approach contact-position solution. A clear straight approach remains unchanged; when another soldier blocks the approach, melee pursuit selects a contact point around the target at weapon reach and temporarily enables enemy-aware local steering, excluding the designated target and same-formation soldiers. The selected point is stored relative to the target and reconsidered under defined conditions. Cursor reports coverage for single and multiple attackers, three-body blocker walls, Disciplined/Flexible behaviour, ranged attacks, Defend, target death and related cases; full suite: **1,999 checks, 0 failed**. Cursor notes this is local steering rather than full routing through deep formations, and dense crowds may still cause stalls. Keep this implementation as completed work in the previous branch; do not spend further effort extending it until the new tactical prototype is assessed.
 
 
 ### Weight-driven combat and presentation
@@ -1248,7 +1253,83 @@ Do not implement Convergence during the current unit-variety milestone.
 
 ------------------------------------------------------------------------
 
-## 7. Campaign and progression systems
+## 7. New direction: turn-based tactical survival prototype
+
+**Current preferred design direction (16 December 2026; exploratory, not a finalized specification):** evolve the project toward a smaller, turn-based 2D tactical game built around independent individual units. Put 3D on the backburner. First establish whether the 2D tactical structure looks and feels good before considering a 3D transition.
+
+### Core battlefield and unit model
+
+- [ ] Prototype independent individual battlefield units rather than mandatory formations. Each unit has its own position, health, movement, actions, abilities and tactical decisions.
+- [ ] Make teamwork emerge through proximity, positioning, protection, flanking, abilities and coordinated turn order, rather than requiring units to belong to a formation.
+- [ ] Explore an underlying square grid for spatial occupancy, movement planning, terrain and attack-position availability, while retaining smooth continuous 2D movement and animation. Grid occupancy should not inherently make units snap between tiles.
+- [ ] Define cell size relative to current unit footprints and battlefield scale.
+- [ ] Define how unit footprints occupy cells: standard units may occupy one cell; larger units may occupy two or four or another suitable footprint. Exact sizes and rules remain open.
+- [ ] Ensure occupancy and movement reservations prevent units from claiming the same space simultaneously, while allowing smooth movement between cells.
+- [ ] Define orthogonal and diagonal movement costs, corner-cutting restrictions and how larger footprints navigate. A weighted diagonal cost is a candidate to avoid diagonal routes becoming disproportionately efficient.
+- [ ] Explore attack positions and engagement capacity through available adjacent/reachable cells around a target, accounting for target size, attacker size, weapon reach and obstacles.
+- [ ] Keep formations out of the required core model. Units may cooperate or make coordinated attacks through individual actions; do not recreate mandatory formation membership under another name.
+
+### Initial turn structure and action economy
+
+- [ ] Begin with a simple side-based round: one side completes its turn, then the opposing side completes its turn.
+- [ ] Let the encounter/scenario initially determine which side starts: player first or enemy first.
+- [ ] Keep initiative statistics and ambush/being-ambushed rules for a later iteration that can determine the starting side.
+- [ ] Give movement and actions separate point budgets rather than combining them into one pool.
+- [ ] Define initial movement-point and action-point budgets, costs, refresh rules and whether any abilities consume both. Values remain undecided.
+- [ ] Prototype individual unit movement, basic attacks and ability use within the side's turn. The player should be able to coordinate the order in which their units act.
+
+### Enemy tactical behaviour
+
+- [ ] Build an understandable enemy decision hierarchy that generally favours self-preservation.
+- [ ] Allow an enemy to pursue a kill against a low-health player unit when the kill is realistically achievable.
+- [ ] Otherwise prioritise valuable targets (for example, casters or support units) when they are within reasonable reach.
+- [ ] Consider accessible targets, threat, distance, exposure and escape options; avoid making enemies behave as though they know information they could not reasonably perceive.
+- [ ] Allow enemy families and individual unit types to develop distinct tactical personalities later. Keep the first prototype AI simple and testable.
+
+### Survival campaign, permanent death and replenishment
+
+- [ ] Adopt a survival/attrition campaign direction in which a unit killed in battle is permanently lost for that playthrough.
+- [ ] Make retreat/withdrawal and encounter defeat distinct from automatically fighting until every character is dead; explore ways to preserve surviving units when a battle is going badly.
+- [ ] Design campaign opportunities to replenish the player's force, such as recruiting survivors, rescuing prisoners, finding individuals, settlements, quests or mercenaries.
+- [ ] Allow the player to continue with a reduced force when replenishment is unavailable; encounters and tactical options should account for attrition.
+- [ ] Define how wounded survivors recover, what happens after a total-party loss and how campaign failure/progression works. These details remain open.
+
+### Individual experience and class advancement
+
+- [ ] Give individual units experience for surviving and meaningfully participating in battles, not solely for securing kills.
+- [ ] At selected experience thresholds, unlock personal advancement quests for eligible units.
+- [ ] Make completion of an individual quest allow that unit to advance its class/evolve along an appropriate path.
+- [ ] Explore quests that reflect a unit's experiences, role, choices or history, rather than relying only on generic level-up prompts.
+- [ ] Define experience awards, thresholds, quest availability, class paths, quest failure/death consequences and whether advancement is optional. All remain open.
+
+### Roster and prototype scope
+
+- [ ] Target an eventual available player force of approximately **6–7 individual characters**, with each character having a distinctive gameplay identity and meaningful progression. This is a working target, not a hard limit.
+- [ ] Start the first playable prototype with just **3 player characters**. Expand only after evaluating how the core gameplay feels.
+- [ ] Give each prototype character a distinct role and at least one meaningful tactical interaction with another character.
+- [ ] Begin with a small number of enemies and one compact encounter; prove that movement, turns, combat readability and teamwork are enjoyable before building a campaign.
+- [ ] Keep 3D out of the initial prototype. Reassess only after the 2D version has been played and evaluated.
+
+### Preserve and reuse existing project work
+
+- [ ] Audit existing project architecture before making major changes. Identify which simulation, presentation, data, campaign and UI systems can be reused, adapted or cleanly retired.
+- [ ] Preserve existing character models/artwork, animations, unit definitions, special behaviours, factions, evolution concepts, Provisions, campaign and narrative work as reusable assets/content.
+- [ ] Reuse existing units as future player characters, recruits, enemies, bosses or encounter-specific characters where appropriate; do not assume every existing unit must appear in the first three-character prototype.
+- [ ] Keep presentation separate from the new tactical simulation so existing 2D character assets and animations can be integrated without dictating the underlying rules.
+- [ ] Avoid carrying over real-time formation and autonomous-combat assumptions where they conflict with independent turn-based units. Reuse selectively rather than porting old systems wholesale.
+
+### Suggested prototype sequence
+
+1. [ ] Inspect the existing Godot project and report reusable systems, dependencies and likely replacement areas; make no changes during the initial investigation.
+2. [ ] Define the smallest tactical ruleset: grid/occupancy, unit footprints, movement, side-based turns, separate movement/action points and basic attacks.
+3. [ ] Build one small 2D encounter with three player characters and a handful of enemies.
+4. [ ] Add simple enemy self-preservation and target-priority decisions.
+5. [ ] Playtest movement, positioning, combat readability and cooperation; adjust the rules before adding content.
+6. [ ] Add permanent death and a basic persistent roster.
+7. [ ] Add individual experience and a first quest-gated class advancement example.
+8. [ ] Expand toward the 6–7-character roster only when the core loop justifies it.
+
+## 8. Campaign and progression systems
 
 ### Initial campaign and roster scope
 
@@ -1294,7 +1375,7 @@ choice.
 
 ------------------------------------------------------------------------
 
-## 8. Presentation, UX, audio and polish
+## 9. Presentation, UX, audio and polish
 
 ### Post-battle survivor presentation
 
@@ -1649,52 +1730,24 @@ The Reliquary should feel tactile, ancient and mysterious.
 
 ------------------------------------------------------------------------
 
-## 9. Recommended implementation order
+## 10. Recommended implementation order
 
-This is a suggested sequence, not a requirement to implement every item
-before revisiting priorities. Reorder as project needs evolve.
+This is the current suggested sequence for the new direction, not a requirement to implement every item before revisiting priorities.
 
-1.  [ ] **Melee navigation investigation** — diagnose target approach,
-    blockers, local steering and congestion before selecting an
-    implementation.
-2.  [ ] **Melee navigation prototype** — implement the smallest validated
-    improvement, preserving exclusive Attack targeting and existing
-    formation/order semantics.
-3.  [ ] **Navigation regression and scale validation** — test dense
-    formations, moving blockers, multiple attackers, target invalidation
-    and large battles.
-4.  [ ] Reassess whether footprint-based engagement capacity is still
-    needed after navigation improvements; current ungrouped melee
-    behaviour appears acceptable in field observation.
-5.  [ ] Refine Slave formation cohesion, including the proposed
-    forward-facing triangle and 63 speed, if still warranted after further
-    field observation.
-6.  [ ] Define the evolution discovery/unlock framework before adding more
-    campaign-gated evolution content.
-7.  [ ] Alchemist as a separate family.
-8.  [ ] Archetypes and instincts.
-9.  [ ] Wolf, Boar and Brute.
-10. [ ] Goblin family implementation, progressing through revised branches
-     after hierarchy and recipes are finalized.
-11. [ ] Archer branches (Crossbowman and Ballista).
-12. [ ] Prototype shared ranged threat response, active flanking and
-     Warden/Crossbowman-specific behaviours.
-13. [ ] Obstacle system and obstacle-aware routing, coordinated with the
-     navigation architecture rather than prematurely folded into the
-     first melee-navigation change.
-14. [ ] Hazard awareness and persistent hazard avoidance.
-15. [ ] Physical interactions and formation cohesion.
-16. [ ] Prototype larger battlefields, fog of war, scouting, territorial
-     control and forward deployment after core battle systems are stable.
-17. [ ] Larger roster and family/unit counter balancing.
-18. [ ] Weather simulation and environmental gameplay.
-19. [ ] Campaign expansion and progression.
+1. [ ] **Project architecture investigation** — inspect the existing Godot project and identify reusable systems, dependencies and replacement areas. Do not modify files during the investigation.
+2. [ ] **Define the tactical ruleset** — settle initial grid occupancy, unit footprints, movement, side-based turns, separate movement/action points and basic combat.
+3. [ ] **Three-character 2D prototype** — build one compact encounter with three independent player characters and a handful of enemies.
+4. [ ] **Enemy tactical AI** — implement simple self-preservation, achievable low-health kills and priority-target selection.
+5. [ ] **Playtest and refine** — assess tactical readability, positioning, cooperation, pacing and whether the loop is enjoyable.
+6. [ ] **Survival campaign foundation** — persistent roster, permanent death, retreat and replenishment opportunities.
+7. [ ] **Veteran progression** — individual experience and quest-gated class advancement.
+8. [ ] **Roster expansion** — work toward the 6–7-character target based on playtest needs.
+9. [ ] Reassess campaign, faction, evolution, Provisions and narrative systems for adaptation to the new structure.
+10. [ ] Reconsider 3D only after the 2D prototype demonstrates a compelling game.
 
-Run large-scale battle and performance validation alongside obstacle and
-physical-interaction development rather than leaving it until the very
-end.
+The previous real-time melee-navigation, formation, obstacle, weather, large-battlefield and formation-cohesion workstreams are retained as historical design/implementation records. Revisit individual elements only when they serve the new tactical direction.
 
-## 10. Working conventions and guardrails
+## 11. Working conventions and guardrails
 
 -   Use Godot 4.7.2 and GDScript.
 -   Run the full headless suite with:
@@ -1722,46 +1775,14 @@ end.
 
 ## Current next action
 
-**Current focus: Melee navigation and target approach positioning.**
+**Current focus: define and prototype the new turn-based 2D tactical structure.**
 
-The latest completed combat-order milestone is exclusive direct-Attack
-targeting. While a living Attack order is active, the designated enemy is
-the only combat target; units continue pursuing it without opportunistic
-swings or retaliation against nearby enemies. Once the target dies or its
-ID becomes invalid, normal autonomous doctrine and opportunistic attacks
-resume. This behaviour covers individual overrides and Disciplined and
-Flexible formation orders.
+The preferred direction is a small tactical survival game built around independent individual units, with teamwork emerging through proximity, positioning, protection, flanking and abilities. Start with a player phase followed by an enemy phase; the scenario initially determines which side starts. Movement and actions have separate point budgets. Enemy AI should generally favour self-preservation, pursue achievable kills against low-health units, and otherwise prioritise valuable targets within reasonable reach.
 
-The latest Cursor-reported full test result is **1,990 checks, 0 failed**.
-The 150px opportunistic-attack cutoff is gone; the last-step adjustment
-that closes a small weapon-range shortfall remains.
+The campaign direction is survival/attrition: battlefield deaths are permanent for the playthrough, and the player must find ways to replenish the force or continue with fewer characters. Individual units gain experience through survival and participation; experience thresholds may unlock personal quests that allow class advancement.
 
-**Immediate task: investigate melee navigation before implementing.**
-Reproduce the case where an attacker is ordered to attack an enemy behind
-or embedded in a tightly packed formation and repeatedly pushes against
-intervening soldiers instead of finding a viable approach. Inspect current
-movement destinations, collision avoidance, local steering, detour logic,
-stall handling and target approach positioning. Compare lightweight local
-steering, attack-position selection and dynamic local routing. Do not
-modify files during the investigation; return the technical cause,
-relevant scripts/functions, smallest viable improvement, risks and
-regression-test plan.
+**Prototype scope:** begin with three player characters and a handful of enemies on a small 2D battlefield. The eventual available force target is approximately 6–7 characters, subject to playtesting. Use an underlying grid for occupancy and tactical movement decisions while retaining smooth continuous 2D movement. Keep 3D on the backburner.
 
-**Following workstream: Map and battlefield design.** The larger
-battlefield, camera, deployment, fog-of-war and territorial-control
-directions remain approved exploratory work, but should follow the
-immediate navigation investigation and validation.
+**Preservation requirement:** existing character artwork/models, animations, unit designs, special behaviours, factions, evolution concepts, Provisions, campaign and narrative work remain potential reusable content. Inspect before changing architecture; do not assume a complete restart or port the old real-time systems wholesale.
 
--   [ ] Define the intended battlefield scale, layout and playable boundaries.
--   [ ] Explore camera navigation (pan, zoom and edge behaviour).
--   [ ] Decide how deployment areas, reinforcements and reserves should work on larger maps.
--   [ ] Establish whether and when fog of war, scouting and territorial control enter the experience.
--   [ ] Consider terrain, obstacles and environmental hazards without prematurely expanding the first implementation milestone.
--   [ ] Break the agreed direction into small implementation milestones and validation scenarios.
-
-Keep map/battlefield design separate from committing to a full feature
-set. The previously approved directions for larger battlefields, fog of
-war, scouting, territorial control and forward deployment remain
-exploratory until their scope and sequence are agreed. Slave
-speed/formation refinement, combat immunity/resistance feedback and
-expanded Scumqueen environmental-immunity rules remain future work.
+**Immediate task: investigation only.** Ask Cursor to inspect the current Godot architecture and report what can be reused, what conflicts with the new design, what should be isolated or replaced, and a minimal implementation sequence for the three-character prototype. Do not modify files during that investigation.

@@ -52,6 +52,7 @@ func _run() -> void:
 	_test_attack_order_completion()
 	_test_justiciar_field_attack()
 	_test_attack_order_exclusive()
+	_test_melee_navigation()
 	await _test_defend_commands()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
@@ -6360,6 +6361,248 @@ func _formation_tips_match(picker: Node) -> bool:
 			if tip.find(phrase) == -1:
 				return false
 	return true
+
+
+func _edge_gap(left: BattleUnit, right: BattleUnit) -> float:
+	return left.position.distance_to(right.position) - left.radius - right.radius
+
+
+func _enemy_wall(sim: BattleSimulation, centre: Vector2, spacing: float) -> Array[BattleUnit]:
+	var bodies: Array[BattleUnit] = []
+	for index in 3:
+		var body := _add_statue(sim, Vector2(centre.x, centre.y + (float(index) - 1.0) * spacing))
+		body.attack = 0
+		bodies.append(body)
+	return bodies
+
+
+func _bodies_unhurt(bodies: Array[BattleUnit]) -> bool:
+	for body in bodies:
+		if body.health != body.max_health:
+			return false
+	return true
+
+
+func _test_melee_navigation() -> void:
+	print("--- melee navigation ---")
+	var open := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := open.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 360.0))
+	var open_mark := _add_statue(open, walker.position + Vector2(walker.radius + 14.0 + walker.attack_range + 160.0, 0.0))
+	open_mark.attack = 0
+	var open_keep := _add_statue(open, Vector2(2200.0, 2200.0))
+	open_keep.attack = 0
+	open.set_unit_order(walker.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, open_mark.id)
+	var open_y := walker.position.y
+	_tick_for(open, 1.0)
+	var open_mid := absf(walker.position.y - open_y) < 2.0 and walker.flank_side == 0 and _edge_gap(walker, open_mark) > walker.attack_range
+	_tick_for(open, 4.0)
+	_check(
+		"an open melee approach keeps the straight hold and stops at weapon reach",
+		open_mid and _edge_gap(walker, open_mark) <= walker.attack_range + 4.0 and absf(walker.position.y - open_y) < 3.0 and open.effective_order(walker.id).target_id == open_mark.id,
+		"gap %.2f y %.2f side %d" % [_edge_gap(walker, open_mark), walker.position.y - open_y, walker.flank_side]
+	)
+
+	var detour := BattleSimulation.new(BattleSetup.ARENA)
+	var mover := detour.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(240.0, 400.0))
+	var parked_data: UnitData = _unit(&"footman").duplicate()
+	parked_data.move_speed = 0.0
+	var parked := detour.add_unit(parked_data, _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var detour_keep := _add_statue(detour, Vector2(2200.0, 2100.0))
+	detour_keep.attack = 0
+	var detour_goal := Vector2(640.0, 400.0)
+	detour.set_unit_order(mover.id, BattleOrder.Kind.MOVE, detour_goal)
+	var slipped := false
+	var detour_steps: int = int(round(5.0 / BattleSimulation.TICK_SECONDS))
+	for _detour_step in detour_steps:
+		if detour.result != BattleSimulation.Result.ONGOING:
+			break
+		detour.tick()
+		if absf(mover.position.x - 400.0) < 40.0 and absf(mover.position.y - 400.0) > 14.0:
+			slipped = true
+	_check(
+		"a move order still walks around a friendly soldier",
+		slipped and mover.position.x > parked.position.x + 20.0 and mover.position.distance_to(detour_goal) < 200.0,
+		"at (%.1f, %.1f) slipped %s" % [mover.position.x, mover.position.y, str(slipped)]
+	)
+
+	var blocked := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := blocked.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 400.0))
+	var wall := _enemy_wall(blocked, Vector2(460.0, 400.0), 26.0)
+	var mark := _add_statue(blocked, Vector2(580.0, 400.0))
+	mark.attack = 0
+	var blocked_keep := _add_statue(blocked, Vector2(2200.0, 2000.0))
+	blocked_keep.attack = 0
+	blocked.set_unit_order(attacker.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, mark.id)
+	var named := true
+	var wall_steps: int = int(round(8.0 / BattleSimulation.TICK_SECONDS))
+	for _wall_step in wall_steps:
+		if blocked.result != BattleSimulation.Result.ONGOING:
+			break
+		blocked.tick()
+		if blocked.effective_order(attacker.id).target_id != mark.id:
+			named = false
+	_check(
+		"a melee attacker reaches a target behind a wall of soldiers",
+		named and _edge_gap(attacker, mark) <= attacker.attack_range + 16.0 and _bodies_unhurt(wall) and blocked.effective_order(attacker.id).kind == BattleOrder.Kind.ATTACK,
+		"gap %.2f order %d" % [_edge_gap(attacker, mark), blocked.effective_order(attacker.id).target_id]
+	)
+
+	var pair := BattleSimulation.new(BattleSetup.ARENA)
+	var first := pair.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 388.0))
+	var second := pair.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 412.0))
+	var pair_wall := _enemy_wall(pair, Vector2(460.0, 400.0), 26.0)
+	var pair_mark := _add_statue(pair, Vector2(580.0, 400.0))
+	pair_mark.attack = 0
+	var pair_keep := _add_statue(pair, Vector2(2200.0, 1900.0))
+	pair_keep.attack = 0
+	pair.set_unit_order(first.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, pair_mark.id)
+	pair.set_unit_order(second.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, pair_mark.id)
+	var first_off := 0.0
+	var second_off := 0.0
+	var pair_named := true
+	var pair_steps: int = int(round(8.0 / BattleSimulation.TICK_SECONDS))
+	for _pair_step in pair_steps:
+		if pair.result != BattleSimulation.Result.ONGOING:
+			break
+		pair.tick()
+		if pair.effective_order(first.id).target_id != pair_mark.id or pair.effective_order(second.id).target_id != pair_mark.id:
+			pair_named = false
+		if first.position.x < 460.0:
+			first_off = maxf(first_off, absf(first.position.y - 400.0))
+		if second.position.x < 460.0:
+			second_off = maxf(second_off, absf(second.position.y - 400.0))
+	_check(
+		"two attackers do not both stay on the blocked approach",
+		pair_named and _bodies_unhurt(pair_wall) and _edge_gap(first, pair_mark) <= first.attack_range + 16.0 and _edge_gap(second, pair_mark) <= second.attack_range + 16.0 and first_off > 16.0 and second_off > 16.0,
+		"gaps %.1f %.1f off %.1f %.1f" % [_edge_gap(first, pair_mark), _edge_gap(second, pair_mark), first_off, second_off]
+	)
+
+	var disciplined := _form_battle(&"column", 4, Vector2(400.0, 480.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var disciplined_sim: BattleSimulation = disciplined["sim"]
+	var disciplined_group: FormationGroup = disciplined["group"]
+	var front := _member_of_rank(disciplined_sim, disciplined_group, 0)
+	for member_id in disciplined_group.member_ids:
+		var member: BattleUnit = disciplined_sim.units[member_id]
+		if member.rank == 0 and member.position.x > front.position.x:
+			front = member
+	var disciplined_mark := _add_statue(disciplined_sim, front.position + Vector2(front.radius + 14.0 + 48.0, 0.0))
+	disciplined_mark.attack = 0
+	var disciplined_wall := _enemy_wall(disciplined_sim, front.position + Vector2(50.0, 0.0), 22.0)
+	var disciplined_keep := _add_statue(disciplined_sim, Vector2(2100.0, 2100.0))
+	disciplined_keep.attack = 0
+	disciplined_sim.set_formation_order(disciplined_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, disciplined_mark.id)
+	_tick_for(disciplined_sim, 4.0)
+	var rear_held := true
+	var front_leashed := true
+	var front_named := true
+	var rear_detail := ""
+	for member_id in disciplined_group.member_ids:
+		var member: BattleUnit = disciplined_sim.units[member_id]
+		var slot := disciplined_group.slot_position(member.home_offset)
+		var slot_error := member.position.distance_to(slot)
+		if member.rank == 0:
+			var limit := disciplined_sim._slot_leash(member, disciplined_group) + disciplined_group.formation.front_spacing + 20.0
+			if slot_error > limit or member.target_id != disciplined_mark.id:
+				front_leashed = slot_error <= limit
+				front_named = member.target_id == disciplined_mark.id
+				rear_detail = "front err %.1f target %d" % [slot_error, member.target_id]
+		elif member.target_id != BattleUnit.NO_TARGET or slot_error > 36.0:
+			rear_held = false
+			rear_detail = "rear err %.1f target %d" % [slot_error, member.target_id]
+	_check(
+		"a disciplined attack keeps the engagement leash and the rear rank",
+		rear_held and front_leashed and front_named and _bodies_unhurt(disciplined_wall) and disciplined_group.order.kind == BattleOrder.Kind.ATTACK and disciplined_group.order.target_id == disciplined_mark.id,
+		rear_detail
+	)
+
+	var flexible := _form_battle(&"column", 4, Vector2(400.0, 760.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flexible_sim: BattleSimulation = flexible["sim"]
+	var flexible_group: FormationGroup = flexible["group"]
+	var flexible_front := _member_of_rank(flexible_sim, flexible_group, 0)
+	for member_id in flexible_group.member_ids:
+		var member: BattleUnit = flexible_sim.units[member_id]
+		if member.rank == 0 and member.position.x > flexible_front.position.x:
+			flexible_front = member
+	var flexible_mark := _add_statue(flexible_sim, flexible_group.anchor + Vector2(150.0, 0.0))
+	flexible_mark.attack = 0
+	var flexible_wall := _enemy_wall(flexible_sim, (flexible_front.position + flexible_mark.position) * 0.5, 26.0)
+	var flexible_keep := _add_statue(flexible_sim, Vector2(2100.0, 1800.0))
+	flexible_keep.attack = 0
+	var flexible_rear_gap := 0.0
+	var flexible_rear: BattleUnit = _member_of_rank(flexible_sim, flexible_group, 1)
+	flexible_rear_gap = _edge_gap(flexible_rear, flexible_mark)
+	flexible_sim.set_formation_order(flexible_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, flexible_mark.id)
+	_tick_for(flexible_sim, 8.0)
+	var flexible_reached := false
+	var flexible_committed := false
+	for member_id in flexible_group.member_ids:
+		var member: BattleUnit = flexible_sim.units[member_id]
+		if member.target_id == flexible_mark.id and _edge_gap(member, flexible_mark) <= member.attack_range + 16.0:
+			flexible_reached = true
+		if member.rank > 0 and member.target_id == flexible_mark.id and _edge_gap(member, flexible_mark) < flexible_rear_gap - 30.0:
+			flexible_committed = true
+	_check(
+		"a flexible attack lets a committed soldier go around the wall",
+		flexible_reached and flexible_committed and _bodies_unhurt(flexible_wall) and flexible_group.order.kind == BattleOrder.Kind.ATTACK and flexible_group.order.target_id == flexible_mark.id,
+		"reached %s committed %s rear %.1f" % [str(flexible_reached), str(flexible_committed), _edge_gap(flexible_rear, flexible_mark)]
+	)
+
+	var ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := ranged.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 400.0))
+	var ranged_wall := _enemy_wall(ranged, Vector2(340.0, 400.0), 26.0)
+	var quarry := _add_statue(ranged, Vector2(520.0, 400.0))
+	quarry.attack = 0
+	var ranged_keep := _add_statue(ranged, Vector2(2200.0, 1700.0))
+	ranged_keep.attack = 0
+	ranged.set_unit_order(shooter.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, quarry.id)
+	_tick_for(ranged, 2.5)
+	var shot := quarry.health < quarry.max_health
+	if not shot:
+		for projectile in ranged.projectiles:
+			if projectile.target_id == quarry.id:
+				shot = true
+	_check(
+		"a ranged attack does not take the melee flank around a wall",
+		shot and _bodies_unhurt(ranged_wall) and absf(shooter.position.y - 400.0) < 18.0 and ranged.effective_order(shooter.id).target_id == quarry.id and shooter.flank_side == 0,
+		"y %.1f health %.1f side %d" % [shooter.position.y, quarry.health, shooter.flank_side]
+	)
+
+	var posted := BattleSimulation.new(BattleSetup.ARENA)
+	var guard := posted.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var near_enemy := _add_statue(posted, Vector2(460.0, 400.0))
+	var far_enemy := _add_statue(posted, Vector2(900.0, 400.0))
+	near_enemy.attack = 0
+	far_enemy.attack = 0
+	var stand := Vector2(400.0, 400.0)
+	posted.set_unit_order(guard.id, BattleOrder.Kind.DEFEND, stand)
+	_tick_for(posted, 2.0)
+	_check(
+		"defend stays inside the zone and does not chase an enemy outside it",
+		posted.effective_order(guard.id).kind == BattleOrder.Kind.DEFEND and guard.position.distance_to(stand) < 80.0 and far_enemy.health == far_enemy.max_health,
+		"at (%.1f, %.1f) far %.1f" % [guard.position.x, guard.position.y, far_enemy.health]
+	)
+
+	var dying := BattleSimulation.new(BattleSetup.ARENA)
+	var hunter := dying.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 400.0))
+	var dying_wall := _enemy_wall(dying, Vector2(460.0, 400.0), 26.0)
+	var dying_mark := _add_statue(dying, Vector2(580.0, 400.0))
+	dying_mark.attack = 0
+	var dying_keep := _add_statue(dying, Vector2(2200.0, 1600.0))
+	dying_keep.attack = 0
+	dying.set_unit_order(hunter.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, dying_mark.id)
+	_tick_for(dying, 0.6)
+	dying_mark.alive = false
+	dying_mark.health = 0
+	_tick_for(dying, 0.6)
+	var resumed := hunter.target_id != dying_mark.id and hunter.target_id != BattleUnit.NO_TARGET
+	if resumed:
+		var resumed_target: BattleUnit = dying.units[hunter.target_id]
+		resumed = resumed_target.alive
+	_check(
+		"a dying attack target clears the order and autonomous pursuit resumes",
+		dying.effective_order(hunter.id).kind == BattleOrder.Kind.NONE and resumed,
+		"order %d target %d" % [dying.effective_order(hunter.id).kind, hunter.target_id]
+	)
 
 
 func _form_battle(formation_id: StringName, count: int, centre: Vector2, doctrine: int = EngagementDoctrine.Kind.FLEXIBLE) -> Dictionary:

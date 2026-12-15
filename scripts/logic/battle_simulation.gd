@@ -113,6 +113,13 @@ const STEER_STALL_LIMIT := 0.5
 const STEER_PREDICT := 0.4
 ## A moving friend whose travel turns past this alignment gets a new side.
 const STEER_TURN_DOT := 0.64
+## Steps off the straight hold, in degrees. The widest unoccupied step is used.
+const MELEE_FLANK_STEP := 36.0
+const MELEE_FLANK_COUNT := 3
+## A stored contact is dropped when the target has moved this far.
+const MELEE_FLANK_DRIFT := 36.0
+## Extra clearance the straight ray must have before a stored contact is released.
+const MELEE_FLANK_RELEASE := 12.0
 
 # Stuck safeguard. A unit that is trying to walk but is not getting closer to its
 # target (blocked by a crowd) for STUCK_TIME_LIMIT seconds picks a different
@@ -1624,6 +1631,168 @@ func _claim_designated_hold(unit: BattleUnit, direction: Vector2, edge_distance:
 		unit.attack_motion_remaining = 0.0
 		unit.cooldown_remaining = 0.0
 	return edge_distance
+
+
+func _clear_melee_flank(unit: BattleUnit) -> void:
+	unit.flank_target_id = BattleUnit.NO_TARGET
+	unit.flank_side = 0
+	unit.flank_angle = 0.0
+	unit.flank_offset = Vector2.ZERO
+	unit.flank_origin = Vector2.ZERO
+	unit.flank_switched = false
+
+
+## Straight weapon hold, or a contact on that same circle when another living
+## soldier blocks the ray. The designated target is not an obstacle. A clear
+## ray keeps the straight point. A chosen contact stays until it is blocked,
+## the target moves, or the ray opens up again.
+func _melee_attack_destination(unit: BattleUnit, target_id: int, direction: Vector2, hold: float) -> Vector2:
+	var target := get_unit(target_id)
+	var straight := _straight_hold_point(unit, target, direction, hold)
+	if target == null or unit.charge_closing or _is_ranged(unit) or unit.leader_id != BattleUnit.NO_TARGET or not _attack_order_is_live(unit):
+		return straight
+	var span := unit.radius + target.radius + hold
+	if unit.flank_target_id == target.id and unit.flank_side != 0 and target.position.distance_to(unit.flank_origin) <= MELEE_FLANK_DRIFT:
+		if not _approach_obstructed(unit, unit.position, straight, target.id, MELEE_FLANK_RELEASE):
+			_clear_melee_flank(unit)
+			return straight
+		var kept := _kept_flank_point(target.position, unit.flank_offset, span)
+		if not _contact_occupied(unit, kept, target.id):
+			return kept
+		var opened := _open_flank_angle(unit, target, direction, span, unit.flank_side)
+		if opened > 0.0:
+			return _store_melee_flank(unit, target, direction, span, unit.flank_side, opened)
+		if not unit.flank_switched:
+			var other_side := -unit.flank_side
+			var other_angle := _open_flank_angle(unit, target, direction, span, other_side)
+			if other_angle > 0.0:
+				unit.flank_switched = true
+				return _store_melee_flank(unit, target, direction, span, other_side, other_angle)
+		return kept
+	if not _approach_obstructed(unit, unit.position, straight, target.id, 0.0):
+		_clear_melee_flank(unit)
+		return straight
+	return _choose_melee_flank(unit, target, direction, span)
+
+
+func _straight_hold_point(unit: BattleUnit, target: BattleUnit, direction: Vector2, hold: float) -> Vector2:
+	if target == null or direction.length_squared() < 0.0001:
+		return unit.position
+	return target.position - direction * (unit.radius + target.radius + hold)
+
+
+func _choose_melee_flank(unit: BattleUnit, target: BattleUnit, direction: Vector2, span: float) -> Vector2:
+	var left_angle := _open_flank_angle(unit, target, direction, span, 1)
+	var right_angle := _open_flank_angle(unit, target, direction, span, -1)
+	var left_cost := _flank_cost(unit, target, direction, span, 1, left_angle) if left_angle >= 0.0 else 1000
+	var right_cost := _flank_cost(unit, target, direction, span, -1, right_angle) if right_angle >= 0.0 else 1000
+	var side := 1 if unit.id % 2 == 0 else -1
+	var angle := left_angle if side > 0 else right_angle
+	if unit.flank_target_id == target.id and unit.flank_side != 0 and left_cost == right_cost:
+		side = unit.flank_side
+		angle = left_angle if side > 0 else right_angle
+	elif left_cost < right_cost:
+		side = 1
+		angle = left_angle
+	elif right_cost < left_cost:
+		side = -1
+		angle = right_angle
+	if angle < 0.0:
+		angle = MELEE_FLANK_STEP * float(MELEE_FLANK_COUNT)
+	return _store_melee_flank(unit, target, direction, span, side, angle)
+
+
+func _store_melee_flank(unit: BattleUnit, target: BattleUnit, direction: Vector2, span: float, side: int, angle: float) -> Vector2:
+	var point := _flank_contact(target.position, direction, span, side, angle)
+	unit.flank_target_id = target.id
+	unit.flank_side = side
+	unit.flank_angle = angle
+	unit.flank_offset = point - target.position
+	unit.flank_origin = target.position
+	return point
+
+
+func _kept_flank_point(target_position: Vector2, offset: Vector2, span: float) -> Vector2:
+	if offset.length_squared() < 0.0001:
+		return target_position
+	return target_position + offset.normalized() * span
+
+
+func _flank_contact(target_position: Vector2, direction: Vector2, span: float, side: int, degrees: float) -> Vector2:
+	var turned := direction.rotated(deg_to_rad(degrees) * float(side))
+	return target_position - turned * span
+
+
+## Smallest step on this side that is not inside another soldier. A wider step
+## replaces it only when that step meets fewer soldiers on the way.
+func _open_flank_angle(unit: BattleUnit, target: BattleUnit, direction: Vector2, span: float, side: int) -> float:
+	var found := -1.0
+	var best := 1000
+	for step in MELEE_FLANK_COUNT:
+		var degrees := MELEE_FLANK_STEP * float(step + 1)
+		var point := _flank_contact(target.position, direction, span, side, degrees)
+		if _contact_occupied(unit, point, target.id):
+			continue
+		var cost := _flank_cost(unit, target, direction, span, side, degrees)
+		if cost < best:
+			best = cost
+			found = degrees
+	return found
+
+
+func _flank_cost(unit: BattleUnit, target: BattleUnit, direction: Vector2, span: float, side: int, degrees: float) -> int:
+	var point := _flank_contact(target.position, direction, span, side, degrees)
+	var cost := 0
+	for other in units:
+		if _approach_blocker(unit, other, target.id) and _body_blocks_segment(unit, unit.position, point, other, 0.0):
+			cost += 1
+	return cost
+
+
+func _contact_occupied(unit: BattleUnit, point: Vector2, target_id: int) -> bool:
+	for other in units:
+		if not _approach_blocker(unit, other, target_id):
+			continue
+		if point.distance_to(other.position) < unit.radius + other.radius + STEER_SKIN:
+			return true
+	return false
+
+
+## Living soldiers other than the designated target and this formation.
+func _approach_blocker(unit: BattleUnit, other: BattleUnit, target_id: int) -> bool:
+	if other == null or not other.alive or other.id == unit.id or other.id == target_id:
+		return false
+	if unit.group_id != BattleUnit.NO_GROUP and other.group_id == unit.group_id:
+		return false
+	return true
+
+
+func _approach_obstructed(unit: BattleUnit, start: Vector2, finish: Vector2, target_id: int, margin: float) -> bool:
+	for other in units:
+		if _approach_blocker(unit, other, target_id) and _body_blocks_segment(unit, start, finish, other, margin):
+			return true
+	return false
+
+
+func _body_blocks_segment(unit: BattleUnit, start: Vector2, finish: Vector2, other: BattleUnit, margin: float) -> bool:
+	var body := unit.radius + other.radius + STEER_SKIN + margin
+	var delta := finish - start
+	var length_sq := delta.length_squared()
+	var closest := start
+	if length_sq > 0.0001:
+		var along := clampf((other.position - start).dot(delta) / length_sq, 0.0, 1.0)
+		closest = start + delta * along
+	return closest.distance_to(other.position) < body
+
+
+## Enemy bodies are obstacles only while this step is closing a blocked melee Attack.
+func _move_melee_attack(unit: BattleUnit, destination: Vector2, dt: float, speed_scale: float, target_id: int) -> void:
+	var chase := BattleUnit.NO_TARGET
+	if unit.flank_side != 0 and unit.flank_target_id == target_id and unit.leader_id == BattleUnit.NO_TARGET and not unit.charge_closing and not _is_ranged(unit) and _attack_order_is_live(unit):
+		chase = target_id
+	unit.melee_pursuit_id = chase
+	_move_toward(unit, destination, dt, speed_scale, 1.0)
+	unit.melee_pursuit_id = BattleUnit.NO_TARGET
 
 
 ## Distance that counts as standing in a fight. Ranged units keep their weapon
@@ -3486,6 +3655,8 @@ func _retarget(unit: BattleUnit, new_id: int) -> void:
 		_bump_attackers(unit.team, old_id, -1, share)
 		_bump_attackers(unit.team, new_id, 1, share)
 	unit.target_id = new_id
+	if unit.flank_target_id != BattleUnit.NO_TARGET and unit.flank_target_id != new_id:
+		_clear_melee_flank(unit)
 
 
 ## Removes a soldier who is about to die from the attacker counts. Call this
@@ -4898,6 +5069,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	var ride_limit := 0.0 if unit.charge_closing else hold
 	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
+	if not unit.charge_closing:
+		desired = _melee_attack_destination(unit, target_id, direction, hold)
 	# A committed Flexible soldier may cross the old per-slot radius to reach
 	# the formation's fight. A Disciplined soldier may take one spacing step
 	# past the leash when that is enough to reach the assigned target.
@@ -4909,7 +5082,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 			limit = leash + formation.front_spacing
 		if from_slot.length() > limit:
 			desired = slot + from_slot.limit_length(limit)
-	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
+	_move_melee_attack(unit, desired, dt, formation.move_speed_scale, target_id)
 
 
 ## An override replaces the formation order for this soldier only. The group's
@@ -5027,7 +5200,9 @@ func _press_free_target(unit: BattleUnit, group: FormationGroup, target_id: int,
 		return
 	var ride_limit := 0.0 if unit.charge_closing else hold
 	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
-	_move_toward(unit, desired, dt, speed_scale, 1.0)
+	if not unit.charge_closing:
+		desired = _melee_attack_destination(unit, target_id, direction, hold)
+	_move_melee_attack(unit, desired, dt, speed_scale, target_id)
 
 
 func _travel_speed(unit: BattleUnit) -> float:
@@ -5408,11 +5583,13 @@ func _route_blocker(unit: BattleUnit, start: Vector2, finish: Vector2) -> Battle
 
 
 func _steer_candidate(unit: BattleUnit, other: BattleUnit) -> bool:
-	if other == null or not other.alive or other.id == unit.id or other.team != unit.team:
+	if other == null or not other.alive or other.id == unit.id:
 		return false
 	if unit.group_id != BattleUnit.NO_GROUP and other.group_id == unit.group_id:
 		return false
-	return true
+	if other.team == unit.team:
+		return true
+	return unit.melee_pursuit_id != BattleUnit.NO_TARGET and other.id != unit.melee_pursuit_id
 
 
 ## True while the committed blocker still owns the route. A body starts the arc;

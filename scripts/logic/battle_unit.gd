@@ -207,6 +207,19 @@ var steer_heading := Vector2.ZERO
 var steer_calm := 0.0
 ## How long a blocker's new direction has been held.
 var steer_turn_time := 0.0
+## Set only for the move that is closing a blocked melee Attack. Enemies other
+## than this id can then be steered around. Zero for every other kind of step.
+var melee_pursuit_id := NO_TARGET
+## Contact kept around a blocked Attack target. Zero side means the straight hold.
+var flank_target_id := NO_TARGET
+var flank_side := 0
+var flank_angle := 0.0
+## Offset from the target to the contact, so the point does not slide as the soldier turns.
+var flank_offset := Vector2.ZERO
+## Target position when that contact was chosen.
+var flank_origin := Vector2.ZERO
+## The stored side has already changed once. It does not swap back.
+var flank_switched := false
 ## Displacement during the previous tick, sampled before anyone moves.
 var travel := Vector2.ZERO
 ## Position at the previous travel sample.
