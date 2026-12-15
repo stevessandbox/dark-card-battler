@@ -40,6 +40,7 @@ func _run() -> void:
 	_test_engagement_capacity()
 	_test_opportunistic_melee()
 	_test_battle_orders()
+	_test_charm_clears_order()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -1284,6 +1285,54 @@ func _test_battle_orders() -> void:
 	_check(
 		"recording orders does not change combat or formation movement",
 		same_fight and quiet_group.anchor.is_equal_approx(marked_group.anchor) and quiet_group.strategic_group_id == marked_group.strategic_group_id and quiet_group.strategic_unit_id == marked_group.strategic_unit_id and quiet_group.strategic_objective == marked_group.strategic_objective and quiet_group.strategic_defend == marked_group.strategic_defend and quiet_group.objective_group_id == marked_group.objective_group_id and marked_sim.formation_order(marked_group.id).kind == BattleOrder.Kind.ATTACK
+	)
+
+
+func _test_charm_clears_order() -> void:
+	print("--- charm clears orders ---")
+	var made := _form_battle(&"line", 3, Vector2(400.0, 400.0))
+	var sim: BattleSimulation = made["sim"]
+	var group: FormationGroup = made["group"]
+	var turned: BattleUnit = sim.units[group.member_ids[0]]
+	var stayed: BattleUnit = sim.units[group.member_ids[1]]
+	var other: BattleUnit = sim.units[group.member_ids[2]]
+	var move_to := Vector2(640.0, 220.0)
+	sim.set_formation_order(group.id, BattleOrder.Kind.MOVE, move_to)
+	sim.set_unit_order(turned.id, BattleOrder.Kind.ATTACK, Vector2(12.0, 12.0), 9)
+	sim.set_unit_order(stayed.id, BattleOrder.Kind.DEFEND, Vector2(30.0, 40.0))
+	turned.charm_immune = true
+	_check(
+		"a refused charm keeps the soldier's override and formation",
+		not sim.apply_charm(turned.id, BattleUnit.Team.ENEMY, 6.0) and sim.unit_order_overridden(turned.id) and sim.effective_order(turned.id).kind == BattleOrder.Kind.ATTACK and turned.group_id == group.id and turned.team == BattleUnit.Team.FRIENDLY and sim.formation_order(group.id).destination == move_to
+	)
+	turned.charm_immune = false
+	var converted := sim.apply_charm(turned.id, BattleUnit.Team.ENEMY, 6.0)
+	var former := sim.formation_order(group.id)
+	_check(
+		"charm drops the individual override and leaves the formation order",
+		converted and turned.team == BattleUnit.Team.ENEMY and turned.home_team == BattleUnit.Team.FRIENDLY and is_equal_approx(turned.charm_remaining, 6.0) and turned.group_id == BattleUnit.NO_GROUP and not group.member_ids.has(turned.id) and not sim.unit_order_overridden(turned.id) and turned.order_override == null and sim.effective_order(turned.id).kind == BattleOrder.Kind.NONE and former.kind == BattleOrder.Kind.MOVE and former.destination == move_to and sim.unit_order_overridden(stayed.id) and sim.effective_order(other.id).kind == BattleOrder.Kind.MOVE and sim.effective_order(other.id).destination == move_to
+	)
+	var posted := Vector2(15.0, 25.0)
+	sim.set_unit_order(turned.id, BattleOrder.Kind.DEFEND, posted)
+	var refreshed := sim.apply_charm(turned.id, BattleUnit.Team.ENEMY, 4.0)
+	_check(
+		"refreshing charm does not clear an order given after the conversion",
+		refreshed and is_equal_approx(turned.charm_remaining, 4.0) and turned.team == BattleUnit.Team.ENEMY and sim.unit_order_overridden(turned.id) and sim.effective_order(turned.id).kind == BattleOrder.Kind.DEFEND and sim.effective_order(turned.id).destination == posted and sim.formation_order(group.id).destination == move_to
+	)
+	sim.clear_unit_order(turned.id)
+	var line := _formation(&"line")
+	var joined := sim.add_group(line, Vector2.RIGHT, [turned.id])
+	var hold := Vector2(80.0, 90.0)
+	sim.set_formation_order(joined.id, BattleOrder.Kind.DEFEND, hold)
+	_check(
+		"a charmed soldier inherits the next formation's order",
+		joined != null and turned.group_id == joined.id and not sim.unit_order_overridden(turned.id) and sim.effective_order(turned.id).kind == BattleOrder.Kind.DEFEND and sim.effective_order(turned.id).destination == hold and sim.formation_order(group.id).kind == BattleOrder.Kind.MOVE and sim.formation_order(group.id).destination == move_to
+	)
+	var kept := sim.effective_order(stayed.id)
+	sim._release_formation_member(stayed)
+	_check(
+		"leaving a formation without charm keeps the individual override",
+		stayed.group_id == BattleUnit.NO_GROUP and not group.member_ids.has(stayed.id) and sim.unit_order_overridden(stayed.id) and sim.effective_order(stayed.id).kind == kept.kind and sim.effective_order(stayed.id).destination == kept.destination and sim.formation_order(group.id).destination == move_to and sim.effective_order(other.id).destination == move_to
 	)
 
 

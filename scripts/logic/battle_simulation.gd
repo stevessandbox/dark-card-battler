@@ -1102,6 +1102,9 @@ func apply_charm(target_id: int, new_team: BattleUnit.Team, duration: float = CH
 	unit.charm_remaining = duration
 	unit.charm_application = source.copy() if source != null else StatusApplication.make_bribe(&"bribe", "Bribe", BattleUnit.NO_TARGET, "")
 	_release_formation_member(unit)
+	# The personal order belonged to the old allegiance. Drop the override so
+	# the soldier inherits again, and leave the formation's order where it is.
+	clear_unit_order(unit.id)
 	_drop_same_side_target(unit)
 	_empty_search_tick.erase(unit.id)
 	_check_result(true)
