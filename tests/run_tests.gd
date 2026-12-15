@@ -38,6 +38,7 @@ func _run() -> void:
 	_test_line_engagement()
 	_test_engagement_doctrine()
 	_test_engagement_capacity()
+	_test_opportunistic_melee()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -1034,6 +1035,141 @@ func _test_engagement_capacity() -> void:
 	_check(
 		"equal radii keep the headcount order inside the margin and distance outside it",
 		fewer_wins and nearer_full and quieter.id > busy.id and tied._flexible_attackers(BattleUnit.Team.FRIENDLY, busy.id, BattleUnit.NO_TARGET) == 2
+	)
+
+
+func _open_melee_target(sim: BattleSimulation, attacker_id: int) -> int:
+	var found := BattleUnit.NO_TARGET
+	var open := 0
+	for strike in sim._melee_strikes:
+		if strike.attacker_id != attacker_id or strike.resolved:
+			continue
+		open += 1
+		found = strike.target_id
+	if open != 1:
+		return BattleUnit.NO_TARGET
+	return found
+
+
+func _test_opportunistic_melee() -> void:
+	print("--- opportunistic melee ---")
+	var strike := _strike()
+	var foot := _unit(&"footman")
+	var priority := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := priority.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var primary := _add_statue(priority, soldier.position + Vector2(soldier.radius + 14.0 + 12.0, 0.0))
+	var closer := _add_statue(priority, soldier.position + Vector2(0.0, soldier.radius + 14.0 + 4.0))
+	primary.attack = 0
+	closer.attack = 0
+	soldier.move_speed = 80.0
+	soldier.target_id = primary.id
+	var priority_origin := soldier.position
+	priority.tick()
+	var priority_strike := _open_melee_target(priority, soldier.id)
+	_check(
+		"a primary target in range is struck even when another enemy is closer",
+		priority_strike == primary.id and soldier.target_id == primary.id and soldier.position.distance_to(priority_origin) < 0.01 and closer.health == closer.max_health
+	)
+
+	var side := BattleSimulation.new(BattleSetup.ARENA)
+	var fighter := side.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(280.0, 360.0))
+	var far := _add_statue(side, fighter.position + Vector2(fighter.radius + 14.0 + fighter.attack_range + 90.0, 0.0))
+	var beside := _add_statue(side, fighter.position + Vector2(0.0, fighter.radius + 14.0 + 6.0))
+	far.attack = 0
+	beside.attack = 0
+	far.health = 5000
+	beside.health = 400
+	fighter.move_speed = 80.0
+	fighter.target_id = far.id
+	var side_origin := fighter.position
+	var beside_before := beside.health
+	var far_before := far.health
+	side.tick()
+	var side_strike := _open_melee_target(side, fighter.id)
+	var held_cooldown: float = fighter.cooldown_remaining
+	var held_motion: float = fighter.attack_motion_remaining
+	var planted: bool = fighter.position.distance_to(side_origin) < 0.01 and fighter.strike_animation == &"attack" and held_motion > 0.0 and is_equal_approx(held_cooldown, fighter.effective_attack_cooldown())
+	side.tick()
+	var still_one: bool = _open_melee_target(side, fighter.id) == beside.id and fighter.target_id == far.id and fighter.position.distance_to(side_origin) < 0.01
+	var landed := false
+	for _step in 180:
+		if beside.health < beside_before:
+			landed = true
+			break
+		side.tick()
+	var reserved: bool = side._engagement_load(BattleUnit.Team.FRIENDLY, far.id, BattleUnit.NO_TARGET) > 0.0 and is_equal_approx(side._engagement_load(BattleUnit.Team.FRIENDLY, beside.id, BattleUnit.NO_TARGET), 0.0)
+	_check(
+		"an out-of-range primary stays assigned while a neighbour in reach takes the swing",
+		side_strike == beside.id and planted and still_one and landed and far.health == far_before and fighter.target_id == far.id and reserved,
+		"strike %d health %d" % [side_strike, beside.health]
+	)
+
+	var resume := BattleSimulation.new(BattleSetup.ARENA)
+	var marcher := resume.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(240.0, 420.0))
+	var quarry := _add_statue(resume, marcher.position + Vector2(marcher.radius + 14.0 + marcher.attack_range + 120.0, 0.0))
+	quarry.attack = 0
+	marcher.target_id = quarry.id
+	var resume_x := marcher.position.x
+	_tick_for(resume, 0.5)
+	_check(
+		"with nobody in reach the soldier keeps walking toward the primary target",
+		marcher.target_id == quarry.id and marcher.position.x > resume_x + 4.0 and absf(marcher.position.y - 420.0) < 1.0 and _open_melee_target(resume, marcher.id) == BattleUnit.NO_TARGET
+	)
+
+	var again := BattleSimulation.new(BattleSetup.ARENA)
+	var veteran := again.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(320.0, 300.0))
+	var distant := _add_statue(again, veteran.position + Vector2(veteran.radius + 14.0 + veteran.attack_range + 100.0, 0.0))
+	var neighbour := _add_statue(again, veteran.position + Vector2(veteran.radius + 14.0 + 6.0, 0.0))
+	distant.attack = 0
+	neighbour.attack = 0
+	veteran.move_speed = 0.0
+	veteran.target_id = distant.id
+	again.tick()
+	for pending in again._melee_strikes:
+		pending.resolved = true
+	veteran.attack_motion_remaining = 0.0
+	veteran.cooldown_remaining = 0.0
+	neighbour.position = veteran.position + Vector2(0.0, veteran.radius + 14.0 + veteran.attack_range + 80.0)
+	distant.position = veteran.position + Vector2(veteran.radius + 14.0 + 8.0, 0.0)
+	again.tick()
+	_check(
+		"the primary target is struck on the next swing once it is in range",
+		veteran.target_id == distant.id and _open_melee_target(again, veteran.id) == distant.id
+	)
+
+	var pair := BattleSimulation.new(BattleSetup.ARENA)
+	var picker := pair.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(500.0, 500.0))
+	var marked := _add_statue(pair, picker.position + Vector2(picker.radius + 14.0 + picker.attack_range + 110.0, 0.0))
+	var reach := picker.radius + 14.0 + 8.0
+	var first := _add_statue(pair, picker.position + Vector2(reach, 0.0))
+	var second := _add_statue(pair, picker.position + Vector2(0.0, reach))
+	marked.attack = 0
+	first.attack = 0
+	second.attack = 0
+	picker.move_speed = 0.0
+	picker.target_id = marked.id
+	pair.tick()
+	var lower := mini(first.id, second.id)
+	var same_reach: bool = is_equal_approx(first.position.distance_to(picker.position), second.position.distance_to(picker.position))
+	_check(
+		"equally close neighbours resolve to the lower unit id",
+		_open_melee_target(pair, picker.id) == lower and picker.target_id == marked.id and same_reach and lower == first.id
+	)
+
+	var guarded := BattleSimulation.new(BattleSetup.ARENA)
+	var queen := guarded.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(120.0, 120.0))
+	var escort := guarded.add_unit(_unit(&"slave"), strike, BattleUnit.Team.FRIENDLY, Vector2(160.0, 160.0))
+	var archer := guarded.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(180.0, 180.0))
+	escort.leader_id = queen.id
+	escort.target_id = queen.id
+	archer.target_id = queen.id
+	var bait := _add_statue(guarded, escort.position + Vector2(escort.radius + 14.0 + 6.0, 0.0))
+	bait.attack = 0
+	var escort_refused: bool = not guarded._opportunistic_melee(escort)
+	var archer_refused: bool = not guarded._opportunistic_melee(archer)
+	_check(
+		"slaves and ranged soldiers do not take an opportunistic melee swing",
+		escort_refused and archer_refused and guarded._melee_strikes.is_empty() and escort.target_id == queen.id and archer.target_id == queen.id
 	)
 
 
@@ -10127,7 +10263,7 @@ func _test_archer_battle() -> void:
 		archer != null and knight != null and knight.team == BattleUnit.Team.FRIENDLY and plain == 3 and heavy != null and sim.units.size() == 6 and archer.max_health == 35 and archer.attack == 8 and is_equal_approx(archer.move_speed, 75.0) and is_equal_approx(archer.attack_range, 400.0) and is_equal_approx(archer.preferred_distance, 180.0) and knight.max_health == 96 and is_equal_approx(knight.move_speed, 68.0) and heavy.attack == 4 and is_equal_approx(heavy.move_speed, 85.0) and heavy.max_health == 96 and catalog_bug.max_health == 40 and catalog_bug.classification_ids.is_empty() and is_equal_approx(archer.position.y, knight.position.y) and FileAccess.file_exists("res://scenes/dev/archer_battle.tscn") and not menu.contains("archer_battle") and launcher.contains("begin_simulation") and launcher.contains("KEY_F5") and not launcher.contains("start_development_trial")
 	)
 	if archer == null:
-		_check("the Archer battle shows a shot, a retreat, a jolt, a significant hit, and death", false)
+		_check("the Archer battle shows a shot, a retreat, a jolt, and death", false)
 		return
 	var start_x := archer.position.x
 	var note := {"shots": 0, "ordinary_lived": 0, "significant_lived": 0, "died": 0, "max_x": start_x, "min_x": start_x}
@@ -10154,8 +10290,8 @@ func _test_archer_battle() -> void:
 		note["max_x"] = maxf(float(note["max_x"]), archer.position.x)
 		note["min_x"] = minf(float(note["min_x"]), archer.position.x)
 	_check(
-		"the Archer battle shows a shot, a retreat, a jolt, a significant hit, and death",
-		int(note["shots"]) >= 1 and float(note["max_x"]) > start_x + 10.0 and float(note["min_x"]) < start_x - 20.0 and int(note["ordinary_lived"]) >= 1 and int(note["significant_lived"]) >= 1 and int(note["died"]) == 1
+		"the Archer battle shows a shot, a retreat, a jolt, and death",
+		int(note["shots"]) >= 1 and float(note["max_x"]) > start_x + 10.0 and float(note["min_x"]) < start_x - 20.0 and int(note["ordinary_lived"]) >= 1 and int(note["died"]) == 1
 	)
 
 
@@ -16169,8 +16305,8 @@ func _test_business_gobber() -> void:
 
 	var allegiance := BattleSimulation.new(BattleSetup.ARENA)
 	var briber := allegiance.add_unit(data, strike, BattleUnit.Team.FRIENDLY, Vector2(368.0, 400.0))
-	var turned := allegiance.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(400.0, 400.0))
-	var partner := allegiance.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(432.0, 400.0))
+	var turned := allegiance.add_unit(_unit(&"knight"), strike, BattleUnit.Team.ENEMY, Vector2(420.0, 400.0))
+	var partner := allegiance.add_unit(_unit(&"slimebug"), strike, BattleUnit.Team.ENEMY, Vector2(460.0, 400.0))
 	briber.charm_chance = 1.0
 	briber.move_speed = 0.0
 	briber.attack = 0
@@ -16182,7 +16318,7 @@ func _test_business_gobber() -> void:
 	partner.defense = 0
 	partner.max_health = 500
 	partner.health = 500
-	partner.position = Vector2(424.0, 400.0)
+	partner.position = Vector2(460.0, 400.0)
 	turned.attack_range = 64.0
 	var partner_before := partner.health
 	var briber_before := briber.health

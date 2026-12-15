@@ -1916,6 +1916,42 @@ func _commit_melee(unit: BattleUnit, target_id: int, target_position: Vector2, e
 	return true
 
 
+## Swings at the nearest enemy already inside weapon reach when the assigned
+## target is not. The strike stores that body. target_id, the reservation, and
+## the walk toward the assigned target stay as they were. A committed strike
+## is left alone. Ranged soldiers and Human Slaves never take this swing.
+func _opportunistic_melee(unit: BattleUnit) -> bool:
+	if unit == null or unit.leader_id != BattleUnit.NO_TARGET or _is_ranged(unit):
+		return false
+	if unit.ability_kind == AbilityData.Kind.FIRE_BOMB:
+		return false
+	if unit.charge_closing or unit.charge_moving or unit.charge_hold > 0.0 or unit.charge_trot_left > 0.0:
+		return false
+	var reach := _attack_reach(unit)
+	var best_id := BattleUnit.NO_TARGET
+	var best_gap := reach
+	for other in units:
+		if not other.alive or other.team == unit.team or other.id == unit.target_id:
+			continue
+		var gap := _gap_between(unit, other)
+		if gap > reach:
+			continue
+		var nearer: bool = best_id == BattleUnit.NO_TARGET or gap < best_gap - 0.001
+		var tied: bool = best_id != BattleUnit.NO_TARGET and absf(gap - best_gap) <= 0.001 and other.id < best_id
+		if nearer or tied:
+			best_id = other.id
+			best_gap = gap
+	if best_id == BattleUnit.NO_TARGET:
+		return false
+	var enemy := units[best_id]
+	if not _commit_melee(unit, best_id, enemy.position, best_gap):
+		return false
+	var offset := enemy.position - unit.position
+	if offset.length_squared() > 0.0001:
+		unit.facing = offset.normalized()
+	return true
+
+
 ## Time from the start of the swing until damage. Never the commitment tick itself.
 func _melee_contact_seconds(unit: BattleUnit) -> float:
 	var seconds := -1.0
@@ -3274,6 +3310,8 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		_commit_melee(unit, unit.target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, unit.target_id, target_position, edge_distance):
+		return
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
 		return
 
 	# Strafing out of a jam. Progress is not measured while doing this.
@@ -4684,6 +4722,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		_commit_melee(unit, target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
+		return
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
 		return
 	var ride_limit := 0.0 if unit.charge_closing else hold
 	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
