@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_disciplined_move()
 	_test_disciplined_defend()
 	_test_unit_overrides()
+	await _test_battle_selection()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -6281,6 +6282,156 @@ func _form_battle(formation_id: StringName, count: int, centre: Vector2, doctrin
 		ids.append(unit.id)
 	var group := sim.add_group(formation, Vector2.RIGHT, ids, doctrine)
 	return {"sim": sim, "group": group}
+
+
+func _test_battle_selection() -> void:
+	print("--- battle selection ---")
+	var selection := BattleSelection.new()
+	selection.replace_with([4])
+	var one: Array = selection.ids()
+	_check("selecting one soldier keeps that soldier", one.size() == 1 and one[0] == 4)
+	selection.replace_with([7])
+	var replaced: Array = selection.ids()
+	_check("clicking another soldier replaces the selection", replaced.size() == 1 and replaced[0] == 7)
+	selection.clear()
+	_check("clearing the selection drops every soldier", selection.is_empty())
+	selection.replace_with([1])
+	selection.toggle_one(2)
+	selection.toggle_one(1)
+	var shifted: Array = selection.ids()
+	_check("shift-click adds a soldier and shift-click removes him", shifted.size() == 1 and shifted[0] == 2)
+	selection.replace_with([1, 2, 3])
+	selection.toggle_many([2, 3, 4])
+	var added: Array = selection.ids()
+	_check("adding a formation keeps soldiers already selected", added.size() == 4 and added.has(1) and added.has(4))
+	selection.toggle_many([2, 3, 4])
+	var removed: Array = selection.ids()
+	_check("removing a formation leaves the other soldiers", removed.size() == 1 and removed[0] == 1)
+	selection.toggle_one(9)
+	selection.toggle_one(9)
+	_check("an ungrouped soldier can be added and removed on his own", not selection.has_id(9) and selection.ids().size() == 1)
+	selection.replace_with([5, 5, 6, -1])
+	var unique: Array = selection.ids()
+	_check("a selection never stores the same soldier twice", unique.size() == 2 and unique[0] == 5 and unique[1] == 6)
+	_check("the front picture wins a tie on depth", BattleSelection.beats(12.0, 1, 10.0, 8) and BattleSelection.beats(9.0, 4, 9.0, 2) and not BattleSelection.beats(9.0, 2, 9.0, 4))
+
+	var flexible: Dictionary = _form_battle(&"line", 3, Vector2(300.0, 360.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_sim: BattleSimulation = flexible["sim"]
+	var flex_group: FormationGroup = flexible["group"]
+	var disciplined: Dictionary = _form_battle(&"line", 3, Vector2(560.0, 360.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var disc_sim: BattleSimulation = disciplined["sim"]
+	var disc_group: FormationGroup = disciplined["group"]
+	var solo := flex_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(760.0, 300.0))
+	var foe := flex_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 400.0))
+	var back_body := flex_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(1040.0, 300.0))
+	var front := flex_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(1040.0, 310.0))
+	var caster := flex_sim.add_unit(_unit(&"justiciar"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(180.0, 520.0))
+	flex_sim.set_formation_order(flex_group.id, BattleOrder.Kind.MOVE, Vector2(480.0, 360.0))
+	flex_sim.set_unit_order(flex_group.member_ids[0], BattleOrder.Kind.ATTACK, Vector2.ZERO, foe.id)
+	var marked: BattleUnit = flex_sim.units[flex_group.member_ids[0]]
+	marked.target_id = foe.id
+	var health_before := marked.health
+	var doctrine_before := flex_group.doctrine
+	var disc_doctrine := disc_group.doctrine
+
+	var host := SubViewport.new()
+	host.size = Vector2i(1280, 720)
+	host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(host)
+	var view = load("res://scenes/battle/battle_view.tscn").instantiate()
+	host.add_child(view)
+	view.begin_simulation(flex_sim)
+	var first: BattleUnit = flex_sim.units[flex_group.member_ids[0]]
+	var second: BattleUnit = flex_sim.units[flex_group.member_ids[1]]
+	_click_soldier(view, first, false, false)
+	var picked: Array = view.selected_soldier_ids()
+	_check("a click selects the friendly soldier under the pointer", picked.size() == 1 and picked[0] == first.id and view.selection_mark_on(first.id) and not view.selection_mark_on(second.id))
+	_click_soldier(view, second, false, false)
+	var next_pick: Array = view.selected_soldier_ids()
+	_check("a click on another friendly soldier replaces the selection", next_pick.size() == 1 and next_pick[0] == second.id and view.selection_mark_on(second.id) and not view.selection_mark_on(first.id))
+	view.apply_soldier_click(Vector2(120.0, 160.0), false, false)
+	_check("a click on empty ground clears the selection", view.selected_soldier_ids().is_empty() and not view.selection_mark_on(second.id))
+	_click_soldier(view, first, false, false)
+	_click_soldier(view, foe, false, false)
+	var ignored: Array = view.selected_soldier_ids()
+	_check("a click on an enemy leaves the selection unchanged", ignored.size() == 1 and ignored[0] == first.id)
+	_click_soldier(view, second, true, false)
+	var both: Array = view.selected_soldier_ids()
+	_check("shift-click adds a second soldier", both.has(first.id) and both.has(second.id) and both.size() == 2)
+	_click_soldier(view, first, true, false)
+	var dropped: Array = view.selected_soldier_ids()
+	_check("shift-click removes a selected soldier", dropped.size() == 1 and dropped[0] == second.id)
+	_click_soldier(view, first, false, true)
+	var formed: Array = view.selected_soldier_ids()
+	_check("ctrl-click selects the whole flexible formation", _same_ids(formed, flex_group.member_ids))
+	var disc_view = load("res://scenes/battle/battle_view.tscn").instantiate()
+	host.add_child(disc_view)
+	disc_view.begin_simulation(disc_sim)
+	var disc_member: BattleUnit = disc_sim.units[disc_group.member_ids[0]]
+	_click_soldier(disc_view, disc_member, false, true)
+	_check("ctrl-click selects the whole disciplined formation", _same_ids(disc_view.selected_soldier_ids(), disc_group.member_ids) and disc_group.doctrine == disc_doctrine)
+	view.apply_soldier_click(_soldier_point(view, second), false, false)
+	_click_soldier(view, first, true, true)
+	var mixed: Array = view.selected_soldier_ids()
+	_check("ctrl-shift adds a formation that is not fully selected", _same_ids(mixed, flex_group.member_ids))
+	view.apply_soldier_click(_soldier_point(view, solo), false, false)
+	_click_soldier(view, first, true, true)
+	var with_solo: Array = view.selected_soldier_ids()
+	_check("ctrl-shift adds a formation beside an individually selected soldier", with_solo.has(solo.id) and _same_ids(with_solo, flex_group.member_ids) == false and with_solo.size() == flex_group.member_ids.size() + 1)
+	_click_soldier(view, first, true, true)
+	var solo_left: Array = view.selected_soldier_ids()
+	_check("ctrl-shift removes a formation that is already selected", solo_left.size() == 1 and solo_left[0] == solo.id)
+	view.apply_soldier_click(_soldier_point(view, solo), false, true)
+	var only_solo: Array = view.selected_soldier_ids()
+	_check("ctrl-click on a soldier without a formation selects that soldier", only_solo.size() == 1 and only_solo[0] == solo.id and solo.group_id == BattleUnit.NO_GROUP)
+	var leaving: BattleUnit = flex_sim.units[flex_group.member_ids[1]]
+	flex_group.member_ids.remove_at(1)
+	leaving.group_id = BattleUnit.NO_GROUP
+	var recruit := flex_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 520.0))
+	recruit.group_id = flex_group.id
+	flex_group.member_ids.append(recruit.id)
+	_click_soldier(view, first, false, true)
+	var after_join: Array = view.selected_soldier_ids()
+	_check("a formation click uses the members at that moment", after_join.has(first.id) and after_join.has(recruit.id) and not after_join.has(leaving.id))
+	view.apply_soldier_click(_soldier_point(view, leaving), true, false)
+	leaving.alive = false
+	leaving.health = 0.0
+	view.advance_battle(0.0)
+	var after_death: Array = view.selected_soldier_ids()
+	_check("a selected soldier who dies is dropped", not after_death.has(leaving.id) and not view.selection_mark_on(leaving.id))
+	marked.team = BattleUnit.Team.ENEMY
+	view.advance_battle(0.0)
+	_check("a selected soldier who is no longer friendly is dropped", not view.selected_soldier_ids().has(marked.id))
+	var order_after := flex_sim.effective_order(marked.id)
+	var formation_after := flex_sim.formation_order(flex_group.id)
+	_check(
+		"selection does not change orders or combat state",
+		order_after.kind == BattleOrder.Kind.ATTACK and order_after.target_id == foe.id and formation_after.kind == BattleOrder.Kind.MOVE and formation_after.destination.distance_to(Vector2(480.0, 360.0)) < 0.01 and marked.target_id == foe.id and is_equal_approx(marked.health, health_before) and flex_group.doctrine == doctrine_before and disc_group.doctrine == disc_doctrine
+	)
+	view.apply_soldier_click(back_body.position + Vector2(0.0, 2.0), false, false)
+	var overlapped: Array = view.selected_soldier_ids()
+	_check("the soldier drawn in front wins when two bodies overlap the click", overlapped.size() == 1 and overlapped[0] == front.id)
+	view.apply_soldier_click(_soldier_point(view, caster) + Vector2(0.0, -64.0), false, false)
+	var pictured: Array = view.selected_soldier_ids()
+	_check("a click on the visible body selects that soldier above his feet", pictured.size() == 1 and pictured[0] == caster.id and view.selection_mark_on(caster.id))
+	host.queue_free()
+
+
+func _soldier_point(view, unit: BattleUnit) -> Vector2:
+	return unit.position
+
+
+func _click_soldier(view, unit: BattleUnit, shift: bool, control: bool) -> void:
+	view.apply_soldier_click(_soldier_point(view, unit), shift, control)
+
+
+func _same_ids(got: Array, expected: Array) -> bool:
+	if got.size() != expected.size():
+		return false
+	for entry in expected:
+		if not got.has(int(entry)):
+			return false
+	return true
 
 
 func _add_enemy(sim: BattleSimulation, point: Vector2) -> BattleUnit:
@@ -17492,7 +17643,15 @@ func _test_justiciar_healing() -> void:
 	var slash_loaded := swing_sheet != null and slash_paint.load(swing.sheet_path) == OK and slash_paint.get_pixel(128, 256 + 80).a > 0.2 and slash_paint.get_pixel(1024 + 128, 1024 + 80).a > 0.2 and slash_paint.get_pixel(1280 + 128, 1024 + 128).a <= 0.04
 	_check(
 		"the Justiciar swing plays the 29 painted cells and connects on the slash",
-		swing != null and swing.sheet_columns == 6 and swing.sheet_frame_size == 256 and swing.first_frame == 1 and swing.last_frame == 29 and swing.contact_frame == 7 and is_equal_approx(swing.fps, 12.0) and not swing.loop and swing.sheet_path.ends_with("justiciar_attack_original.png") and swing_sheet != null and swing_sheet.get_width() == 1536 and swing_sheet.get_height() == 1280 and slash_cell == swing.contact_frame - 1 and recover_cell == swing.last_frame - 1 and slash_loaded and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"justiciar"), 0.5) and is_equal_approx(UnitBattleSprite.clip_seconds(&"justiciar", &"attack"), 29.0 / 12.0)
+		swing != null and swing.sheet_columns == 6 and swing.sheet_frame_size == 256 and swing.first_frame == 1 and swing.last_frame == 29 and swing.contact_frame == 7 and is_equal_approx(swing.fps, 12.0) and not swing.loop and swing.sheet_path.ends_with("justiciar_attack_original.png") and swing_sheet != null and swing_sheet.get_width() == 1536 and swing_sheet.get_height() == 1280 and slash_cell == swing.contact_frame - 1 and recover_cell == swing.last_frame - 1 and slash_loaded and 		is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"justiciar"), 0.5) and is_equal_approx(UnitBattleSprite.clip_seconds(&"justiciar", &"attack"), 29.0 / 12.0)
+	)
+	var swing_frames := UnitBattleSprite._shared_frames(load("res://data/presentation/justiciar.tres"))
+	var recovery_fast := swing.recovery_fps > swing.fps and is_equal_approx(swing.recovery_fps, 24.0)
+	var windup_holds := is_equal_approx(swing_frames.get_frame_duration(&"attack", 0), 1.0) and is_equal_approx(swing_frames.get_frame_duration(&"attack", 6), 1.0)
+	var recovery_halved := is_equal_approx(swing_frames.get_frame_duration(&"attack", 7), 0.5) and is_equal_approx(swing_frames.get_frame_duration(&"attack", 28), 0.5)
+	_check(
+		"the Justiciar recovery plays at twice the strike rate without shortening the combat clip",
+		recovery_fast and windup_holds and recovery_halved and swing_frames.get_frame_count(&"attack") == 29 and is_equal_approx(UnitBattleSprite.clip_seconds(&"justiciar", &"attack"), 29.0 / 12.0) and is_equal_approx(UnitBattleSprite.attack_contact_seconds(&"justiciar"), 0.5)
 	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)

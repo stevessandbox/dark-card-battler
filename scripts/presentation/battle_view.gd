@@ -145,6 +145,12 @@ var _development_grid := false
 ## R shows the selected soldier's strike ring. Off until a development scene asks.
 var _range_enabled := false
 var _selected_id := -1
+## Friendly soldiers the player has clicked. Independent of the development range pick.
+var _selection := BattleSelection.new()
+var _selection_armed := false
+var _selection_press := Vector2.ZERO
+## Frame pictures sampled while picking a soldier. Keyed by the texture.
+var _frame_images: Dictionary = {}
 
 
 func _ready() -> void:
@@ -531,6 +537,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 		if button.button_index == MOUSE_BUTTON_RIGHT:
 			if button.pressed and not _pointer_over_ui():
 				_panning = true
+				_selection_armed = false
 				return true
 			if not button.pressed and _panning:
 				_panning = false
@@ -586,6 +593,7 @@ func simulation_steps() -> int:
 func advance_battle(delta: float) -> void:
 	if not _started or _simulation == null:
 		return
+	_sync_selection_visuals()
 	_simulation.steps_this_frame = 0
 	if _start_delay_remaining > 0.0:
 		if not _simulation.paused:
@@ -1233,6 +1241,153 @@ func _select_development_unit(logical: Vector2) -> void:
 	_refresh_development_range()
 
 
+func selected_soldier_ids() -> Array[int]:
+	return _selection.ids()
+
+
+func selection_mark_on(unit_id: int) -> bool:
+	if unit_id < 0 or unit_id >= _views.size():
+		return false
+	var view := _views[unit_id]
+	return view != null and view.soldier_selected()
+
+
+## Left click on the battlefield. Shift toggles one soldier. Ctrl selects his
+## formation. Ctrl+Shift toggles that formation. An enemy click is ignored.
+## An unmodified click on empty ground clears the selection.
+func apply_soldier_click(logical: Vector2, shift: bool, control: bool) -> void:
+	if _simulation == null:
+		return
+	var unit_id := _soldier_at(logical)
+	if unit_id < 0:
+		if not shift and not control:
+			_selection.clear()
+		_sync_selection_visuals()
+		return
+	var unit := _simulation.get_unit(unit_id)
+	if unit == null or unit.team != BattleUnit.Team.FRIENDLY:
+		return
+	var members := _living_formation_ids(unit)
+	if control and shift:
+		_selection.toggle_many(members)
+	elif control:
+		_selection.replace_with(members)
+	elif shift:
+		_selection.toggle_one(unit.id)
+	else:
+		_selection.replace_with([unit.id])
+	_sync_selection_visuals()
+
+
+func _living_formation_ids(unit: BattleUnit) -> Array:
+	if unit.group_id < 0 or _simulation == null or unit.group_id >= _simulation.groups.size():
+		return [unit.id]
+	var group := _simulation.groups[unit.group_id]
+	var members: Array[int] = []
+	for member_id in group.member_ids:
+		var member := _simulation.get_unit(int(member_id))
+		if member != null and member.alive and member.team == BattleUnit.Team.FRIENDLY:
+			members.append(member.id)
+	if members.is_empty():
+		return [unit.id]
+	return members
+
+
+## Living soldier whose visible picture is under this ground point.
+## The front-most opaque picture wins. Dead soldiers are not targets.
+func _soldier_at(logical: Vector2) -> int:
+	if _simulation == null or _units_root == null:
+		return -1
+	var visual := projection.project(logical)
+	var best_id := -1
+	var best_y := -INF
+	for unit in _simulation.units:
+		if unit == null or not unit.alive:
+			continue
+		if unit.id < 0 or unit.id >= _views.size():
+			continue
+		var view := _views[unit.id]
+		if view == null or not _pointer_hits_view(view, unit, visual):
+			continue
+		if best_id < 0 or BattleSelection.beats(view.position.y, unit.id, best_y, best_id):
+			best_id = unit.id
+			best_y = view.position.y
+	return best_id
+
+
+func _pointer_hits_view(view: UnitView, unit: BattleUnit, visual: Vector2) -> bool:
+	var sprite := view.get_node_or_null("UnitSprite") as AnimatedSprite2D
+	if sprite == null or sprite.sprite_frames == null or not sprite.sprite_frames.has_animation(sprite.animation):
+		return unit.position.distance_to(projection.unproject(visual)) <= unit.radius
+	var reach := 280.0
+	if visual.distance_squared_to(view.position) > reach * reach:
+		return false
+	var texture := sprite.sprite_frames.get_frame_texture(sprite.animation, sprite.frame)
+	var image := _image_for(texture)
+	if image == null:
+		return _body_capsule(view, unit, visual)
+	var local := sprite.to_local(_units_root.to_global(visual))
+	if sprite.flip_h:
+		local.x = -local.x
+	var px := int(floor(local.x + float(image.get_width()) * 0.5))
+	var py := int(floor(local.y + float(image.get_height()) * 0.5))
+	for oy in range(-1, 2):
+		for ox in range(-1, 2):
+			var sx := px + ox
+			var sy := py + oy
+			if sx < 0 or sy < 0 or sx >= image.get_width() or sy >= image.get_height():
+				continue
+			if image.get_pixel(sx, sy).a > 0.18:
+				return true
+	return false
+
+
+## Feet-to-head fallback when the frame picture cannot be sampled.
+func _body_capsule(view: UnitView, unit: BattleUnit, visual: Vector2) -> bool:
+	var head := unit.radius * 2.0
+	if unit.data != null:
+		head = UnitBattleSprite.silhouette_for(unit.data.id, unit.radius).y
+	var delta := visual - view.position
+	var along := clampf(-delta.y, 0.0, head)
+	var closest := view.position + Vector2(0.0, -along)
+	return visual.distance_to(closest) <= maxf(unit.radius, 8.0)
+
+
+func _image_for(texture: Texture2D) -> Image:
+	if texture == null:
+		return null
+	if _frame_images.has(texture):
+		return _frame_images[texture]
+	var image := texture.get_image()
+	if image == null and texture is AtlasTexture:
+		var atlas := (texture as AtlasTexture).atlas
+		if atlas != null:
+			var full := atlas.get_image()
+			if full != null:
+				image = full.get_region((texture as AtlasTexture).region)
+	_frame_images[texture] = image
+	return image
+
+
+func _sync_selection_visuals() -> void:
+	if _simulation != null:
+		_selection.retain_valid(_simulation.units)
+	for view in _views:
+		if view == null:
+			continue
+		view.set_soldier_selected(_selection.has_id(view.battle_unit_id()))
+
+
+func _finish_soldier_click(click: InputEventMouseButton) -> void:
+	var armed := _selection_armed
+	_selection_armed = false
+	if not armed or _panning or _pointer_over_ui():
+		return
+	if click.position.distance_to(_selection_press) > CLICK_SLOP:
+		return
+	apply_soldier_click(logical_from_screen(click.position, get_viewport_rect().size), click.shift_pressed, click.ctrl_pressed)
+
+
 ## This field only. The catalog Charm chance stays 0.3. The armed chance
 ## lasts for one successful Charm, then the fight uses the catalog roll again.
 func _toggle_field_charm() -> void:
@@ -1281,10 +1436,18 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _handle_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
-	if _development_grid and _started and event is InputEventMouseButton:
+	if _started and event is InputEventMouseButton:
 		var click := event as InputEventMouseButton
-		if click.pressed and click.button_index == MOUSE_BUTTON_LEFT and not _pointer_over_ui():
-			_select_development_unit(logical_from_screen(click.position, get_viewport_rect().size))
+		if click.button_index == MOUSE_BUTTON_LEFT:
+			if click.pressed:
+				if not _pointer_over_ui():
+					_selection_armed = true
+					_selection_press = click.position
+					if _development_grid:
+						_select_development_unit(logical_from_screen(click.position, get_viewport_rect().size))
+					get_viewport().set_input_as_handled()
+				return
+			_finish_soldier_click(click)
 			get_viewport().set_input_as_handled()
 			return
 	if _started or _roster_drag != &"" or not event is InputEventMouseButton:
@@ -1391,6 +1554,9 @@ func _clear_views() -> void:
 	for view in _views:
 		view.queue_free()
 	_views.clear()
+	_selection.clear()
+	_selection_armed = false
+	_frame_images.clear()
 	if _ballista_shots != null:
 		_ballista_shots.clear()
 	if _flight_shots != null:

@@ -95,6 +95,7 @@ static func create_for(unit: BattleUnit) -> UnitBattleSprite:
 		return null
 	var sprite := UnitBattleSprite.new()
 	sprite.presentation = source.duplicate(true) as UnitPresentation
+	sprite.presentation.set_meta(&"frames_key", source.resource_path if source.resource_path != "" else String(source.unit_id))
 	return sprite
 
 
@@ -982,8 +983,16 @@ func _on_animation_finished() -> void:
 	_sync_locomotion(_last_speed, _last_travel)
 
 
+static func _frames_key(source: UnitPresentation) -> String:
+	if source.has_meta(&"frames_key"):
+		return String(source.get_meta(&"frames_key"))
+	if source.resource_path != "":
+		return source.resource_path
+	return String(source.unit_id)
+
+
 static func _shared_frames(source: UnitPresentation) -> SpriteFrames:
-	var key := String(source.unit_id)
+	var key := _frames_key(source)
 	if _frames_by_unit.has(key):
 		return _frames_by_unit[key]
 	var built := SpriteFrames.new()
@@ -1003,7 +1012,7 @@ static func _shared_frames(source: UnitPresentation) -> SpriteFrames:
 				if texture == null:
 					continue
 				textures.append(texture)
-				durations.append(1.0 + held)
+				durations.append(_shown_duration(entry, index, held))
 				held = 0.0
 			if held > 0.0 and not durations.is_empty():
 				durations[durations.size() - 1] += held
@@ -1050,6 +1059,15 @@ static func _intro_base(animation_name: StringName) -> StringName:
 	if not text.ends_with("_intro"):
 		return &""
 	return StringName(text.trim_suffix("_intro"))
+
+
+## One shown frame, in animation-speed units. Recovery frames after the contact
+## frame use recovery_fps, so the strike frame itself keeps the clip rate.
+static func _shown_duration(entry: UnitClip, index: int, held: float) -> float:
+	var span := 1.0 + held
+	if entry.recovery_fps > entry.fps and entry.contact_frame > 0 and index > entry.contact_frame:
+		span *= entry.fps / entry.recovery_fps
+	return span
 
 
 static func _add(frames: SpriteFrames, animation_name: StringName, textures: Array[Texture2D], fps: float, looping: bool, durations: Array[float] = []) -> void:

@@ -35,6 +35,7 @@ last_frame = 29
 fps = 12.0
 loop = false
 contact_frame = 7
+recovery_fps = 24.0
 sheet_columns = 6
 sheet_frame_size = 256
 sheet_path = "res://assets/units/solace_human/justiciar/source/justiciar_attack_original.png"

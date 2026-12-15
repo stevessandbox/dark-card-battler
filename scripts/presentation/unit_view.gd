@@ -48,6 +48,11 @@ const STATUS_STACK_LIFT := 22.0
 ## indicator now uses the same commitment, so the gold symbol is not painted.
 
 const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
+## Ground ring under a soldier the player has selected. Cooler and tighter than
+## the Last Testament arc, and only drawn while that soldier is selected.
+const SELECT_COLOR := Color(0.78, 0.9, 1.0, 0.95)
+const SELECT_GAP := 10.0
+const SELECT_WIDTH := 2.0
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
 ## Team halo drawn just outside the body, so the same unit type (for example a
 ## Goblin) is easy to tell apart on the two sides.
@@ -68,6 +73,7 @@ const Z_DEAD := 0
 var projection: BattlefieldProjection = BattlefieldProjection.new()
 
 var _unit: BattleUnit
+var _soldier_selected := false
 var _jolt_remaining := 0.0
 var _recoil_direction := Vector2.ZERO
 var _dodge_active := false
@@ -155,6 +161,18 @@ func battle_unit_id() -> int:
 	return _unit.id
 
 
+func soldier_selected() -> bool:
+	return _soldier_selected
+
+
+## Presentation only. The ring follows the view because it is drawn in local space.
+func set_soldier_selected(selected: bool) -> void:
+	if _soldier_selected == selected:
+		return
+	_soldier_selected = selected
+	queue_redraw()
+
+
 func body_crown() -> float:
 	if _sprite != null and _sprite.presentation != null:
 		return _sprite.visual_crown()
@@ -175,6 +193,7 @@ func attach_presentation(source: UnitPresentation) -> void:
 		return
 	var sprite := UnitBattleSprite.new()
 	sprite.presentation = source.duplicate(true) as UnitPresentation
+	sprite.presentation.set_meta(&"frames_key", source.resource_path if source.resource_path != "" else String(source.unit_id))
 	_sprite = sprite
 	sprite.bind(self)
 
@@ -652,6 +671,8 @@ func _draw() -> void:
 	_drawn_barrier = _unit.testament_barrier
 	if _unit.testament_warded():
 		draw_arc(Vector2.ZERO, _unit.radius + 8.0, 0.0, TAU, 40, Color(0.95, 0.84, 0.45, 0.9), 2.5, true)
+	if _soldier_selected and _unit.alive:
+		draw_arc(Vector2.ZERO, _unit.radius + SELECT_GAP, 0.0, TAU, 32, SELECT_COLOR, SELECT_WIDTH, true)
 	if _sprite != null:
 		_sprite.queue_status()
 		return
