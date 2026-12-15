@@ -39,6 +39,7 @@ func _run() -> void:
 	_test_engagement_doctrine()
 	_test_engagement_capacity()
 	_test_opportunistic_melee()
+	_test_battle_orders()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -1170,6 +1171,119 @@ func _test_opportunistic_melee() -> void:
 	_check(
 		"slaves and ranged soldiers do not take an opportunistic melee swing",
 		escort_refused and archer_refused and guarded._melee_strikes.is_empty() and escort.target_id == queen.id and archer.target_id == queen.id
+	)
+
+
+func _test_battle_orders() -> void:
+	print("--- battle orders ---")
+	var made := _form_battle(&"line", 3, Vector2(400.0, 400.0))
+	var sim: BattleSimulation = made["sim"]
+	var group: FormationGroup = made["group"]
+	var first: BattleUnit = sim.units[group.member_ids[0]]
+	var second: BattleUnit = sim.units[group.member_ids[1]]
+	var third: BattleUnit = sim.units[group.member_ids[2]]
+	var fresh := sim.effective_order(first.id)
+	_check(
+		"a new formation and its soldiers start with no explicit order",
+		group.order.kind == BattleOrder.Kind.NONE and not sim.unit_order_overridden(first.id) and not sim.unit_order_overridden(second.id) and fresh.kind == BattleOrder.Kind.NONE and fresh.target_id == BattleUnit.NO_TARGET and sim.formation_order(group.id).kind == BattleOrder.Kind.NONE
+	)
+	var move_to := Vector2(640.0, 220.0)
+	_check("a formation order is stored on the group", sim.set_formation_order(group.id, BattleOrder.Kind.MOVE, move_to))
+	var inherited := sim.effective_order(second.id)
+	_check(
+		"soldiers without an override inherit the formation order",
+		not sim.unit_order_overridden(first.id) and inherited.kind == BattleOrder.Kind.MOVE and inherited.destination == move_to and inherited.target_id == BattleUnit.NO_TARGET and sim.effective_order(third.id).kind == BattleOrder.Kind.MOVE
+	)
+	var foe := _add_enemy(sim, Vector2(900.0, 400.0))
+	_check("an individual override is accepted", sim.set_unit_order(first.id, BattleOrder.Kind.ATTACK, Vector2(12.0, 12.0), foe.id))
+	var override := sim.effective_order(first.id)
+	var formation_after := sim.formation_order(group.id)
+	_check(
+		"an individual override does not change the formation order",
+		sim.unit_order_overridden(first.id) and override.kind == BattleOrder.Kind.ATTACK and override.target_id == foe.id and override.destination == Vector2.ZERO and formation_after.kind == BattleOrder.Kind.MOVE and formation_after.destination == move_to and sim.effective_order(second.id).kind == BattleOrder.Kind.MOVE
+	)
+	_check("an explicit none override hides the formation order", sim.set_unit_order(third.id, BattleOrder.Kind.NONE) and sim.unit_order_overridden(third.id) and sim.effective_order(third.id).kind == BattleOrder.Kind.NONE and sim.formation_order(group.id).kind == BattleOrder.Kind.MOVE)
+	_check("clearing an override restores the formation order", sim.clear_unit_order(first.id) and not sim.unit_order_overridden(first.id) and sim.effective_order(first.id).kind == BattleOrder.Kind.MOVE and sim.effective_order(first.id).destination == move_to and sim.formation_order(group.id).destination == move_to)
+	_check("clearing the formation order leaves overrides in place", sim.clear_formation_order(group.id) and sim.formation_order(group.id).kind == BattleOrder.Kind.NONE and sim.effective_order(second.id).kind == BattleOrder.Kind.NONE and sim.unit_order_overridden(third.id) and sim.effective_order(third.id).kind == BattleOrder.Kind.NONE)
+	_check("clearing that override returns the soldier to the cleared formation", sim.clear_unit_order(third.id) and not sim.unit_order_overridden(third.id) and sim.effective_order(third.id).kind == BattleOrder.Kind.NONE)
+
+	_check("an attack order can name an enemy", sim.set_formation_order(group.id, BattleOrder.Kind.ATTACK, Vector2(5.0, 5.0), foe.id))
+	var health_before := foe.health
+	sim.inflict_damage(foe, health_before, BattleUnit.NO_TARGET)
+	for _step in 12:
+		sim.tick()
+	var after_death := sim.formation_order(group.id)
+	_check(
+		"an attack order stays recorded after its target dies",
+		not foe.alive and after_death.kind == BattleOrder.Kind.ATTACK and after_death.target_id == foe.id and after_death.destination == Vector2.ZERO and sim.effective_order(second.id).target_id == foe.id
+	)
+
+	var defend_at := Vector2(180.0, 510.0)
+	_check("a later order replaces the previous kind and parameters", sim.set_formation_order(group.id, BattleOrder.Kind.DEFEND, defend_at, foe.id))
+	var defended := sim.formation_order(group.id)
+	_check(
+		"defend keeps its point and drops the old attack target",
+		defended.kind == BattleOrder.Kind.DEFEND and defended.destination == defend_at and defended.target_id == BattleUnit.NO_TARGET
+	)
+	_check("move replaces defend and drops the old point", sim.set_unit_order(first.id, BattleOrder.Kind.MOVE, move_to, foe.id) and sim.effective_order(first.id).kind == BattleOrder.Kind.MOVE and sim.effective_order(first.id).destination == move_to and sim.effective_order(first.id).target_id == BattleUnit.NO_TARGET and sim.formation_order(group.id).kind == BattleOrder.Kind.DEFEND)
+
+	first.target_id = second.id
+	group.strategic_group_id = 4
+	group.strategic_unit_id = foe.id
+	group.strategic_objective = true
+	group.strategic_defend = true
+	group.objective_group_id = 3
+	var strategic_group := group.strategic_group_id
+	var strategic_unit := group.strategic_unit_id
+	var objective_group := group.objective_group_id
+	var combat_target := first.target_id
+	_check("replacing the order leaves combat and strategic fields alone", sim.set_formation_order(group.id, BattleOrder.Kind.ATTACK, defend_at, foe.id) and first.target_id == combat_target and group.strategic_group_id == strategic_group and group.strategic_unit_id == strategic_unit and group.strategic_objective and group.strategic_defend and group.objective_group_id == objective_group and sim.formation_order(group.id).target_id == foe.id and sim.formation_order(group.id).destination == Vector2.ZERO)
+	first.target_id = BattleUnit.NO_TARGET
+	_check("changing a combat target does not change the recorded order", first.target_id == BattleUnit.NO_TARGET and sim.formation_order(group.id).kind == BattleOrder.Kind.ATTACK and sim.formation_order(group.id).target_id == foe.id)
+
+	var held_override := sim.effective_order(first.id)
+	sim._release_formation_member(first)
+	_check(
+		"leaving a formation keeps an individual override and drops inheritance",
+		first.group_id == BattleUnit.NO_GROUP and sim.effective_order(first.id).kind == held_override.kind and sim.effective_order(first.id).destination == held_override.destination and sim.effective_order(second.id).kind == BattleOrder.Kind.ATTACK and sim.formation_order(group.id).target_id == foe.id and not group.member_ids.has(first.id)
+	)
+	sim.clear_unit_order(first.id)
+	_check("a soldier outside every formation has no inherited order", not sim.unit_order_overridden(first.id) and sim.effective_order(first.id).kind == BattleOrder.Kind.NONE)
+	var line := _formation(&"line")
+	var joined := sim.add_group(line, Vector2.RIGHT, [first.id])
+	_check("joining a new formation inherits that formation's empty order", joined != null and joined.order.kind == BattleOrder.Kind.NONE and first.group_id == joined.id and sim.effective_order(first.id).kind == BattleOrder.Kind.NONE and sim.formation_order(group.id).kind == BattleOrder.Kind.ATTACK)
+	var posted := Vector2(40.0, 80.0)
+	sim.set_unit_order(first.id, BattleOrder.Kind.DEFEND, posted)
+	sim.set_formation_order(joined.id, BattleOrder.Kind.MOVE, move_to)
+	_check(
+		"a soldier who joins with an override does not rewrite the new formation",
+		sim.formation_order(joined.id).kind == BattleOrder.Kind.MOVE and sim.formation_order(joined.id).destination == move_to and sim.effective_order(first.id).kind == BattleOrder.Kind.DEFEND and sim.effective_order(first.id).destination == posted
+	)
+	_check("unknown groups and kinds are rejected", not sim.set_formation_order(-1, BattleOrder.Kind.MOVE, move_to) and not sim.set_formation_order(group.id, 9, move_to) and sim.formation_order(group.id).kind == BattleOrder.Kind.ATTACK and sim.formation_order(90) == null and not sim.set_unit_order(40, BattleOrder.Kind.MOVE))
+
+	var quiet := _form_battle(&"line", 4, Vector2(360.0, 380.0))
+	var marked := _form_battle(&"line", 4, Vector2(360.0, 380.0))
+	var quiet_sim: BattleSimulation = quiet["sim"]
+	var marked_sim: BattleSimulation = marked["sim"]
+	var quiet_group: FormationGroup = quiet["group"]
+	var marked_group: FormationGroup = marked["group"]
+	_add_enemy(quiet_sim, Vector2(980.0, 380.0))
+	_add_enemy(marked_sim, Vector2(980.0, 380.0))
+	marked_sim.set_formation_order(marked_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, marked_sim.units[marked_group.member_ids[0]].id)
+	marked_sim.set_unit_order(marked_sim.units[marked_group.member_ids[1]].id, BattleOrder.Kind.MOVE, Vector2(100.0, 100.0))
+	for _step in 45:
+		quiet_sim.tick()
+		marked_sim.tick()
+	var same_fight := quiet_sim.units.size() == marked_sim.units.size() and quiet_sim.result == marked_sim.result
+	if same_fight:
+		for index in quiet_sim.units.size():
+			var left: BattleUnit = quiet_sim.units[index]
+			var right: BattleUnit = marked_sim.units[index]
+			if left.target_id != right.target_id or left.alive != right.alive or left.health != right.health or not left.position.is_equal_approx(right.position):
+				same_fight = false
+	_check(
+		"recording orders does not change combat or formation movement",
+		same_fight and quiet_group.anchor.is_equal_approx(marked_group.anchor) and quiet_group.strategic_group_id == marked_group.strategic_group_id and quiet_group.strategic_unit_id == marked_group.strategic_unit_id and quiet_group.strategic_objective == marked_group.strategic_objective and quiet_group.strategic_defend == marked_group.strategic_defend and quiet_group.objective_group_id == marked_group.objective_group_id and marked_sim.formation_order(marked_group.id).kind == BattleOrder.Kind.ATTACK
 	)
 
 

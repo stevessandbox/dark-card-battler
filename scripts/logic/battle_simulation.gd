@@ -740,6 +740,80 @@ func add_group(formation: FormationData, facing: Vector2, member_ids: Array, doc
 	return group
 
 
+## Writes the formation's player order. Members without an override inherit it.
+## Move and Defend keep destination. Attack keeps target_id. The other value is cleared.
+## A dead or missing target is still recorded. Returns false when the group or kind is unknown.
+func set_formation_order(group_id: int, kind: int, destination: Vector2 = Vector2.ZERO, target_id: int = BattleUnit.NO_TARGET) -> bool:
+	if group_id < 0 or group_id >= groups.size() or not BattleOrder.known(kind):
+		return false
+	_assign_order(groups[group_id].order, kind, destination, target_id)
+	return true
+
+
+## The formation has no player order. Individual overrides are left as they are.
+func clear_formation_order(group_id: int) -> bool:
+	return set_formation_order(group_id, BattleOrder.Kind.NONE)
+
+
+## A copy of the formation order, or null when that group does not exist.
+func formation_order(group_id: int) -> BattleOrder:
+	if group_id < 0 or group_id >= groups.size():
+		return null
+	return groups[group_id].order.copy()
+
+
+## Stores an order on this soldier alone. The formation order is not written.
+## Kind.NONE is an override of "no order", which hides the formation order
+## until clear_unit_order() lets the soldier inherit again.
+func set_unit_order(unit_id: int, kind: int, destination: Vector2 = Vector2.ZERO, target_id: int = BattleUnit.NO_TARGET) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not BattleOrder.known(kind):
+		return false
+	if unit.order_override == null:
+		unit.order_override = BattleOrder.new()
+	_assign_order(unit.order_override, kind, destination, target_id)
+	return true
+
+
+## Drops this soldier's override so the formation order applies again.
+func clear_unit_order(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null:
+		return false
+	unit.order_override = null
+	return true
+
+
+## True when this soldier is not inheriting the formation order.
+func unit_order_overridden(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.order_override != null
+
+
+## The order this soldier is under. An override wins. Otherwise the formation
+## order, or None when the soldier is in no formation. The result is a copy.
+func effective_order(unit_id: int) -> BattleOrder:
+	var resolved := BattleOrder.new()
+	var unit := get_unit(unit_id)
+	if unit == null:
+		return resolved
+	if unit.order_override != null:
+		return unit.order_override.copy()
+	if unit.group_id >= 0 and unit.group_id < groups.size():
+		return groups[unit.group_id].order.copy()
+	return resolved
+
+
+func _assign_order(order: BattleOrder, kind: int, destination: Vector2, target_id: int) -> void:
+	order.kind = kind
+	order.destination = Vector2.ZERO
+	order.target_id = BattleUnit.NO_TARGET
+	if kind == BattleOrder.Kind.MOVE or kind == BattleOrder.Kind.DEFEND:
+		order.destination = destination
+	elif kind == BattleOrder.Kind.ATTACK:
+		order.target_id = target_id
+
+
 func get_unit(unit_id: int) -> BattleUnit:
 	if unit_id < 0 or unit_id >= units.size():
 		return null

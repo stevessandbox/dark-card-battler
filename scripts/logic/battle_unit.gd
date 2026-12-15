@@ -216,6 +216,9 @@ var travel_origin := Vector2.ZERO
 ## The simulation decides what a group does; this unit only remembers its slot.
 const NO_GROUP := -1
 var group_id := NO_GROUP
+## This soldier's own player order. Null inherits the formation order.
+## Clearing it does not change the formation. Combat does not read it.
+var order_override: BattleOrder = null
 ## Scumqueen unit id for a spawned Human Slave. NO_TARGET for every other soldier.
 ## An id only: the simulation looks the leader up, and never stores the unit itself.
 var leader_id := NO_TARGET

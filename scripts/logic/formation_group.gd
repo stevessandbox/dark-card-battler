@@ -26,6 +26,9 @@ var strategic_objective := false
 var strategic_defend := false
 var strategic_active := false
 var strategic_point := Vector2.ZERO
+## Explicit player order for this body. Members inherit it unless a soldier
+## has an override. Separate from the strategic destination above.
+var order := BattleOrder.new()
 
 
 ## `home_offset.x` is along the facing, `.y` is across the rank.
