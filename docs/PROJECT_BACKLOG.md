@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 15 December 2026 (Scumqueen footprint milestone completed; map/battlefield work promoted as the next focus)*
+*Last consolidated: 15 December 2026 (direct tactical commands and exclusive Attack targeting added)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -177,7 +177,7 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 
 ### Melee engagement capacity, target distribution and opportunistic attacks
 
-**Approved design direction; architecture investigated on 15 December 2026.** These are three complementary systems to prototype separately. The current architecture already has per-unit `target_id` assignments and deterministic attacker counts; do not replace the existing movement or combat model.
+**Approved design direction; architecture investigated on 15 December 2026.** Engagement capacity and autonomous opportunistic melee remain separate systems. Direct player-issued Attack orders take precedence over opportunistic behaviour: while such an order is active, the designated enemy is the unit's exclusive combat target. Do not replace the existing movement or combat model.
 
 #### A. Footprint-based melee engagement capacity
 
@@ -212,21 +212,21 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 
 #### C. Opportunistic melee engagement
 
-**Approved design direction:** units may exploit enemies already within immediate attack range without compromising pursuit of their assigned primary target.
+**Approved design direction:** opportunistic melee is part of autonomous combat only. It lets units exploit enemies already within immediate attack range without changing their primary target or movement objective. It is explicitly disabled while a player-issued direct Attack order is active.
 
--   [ ] If the primary target is within normal attack range, attack the primary target.
--   [ ] If the primary target is outside attack range, a melee unit may attack another viable hostile already within normal attack range.
+-   [ ] During autonomous combat with no active direct Attack order, a melee unit may attack another viable hostile already within normal attack range when its primary target is outside attack range.
 -   [ ] Opportunistic attacks must not change the unit's assigned `target_id`, primary objective, formation assignment or movement destination.
 -   [ ] Never pursue an opportunistic target. The unit only takes advantage of proximity.
 -   [ ] When no suitable opportunistic target remains in range, resume pursuit of the primary target.
--   [ ] The primary target takes precedence as soon as it becomes attackable.
--   [ ] Opportunistic attacks may ignore normal engagement-capacity preference because the enemy is already within immediate attack range.
 -   [ ] Keep one attack cooldown per soldier; do not grant extra attacks.
 -   [ ] Use deterministic selection (nearest in-range hostile, stable ID tie-break) and do not change a queued strike's target.
 -   [ ] Skip opportunistic attacks during charge-closing, active attack clips, root/impale/flee/invocation states and other movement/action locks as appropriate.
+-   [x] Disable opportunistic melee completely while an individual or formation-level player-issued Attack order names a living enemy. The designated enemy is the exclusive combat target: do not retaliate against, acquire, or strike another enemy, even if that enemy is already in weapon reach.
+-   [x] Continue pursuing the designated enemy and attack it as soon as it is in range. Preserve the Attack order while the target is temporarily unreachable; clear it when the designated enemy dies or becomes invalid, then restore normal doctrine/autonomous acquisition and opportunistic attacks.
+-   [x] Apply exclusive Attack targeting consistently to Disciplined and Flexible formations, including individual overrides.
 -   [ ] Keep this separate from the existing ranged weapon target-swap behaviour.
 
-**Architecture findings:** `_commit_melee` accepts an explicit target ID, while movement and primary assignment use `BattleUnit.target_id`. The proposed implementation can commit a strike against another ID without writing it into `target_id`, avoiding formation reassignment and attacker-count churn. A committed `MeleeStrike` already stores its target ID.
+**Architecture note:** `_commit_melee` can accept an explicit target ID, and a committed `MeleeStrike` stores its target. The active Attack order must govern both target assignment and combat commitment; merely preserving `target_id` is insufficient if autonomous strategic focus or opportunistic combat can still redirect the unit.
 
 #### Recommended implementation stages
 
@@ -267,15 +267,17 @@ priorities, then watches individual soldiers execute those priorities
 autonomously. Player intervention should influence behaviour without
 requiring direct control of every soldier.
 
--   [ ] Explore player-issued tactical orders that guide autonomous
+-   [x] Implement player-issued tactical orders that guide autonomous
     behaviour rather than dictate exact movement or positions.
--   [ ] Explore **Attack** orders against an enemy target.
+-   [x] Implement **Attack** orders against a designated enemy target.
 -   [ ] Explore **Support** orders that ask a unit/group to assist a
     friendly target.
 -   [ ] Explore **Protect** orders that prioritise defending a friendly
     target.
--   [ ] Explore **Hold** orders that prioritise maintaining a position
-    or formation.
+-   [x] Implement **Move** orders to a battlefield point.
+-   [x] Implement **Defend** orders to a battlefield point, using the
+    existing 180px defensive zone.
+-   [x] Implement unit/formation selection and direct command input.
 -   [ ] Define whether a **Retreat** order belongs in the initial
     command set.
 -   [ ] Establish a clear behaviour priority: immediate
@@ -298,6 +300,31 @@ requiring direct control of every soldier.
     autonomous execution.
 -   [ ] Consider optional auto-pause triggers for major events only if
     they improve clarity without interrupting flow.
+
+-   [x] Right-click a living enemy to issue Attack; right-click empty
+    ground to issue Move.
+-   [x] Alt+right-click empty ground to issue Defend at that point.
+-   [x] Show a location marker at each active Defend point; hovering it
+    highlights the living soldiers whose effective order defends that
+    point, including members inheriting a formation order.
+-   [x] Complete Disciplined selections receive a formation order;
+    partial Disciplined selections, ungrouped soldiers and selected
+    Flexible members receive individual overrides. Flexible formations
+    do not receive formation-level orders.
+-   [ ] **Player-facing mechanics explanation:** when designing the
+    tutorial, help text, command tooltips or other UX/UI that explains
+    tactical commands, explicitly tell players that issuing a direct
+    Attack command disables opportunistic attacks for the commanded
+    unit(s) until the designated target dies or the Attack order otherwise
+    becomes invalid. During that order, they focus exclusively on the
+    designated target rather than striking nearby enemies.
+
+**Current direct-command behaviour (15 December 2026):** Attack, Move and
+Defend are implemented. A direct Attack order is intentionally stricter
+than autonomous combat: the designated living enemy is the exclusive
+target, and opportunistic attacks/retaliation against other enemies cease
+until that target dies or the order becomes invalid. Once the order
+completes, normal doctrine and autonomous targeting resume.
 
 **Design guardrails:** preserve the spectacle and accessibility of an
 auto-battler. Avoid turning the experience into continuous

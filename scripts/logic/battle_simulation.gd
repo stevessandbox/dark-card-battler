@@ -1604,6 +1604,28 @@ func _arrive_at_hold(unit: BattleUnit, direction: Vector2, edge_distance: float,
 	return hold
 
 
+## The last step of an Attack order. A crowd can hold the designated enemy a
+## fraction outside weapon reach, and an opportunistic swing would then hit
+## whoever is already overlapping. If this tick can close that leftover, stand
+## on the hold and drop a swing that is aimed at someone else.
+func _claim_designated_hold(unit: BattleUnit, direction: Vector2, edge_distance: float, hold: float, dt: float) -> float:
+	if not _attack_order_is_live(unit):
+		return edge_distance
+	var shortfall := edge_distance - hold
+	if shortfall > _travel_speed(unit) * dt:
+		return edge_distance
+	if shortfall > 0.0 and direction.length_squared() > 0.0001:
+		_relocate(unit, unit.position + direction * shortfall)
+		edge_distance = hold
+	var ordered := _commanded_attack_target(unit)
+	var swinging := _unresolved_strike_target(unit)
+	if swinging != BattleUnit.NO_TARGET and swinging != ordered:
+		_cancel_melee_strikes(unit.id)
+		unit.attack_motion_remaining = 0.0
+		unit.cooldown_remaining = 0.0
+	return edge_distance
+
+
 ## Distance that counts as standing in a fight. Ranged units keep their weapon
 ## range for shooting and use this shorter reach for formation rules.
 func _contact_range(unit: BattleUnit) -> float:
@@ -2006,7 +2028,7 @@ func _opportunistic_melee(unit: BattleUnit) -> bool:
 		return false
 	if unit.charge_closing or unit.charge_moving or unit.charge_hold > 0.0 or unit.charge_trot_left > 0.0:
 		return false
-	if _disciplined_refuses_opportunistic(unit):
+	if _disciplined_refuses_opportunistic(unit) or _attack_order_is_live(unit):
 		return false
 	var reach := _attack_reach(unit)
 	var best_id := BattleUnit.NO_TARGET
@@ -2840,6 +2862,7 @@ func tick() -> void:
 	_advance_bombs()
 	_advance_projectiles()
 	_advance_armed_throws()
+	_complete_expired_attack_orders()
 	_update_groups(TICK_SECONDS)
 	_rebuild_threat_grid()
 	_rebuild_attacker_counts()
@@ -3315,7 +3338,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		# next choice waits until that commitment ends.
 		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
-		if unit.invoking or unit.channeling or unit.ritual_holding or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
+		if unit.invoking or unit.channeling or unit.ritual_holding or _attack_motion_blocks(unit):
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
@@ -3395,7 +3418,7 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	if _commit_melee(unit, unit.target_id, target_position, edge_distance):
 		return
-	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit) and not _attack_pursuit_keeps_moving(unit):
 		return
 
 	# Strafing out of a jam. Progress is not measured while doing this.
@@ -3812,7 +3835,7 @@ func _update_stuck_state(dt: float) -> void:
 		if unit.stuck_time >= STUCK_TIME_LIMIT:
 			unit.stuck_time = 0.0
 			unit.sidestep_remaining = SIDESTEP_DURATION
-			if unit.leader_id == BattleUnit.NO_TARGET and not unit.charge_moving:
+			if unit.leader_id == BattleUnit.NO_TARGET and not unit.charge_moving and not _attack_order_is_live(unit):
 				var alternative := _find_nearest_enemy(unit, unit.target_id)
 				if alternative != BattleUnit.NO_TARGET:
 					_retarget(unit, alternative)
@@ -4600,9 +4623,10 @@ func _update_groups(dt: float) -> void:
 			continue
 		if _disciplined_attacking(group):
 			var marked := _living_attack_target(group)
-			# The order record stays on the group. A dead target holds here
-			# instead of asking the autonomous search for someone else.
+			# A dead or missing target is cleared before this runs. This only
+			# catches an order that went stale during the same step.
 			if marked == BattleUnit.NO_TARGET:
+				clear_formation_order(group.id)
 				_clear_strategic_lock(group)
 				_contain_group(group)
 				continue
@@ -4611,7 +4635,13 @@ func _update_groups(dt: float) -> void:
 			# The destination stays on the order. This only names where to step.
 			_aim_anchor_at_point(group, group.order.destination)
 		else:
-			_strategic_focus(group)
+			# Every living soldier was ordered onto the same enemy. The anchor
+			# follows that enemy instead of the autonomous search.
+			var shared := _shared_attack_override(group)
+			if shared != BattleUnit.NO_TARGET:
+				_aim_anchor_at_unit(group, shared)
+			else:
+				_strategic_focus(group)
 		if _group_member_evading(group):
 			continue
 		# A ranged formation keeps its distance as a group. Flexible's "anyone
@@ -4728,7 +4758,7 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	else:
 		lost_target = _lost_hostile_target(unit)
 		_drop_invalid_target(unit)
-		if unit.invoking or unit.channeling or unit.ritual_holding or (unit.attack_motion_remaining > 0.0 and not unit.charge_closing):
+		if unit.invoking or unit.channeling or unit.ritual_holding or _attack_motion_blocks(unit):
 			return
 	var flee := _evade_destination(unit)
 	unit.evading = _has_evade
@@ -4856,13 +4886,15 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	_maybe_start_charge(unit, target_id, target_position, edge_distance)
 	if unit.charge_closing and edge_distance <= 0.0:
 		return
+	if not unit.charge_closing:
+		edge_distance = _claim_designated_hold(unit, direction, edge_distance, hold, dt)
 	if edge_distance <= hold and not unit.charge_closing:
 		_ease_out_to_weapon_reach(unit, direction, edge_distance, hold, dt)
 		_commit_melee(unit, target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
 		return
-	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit) and not _attack_pursuit_keeps_moving(unit):
 		return
 	var ride_limit := 0.0 if unit.charge_closing else hold
 	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
@@ -4901,6 +4933,8 @@ func _update_overridden_member(unit: BattleUnit, group: FormationGroup, dt: floa
 	if order.kind == BattleOrder.Kind.ATTACK:
 		var marked := _ordered_hostile(unit, order.target_id)
 		if marked == BattleUnit.NO_TARGET:
+			if _attack_order_target_gone(order.target_id):
+				clear_unit_order(unit.id)
 			_retarget(unit, BattleUnit.NO_TARGET)
 			return
 		_press_free_target(unit, group, marked, dt, speed_scale)
@@ -4981,13 +5015,15 @@ func _press_free_target(unit: BattleUnit, group: FormationGroup, target_id: int,
 	_maybe_start_charge(unit, target_id, target_position, edge_distance)
 	if unit.charge_closing and edge_distance <= 0.0:
 		return
+	if not unit.charge_closing:
+		edge_distance = _claim_designated_hold(unit, direction, edge_distance, hold, dt)
 	if edge_distance <= hold and not unit.charge_closing:
 		_ease_out_to_weapon_reach(unit, direction, edge_distance, hold, dt)
 		_commit_melee(unit, target_id, target_position, edge_distance)
 		return
 	if _commit_melee(unit, target_id, target_position, edge_distance):
 		return
-	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit) and not _attack_pursuit_keeps_moving(unit):
 		return
 	var ride_limit := 0.0 if unit.charge_closing else hold
 	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
@@ -6013,14 +6049,15 @@ func _disciplined_moving(group: FormationGroup) -> bool:
 	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.MOVE and not _assigned_objective_alive(group)
 
 
-## Disciplined Attack order, and no living reinforcement assignment.
-## The assignment still owns the anchor. Flexible groups ignore the order.
+## Formation Attack order on a living enemy, for either doctrine.
+## A living reinforcement assignment still owns the anchor.
+## A dead target is not an attack: the order is cleared separately.
 func _disciplined_attacking(group: FormationGroup) -> bool:
-	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.ATTACK and not _assigned_objective_alive(group)
+	return group != null and group.order.kind == BattleOrder.Kind.ATTACK and not _assigned_objective_alive(group) and _living_attack_target(group) != BattleUnit.NO_TARGET
 
 
 ## The named enemy while it is alive and on the other team. A dead, missing,
-## or friendly id is not a pursuit. The order itself is left unchanged.
+## or friendly id is not a pursuit. Clearing a dead Attack order is separate.
 func _living_attack_target(group: FormationGroup) -> int:
 	if group == null or group.order.kind != BattleOrder.Kind.ATTACK:
 		return BattleUnit.NO_TARGET
@@ -6073,10 +6110,10 @@ func _assigned_objective_alive(group: FormationGroup) -> bool:
 	return _living_count(groups[group.objective_group_id]) > 0
 
 
-## None and Move do not start a swing. Attack allows one only while its named
-## enemy is alive and is still this soldier's target. Defend allows one only
-## while that target is alive inside the defended zone. Flexible soldiers keep
-## the existing swing.
+## None and Move do not start a swing. A living Attack order never does either;
+## that refusal is in _opportunistic_melee and covers every doctrine. Defend
+## allows one only while that target is alive inside the defended zone.
+## Flexible soldiers keep the existing swing when they have no Attack order.
 func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return false
@@ -6085,8 +6122,7 @@ func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
 		return false
 	var order := effective_order(unit.id)
 	if order.kind == BattleOrder.Kind.ATTACK:
-		# The swing is allowed only while that named enemy is still the fight.
-		return unit.target_id != order.target_id or _living_attack_target(group) != order.target_id
+		return _ordered_hostile(unit, order.target_id) == BattleUnit.NO_TARGET or unit.target_id != order.target_id
 	if order.kind == BattleOrder.Kind.DEFEND and _defend_engagement_active(unit):
 		return false
 	return true
@@ -6503,6 +6539,113 @@ func _significantly_closer(unit: BattleUnit, candidate_id: int, current_id: int)
 	if candidate_id == BattleUnit.NO_TARGET or candidate_id == current_id:
 		return false
 	return _gap_to_target(unit, candidate_id) + TARGET_RETAIN_MARGIN < _gap_to_target(unit, current_id)
+
+
+## An Attack order names one enemy. It is finished when that enemy is dead or
+## the id no longer exists. A living unit, including one briefly on this team,
+## keeps the order. Formation orders and individual overrides are cleared apart,
+## so one finishing does not erase the other.
+func _complete_expired_attack_orders() -> void:
+	for unit in units:
+		if unit.order_override == null or unit.order_override.kind != BattleOrder.Kind.ATTACK:
+			continue
+		if _attack_order_target_gone(unit.order_override.target_id):
+			clear_unit_order(unit.id)
+	for group in groups:
+		if group.order.kind != BattleOrder.Kind.ATTACK:
+			continue
+		if _attack_order_target_gone(group.order.target_id):
+			clear_formation_order(group.id)
+
+
+## True while this soldier's Attack order still names a living enemy.
+## The lock is the order. It ends when that order is cleared.
+func _attack_order_is_live(unit: BattleUnit) -> bool:
+	if unit == null:
+		return false
+	var order := effective_order(unit.id)
+	if order.kind != BattleOrder.Kind.ATTACK:
+		return false
+	return _ordered_hostile(unit, order.target_id) != BattleUnit.NO_TARGET
+
+
+## A living Attack order whose enemy is still out of weapon reach. The soldier
+## keeps walking toward that enemy.
+func _attack_pursuit_keeps_moving(unit: BattleUnit) -> bool:
+	if not _attack_order_is_live(unit):
+		return false
+	var order := effective_order(unit.id)
+	var target := units[order.target_id]
+	return _gap_between(unit, target) > _attack_reach(unit)
+
+
+## The enemy this soldier's Attack order names, from the override or the formation.
+func _commanded_attack_target(unit: BattleUnit) -> int:
+	if unit == null:
+		return BattleUnit.NO_TARGET
+	if unit.order_override != null and unit.order_override.kind == BattleOrder.Kind.ATTACK:
+		return _ordered_hostile(unit, unit.order_override.target_id)
+	if unit.group_id < 0 or unit.group_id >= groups.size():
+		return BattleUnit.NO_TARGET
+	if not _disciplined_attacking(groups[unit.group_id]):
+		return BattleUnit.NO_TARGET
+	return _living_attack_target(groups[unit.group_id])
+
+
+func _unresolved_strike_target(unit: BattleUnit) -> int:
+	var found := BattleUnit.NO_TARGET
+	for strike in _melee_strikes:
+		if strike.attacker_id == unit.id and not strike.resolved:
+			found = strike.target_id
+	return found
+
+
+## True when this swing should keep the soldier planted.
+## A swing at someone else is dropped once the ordered enemy is in reach,
+## so that enemy becomes the swing and the destination on this step.
+func _attack_motion_blocks(unit: BattleUnit) -> bool:
+	if unit.attack_motion_remaining <= 0.0 or unit.charge_closing:
+		return false
+	var ordered := _commanded_attack_target(unit)
+	if ordered != BattleUnit.NO_TARGET and _gap_to_target(unit, ordered) <= _attack_reach(unit):
+		var swinging := _unresolved_strike_target(unit)
+		if swinging != BattleUnit.NO_TARGET and swinging != ordered:
+			_cancel_melee_strikes(unit.id)
+			unit.attack_motion_remaining = 0.0
+			unit.cooldown_remaining = 0.0
+		return unit.attack_motion_remaining > 0.0
+	return not _attack_pursuit_keeps_moving(unit)
+
+
+## The one enemy every living soldier in this group was individually ordered to attack.
+## Mixed orders, or anyone without an Attack override, leave the anchor alone.
+func _shared_attack_override(group: FormationGroup) -> int:
+	if group == null:
+		return BattleUnit.NO_TARGET
+	var shared := BattleUnit.NO_TARGET
+	var found := false
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		if member.order_override == null or member.order_override.kind != BattleOrder.Kind.ATTACK:
+			return BattleUnit.NO_TARGET
+		var marked := _ordered_hostile(member, member.order_override.target_id)
+		if marked == BattleUnit.NO_TARGET:
+			return BattleUnit.NO_TARGET
+		if found and marked != shared:
+			return BattleUnit.NO_TARGET
+		shared = marked
+		found = true
+	if not found:
+		return BattleUnit.NO_TARGET
+	return shared
+
+
+func _attack_order_target_gone(target_id: int) -> bool:
+	if target_id < 0 or target_id >= units.size():
+		return true
+	return not units[target_id].alive
 
 
 ## An enemy inside this soldier's threat radius who is also a legal fight for
