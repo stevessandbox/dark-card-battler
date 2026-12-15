@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 15 December 2026 (direct tactical commands and exclusive Attack targeting added)*
+*Last consolidated: 15 December 2026 (exclusive Attack targeting verified; melee navigation workstream prioritised)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,761 checks, 0 failed (after battle pause/speed controls; Cursor reports the existing missing `blood_pool.png` log line is not a failed check).
+-   **Latest reported test result:** 1,990 checks, 0 failed (after exclusive direct-Attack targeting changes; Cursor reports the existing missing `blood_pool.png` log line is not a failed check).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -190,7 +190,7 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 -   [ ] If all viable candidates are full, allow overflow rather than leaving units idle.
 -   [ ] Exclude ranged units from the melee capacity budget. Keep ranged target selection unchanged.
 -   [ ] Preserve Human Slave's separate leash and one-claim targeting path.
--   [ ] Initially apply the budget to grouped melee selection paths; ungrouped melee currently uses `_find_nearest_enemy` and is an acknowledged follow-up, not silently assumed to be covered.
+-   [ ] If footprint-based capacity is implemented, begin with grouped melee selection paths. Do not assume ungrouped melee needs the same change: current battlefield observation suggests ungrouped target acquisition works acceptably. Revisit only if testing demonstrates a concrete crowding or target-distribution problem.
 -   [ ] Keep the formula simple and tunable. Do not build a packing simulation, angular reservations or a hard physical attacker cap.
 
 **Architecture findings:** `_attacker_counts` is rebuilt each tick and includes living soldiers assigned to a target, including units walking towards it. `_retain_target` provides sticky engagement behaviour. `BattleUnit.radius` is the practical initial footprint. Existing grouped selection uses headcount preference in `_flexible_prefers` / `_prefers_engagement`; ungrouped `_find_nearest_enemy` has no crowd term. Slave claims are separate. Cursor's proposed first stage extends the existing tally with summed attacker radii and compares it with a target-radius-derived budget.
@@ -208,7 +208,7 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 -   [ ] Treat the Army-screen doctrine as a default and the deployment choice as the active battle instruction.
 -   [ ] Later provide in-battle group selection and direct commands; do not require the command UI to be part of the initial targeting implementation.
 
-**Architecture findings:** current Disciplined behaviour is not player-directed: anchors still march towards autonomous strategic targets, front ranks acquire targets, support ranks join fights, and personal threats can pull soldiers off slots. Flexible formations already support individual commitment without removing members from the group. There is currently no in-battle selection or Attack/Move command API. `FormationGroup` strategic fields may support future orders; `objective_group_id` is reserved for reinforcement assignment and should remain distinct.
+**Implementation status:** Disciplined and Flexible doctrine semantics, in-battle selection, and Attack/Move/Defend commands are now implemented. Complete Disciplined selections receive formation-level orders; partial Disciplined selections, ungrouped soldiers and selected Flexible members receive individual overrides. Flexible formations do not receive formation-level orders. `objective_group_id` remains distinct from player-issued orders and is reserved for reinforcement assignment.
 
 #### C. Opportunistic melee engagement
 
@@ -228,13 +228,16 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 
 **Architecture note:** `_commit_melee` can accept an explicit target ID, and a committed `MeleeStrike` stores its target. The active Attack order must govern both target assignment and combat commitment; merely preserving `target_id` is insufficient if autonomous strategic focus or opportunistic combat can still redirect the unit.
 
-#### Recommended implementation stages
+#### Implementation status and remaining considerations
 
-1. [ ] **Stage 1 — Footprint-based capacity** in grouped melee target selection only; preserve sticky targets, overflow, ranged behaviour, Slave claims and ungrouped acquisition. Test mixed radii, approaching reservations, overflow and same-radius compatibility.
-2. [ ] **Stage 2 — Opportunistic melee**; attack a different in-range enemy without changing the primary target. Test no pursuit, primary precedence, death during a swing, deterministic neighbour selection and capacity bypass for immediate strikes.
-3. [ ] **Stage 3 — Disciplined doctrine semantics**; introduce order-locked strategic objectives and stop autonomous grouped target/support acquisition for Disciplined formations. Preserve Flexible behaviour. Update tests whose current expectations deliberately encode autonomous Disciplined front-rank chasing.
-4. [ ] **Stage 4 — Player selection and command UI**; add group/unit selection and direct orders after the underlying doctrine and order API are stable.
-5. [ ] **Stage 5 — Ungrouped melee capacity coverage**; assess and integrate ungrouped melee without unintended changes to established acquisition timing.
+-   [ ] **Footprint-based engagement capacity:** still an approved design direction to evaluate, but not the immediate priority. First establish whether current grouped target distribution exhibits a measurable problem; do not implement a capacity formula merely to complete the old sequence.
+-   [x] **Opportunistic melee:** implemented for autonomous combat. Direct Attack orders suppress it completely until the designated target dies or becomes invalid.
+-   [x] **Disciplined doctrine and tactical orders:** player-directed Disciplined behaviour, Flexible autonomous behaviour, and individual/formation order handling are implemented.
+-   [x] **Player selection and command UI:** selection plus Attack, Move and Defend commands are implemented.
+-   [x] **Exclusive direct Attack targeting:** verified across individual overrides and Disciplined/Flexible formation orders; 1,990 checks, 0 failed.
+-   [ ] **Ungrouped engagement capacity:** do not treat this as a required follow-up. Current observation is that ungrouped melee works acceptably. Reopen only if a reproducible target-distribution issue appears.
+
+Keep any future capacity work independently testable. Preserve sticky targets, overflow, ranged behaviour and Slave claims. Do not combine capacity changes with navigation improvements.
 
 Keep each stage independently testable. Preserve deterministic simulation and existing tests; rewrite tests only where the intended Disciplined behaviour deliberately changes.
 
@@ -322,9 +325,15 @@ requiring direct control of every soldier.
 **Current direct-command behaviour (15 December 2026):** Attack, Move and
 Defend are implemented. A direct Attack order is intentionally stricter
 than autonomous combat: the designated living enemy is the exclusive
-target, and opportunistic attacks/retaliation against other enemies cease
-until that target dies or the order becomes invalid. Once the order
-completes, normal doctrine and autonomous targeting resume.
+combat target. The unit does not attack or retaliate against anyone else,
+even if another enemy is already in weapon reach, and it continues pursuing
+the designated target rather than switching to a nearer enemy when
+blocked. The order clears when that target dies or its ID becomes invalid;
+normal doctrine and autonomous opportunistic attacks then resume. The
+150px opportunistic-attack cutoff was removed; the last-step adjustment
+that closes a small weapon-range shortfall remains. This behaviour covers
+individual overrides and Disciplined/Flexible formation orders. Latest
+reported full suite: 1,990 checks, 0 failed.
 
 **Design guardrails:** preserve the spectacle and accessibility of an
 auto-battler. Avoid turning the experience into continuous
@@ -477,20 +486,54 @@ Potential shared concepts to investigate:
       actual battles. Watch for units engaging at visually awkward
       distances or formations stopping earlier than intended.
 
-### Melee approach positioning and friendly-unit congestion
+### Melee navigation, target approach positioning and congestion
 
-**Approved design direction:** ordinary melee units should navigate around friendly soldiers that obstruct their route to a target, rather than repeatedly pushing through allies and becoming stuck in congested clusters.
+**New immediate workstream (15 December 2026):** improve melee navigation when a designated enemy is positioned behind or within a tightly packed group. In current battles, attackers can struggle to reach such targets and repeatedly attempt to push/walk through intervening soldiers, producing prolonged shuffling and congestion. The issue is especially noticeable when the designated target is close to other units.
 
--   [ ] Detect when a friendly unit meaningfully obstructs a melee attacker's direct approach to its current target.
--   [ ] When obstructed, evaluate alternative approach positions around the target (for example front-left/right, side and rear approaches) that remain within weapon reach.
--   [ ] Score candidate positions using travel distance, route obstruction, occupancy by other friendly units and whether the position is reachable.
--   [ ] Commit to a selected approach position until it is reached, becomes obstructed/invalid, the target moves substantially, or the target dies/changes. Avoid recalculating the destination every tick and causing oscillation.
--   [ ] Let ordinary infantry and cavalry route around friendly blockers rather than deliberately pushing through them.
--   [ ] Keep a configurable exception for sufficiently massive units: Giants and especially Colossi may eventually push through friendly congestion where that suits their mass and role. Exact rules remain open.
--   [ ] Prototype with deliberately congested melee engagements (for example many Footmen attempting to engage a small number of enemies) and verify that units spread around available attack positions rather than clumping behind one another.
--   [ ] Keep this local and lightweight initially; do not introduce a full navigation-mesh/global-pathfinding system unless later battlefield complexity requires it.
+**Investigation first — no implementation assumptions yet:**
 
-**Design goal:** a unit should seek an available position from which it can attack, not treat the enemy's centre as the only valid destination. A short detour around allies is preferable to repeatedly attempting to occupy the same blocked space.
+-   [ ] Inspect how melee units calculate movement destinations while pursuing a target: enemy centre, attack position, formation slot, or another reference point.
+-   [ ] Inspect current collision separation, local steering, obstacle avoidance, detour sampling, waypoint smoothing and stall recovery.
+-   [ ] Reproduce direct Attack orders against enemies positioned behind and within dense formations, including targets surrounded by both friendly and hostile soldiers.
+-   [ ] Determine whether attackers are blocked by friendly units, hostile units, or both, and whether multiple attackers pursuing one target amplify congestion.
+-   [ ] Determine whether units can distinguish temporary blockage from a genuinely unreachable target.
+-   [ ] Trace shared and distinct movement paths for individual orders, formation orders, Disciplined units and Flexible units.
+-   [ ] Identify the smallest architectural improvement before changing movement code.
+
+**Potential approaches to compare during the investigation:**
+
+-   [ ] Local steering and obstacle avoidance around moving soldiers.
+-   [ ] Selecting viable attack positions around the target rather than navigating to its centre.
+-   [ ] Dynamic local pathfinding around moving units.
+-   [ ] A hybrid approach combining target approach-position selection with lightweight local steering.
+-   [ ] Evaluate route/position scoring using travel distance, obstruction, occupancy, reachability and available weapon range.
+-   [ ] Avoid recalculating destinations every simulation tick if that would cause oscillation; define when a chosen approach point should be reconsidered.
+
+**Behavioural requirements and guardrails:**
+
+-   [ ] A unit should seek a reachable position from which it can attack, not treat the enemy's centre as the only valid destination.
+-   [ ] A unit pursuing a direct Attack order must retain exclusive target semantics: navigation may route around intervening units, but it must not attack another enemy while the designated living target remains valid.
+-   [ ] Do not solve congestion by allowing ordinary infantry to push through other soldiers as though they were passable.
+-   [ ] Consider how multiple attackers distribute themselves around available attack positions instead of forming a queue behind one another.
+-   [ ] Preserve sticky target assignments, engagement capacity behaviour, formation doctrine and order persistence.
+-   [ ] Preserve Move and Defend order semantics; do not unintentionally change ranged-unit movement or target selection.
+-   [ ] Keep the first solution local and lightweight unless the investigation demonstrates that a broader navigation system is necessary.
+-   [ ] Treat mass-based exceptions (for example Giants or Colossi pushing through congestion) as a separate future design decision, not a default pathfinding shortcut.
+
+**Regression and field validation:**
+
+-   [ ] Test a single attacker reaching a target behind a line of blockers.
+-   [ ] Test a target embedded in a dense enemy formation.
+-   [ ] Test friendly blockers, hostile blockers and mixed blockers.
+-   [ ] Test several attackers converging on one target and verify they do not endlessly push against one another.
+-   [ ] Test a moving target and moving blockers so route updates remain stable.
+-   [ ] Test target death/invalidity during a detour and confirm the Attack order clears normally.
+-   [ ] Verify exclusive Attack targeting remains intact while navigating around other enemies.
+-   [ ] Verify Disciplined/Flexible formations, individual overrides, Move, Defend and ranged units retain their existing behaviour.
+-   [ ] Run large-scale performance tests if the chosen approach adds per-unit route or candidate-position evaluation.
+
+**Design goal:** a short, sensible detour around a crowded formation is preferable to repeatedly trying to occupy blocked space. The navigation system should find a practical attack opportunity while leaving combat target selection authoritative and unchanged.
+
 
 ### Weight-driven combat and presentation
 
@@ -1611,26 +1654,41 @@ The Reliquary should feel tactile, ancient and mysterious.
 This is a suggested sequence, not a requirement to implement every item
 before revisiting priorities. Reorder as project needs evolve.
 
-1.  [ ] **Melee AI Stage 1 — footprint-based engagement capacity** (current implementation task; Cursor has received the scoped prompt).
-2.  [ ] **Melee AI Stage 2 — opportunistic melee attacks** without changing primary target assignments.
-3.  [ ] **Melee AI Stage 3 — Disciplined player-directed doctrine**; preserve Flexible autonomous behaviour.
-4.  [ ] **Melee AI Stage 4 — unit/formation selection and player command UI.**
-5.  [ ] **Melee AI Stage 5 — extend engagement-capacity preference to ungrouped melee**, after grouped behaviour is validated.
-6.  [ ] Refine Slave formation cohesion, including the proposed forward-facing triangle and 63 speed, if still warranted after further field observation.
-7.  [ ] Define the evolution discovery/unlock framework before adding more campaign-gated evolution content.
-8.  [ ] Alchemist as a separate family.
-9.  [ ] Archetypes and instincts.
-10. [ ] Wolf, Boar and Brute.
-11. [ ] Goblin family implementation, progressing through revised branches after hierarchy and recipes are finalized.
-12. [ ] Archer branches (Crossbowman and Ballista).
-13. [ ] Prototype shared ranged threat response, active flanking and Warden/Crossbowman-specific behaviours.
-14. [ ] Obstacle system.
-15. [ ] Hazard awareness and persistent hazard avoidance.
-16. [ ] Physical interactions and formation cohesion.
-17. [ ] Prototype larger battlefields, fog of war, scouting, territorial control and forward deployment after core battle systems are stable.
-18. [ ] Larger roster and family/unit counter balancing.
-19. [ ] Weather simulation and environmental gameplay.
-20. [ ] Campaign expansion and progression.
+1.  [ ] **Melee navigation investigation** — diagnose target approach,
+    blockers, local steering and congestion before selecting an
+    implementation.
+2.  [ ] **Melee navigation prototype** — implement the smallest validated
+    improvement, preserving exclusive Attack targeting and existing
+    formation/order semantics.
+3.  [ ] **Navigation regression and scale validation** — test dense
+    formations, moving blockers, multiple attackers, target invalidation
+    and large battles.
+4.  [ ] Reassess whether footprint-based engagement capacity is still
+    needed after navigation improvements; current ungrouped melee
+    behaviour appears acceptable in field observation.
+5.  [ ] Refine Slave formation cohesion, including the proposed
+    forward-facing triangle and 63 speed, if still warranted after further
+    field observation.
+6.  [ ] Define the evolution discovery/unlock framework before adding more
+    campaign-gated evolution content.
+7.  [ ] Alchemist as a separate family.
+8.  [ ] Archetypes and instincts.
+9.  [ ] Wolf, Boar and Brute.
+10. [ ] Goblin family implementation, progressing through revised branches
+     after hierarchy and recipes are finalized.
+11. [ ] Archer branches (Crossbowman and Ballista).
+12. [ ] Prototype shared ranged threat response, active flanking and
+     Warden/Crossbowman-specific behaviours.
+13. [ ] Obstacle system and obstacle-aware routing, coordinated with the
+     navigation architecture rather than prematurely folded into the
+     first melee-navigation change.
+14. [ ] Hazard awareness and persistent hazard avoidance.
+15. [ ] Physical interactions and formation cohesion.
+16. [ ] Prototype larger battlefields, fog of war, scouting, territorial
+     control and forward deployment after core battle systems are stable.
+17. [ ] Larger roster and family/unit counter balancing.
+18. [ ] Weather simulation and environmental gameplay.
+19. [ ] Campaign expansion and progression.
 
 Run large-scale battle and performance validation alongside obstacle and
 physical-interaction development rather than leaving it until the very
@@ -1664,35 +1722,35 @@ end.
 
 ## Current next action
 
-**Current focus: Melee engagement and formation AI.**
+**Current focus: Melee navigation and target approach positioning.**
 
-Battle pause and speed controls are implemented in the existing battle
-top bar. The latest Cursor report records 1,761 checks passed with no
-failures. The simulation clock retains fixed 1/60-second ticks; player
-controls provide Pause/Resume, Space pause toggle and 0.5× / 1× / 1.5× /
-2× speed selection.
+The latest completed combat-order milestone is exclusive direct-Attack
+targeting. While a living Attack order is active, the designated enemy is
+the only combat target; units continue pursuing it without opportunistic
+swings or retaliation against nearby enemies. Once the target dies or its
+ID becomes invalid, normal autonomous doctrine and opportunistic attacks
+resume. This behaviour covers individual overrides and Disciplined and
+Flexible formation orders.
 
-The immediate task is **Melee AI Stage 1 — footprint-based engagement
-capacity**. Cursor has received the implementation prompt. Keep the
-initial change limited to grouped melee target selection; do not combine
-it with opportunistic attacks or Disciplined doctrine changes.
+The latest Cursor-reported full test result is **1,990 checks, 0 failed**.
+The 150px opportunistic-attack cutoff is gone; the last-step adjustment
+that closes a small weapon-range shortfall remains.
 
--   [ ] Review Cursor's Stage 1 implementation report and verify the
-      capacity formula, regression coverage and full test result.
--   [ ] After Stage 1 is validated, implement opportunistic melee attacks
-      as a separate milestone.
--   [ ] Then change Disciplined formations to player-directed behaviour,
-      followed by unit/formation selection and command controls.
--   [ ] Preserve the future Army-screen doctrine defaults and deployment-
-      phase doctrine override requirement.
--   [ ] Plan the contextual selection panel for buffs/debuffs alongside
-      unit/formation selection; overhead status display should be
-      optional, with Minimal as the default.
+**Immediate task: investigate melee navigation before implementing.**
+Reproduce the case where an attacker is ordered to attack an enemy behind
+or embedded in a tightly packed formation and repeatedly pushes against
+intervening soldiers instead of finding a viable approach. Inspect current
+movement destinations, collision avoidance, local steering, detour logic,
+stall handling and target approach positioning. Compare lightweight local
+steering, attack-position selection and dynamic local routing. Do not
+modify files during the investigation; return the technical cause,
+relevant scripts/functions, smallest viable improvement, risks and
+regression-test plan.
 
 **Following workstream: Map and battlefield design.** The larger
 battlefield, camera, deployment, fog-of-war and territorial-control
-directions remain approved exploratory work, but are now sequenced after
-the current melee AI improvements.
+directions remain approved exploratory work, but should follow the
+immediate navigation investigation and validation.
 
 -   [ ] Define the intended battlefield scale, layout and playable boundaries.
 -   [ ] Explore camera navigation (pan, zoom and edge behaviour).
@@ -1705,6 +1763,5 @@ Keep map/battlefield design separate from committing to a full feature
 set. The previously approved directions for larger battlefields, fog of
 war, scouting, territorial control and forward deployment remain
 exploratory until their scope and sequence are agreed. Slave
-speed/formation refinement, melee approach positioning, combat
-immunity/resistance feedback and expanded Scumqueen environmental-
-immunity rules remain future work.
+speed/formation refinement, combat immunity/resistance feedback and
+expanded Scumqueen environmental-immunity rules remain future work.
