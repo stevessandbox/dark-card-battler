@@ -53,6 +53,9 @@ const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const SELECT_COLOR := Color(0.78, 0.9, 1.0, 0.95)
 const SELECT_GAP := 10.0
 const SELECT_WIDTH := 2.0
+## Vertical squash of a ring drawn on the ground. The battlefield is seen from
+## a low 2/3 angle, so a circle around the feet reads as a flat oval.
+const GROUND_SQUASH := 0.5
 ## Downward mark above a soldier the player has ordered someone to attack.
 ## Crimson, and above the body, so it is not the selection ring or the Move cross.
 const COMMAND_COLOR := Color(0.93, 0.22, 0.18, 0.95)
@@ -78,6 +81,7 @@ var projection: BattlefieldProjection = BattlefieldProjection.new()
 var _unit: BattleUnit
 var _soldier_selected := false
 var _command_target := false
+var _defend_highlight := false
 var _jolt_remaining := 0.0
 var _recoil_direction := Vector2.ZERO
 var _dodge_active := false
@@ -179,6 +183,18 @@ func set_soldier_selected(selected: bool) -> void:
 
 func command_target() -> bool:
 	return _command_target
+
+
+func defend_highlight() -> bool:
+	return _defend_highlight
+
+
+## Temporary presentation. Hovering a Defend marker lights that soldier. It does not select him.
+func set_defend_highlight(active: bool) -> void:
+	if _defend_highlight == active:
+		return
+	_defend_highlight = active
+	queue_redraw()
 
 
 ## Presentation only. Cleared when that Attack order is gone or the soldier is not a living hostile.
@@ -689,9 +705,9 @@ func _draw() -> void:
 	_drawn_charm_tenths = charm_tenths
 	_drawn_barrier = _unit.testament_barrier
 	if _unit.testament_warded():
-		draw_arc(Vector2.ZERO, _unit.radius + 8.0, 0.0, TAU, 40, Color(0.95, 0.84, 0.45, 0.9), 2.5, true)
-	if _soldier_selected and _unit.alive:
-		draw_arc(Vector2.ZERO, _unit.radius + SELECT_GAP, 0.0, TAU, 32, SELECT_COLOR, SELECT_WIDTH, true)
+		_draw_ground_ring(Vector2.ZERO, _unit.radius + 8.0, Color(0.95, 0.84, 0.45, 0.9), 2.5)
+	if _unit.alive and (_soldier_selected or _defend_highlight):
+		_draw_ground_ring(Vector2.ZERO, _unit.radius + SELECT_GAP, SELECT_COLOR, SELECT_WIDTH)
 	if _command_target and _unit.alive:
 		var tip := Vector2(0.0, -body_crown() - 10.0)
 		draw_line(tip + Vector2(-8.0, -11.0), tip, COMMAND_COLOR, 2.5)
@@ -720,7 +736,7 @@ func _draw() -> void:
 	halo_color.a = alpha
 
 	var jolt := _jolt_offset()
-	draw_circle(_ground_offset(Vector2(0.0, 4.0)), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
+	_draw_ground_disc(_ground_offset(Vector2(0.0, 4.0)), radius, Color(0.0, 0.0, 0.0, 0.25 * alpha))
 	draw_arc(jolt, radius + HALO_GAP, 0.0, TAU, 32, halo_color, HALO_WIDTH, true)
 	draw_circle(jolt, radius, body_color)
 	draw_arc(jolt, radius, 0.0, TAU, 28, ring_color, 2.0, true)
@@ -746,6 +762,26 @@ func paint_combat_feedback(canvas: CanvasItem, crown: float) -> void:
 		_paint_bar(canvas, crown, alpha)
 	_paint_panic(canvas, crown)
 	_paint_charge_mark(canvas, crown)
+
+
+## A ground circle, squashed so it lies on the battlefield instead of facing the camera.
+func _draw_ground_ring(center: Vector2, radius: float, color: Color, width: float) -> void:
+	var points := PackedVector2Array()
+	var steps := 32
+	for step in steps:
+		var angle := TAU * float(step) / float(steps)
+		points.append(center + Vector2(cos(angle) * radius, sin(angle) * radius * GROUND_SQUASH))
+	points.append(points[0])
+	draw_polyline(points, color, width, true)
+
+
+func _draw_ground_disc(center: Vector2, radius: float, color: Color) -> void:
+	var points := PackedVector2Array()
+	var steps := 24
+	for step in steps:
+		var angle := TAU * float(step) / float(steps)
+		points.append(center + Vector2(cos(angle) * radius, sin(angle) * radius * GROUND_SQUASH))
+	draw_colored_polygon(points, color)
 
 
 func shows_charge_mark() -> bool:

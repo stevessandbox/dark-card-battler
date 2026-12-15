@@ -62,6 +62,10 @@ const MOVE_MARK_COLOR := Color(0.96, 0.74, 0.28, 0.95)
 ## How long the arrival flash stays before a finished order may fade.
 const MOVE_MARK_ACK := 0.4
 const MOVE_MARK_FADE := 0.35
+## Planted banner for a Defend order. The picture is tall, so this is the
+## opaque height on the field. Width follows the picture.
+const DEFEND_MARKER_TEXTURE: Texture2D = preload("res://assets/art/location_marker.png")
+const DEFEND_MARKER_HEIGHT := 84.0
 const DEFAULT_VIEWPORT_SETTINGS: BattlefieldViewportSettings = preload("res://resources/presentation/default_battlefield_viewport.tres")
 
 ## Pause before the fight starts, so you can see the starting formations. Only
@@ -88,6 +92,15 @@ var _panning := false
 var _right_down := false
 var _right_press := Vector2.ZERO
 var _right_dragged := false
+## Alt was held when this right-click began. A drag still never issues an order.
+var _right_alt := false
+## One banner per distinct Defend destination. Children of the unit layer.
+var _defend_markers: Array[Node2D] = []
+var _defend_marker_used := Rect2()
+var _defend_marker_measured := false
+## Pointer is over a banner. Presentation only.
+var _defend_hover_on := false
+var _defend_hover_at := Vector2.ZERO
 ## Ground point of the latest Move, and the orders that retire the mark.
 var _move_mark_on := false
 var _move_mark := Vector2.ZERO
@@ -461,9 +474,10 @@ func logical_from_screen(screen: Vector2, viewport_size: Vector2) -> Vector2:
 	return projection.unproject(_visual_from_screen(screen, viewport_size))
 
 
-func screen_from_logical(logical: Vector2, viewport_size: Vector2) -> Vector2:
+func screen_from_logical(logical: Vector2, viewport_size: Vector2 = Vector2.ZERO) -> Vector2:
 	var visual := projection.project(logical)
-	return (visual - _camera.position) * _camera.zoom.x + viewport_size * 0.5
+	var size := viewport_size if viewport_size != Vector2.ZERO else get_viewport_rect().size
+	return (visual - _camera.position) * _camera.zoom.x + size * 0.5
 
 
 func _visual_from_screen(screen: Vector2, viewport_size: Vector2 = Vector2.ZERO) -> Vector2:
@@ -557,6 +571,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 				_right_down = true
 				_right_press = button.position
 				_right_dragged = false
+				_right_alt = button.alt_pressed
 				_panning = false
 				_selection_armed = false
 				return true
@@ -587,6 +602,7 @@ func _process(delta: float) -> void:
 	advance_battle(delta)
 	_present_move_marker(delta)
 	_sync_attack_marks()
+	_sync_defend_markers()
 	var motion := combat_delta(delta)
 	_present_ballista_shots(motion)
 	_present_flight_shots(motion)
@@ -1338,8 +1354,8 @@ func move_marker_at() -> Vector2:
 	return _move_mark
 
 
-## Right-click. A living enemy is an Attack. Empty ground is a Move.
-## A friendly soldier is neither.
+## Right-click. A living enemy is an Attack. Empty ground is a Move, or a
+## Defend when Alt was held on the press. A friendly soldier is neither.
 func _command_at_screen(screen: Vector2) -> void:
 	if _simulation == null or not _started or not battle_is_ongoing():
 		return
@@ -1351,6 +1367,9 @@ func _command_at_screen(screen: Vector2) -> void:
 		var unit := _simulation.get_unit(unit_id)
 		if unit != null and unit.alive and unit.team != BattleUnit.Team.FRIENDLY:
 			issue_attack(unit_id)
+		return
+	if _right_alt:
+		issue_defend(logical)
 		return
 	issue_ground_move(logical)
 
@@ -1408,6 +1427,7 @@ func issue_ground_move(logical: Vector2) -> bool:
 	if not wrote:
 		return false
 	_sync_attack_marks()
+	_sync_defend_markers()
 	_move_mark = logical
 	_move_mark_on = true
 	_move_mark_age = 0.0
@@ -1463,8 +1483,242 @@ func issue_attack(target_id: int) -> bool:
 	_move_mark_on = false
 	_move_watch = []
 	_sync_attack_marks()
+	_sync_defend_markers()
 	queue_redraw()
 	return true
+
+
+## Orders the current selection to Defend this ground point. A complete
+## Disciplined formation gets one formation order. Everyone else gets an
+## individual override at that same point. Flexible groups are not given a
+## formation order. The selection stays.
+func issue_defend(logical: Vector2) -> bool:
+	if _simulation == null or not _started or not battle_is_ongoing():
+		return false
+	_selection.retain_valid(_simulation.units)
+	if _selection.is_empty():
+		return false
+	var grouped := {}
+	var loose: Array[int] = []
+	for unit_id in _selection.ids():
+		var unit := _simulation.get_unit(unit_id)
+		if unit == null or not unit.alive or unit.team != BattleUnit.Team.FRIENDLY:
+			continue
+		if unit.group_id < 0 or unit.group_id >= _simulation.groups.size():
+			loose.append(unit.id)
+			continue
+		if not grouped.has(unit.group_id):
+			grouped[unit.group_id] = []
+		var bucket: Array = grouped[unit.group_id]
+		bucket.append(unit.id)
+	var wrote := false
+	for key in grouped.keys():
+		var group_id := int(key)
+		var chosen: Array = grouped[key]
+		var group: FormationGroup = _simulation.groups[group_id]
+		if _formation_moves_as_body(group, chosen):
+			if _simulation.set_formation_order(group_id, BattleOrder.Kind.DEFEND, logical):
+				wrote = true
+			continue
+		for member_id in chosen:
+			if _simulation.set_unit_order(int(member_id), BattleOrder.Kind.DEFEND, logical):
+				wrote = true
+	for unit_id in loose:
+		if _simulation.set_unit_order(unit_id, BattleOrder.Kind.DEFEND, logical):
+			wrote = true
+	if not wrote:
+		return false
+	_move_mark_on = false
+	_move_watch = []
+	_sync_attack_marks()
+	_sync_defend_markers()
+	queue_redraw()
+	return true
+
+
+func defend_marker_positions() -> Array[Vector2]:
+	var posts: Array[Vector2] = []
+	for marker in _defend_markers:
+		if is_instance_valid(marker):
+			posts.append(marker.get_meta("post"))
+	return posts
+
+
+func defend_highlight_on(unit_id: int) -> bool:
+	if unit_id < 0 or unit_id >= _views.size():
+		return false
+	var view := _views[unit_id]
+	return view != null and is_instance_valid(view) and view.defend_highlight()
+
+
+## Presentation hover. Does not change the selection or any order.
+func hover_defend_marker(logical: Vector2) -> void:
+	_defend_hover_on = true
+	_defend_hover_at = logical
+	_apply_defend_hover()
+
+
+func _note_defend_hover(screen: Vector2) -> void:
+	if _pointer_over_ui() or _simulation == null:
+		_defend_hover_on = false
+	else:
+		_defend_hover_on = true
+		_defend_hover_at = logical_from_screen(screen, get_viewport_rect().size)
+	_apply_defend_hover()
+
+
+func _sync_defend_markers() -> void:
+	var posts := _defend_posts()
+	var kept: Array[Node2D] = []
+	for marker in _defend_markers:
+		if not is_instance_valid(marker):
+			continue
+		var post: Vector2 = marker.get_meta("post")
+		var found := -1
+		for index in posts.size():
+			if posts[index].distance_to(post) <= 0.5:
+				found = index
+				break
+		if found < 0:
+			marker.queue_free()
+			continue
+		posts.remove_at(found)
+		kept.append(marker)
+	for post in posts:
+		var planted := _plant_defend_marker(post)
+		if planted != null:
+			kept.append(planted)
+	_defend_markers = kept
+	_apply_defend_hover()
+
+
+func _defend_posts() -> Array[Vector2]:
+	var posts: Array[Vector2] = []
+	if _simulation == null or not battle_is_ongoing():
+		return posts
+	for group in _simulation.groups:
+		if group.order.kind == BattleOrder.Kind.DEFEND:
+			_remember_post(posts, group.order.destination)
+		for member_id in group.member_ids:
+			var member := _simulation.get_unit(int(member_id))
+			if member == null or not member.alive:
+				continue
+			if member.order_override != null and member.order_override.kind == BattleOrder.Kind.DEFEND:
+				_remember_post(posts, member.order_override.destination)
+	for unit in _simulation.units:
+		if unit == null or not unit.alive or unit.team != BattleUnit.Team.FRIENDLY or unit.group_id >= 0:
+			continue
+		if unit.order_override != null and unit.order_override.kind == BattleOrder.Kind.DEFEND:
+			_remember_post(posts, unit.order_override.destination)
+	return posts
+
+
+func _remember_post(posts: Array[Vector2], point: Vector2) -> void:
+	for existing in posts:
+		if existing.distance_to(point) <= 0.5:
+			return
+	posts.append(point)
+
+
+func _plant_defend_marker(logical: Vector2) -> Node2D:
+	if _units_root == null:
+		return null
+	_measure_defend_marker()
+	var holder := Node2D.new()
+	holder.z_index = 0
+	holder.z_as_relative = false
+	holder.position = projection.project(logical)
+	holder.set_meta("post", logical)
+	var scale := DEFEND_MARKER_HEIGHT / _defend_marker_used.size.y
+	var sprite := Sprite2D.new()
+	sprite.texture = DEFEND_MARKER_TEXTURE
+	sprite.centered = false
+	sprite.scale = Vector2(scale, scale)
+	var foot := Vector2(
+		_defend_marker_used.position.x + _defend_marker_used.size.x * 0.5,
+		_defend_marker_used.position.y + _defend_marker_used.size.y
+	)
+	sprite.position = -foot * scale
+	holder.add_child(sprite)
+	var width := _defend_marker_used.size.x * scale
+	var height := _defend_marker_used.size.y * scale
+	holder.set_meta("pick", Rect2(-width * 0.5 - 2.0, -height - 2.0, width + 4.0, height + 4.0))
+	_units_root.add_child(holder)
+	return holder
+
+
+func _measure_defend_marker() -> void:
+	if _defend_marker_measured:
+		return
+	_defend_marker_measured = true
+	var image := DEFEND_MARKER_TEXTURE.get_image()
+	if image == null:
+		_defend_marker_used = Rect2(Vector2.ZERO, DEFEND_MARKER_TEXTURE.get_size())
+		return
+	var used := image.get_used_rect()
+	if used.size.x < 1.0 or used.size.y < 1.0:
+		used = Rect2(Vector2.ZERO, image.get_size())
+	_defend_marker_used = used
+
+
+func _clear_defend_markers() -> void:
+	for marker in _defend_markers:
+		if is_instance_valid(marker):
+			marker.queue_free()
+	_defend_markers.clear()
+	_defend_hover_on = false
+	_apply_defend_hover()
+
+
+func _apply_defend_hover() -> void:
+	var ids := {}
+	if _defend_hover_on:
+		var visual := projection.project(_defend_hover_at)
+		var post := _defend_post_under(visual)
+		if post.x < 100000.0:
+			for unit_id in _defenders_at(post):
+				ids[unit_id] = true
+	for view in _views:
+		if view == null or not is_instance_valid(view):
+			continue
+		view.set_defend_highlight(ids.has(view.battle_unit_id()))
+
+
+## Sentinel x means the pointer missed every banner.
+func _defend_post_under(visual: Vector2) -> Vector2:
+	var best := Vector2(1000000.0, 0.0)
+	var best_y := -1000000.0
+	var found := false
+	for marker in _defend_markers:
+		if not is_instance_valid(marker):
+			continue
+		var pick: Rect2 = marker.get_meta("pick")
+		if not pick.has_point(visual - marker.position):
+			continue
+		if marker.position.y < best_y:
+			continue
+		best_y = marker.position.y
+		best = marker.get_meta("post")
+		found = true
+	if not found:
+		return Vector2(1000000.0, 0.0)
+	return best
+
+
+func _defenders_at(post: Vector2) -> Array[int]:
+	var ids: Array[int] = []
+	if _simulation == null:
+		return ids
+	for unit in _simulation.units:
+		if unit == null or not unit.alive or unit.team != BattleUnit.Team.FRIENDLY:
+			continue
+		var order := _simulation.effective_order(unit.id)
+		if order.kind != BattleOrder.Kind.DEFEND:
+			continue
+		if order.destination.distance_to(post) > 0.5:
+			continue
+		ids.append(unit.id)
+	return ids
 
 
 func attack_mark_on(unit_id: int) -> bool:
@@ -1748,6 +2002,8 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _handle_camera_input(event):
 		get_viewport().set_input_as_handled()
 		return
+	if _started and event is InputEventMouseMotion:
+		_note_defend_hover((event as InputEventMouseMotion).position)
 	if _started and event is InputEventMouseButton:
 		var click := event as InputEventMouseButton
 		if click.button_index == MOUSE_BUTTON_LEFT:
@@ -1870,7 +2126,9 @@ func _clear_views() -> void:
 	_selection_armed = false
 	_right_down = false
 	_right_dragged = false
+	_right_alt = false
 	_panning = false
+	_clear_defend_markers()
 	_move_mark_on = false
 	_move_watch.clear()
 	_frame_images.clear()
