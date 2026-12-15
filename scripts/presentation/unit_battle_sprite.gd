@@ -24,6 +24,11 @@ var _time_scale := 1.0
 signal attack_released
 
 var _attacking := false
+## The strike clip has finished, and this soldier is still waiting on the same
+## fight. The recovered drawing stays up so idle does not cut in before the
+## next swing. Walking, or losing the target, drops it.
+var _ready_hold := false
+var _engaged := false
 var _invoking := false
 var _hitting := false
 ## Holds the stunned clip until something else takes the body. Battle never sets this.
@@ -388,6 +393,13 @@ func sync(unit: BattleUnit, delta: float, hold_movement: bool = false, stepped_t
 		_has_sample = true
 		_last_speed = speed
 		_last_travel = travel
+	_note_engagement(unit)
+	if _ready_hold and not _attacking:
+		if _keeps_ready_hold(unit, speed):
+			if is_playing():
+				pause()
+			return
+		_ready_hold = false
 	if _stunned and not _dying:
 		_apply_facing(unit.facing)
 		if animation != &"stunned" or not is_playing():
@@ -434,6 +446,7 @@ func is_hit_reacting() -> bool:
 
 func cancel_strike() -> void:
 	_attacking = false
+	_ready_hold = false
 	_release_sent = true
 	_clear_melee_lunge()
 
@@ -497,6 +510,7 @@ func play_strike(clip_name: StringName = &"attack") -> void:
 		return
 	_hitting = false
 	_attacking = true
+	_ready_hold = false
 	_release_sent = false
 	_strike_clip = clip_name
 	_set_rate(1.0)
@@ -526,6 +540,7 @@ func play_testament() -> void:
 		return
 	_hitting = false
 	_attacking = false
+	_ready_hold = false
 	_invoking = false
 	_set_rate(1.0)
 	_play_clip(&"last_testament")
@@ -549,6 +564,7 @@ func play_stunned() -> void:
 	_stunned = true
 	_hitting = false
 	_attacking = false
+	_ready_hold = false
 	_invoking = false
 	_set_rate(1.0)
 	_play_clip(&"stunned")
@@ -615,6 +631,7 @@ func play_death() -> void:
 	_dying = true
 	_stunned = false
 	_attacking = false
+	_ready_hold = false
 	_invoking = false
 	_hitting = false
 	_clear_melee_lunge()
@@ -677,6 +694,28 @@ func _sync_scumbucket_hop(unit: BattleUnit) -> bool:
 		_play_clip(&"walk")
 	frame = ScumbucketHop.frame_index(unit.hop_elapsed)
 	_set_rate(0.0)
+	pause()
+	return true
+
+
+func _note_engagement(unit: BattleUnit) -> void:
+	_engaged = unit != null and unit.alive and unit.flee_remaining <= 0.0 and unit.target_id >= 0 and (unit.cooldown_remaining > 0.0 or unit.attack_motion_remaining > 0.0)
+
+
+## Still planted on the same target, with the swing's wait unfinished.
+func _keeps_ready_hold(unit: BattleUnit, speed: float) -> bool:
+	if not _engaged or unit == null or presentation == null:
+		return false
+	if unit.hop_active() or unit.charge_moving or unit.charge_closing:
+		return false
+	return speed <= presentation.stop_speed
+
+
+## Leaves the recovered attack drawing in place. The next swing replaces it.
+func _hold_recovered_strike() -> bool:
+	if not _engaged or presentation == null or _last_speed > presentation.stop_speed:
+		return false
+	_ready_hold = true
 	pause()
 	return true
 
@@ -969,6 +1008,8 @@ func _on_animation_finished() -> void:
 		_clear_melee_lunge()
 		if finished_charge:
 			_charge_recover = 0.35
+		elif _hold_recovered_strike():
+			return
 	elif animation == &"invocation":
 		_invoking = false
 		if unit_channeling():

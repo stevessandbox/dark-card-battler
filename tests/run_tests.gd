@@ -65,6 +65,7 @@ func _run() -> void:
 	_test_impact_class()
 	_test_hit_reaction_field()
 	_test_impact_sync()
+	_test_attack_ready_pose()
 	_test_melee_contact()
 	_test_melee_approach()
 	_test_melee_lunge()
@@ -4674,6 +4675,56 @@ func _test_hit_reaction_field() -> void:
 	var restart := field.get_node("UI/Panel/Rows/Restart")
 	_check("the development scene labels the three reactions and can restart", field.get_node("UI/Panel/Rows/Melee") is Label and field.get_node("UI/Panel/Rows/Ranged") is Label and field.get_node("UI/Panel/Rows/Bomb") is Label and restart is Button and restart.text == "Restart Battle")
 	field.free()
+
+
+func _test_attack_ready_pose() -> void:
+	print("--- attack ready pose ---")
+	var field := BattleSimulation.new(BattleSetup.ARENA)
+	var knight := field.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var foe := field.add_unit(_unit(&"slimebug"), _strike(), BattleUnit.Team.ENEMY, Vector2(360.0, 400.0))
+	knight.target_id = foe.id
+	knight.cooldown_remaining = 0.35
+	knight.attack_motion_remaining = 0.2
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(knight)
+	view.set_process(false)
+	var sprite := view.get_node("UnitSprite") as UnitBattleSprite
+	sprite.sync(knight, 0.05)
+	view.play_attack()
+	var last := sprite.sprite_frames.get_frame_count(&"attack") - 1
+	sprite.frame = last
+	sprite.emit_signal("animation_finished")
+	var held := sprite.animation == &"attack" and sprite.frame == last and not sprite.is_striking()
+	sprite.sync(knight, 0.05)
+	var stays := sprite.animation == &"attack" and sprite.frame == last and not sprite.is_striking()
+	var cooldown_left := knight.cooldown_remaining
+	var motion_left := knight.attack_motion_remaining
+	knight.position += Vector2(20.0, 0.0)
+	sprite.sync(knight, 0.1)
+	var followed := sprite.animation == &"walk" and not sprite.is_striking()
+	knight.position = Vector2(300.0, 400.0)
+	sprite.sync(knight, 0.05)
+	sprite.sync(knight, 0.05)
+	knight.cooldown_remaining = 0.35
+	knight.attack_motion_remaining = 0.2
+	knight.target_id = foe.id
+	sprite.sync(knight, 0.05)
+	view.play_attack()
+	sprite.frame = last
+	sprite.emit_signal("animation_finished")
+	knight.target_id = BattleUnit.NO_TARGET
+	knight.cooldown_remaining = 0.0
+	knight.attack_motion_remaining = 0.0
+	sprite.sync(knight, 0.05)
+	var released := String(sprite.animation).begins_with("idle") and not sprite.is_striking()
+	var justiciar_span := UnitBattleSprite.clip_seconds(&"justiciar", &"attack")
+	_check(
+		"a planted swing holds its recovered pose until the soldier moves or leaves the fight",
+		held and stays and followed and released and is_equal_approx(cooldown_left, 0.35) and is_equal_approx(motion_left, 0.2) and is_equal_approx(justiciar_span, 29.0 / 12.0) and is_equal_approx(knight.attack_cooldown, 1.5 / 1.35),
+		"held %s stays %s walk %s idle %s anim %s frame %d" % [held, stays, followed, released, String(sprite.animation), sprite.frame]
+	)
+	view.queue_free()
 
 
 func _test_impact_sync() -> void:
