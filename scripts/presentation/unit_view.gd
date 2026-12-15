@@ -634,7 +634,10 @@ func _process(delta: float) -> void:
 				scale = battle.simulation_speed()
 			_sprite.set_time_scale(scale)
 			steps = battle.simulation_steps()
-			hold = steps == 0
+			# A frame with no tick keeps the gait only while the fight is still
+			# running. After victory every frame has no tick, so holding would
+			# leave a soldier walking in place.
+			hold = steps == 0 and battle.battle_is_ongoing()
 		_sprite.sync(_unit, motion, hold, steps)
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
 		_apply_ritual_flash()

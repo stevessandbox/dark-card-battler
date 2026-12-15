@@ -580,6 +580,11 @@ func simulation_paused() -> bool:
 	return _simulation != null and _simulation.paused
 
 
+## True while the fight can still move soldiers. A finished battle reports no.
+func battle_is_ongoing() -> bool:
+	return _simulation != null and _simulation.result == BattleSimulation.Result.ONGOING
+
+
 ## Ticks consumed by the latest advance. -1 before the battle is running.
 func simulation_steps() -> int:
 	if _simulation == null or not _started:

@@ -167,6 +167,7 @@ func _run() -> void:
 	_test_business_gobber()
 	_test_dodge()
 	_test_justiciar_healing()
+	_test_victory_idle()
 	_test_blood_rain()
 	_test_blood_frenzy()
 	_test_blood_ritual()
@@ -17618,6 +17619,58 @@ func _test_business_gobber() -> void:
 		applied and struck_partner and spared_gobber and home_again and briber.health < gobber_after and turned.target_id == briber.id and is_equal_approx(data.charm_chance, 0.3) and is_equal_approx(data.charm_duration, 6.0),
 		"applied %s struck %s spared %s expiry %d briber %d target %d partner %d" % [applied, struck_partner, spared_gobber, expiry_tick, briber.health, turned.target_id, partner.health]
 	)
+
+
+func _test_victory_idle() -> void:
+	print("--- victory idle ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := sim.add_unit(_unit(&"justiciar"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var ally := sim.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 400.0))
+	_add_statue(sim, Vector2(1200.0, 400.0))
+	var host := SubViewport.new()
+	host.size = Vector2i(1280, 720)
+	host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(host)
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	host.add_child(field)
+	field.begin_simulation(sim)
+	var caster_view: UnitView = field.get_node("%Units").get_child(0)
+	var ally_view: UnitView = field.get_node("%Units").get_child(1)
+	var caster_sprite := caster_view.get_node("UnitSprite") as UnitBattleSprite
+	var ally_sprite := ally_view.get_node("UnitSprite") as UnitBattleSprite
+	sim.steps_this_frame = 1
+	caster_view._process(1.0 / 60.0)
+	ally_view._process(1.0 / 60.0)
+	caster.position = Vector2(340.0, 400.0)
+	ally.position = Vector2(400.0, 400.0)
+	caster_view._process(1.0 / 60.0)
+	ally_view._process(1.0 / 60.0)
+	var walked := _is_walk_pose(caster_sprite) and _is_walk_pose(ally_sprite)
+	sim.steps_this_frame = 0
+	caster_view._process(1.0 / 60.0)
+	var held := _is_walk_pose(caster_sprite)
+	sim.result = BattleSimulation.Result.VICTORY
+	sim.steps_this_frame = 0
+	caster_view._process(1.0 / 60.0)
+	ally_view._process(1.0 / 60.0)
+	var settled := _is_idle_pose(caster_sprite) and _is_idle_pose(ally_sprite)
+	caster_sprite.frame = 3
+	caster_sprite.frame_progress = 0.4
+	caster_view._process(1.0 / 60.0)
+	var stayed := _is_idle_pose(caster_sprite) and caster_sprite.frame == 3 and caster_sprite.frame_progress >= 0.4
+	_check(
+		"a victory lets a walking Justiciar and another survivor return to idle",
+		walked and held and settled and stayed and sim.result == BattleSimulation.Result.VICTORY
+	)
+	host.queue_free()
+
+
+func _is_walk_pose(sprite: UnitBattleSprite) -> bool:
+	return sprite != null and (sprite.animation == &"walk" or sprite.animation == &"walk_intro")
+
+
+func _is_idle_pose(sprite: UnitBattleSprite) -> bool:
+	return sprite != null and (sprite.animation == &"idle" or sprite.animation == &"idle_intro")
 
 
 func _test_justiciar_healing() -> void:
