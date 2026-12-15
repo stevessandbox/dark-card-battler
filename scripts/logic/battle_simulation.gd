@@ -101,6 +101,7 @@ const ENGAGEMENT_BUDGET_SCALE := TAU
 ## A gap this close to the hold is smaller than a float step can close.
 ## Standing there used to leave an ungrouped soldier outside weapon reach for good.
 const HOLD_ARRIVE := 0.01
+const ORDER_ARRIVE := 8.0
 const SEPARATION_STRENGTH := 0.5
 const MAX_SEPARATION_PER_TICK := 3.0
 ## Extra pixels past both bodies before a step counts as blocked by a friendly.
@@ -4602,6 +4603,9 @@ func _update_groups(dt: float) -> void:
 				_contain_group(group)
 				continue
 			_aim_anchor_at_unit(group, marked)
+		elif _disciplined_moving(group):
+			# The destination stays on the order. This only names where to step.
+			_aim_anchor_at_point(group, group.order.destination)
 		else:
 			_strategic_focus(group)
 		if _group_member_evading(group):
@@ -4611,7 +4615,7 @@ func _update_groups(dt: float) -> void:
 		# treat weapon range as a melee, which would freeze archers the moment
 		# they can shoot and stop them backing away. Those holds stay in force
 		# for any group that still has a living melee soldier.
-		if _living_are_ranged(group):
+		if _living_are_ranged(group) and not _disciplined_moving(group):
 			var only_id := BattleUnit.NO_TARGET
 			if _disciplined_attacking(group):
 				only_id = group.strategic_unit_id
@@ -4630,19 +4634,22 @@ func _update_groups(dt: float) -> void:
 		# anchor keeps the living target until it is itself in contact, so a
 		# ranged line cannot freeze the pursuit by touching a single pursuer.
 		# An objective march and a defend order still hold for their own reasons.
-		var arrived := _anchor_reached(group, sample, distance)
-		var keep_pursuit := not group.strategic_objective and not group.strategic_defend and not arrived
-		# A named Attack target is the only body that may stop this anchor.
 		var ordered_attack := _disciplined_attacking(group) and group.strategic_active
+		var ordered_move := _disciplined_moving(group) and group.strategic_active
+		var arrived := _anchor_reached(group, sample, distance)
+		if ordered_move:
+			arrived = distance <= ORDER_ARRIVE
+		var keep_pursuit := not group.strategic_objective and not group.strategic_defend and not arrived
+		# A named Attack target, or a Move point, is the only thing that may stop this anchor.
 		var tactical_hold := false
-		if not keep_pursuit and not ordered_attack:
+		if not keep_pursuit and not ordered_attack and not ordered_move:
 			if _uses_flexible(group) and group.objective_group_id < 0 and _flexible_group_holding(group):
 				tactical_hold = true
 			elif _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
 				tactical_hold = true
 		if not on_station and not tactical_hold:
 			var heading := 0.0
-			if distance > 8.0:
+			if distance > ORDER_ARRIVE:
 				heading = absf(group.facing.angle_to(direction))
 				_turn_group(group, direction, _orientation_rate(group) * dt)
 			var pace := 1.0
@@ -4658,7 +4665,7 @@ func _update_groups(dt: float) -> void:
 			var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
 			# A soldier already behind the slots slows the anchor so the slot can
 			# be caught. Someone ahead of a trailing slot does not.
-			if keep_pursuit and not ordered_attack and (_front_in_contact(group) or _member_returning(group)):
+			if keep_pursuit and not ordered_attack and not ordered_move and (_front_in_contact(group) or _member_returning(group)):
 				pace = minf(pace, clampf(group.formation.cohesion, 0.2, 1.0) * 0.5)
 				speed = _slowest_speed(group) * group.formation.move_speed_scale * pace
 			# A large turn keeps the anchor put. Stepping along the old facing
@@ -4666,7 +4673,16 @@ func _update_groups(dt: float) -> void:
 			# A facing that still points into the destination half keeps marching.
 			# Arrival is the anchor's own contact distance, not a soldier's.
 			if group.facing.dot(direction) > 0.0 and not arrived:
-				group.anchor += group.facing * speed * dt
+				var travel := speed * dt
+				if ordered_move and travel >= distance:
+					group.anchor = group.strategic_point
+				elif ordered_move:
+					var step := minf(travel, distance)
+					var candidate := group.anchor + group.facing * step
+					if candidate.distance_to(group.strategic_point) <= distance:
+						group.anchor = candidate
+				else:
+					group.anchor += group.facing * travel
 		_contain_group(group)
 
 
@@ -4731,6 +4747,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var target_id := BattleUnit.NO_TARGET
 	var defending := false
 	if _disciplined_holds(group):
+		target_id = BattleUnit.NO_TARGET
+	elif _disciplined_moving(group):
 		target_id = BattleUnit.NO_TARGET
 	elif _disciplined_attacking(group):
 		var marked := _living_attack_target(group)
@@ -5694,6 +5712,8 @@ func _ranged_weapon_choice(unit: BattleUnit, lost_target: bool = false) -> int:
 		return BattleUnit.NO_TARGET
 	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_attacking(groups[unit.group_id]):
 		return _living_attack_target(groups[unit.group_id])
+	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_moving(groups[unit.group_id]):
+		return BattleUnit.NO_TARGET
 	var living := _is_living_hostile_target(unit, unit.target_id)
 	if _is_siege(unit):
 		var nearest := _nearest_in_weapon_reach(unit)
@@ -5805,6 +5825,12 @@ func _disciplined_holds(group: FormationGroup) -> bool:
 	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group)
 
 
+## Disciplined Move order, and no living reinforcement assignment.
+## The assignment still owns the anchor. Flexible groups ignore the order.
+func _disciplined_moving(group: FormationGroup) -> bool:
+	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.MOVE and not _assigned_objective_alive(group)
+
+
 ## Disciplined Attack order, and no living reinforcement assignment.
 ## The assignment still owns the anchor. Flexible groups ignore the order.
 func _disciplined_attacking(group: FormationGroup) -> bool:
@@ -5826,6 +5852,16 @@ func _living_attack_target(group: FormationGroup) -> int:
 	if other.alive and other.team != sample.team:
 		return other.id
 	return BattleUnit.NO_TARGET
+
+
+## This tick's destination only. The stored order stays on the group.
+func _aim_anchor_at_point(group: FormationGroup, point: Vector2) -> void:
+	group.strategic_group_id = -1
+	group.strategic_unit_id = BattleUnit.NO_TARGET
+	group.strategic_objective = false
+	group.strategic_defend = false
+	group.strategic_active = true
+	group.strategic_point = point
 
 
 ## This tick's destination only. The stored order stays on the group.
