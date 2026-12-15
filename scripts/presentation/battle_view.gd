@@ -57,6 +57,11 @@ const BOMB_RADIUS := 13.0
 const BLAST_COLOR := Color(1.0, 0.85, 0.4, 0.55)
 ## A release this close to where the drag started is a click, not a move.
 const CLICK_SLOP := 6.0
+## Ground mark for a Move command. Warm, so it is not the selection ring.
+const MOVE_MARK_COLOR := Color(0.96, 0.74, 0.28, 0.95)
+## How long the arrival flash stays before a finished order may fade.
+const MOVE_MARK_ACK := 0.4
+const MOVE_MARK_FADE := 0.35
 const DEFAULT_VIEWPORT_SETTINGS: BattlefieldViewportSettings = preload("res://resources/presentation/default_battlefield_viewport.tres")
 
 ## Pause before the fight starts, so you can see the starting formations. Only
@@ -79,6 +84,17 @@ var _blood_pools: BloodPoolView
 var _toxic_pools: ToxicPoolView
 var _victim_indicators: VictimIndicatorView
 var _panning := false
+## Right button is a click until the pointer leaves CLICK_SLOP, then a camera drag.
+var _right_down := false
+var _right_press := Vector2.ZERO
+var _right_dragged := false
+## Ground point of the latest Move, and the orders that retire the mark.
+var _move_mark_on := false
+var _move_mark := Vector2.ZERO
+var _move_mark_age := 0.0
+var _move_mark_fade := 0.0
+var _move_mark_leaving := false
+var _move_watch: Array = []
 ## Logical ground to view space. Identity settings match the simulation's pixels.
 var projection := BattlefieldProjection.new()
 ## Preview dots from the last draw, in view space.
@@ -535,18 +551,32 @@ func _handle_camera_input(event: InputEvent) -> bool:
 			_clamp_camera()
 			return true
 		if button.button_index == MOUSE_BUTTON_RIGHT:
-			if button.pressed and not _pointer_over_ui():
-				_panning = true
+			if button.pressed:
+				if _pointer_over_ui():
+					return false
+				_right_down = true
+				_right_press = button.position
+				_right_dragged = false
+				_panning = false
 				_selection_armed = false
 				return true
-			if not button.pressed and _panning:
+			if _right_down or _panning:
+				var dragged := _right_dragged or _panning or button.position.distance_to(_right_press) > CLICK_SLOP
+				_right_down = false
 				_panning = false
+				_right_dragged = false
+				if not dragged and not _pointer_over_ui():
+					_command_move_at_screen(button.position)
 				return true
 			return false
-	if event is InputEventMouseMotion and _panning:
+	if event is InputEventMouseMotion and (_panning or _right_down):
 		var motion := event as InputEventMouseMotion
-		var zoom := view_zoom() if not is_zero_approx(view_zoom()) else 1.0
-		pan_view(-motion.relative / zoom)
+		if _right_down and motion.position.distance_to(_right_press) > CLICK_SLOP:
+			_right_dragged = true
+			_panning = true
+		if _panning:
+			var zoom := view_zoom() if not is_zero_approx(view_zoom()) else 1.0
+			pan_view(-motion.relative / zoom)
 		return true
 	return false
 
@@ -555,6 +585,7 @@ func _process(delta: float) -> void:
 	if _development_grid:
 		_refresh_development_range()
 	advance_battle(delta)
+	_present_move_marker(delta)
 	var motion := combat_delta(delta)
 	_present_ballista_shots(motion)
 	_present_flight_shots(motion)
@@ -1298,6 +1329,197 @@ func _living_formation_ids(unit: BattleUnit) -> Array:
 	return members
 
 
+func move_marker_active() -> bool:
+	return _move_mark_on
+
+
+func move_marker_at() -> Vector2:
+	return _move_mark
+
+
+## Right-click on empty ground. A soldier under the pointer is not a destination.
+func _command_move_at_screen(screen: Vector2) -> void:
+	if _simulation == null or not _started or not battle_is_ongoing():
+		return
+	if _pointer_over_ui():
+		return
+	var logical := logical_from_screen(screen, get_viewport_rect().size)
+	if _soldier_at(logical) >= 0:
+		return
+	issue_ground_move(logical)
+
+
+## Orders the current selection to Move. A complete Disciplined formation moves
+## its anchor. Anyone else gets an individual override. Flexible soldiers keep
+## their slot offsets around the clicked point, because a formation order does
+## not steer a Flexible group. The selection is left as it is.
+func issue_ground_move(logical: Vector2) -> bool:
+	if _simulation == null or not _started or not battle_is_ongoing():
+		return false
+	_selection.retain_valid(_simulation.units)
+	if _selection.is_empty():
+		return false
+	var grouped := {}
+	var loose: Array[int] = []
+	for unit_id in _selection.ids():
+		var unit := _simulation.get_unit(unit_id)
+		if unit == null or not unit.alive or unit.team != BattleUnit.Team.FRIENDLY:
+			continue
+		if unit.group_id < 0 or unit.group_id >= _simulation.groups.size():
+			loose.append(unit.id)
+			continue
+		if not grouped.has(unit.group_id):
+			grouped[unit.group_id] = []
+		var bucket: Array = grouped[unit.group_id]
+		bucket.append(unit.id)
+	var watch: Array = []
+	var wrote := false
+	for key in grouped.keys():
+		var group_id := int(key)
+		var chosen: Array = grouped[key]
+		var group: FormationGroup = _simulation.groups[group_id]
+		if _formation_moves_as_body(group, chosen):
+			if _simulation.set_formation_order(group_id, BattleOrder.Kind.MOVE, logical):
+				wrote = true
+				watch.append({"formation": true, "group_id": group_id, "at": logical})
+			continue
+		if group.doctrine == EngagementDoctrine.Kind.FLEXIBLE:
+			var points := _spread_move_points(group, chosen, logical)
+			for member_id in chosen:
+				var dest: Vector2 = points[member_id]
+				if _simulation.set_unit_order(int(member_id), BattleOrder.Kind.MOVE, dest):
+					wrote = true
+					watch.append({"formation": false, "unit_id": int(member_id), "at": dest})
+			continue
+		for member_id in chosen:
+			if _simulation.set_unit_order(int(member_id), BattleOrder.Kind.MOVE, logical):
+				wrote = true
+				watch.append({"formation": false, "unit_id": int(member_id), "at": logical})
+	for unit_id in loose:
+		if _simulation.set_unit_order(unit_id, BattleOrder.Kind.MOVE, logical):
+			wrote = true
+			watch.append({"formation": false, "unit_id": unit_id, "at": logical})
+	if not wrote:
+		return false
+	_move_mark = logical
+	_move_mark_on = true
+	_move_mark_age = 0.0
+	_move_mark_fade = 0.0
+	_move_mark_leaving = false
+	_move_watch = watch
+	queue_redraw()
+	return true
+
+
+## Every living friendly member is in this selection, and the group is Disciplined.
+func _formation_moves_as_body(group: FormationGroup, chosen: Array) -> bool:
+	if group == null or group.doctrine != EngagementDoctrine.Kind.DISCIPLINED:
+		return false
+	var living := 0
+	for member_id in group.member_ids:
+		var member := _simulation.get_unit(int(member_id))
+		if member == null or not member.alive or member.team != BattleUnit.Team.FRIENDLY:
+			continue
+		living += 1
+		if not chosen.has(member.id):
+			return false
+	return living > 0
+
+
+## Slot offsets around the click, so a Flexible selection keeps its arrangement.
+func _spread_move_points(group: FormationGroup, chosen: Array, click: Vector2) -> Dictionary:
+	var offsets := {}
+	var sum := Vector2.ZERO
+	var count := 0
+	for member_id in chosen:
+		var member := _simulation.get_unit(int(member_id))
+		if member == null:
+			continue
+		var offset := _home_offset_world(group, member.home_offset)
+		offsets[member.id] = offset
+		sum += offset
+		count += 1
+	var centroid := sum / float(count) if count > 0 else Vector2.ZERO
+	var points := {}
+	for member_id in offsets.keys():
+		points[member_id] = click + (offsets[member_id] as Vector2) - centroid
+	return points
+
+
+func _home_offset_world(group: FormationGroup, home_offset: Vector2) -> Vector2:
+	var forward := group.facing
+	if forward.length_squared() < 0.0001:
+		forward = Vector2.RIGHT
+	else:
+		forward = forward.normalized()
+	var across := -forward.orthogonal()
+	return forward * home_offset.x + across * home_offset.y
+
+
+func _present_move_marker(delta: float) -> void:
+	if not _move_mark_on:
+		return
+	if not battle_is_ongoing():
+		_move_mark_on = false
+		queue_redraw()
+		return
+	_move_mark_age += delta
+	if not _move_mark_leaving and _move_watch_settled() and _move_mark_age >= MOVE_MARK_ACK:
+		_move_mark_leaving = true
+		_move_mark_fade = 0.0
+	if _move_mark_leaving:
+		_move_mark_fade += delta
+		if _move_mark_fade >= MOVE_MARK_FADE:
+			_move_mark_on = false
+	queue_redraw()
+
+
+func _move_watch_settled() -> bool:
+	for entry in _move_watch:
+		if not _move_watch_done(entry):
+			return false
+	return true
+
+
+func _move_watch_done(entry: Dictionary) -> bool:
+	if _simulation == null:
+		return true
+	var at: Vector2 = entry["at"]
+	if bool(entry["formation"]):
+		var group_id := int(entry["group_id"])
+		if group_id < 0 or group_id >= _simulation.groups.size():
+			return true
+		var group := _simulation.groups[group_id]
+		if group.order.kind != BattleOrder.Kind.MOVE or group.order.destination.distance_to(at) > 0.5:
+			return true
+		return group.anchor.distance_to(at) <= BattleSimulation.ORDER_ARRIVE
+	var unit := _simulation.get_unit(int(entry["unit_id"]))
+	if unit == null or not unit.alive:
+		return true
+	var order := unit.order_override
+	if order == null or order.kind != BattleOrder.Kind.MOVE or order.destination.distance_to(at) > 0.5:
+		return true
+	return unit.position.distance_to(at) <= BattleSimulation.ORDER_ARRIVE
+
+
+func _draw_move_marker() -> void:
+	if not _move_mark_on:
+		return
+	var alpha := 1.0
+	if _move_mark_leaving:
+		alpha = 1.0 - clampf(_move_mark_fade / MOVE_MARK_FADE, 0.0, 1.0)
+	var color := MOVE_MARK_COLOR
+	color.a *= alpha
+	var arm := 14.0
+	projection.draw_line(self, _move_mark + Vector2(-arm, -arm), _move_mark + Vector2(arm, arm), color, 2.0)
+	projection.draw_line(self, _move_mark + Vector2(-arm, arm), _move_mark + Vector2(arm, -arm), color, 2.0)
+	if _move_mark_leaving or _move_mark_age >= MOVE_MARK_ACK:
+		return
+	var shown := clampf(_move_mark_age / MOVE_MARK_ACK, 0.0, 1.0)
+	var ring := Color(color.r, color.g, color.b, (1.0 - shown) * 0.85)
+	projection.draw_arc(self, _move_mark, lerpf(8.0, 28.0, shown), 0.0, TAU, 24, ring, 2.0)
+
+
 ## Living soldier whose visible picture is under this ground point.
 ## The front-most opaque picture wins. Dead soldiers are not targets.
 func _soldier_at(logical: Vector2) -> int:
@@ -1561,6 +1783,11 @@ func _clear_views() -> void:
 	_views.clear()
 	_selection.clear()
 	_selection_armed = false
+	_right_down = false
+	_right_dragged = false
+	_panning = false
+	_move_mark_on = false
+	_move_watch.clear()
 	_frame_images.clear()
 	if _ballista_shots != null:
 		_ballista_shots.clear()
@@ -1650,6 +1877,7 @@ func _draw() -> void:
 	var center_x := arena.get_center().x
 	projection.draw_line(self, Vector2(center_x, arena.position.y), Vector2(center_x, arena.end.y), CENTER_LINE_COLOR, 2.0)
 	_draw_objective()
+	_draw_move_marker()
 	if _started:
 		return
 	var session := GameManager.session
