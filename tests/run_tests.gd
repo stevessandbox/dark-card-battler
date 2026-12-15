@@ -45,6 +45,7 @@ func _run() -> void:
 	_test_disciplined_attack()
 	_test_disciplined_move()
 	_test_disciplined_defend()
+	_test_unit_overrides()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -1277,7 +1278,6 @@ func _test_battle_orders() -> void:
 	_add_enemy(quiet_sim, Vector2(980.0, 380.0))
 	_add_enemy(marked_sim, Vector2(980.0, 380.0))
 	marked_sim.set_formation_order(marked_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, marked_sim.units[marked_group.member_ids[0]].id)
-	marked_sim.set_unit_order(marked_sim.units[marked_group.member_ids[1]].id, BattleOrder.Kind.MOVE, Vector2(100.0, 100.0))
 	for _step in 45:
 		quiet_sim.tick()
 		marked_sim.tick()
@@ -1289,7 +1289,7 @@ func _test_battle_orders() -> void:
 			if left.target_id != right.target_id or left.alive != right.alive or left.health != right.health or not left.position.is_equal_approx(right.position):
 				same_fight = false
 	_check(
-		"recording orders does not change combat or formation movement",
+		"a flexible formation order does not change combat or formation movement",
 		same_fight and quiet_group.anchor.is_equal_approx(marked_group.anchor) and quiet_group.strategic_group_id == marked_group.strategic_group_id and quiet_group.strategic_unit_id == marked_group.strategic_unit_id and quiet_group.strategic_objective == marked_group.strategic_objective and quiet_group.strategic_defend == marked_group.strategic_defend and quiet_group.objective_group_id == marked_group.objective_group_id and marked_sim.formation_order(marked_group.id).kind == BattleOrder.Kind.ATTACK
 	)
 
@@ -2033,6 +2033,235 @@ func _test_disciplined_defend() -> void:
 	_check(
 		"a reinforcement assignment still outranks a defend order",
 		answer.order.kind == BattleOrder.Kind.DEFEND and answer.order.destination == posted and answer.objective_group_id == assigned.id and answer.strategic_group_id == assigned.id and answer.anchor.distance_to(assigned.anchor) < answer_at.distance_to(assigned.anchor) - 15.0
+	)
+
+
+func _nearest_slot_soldier(sim: BattleSimulation, group: FormationGroup) -> BattleUnit:
+	var best: BattleUnit = sim.units[group.member_ids[0]]
+	for member_id in group.member_ids:
+		var member: BattleUnit = sim.units[member_id]
+		if member.home_offset.length() < best.home_offset.length():
+			best = member
+	return best
+
+
+func _flank_soldier(sim: BattleSimulation, group: FormationGroup) -> BattleUnit:
+	var best: BattleUnit = sim.units[group.member_ids[0]]
+	for member_id in group.member_ids:
+		var member: BattleUnit = sim.units[member_id]
+		if absf(member.home_offset.y) > absf(best.home_offset.y):
+			best = member
+	return best
+
+
+func _others_near_slots(sim: BattleSimulation, group: FormationGroup, skip_id: int, limit: float) -> bool:
+	for member_id in group.member_ids:
+		if member_id == skip_id:
+			continue
+		var member: BattleUnit = sim.units[member_id]
+		if member.position.distance_to(group.slot_position(member.home_offset)) > limit:
+			return false
+	return true
+
+
+func _test_unit_overrides() -> void:
+	print("--- unit overrides ---")
+	var attack := _form_battle(&"line", 3, Vector2(280.0, 280.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var attack_sim: BattleSimulation = attack["sim"]
+	var attack_group: FormationGroup = attack["group"]
+	var quarry := _add_statue(attack_sim, attack_group.anchor + Vector2(220.0, 0.0))
+	quarry.attack = 0
+	attack_sim.set_formation_order(attack_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, quarry.id)
+	var held_out := _flank_soldier(attack_sim, attack_group)
+	var held_at: Vector2 = held_out.position
+	attack_sim.set_unit_order(held_out.id, BattleOrder.Kind.NONE)
+	_tick_for(attack_sim, 0.8)
+	var mates_on_quarry := true
+	for member_id in attack_group.member_ids:
+		if member_id == held_out.id:
+			continue
+		if attack_sim.units[member_id].target_id != quarry.id:
+			mates_on_quarry = false
+	_check(
+		"an individual none order suppresses an inherited attack",
+		held_out.target_id == BattleUnit.NO_TARGET and held_out.position.distance_to(held_at) < 14.0 and mates_on_quarry and attack_group.order.kind == BattleOrder.Kind.ATTACK and attack_group.order.target_id == quarry.id
+	)
+	attack_sim.clear_unit_order(held_out.id)
+	attack_sim.tick()
+	_check("clearing the none order restores the formation attack", held_out.order_override == null and held_out.target_id == quarry.id and attack_sim.effective_order(held_out.id).kind == BattleOrder.Kind.ATTACK)
+
+	var moving := _form_battle(&"line", 4, Vector2(280.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var moving_sim: BattleSimulation = moving["sim"]
+	var moving_group: FormationGroup = moving["group"]
+	var keeper := _add_statue(moving_sim, Vector2(1100.0, 400.0))
+	keeper.attack = 0
+	var march := moving_group.anchor + Vector2(200.0, 0.0)
+	moving_sim.set_formation_order(moving_group.id, BattleOrder.Kind.MOVE, march)
+	var planted := _flank_soldier(moving_sim, moving_group)
+	var planted_at: Vector2 = planted.position
+	moving_sim.set_unit_order(planted.id, BattleOrder.Kind.NONE)
+	var march_at: Vector2 = moving_group.anchor
+	_tick_for(moving_sim, 1.0)
+	_check(
+		"an individual none order suppresses an inherited move and the formation still marches",
+		planted.position.distance_to(planted_at) < 14.0 and moving_group.anchor.x > march_at.x + 25.0 and moving_group.order.destination == march and _others_near_slots(moving_sim, moving_group, planted.id, 30.0)
+	)
+	moving_sim.clear_unit_order(planted.id)
+	_tick_for(moving_sim, 4.5)
+	_check(
+		"clearing the none order returns that soldier to the moving formation",
+		planted.order_override == null and planted.position.distance_to(moving_group.slot_position(planted.home_offset)) < 28.0 and moving_sim.effective_order(planted.id).kind == BattleOrder.Kind.MOVE and moving_group.order.destination == march
+	)
+
+	var guarding := _form_battle(&"line", 3, Vector2(280.0, 520.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var guard_sim: BattleSimulation = guarding["sim"]
+	var guard_group: FormationGroup = guarding["group"]
+	var guard_post: Vector2 = guard_group.anchor
+	var intruder := _add_statue(guard_sim, guard_post + Vector2(70.0, 0.0))
+	intruder.attack = 0
+	guard_sim.set_formation_order(guard_group.id, BattleOrder.Kind.DEFEND, guard_post)
+	var abstaining := _flank_soldier(guard_sim, guard_group)
+	guard_sim.set_unit_order(abstaining.id, BattleOrder.Kind.NONE)
+	guard_sim.tick()
+	var guard_mates := true
+	for member_id in guard_group.member_ids:
+		if member_id == abstaining.id:
+			continue
+		if guard_sim.units[member_id].target_id != intruder.id:
+			guard_mates = false
+	_check(
+		"an individual none order suppresses an inherited defend",
+		abstaining.target_id == BattleUnit.NO_TARGET and guard_mates and guard_group.order.destination == guard_post
+	)
+	guard_sim.clear_unit_order(abstaining.id)
+	guard_sim.tick()
+	_check("clearing the none order restores the formation defend", abstaining.target_id == intruder.id and guard_sim.effective_order(abstaining.id).kind == BattleOrder.Kind.DEFEND)
+
+	_check_independent_move(false)
+	_check_independent_move(true)
+
+	var hunter := _form_battle(&"line", 1, Vector2(240.0, 160.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var hunter_sim: BattleSimulation = hunter["sim"]
+	var hunter_group: FormationGroup = hunter["group"]
+	var marked := _add_statue(hunter_sim, hunter_group.anchor + Vector2(200.0, 0.0))
+	var passer := _add_statue(hunter_sim, hunter_group.anchor + Vector2(50.0, 70.0))
+	marked.attack = 0
+	passer.attack = 0
+	var hunter_anchor: Vector2 = hunter_group.anchor
+	var hunter_at: float = hunter_sim.units[0].position.x
+	hunter_sim.set_unit_order(hunter_sim.units[0].id, BattleOrder.Kind.ATTACK, Vector2.ZERO, marked.id)
+	_tick_for(hunter_sim, 0.8)
+	_check(
+		"an individual attack pursues only its designated enemy",
+		hunter_sim.units[0].target_id == marked.id and hunter_sim.units[0].position.x > hunter_at + 15.0 and hunter_group.anchor.distance_to(hunter_anchor) < 1.0 and passer.health == passer.max_health and hunter_sim.units[0].order_override.target_id == marked.id
+	)
+	marked.alive = false
+	marked.health = 0
+	var hunter_stopped: Vector2 = hunter_sim.units[0].position
+	hunter_sim.tick()
+	_check(
+		"an individual attack does not replace a dead target",
+		hunter_sim.units[0].target_id == BattleUnit.NO_TARGET and hunter_sim.units[0].order_override.target_id == marked.id and hunter_sim.units[0].position.distance_to(hunter_stopped) < 8.0 and passer.health == passer.max_health
+	)
+
+	var posted := _form_battle(&"line", 1, Vector2(240.0, 640.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var posted_sim: BattleSimulation = posted["sim"]
+	var posted_group: FormationGroup = posted["group"]
+	var stand := posted_group.anchor + Vector2(160.0, 0.0)
+	var in_zone := _add_statue(posted_sim, stand + Vector2(40.0, 80.0))
+	var out_zone := _add_statue(posted_sim, posted_group.anchor + Vector2(0.0, 220.0))
+	in_zone.attack = 0
+	out_zone.attack = 0
+	posted_sim.set_unit_order(posted_sim.units[0].id, BattleOrder.Kind.DEFEND, stand)
+	_tick_for(posted_sim, 3.2)
+	_check(
+		"an individual defend uses the 180-pixel zone around its own point",
+		posted_sim.units[0].target_id == in_zone.id and out_zone.health == out_zone.max_health and in_zone.position.distance_to(stand) <= BattleSimulation.DEFEND_ZONE and in_zone.position.distance_to(posted_group.anchor) > BattleSimulation.DEFEND_ZONE and posted_group.order.kind == BattleOrder.Kind.NONE
+	)
+	posted_sim.clear_unit_order(posted_sim.units[0].id)
+	_tick_for(posted_sim, 2.0)
+	_check(
+		"clearing the defend order restores formation inheritance and the soldier heads back",
+		posted_sim.units[0].order_override == null and posted_sim.effective_order(posted_sim.units[0].id).kind == BattleOrder.Kind.NONE and posted_sim.units[0].target_id == BattleUnit.NO_TARGET and posted_sim.units[0].position.distance_to(posted_group.slot_position(posted_sim.units[0].home_offset)) < posted_sim.units[0].position.distance_to(stand)
+	)
+
+	var flex := _form_battle(&"line", 3, Vector2(420.0, 160.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_sim: BattleSimulation = flex["sim"]
+	var flex_group: FormationGroup = flex["group"]
+	var flex_enemy := _add_statue(flex_sim, flex_group.anchor + Vector2(140.0, 0.0))
+	flex_enemy.attack = 0
+	var flex_loner := _flank_soldier(flex_sim, flex_group)
+	var flex_point := flex_group.anchor + Vector2(0.0, 150.0)
+	var flex_at: float = flex_group.anchor.x
+	var flex_loner_at: Vector2 = flex_loner.position
+	flex_sim.set_unit_order(flex_loner.id, BattleOrder.Kind.MOVE, flex_point)
+	_tick_for(flex_sim, 0.9)
+	var flex_mate: BattleUnit = flex_sim.units[flex_group.member_ids[0]]
+	for member_id in flex_group.member_ids:
+		if member_id != flex_loner.id:
+			flex_mate = flex_sim.units[member_id]
+			break
+	_check(
+		"a flexible soldier with no override still marches while an override walks its own point",
+		flex_group.anchor.x > flex_at + 10.0 and flex_mate.target_id == flex_enemy.id and flex_loner.target_id == BattleUnit.NO_TARGET and flex_loner.position.y > flex_loner_at.y + 20.0 and flex_loner.order_override.destination == flex_point
+	)
+
+	var counter := _counter_encounter(1, [_reserve_stack(3)], 0.0)
+	var assigned := _player_group(counter, &"line", 4, Vector2(300.0, 520.0))
+	counter.elapsed = 0.0
+	counter.release_counter_reinforcement()
+	var answer: FormationGroup = counter.groups[counter.groups.size() - 1]
+	var detached: int = answer.member_ids[0]
+	counter.set_unit_order(detached, BattleOrder.Kind.MOVE, Vector2(200.0, 80.0))
+	var answer_at: Vector2 = answer.anchor
+	_tick_for(counter, 0.8)
+	_check(
+		"a reinforcement assignment still leads the formation when one soldier has an override",
+		answer.objective_group_id == assigned.id and answer.strategic_group_id == assigned.id and answer.anchor.distance_to(assigned.anchor) < answer_at.distance_to(assigned.anchor) - 15.0 and counter.units[detached].order_override.destination == Vector2(200.0, 80.0)
+	)
+
+	var shoved := _form_battle(&"line", 1, Vector2(480.0, 80.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var shoved_sim: BattleSimulation = shoved["sim"]
+	var spare := _add_statue(shoved_sim, Vector2(1100.0, 80.0))
+	spare.attack = 0
+	var body: BattleUnit = shoved_sim.units[0]
+	shoved_sim.set_unit_order(body.id, BattleOrder.Kind.NONE)
+	var body_at: Vector2 = body.position
+	shoved_sim.begin_displacement(body, Vector2.RIGHT, 36.0)
+	_tick_for(shoved_sim, 0.15)
+	var knocked := body.position.x > body_at.x + 10.0
+	body.root_bound = true
+	body.root_anchor = body.position + Vector2(0.0, 24.0)
+	shoved_sim.tick()
+	_check("knockback and rooting still move a soldier who has an individual order", knocked and body.position.distance_to(body.root_anchor) < 0.01 and body.order_override.kind == BattleOrder.Kind.NONE)
+
+
+func _check_independent_move(use_anchor: bool) -> void:
+	var made := _form_battle(&"line", 4, Vector2(300.0, 400.0) if not use_anchor else Vector2(300.0, 240.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var sim: BattleSimulation = made["sim"]
+	var group: FormationGroup = made["group"]
+	var far := _add_statue(sim, Vector2(1100.0, group.anchor.y))
+	far.attack = 0
+	var march := group.anchor + Vector2(200.0, 0.0)
+	sim.set_formation_order(group.id, BattleOrder.Kind.MOVE, march)
+	var loner: BattleUnit = _nearest_slot_soldier(sim, group) if use_anchor else _flank_soldier(sim, group)
+	var aside := group.anchor + Vector2(0.0, 170.0)
+	var loner_at: Vector2 = loner.position
+	var anchor_at: Vector2 = group.anchor
+	sim.set_unit_order(loner.id, BattleOrder.Kind.MOVE, aside)
+	_tick_for(sim, 1.4)
+	var label := "anchor soldier" if use_anchor else "soldier"
+	_check(
+		"an individual move lets one %s leave while the formation keeps its own march" % label,
+		loner.position.y > loner_at.y + 30.0 and group.anchor.x > anchor_at.x + 30.0 and absf(group.anchor.y - anchor_at.y) < 12.0 and group.order.kind == BattleOrder.Kind.MOVE and group.order.destination == march and loner.order_override.destination == aside and _others_near_slots(sim, group, loner.id, 32.0),
+		"loner dy %.1f anchor dx %.1f dy %.1f" % [loner.position.y - loner_at.y, group.anchor.x - anchor_at.x, group.anchor.y - anchor_at.y]
+	)
+	var parked: Vector2 = group.anchor
+	sim.clear_unit_order(loner.id)
+	_tick_for(sim, 5.0)
+	_check(
+		"clearing that move returns the %s to the slot and the formation keeps going" % label,
+		loner.order_override == null and sim.effective_order(loner.id).destination == march and loner.position.distance_to(group.slot_position(loner.home_offset)) < 32.0 and group.anchor.distance_to(march) <= parked.distance_to(march) + 1.0 and absf(group.anchor.y - anchor_at.y) < 12.0
 	)
 
 

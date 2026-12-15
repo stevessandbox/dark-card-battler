@@ -3327,6 +3327,9 @@ func _update_unit(unit: BattleUnit, dt: float) -> void:
 		return
 	if _begin_invocation(unit):
 		return
+	if unit.order_override != null and unit.leader_id == BattleUnit.NO_TARGET:
+		_update_overridden_member(unit, null, dt)
+		return
 	if unit.leader_id != BattleUnit.NO_TARGET:
 		_refresh_slave_target(unit)
 		if unit.target_id == BattleUnit.NO_TARGET:
@@ -4742,6 +4745,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	if formation == null:
 		return
 	var slot := group.slot_position(unit.home_offset)
+	if unit.order_override != null:
+		_update_overridden_member(unit, group, dt)
+		return
 	var flexible := _uses_flexible(group)
 	# Flexible ignores the formation's engaging-rank limit. Disciplined does not.
 	var may_chase := flexible or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
@@ -4872,6 +4878,120 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		if from_slot.length() > limit:
 			desired = slot + from_slot.limit_length(limit)
 	_move_toward(unit, desired, dt, formation.move_speed_scale, 1.0)
+
+
+## An override replaces the formation order for this soldier only. The group's
+## anchor and the other soldiers are left on the formation order. While the
+## override lasts, this body is not pulled back to its slot.
+func _update_overridden_member(unit: BattleUnit, group: FormationGroup, dt: float) -> void:
+	var order := unit.order_override
+	if order == null:
+		return
+	unit.flexible_commit = false
+	var speed_scale := 1.0
+	if group != null and group.formation != null:
+		speed_scale = group.formation.move_speed_scale
+	if order.kind == BattleOrder.Kind.NONE:
+		_retarget(unit, BattleUnit.NO_TARGET)
+		return
+	if order.kind == BattleOrder.Kind.MOVE:
+		_retarget(unit, BattleUnit.NO_TARGET)
+		_step_to_point(unit, order.destination, dt, speed_scale)
+		return
+	if order.kind == BattleOrder.Kind.ATTACK:
+		var marked := _ordered_hostile(unit, order.target_id)
+		if marked == BattleUnit.NO_TARGET:
+			_retarget(unit, BattleUnit.NO_TARGET)
+			return
+		_press_free_target(unit, group, marked, dt, speed_scale)
+		return
+	if order.kind != BattleOrder.Kind.DEFEND:
+		return
+	if unit.position.distance_to(order.destination) > ORDER_ARRIVE:
+		_retarget(unit, BattleUnit.NO_TARGET)
+		_step_to_point(unit, order.destination, dt, speed_scale)
+		return
+	var chosen := unit.target_id if _zone_hostile(unit, unit.target_id, order.destination) else _nearest_zone_enemy(unit, order.destination)
+	if chosen == BattleUnit.NO_TARGET:
+		_retarget(unit, BattleUnit.NO_TARGET)
+		_step_to_point(unit, order.destination, dt, speed_scale)
+		return
+	_press_free_target(unit, group, chosen, dt, speed_scale)
+
+
+func _ordered_hostile(unit: BattleUnit, target_id: int) -> int:
+	if target_id < 0 or target_id >= units.size():
+		return BattleUnit.NO_TARGET
+	var other := units[target_id]
+	if other.alive and other.team != unit.team:
+		return other.id
+	return BattleUnit.NO_TARGET
+
+
+func _zone_hostile(unit: BattleUnit, target_id: int, origin: Vector2) -> bool:
+	if _ordered_hostile(unit, target_id) == BattleUnit.NO_TARGET:
+		return false
+	return units[target_id].position.distance_to(origin) <= DEFEND_ZONE
+
+
+func _nearest_zone_enemy(unit: BattleUnit, origin: Vector2) -> int:
+	var best_id := BattleUnit.NO_TARGET
+	var best_dist := INF
+	for other in units:
+		if not other.alive or other.team == unit.team:
+			continue
+		var dist := other.position.distance_to(origin)
+		if dist > DEFEND_ZONE:
+			continue
+		var nearer := best_id == BattleUnit.NO_TARGET or dist < best_dist - 0.001
+		var tied := absf(dist - best_dist) <= 0.001 and other.id < best_id
+		if nearer or tied:
+			best_dist = dist
+			best_id = other.id
+	return best_id
+
+
+func _step_to_point(unit: BattleUnit, point: Vector2, dt: float, speed_scale: float) -> void:
+	var offset := point - unit.position
+	var distance := offset.length()
+	if distance <= ORDER_ARRIVE:
+		return
+	unit.facing = offset / distance
+	_move_toward(unit, point, dt, speed_scale, 1.0)
+
+
+## The same strike and shot path as a formation soldier, without the slot leash.
+func _press_free_target(unit: BattleUnit, group: FormationGroup, target_id: int, dt: float, speed_scale: float) -> void:
+	_retarget(unit, target_id)
+	var target_position := _hostile_position(target_id)
+	var target_radius := _hostile_radius(target_id)
+	var offset := target_position - unit.position
+	var distance := offset.length()
+	var fallback := unit.facing if group == null else group.facing
+	var direction := offset / distance if distance > 0.0001 else fallback
+	unit.facing = direction
+	var edge_distance := distance - unit.radius - target_radius
+	var hold := _hold_edge(unit)
+	edge_distance = _arrive_at_hold(unit, direction, edge_distance, hold)
+	if _is_ranged(unit):
+		_update_ranged_soldier(unit, null, direction, edge_distance, dt)
+		return
+	_tick_charge_anticipation(unit, dt)
+	_advance_charge_pace(unit, edge_distance)
+	_maybe_start_charge(unit, target_id, target_position, edge_distance)
+	if unit.charge_closing and edge_distance <= 0.0:
+		return
+	if edge_distance <= hold and not unit.charge_closing:
+		_ease_out_to_weapon_reach(unit, direction, edge_distance, hold, dt)
+		_commit_melee(unit, target_id, target_position, edge_distance)
+		return
+	if _commit_melee(unit, target_id, target_position, edge_distance):
+		return
+	if edge_distance > _attack_reach(unit) and _opportunistic_melee(unit):
+		return
+	var ride_limit := 0.0 if unit.charge_closing else hold
+	var desired := unit.position + direction * maxf(0.0, edge_distance - ride_limit)
+	_move_toward(unit, desired, dt, speed_scale, 1.0)
 
 
 func _travel_speed(unit: BattleUnit) -> float:
@@ -5512,7 +5632,7 @@ func _closest_hostile_edge(group: FormationGroup) -> float:
 	var best := INF
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive:
+		if not member.alive or member.order_override != null:
 			continue
 		for other in units:
 			if not other.alive or other.team == member.team:
@@ -5691,7 +5811,7 @@ func _nearest_hostile_point(group: FormationGroup) -> Vector2:
 	var point := group.anchor
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive:
+		if not member.alive or member.order_override != null:
 			continue
 		for other in units:
 			if not other.alive or other.team == member.team:
@@ -5939,7 +6059,7 @@ func _edge_to_unit(group: FormationGroup, enemy: BattleUnit) -> float:
 	var best := INF
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive:
+		if not member.alive or member.order_override != null:
 			continue
 		best = minf(best, member.position.distance_to(enemy.position) - member.radius - enemy.radius)
 	return best
@@ -5989,7 +6109,7 @@ func _flexible_group_holding(group: FormationGroup) -> bool:
 	var coming_home := false
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive:
+		if not member.alive or member.order_override != null:
 			continue
 		if _flexible_fight(member, group):
 			return true
@@ -6004,7 +6124,7 @@ func _flexible_group_holding(group: FormationGroup) -> bool:
 func _member_returning(group: FormationGroup) -> bool:
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if member.alive and _returning_to_slot(member, group):
+		if member.alive and member.order_override == null and _returning_to_slot(member, group):
 			return true
 	return false
 
@@ -6592,7 +6712,7 @@ func _outside_home(unit: BattleUnit, group: FormationGroup) -> bool:
 func _member_outside_leash(group: FormationGroup) -> bool:
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive:
+		if not member.alive or member.order_override != null:
 			continue
 		var slot := group.slot_position(member.home_offset)
 		if member.position.distance_to(slot) > _slot_leash(member, group) + 4.0:
@@ -6606,7 +6726,7 @@ func _objective_blocks_front(group: FormationGroup) -> bool:
 	var ranks := maxi(1, group.formation.engage_ranks)
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive or member.rank >= ranks:
+		if not member.alive or member.order_override != null or member.rank >= ranks:
 			continue
 		var edge := member.position.distance_to(objective.position) - member.radius - objective.radius
 		if edge <= _contact_range(member):
@@ -6648,7 +6768,7 @@ func _front_in_contact(group: FormationGroup) -> bool:
 	var ranks := maxi(1, group.formation.engage_ranks)
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive or member.rank >= ranks:
+		if not member.alive or member.order_override != null or member.rank >= ranks:
 			continue
 		if _enemy_in_attack_range(member):
 			return true
@@ -6660,7 +6780,7 @@ func _front_is_trailing(group: FormationGroup) -> bool:
 	var ranks := maxi(1, group.formation.engage_ranks)
 	for member_id in group.member_ids:
 		var member := units[member_id]
-		if not member.alive or member.rank >= ranks:
+		if not member.alive or member.order_override != null or member.rank >= ranks:
 			continue
 		var slot := group.slot_position(member.home_offset)
 		if (slot - member.position).dot(group.facing) > limit:
