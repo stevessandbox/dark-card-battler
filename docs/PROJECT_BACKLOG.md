@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,757 checks, 0 failed (after the Goblin Shaman Dark Root Burst silhouette/translucency and positioning updates; the latest report still notes a missing `blood_pool.png` log message).
+-   **Latest reported test result:** 1,761 checks, 0 failed (after battle pause/speed controls; Cursor reports the existing missing `blood_pool.png` log line is not a failed check).
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -175,6 +175,84 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 
 ## 3. Combat mechanics and battlefield systems
 
+### Melee engagement capacity, target distribution and opportunistic attacks
+
+**Approved design direction; architecture investigated on 15 December 2026.** These are three complementary systems to prototype separately. The current architecture already has per-unit `target_id` assignments and deterministic attacker counts; do not replace the existing movement or combat model.
+
+#### A. Footprint-based melee engagement capacity
+
+-   [ ] Replace grouped melee target-selection headcount preference with a soft engagement-capacity budget based on target and attacker battlefield footprints.
+-   [ ] Use runtime `BattleUnit.radius` as the initial footprint measure, not `UnitData.SizeClass` (which represents knockback class).
+-   [ ] Larger targets should accommodate more attackers; larger attackers should consume more engagement capacity.
+-   [ ] Count units already assigned to a target, including units still approaching. The existing `target_id` assignment acts as the reservation; do not add physical/angular slots in the first version.
+-   [ ] Apply capacity preference only when choosing a new target. Existing engagements remain sticky even if the target subsequently becomes full.
+-   [ ] Prefer viable, less-crowded targets while retaining existing proximity and target-priority behaviour.
+-   [ ] If all viable candidates are full, allow overflow rather than leaving units idle.
+-   [ ] Exclude ranged units from the melee capacity budget. Keep ranged target selection unchanged.
+-   [ ] Preserve Human Slave's separate leash and one-claim targeting path.
+-   [ ] Initially apply the budget to grouped melee selection paths; ungrouped melee currently uses `_find_nearest_enemy` and is an acknowledged follow-up, not silently assumed to be covered.
+-   [ ] Keep the formula simple and tunable. Do not build a packing simulation, angular reservations or a hard physical attacker cap.
+
+**Architecture findings:** `_attacker_counts` is rebuilt each tick and includes living soldiers assigned to a target, including units walking towards it. `_retain_target` provides sticky engagement behaviour. `BattleUnit.radius` is the practical initial footprint. Existing grouped selection uses headcount preference in `_flexible_prefers` / `_prefers_engagement`; ungrouped `_find_nearest_enemy` has no crowd term. Slave claims are separate. Cursor's proposed first stage extends the existing tally with summed attacker radii and compares it with a target-radius-derived budget.
+
+#### B. Formation doctrine
+
+**Approved design direction:** Disciplined and Flexible formations should represent fundamentally different command philosophies.
+
+-   [ ] **Disciplined:** player-directed; do not autonomously acquire or pursue targets/objectives.
+-   [ ] Disciplined formations maintain their assigned formation and positions and follow explicit player-issued objectives until changed or invalidated.
+-   [ ] Disciplined units retain basic self-preservation, but immediate defence must not cause them to independently abandon their assigned objective or walk away from their formation.
+-   [ ] **Flexible:** autonomously acquire viable targets, distribute attackers according to engagement capacity and allow individual members to split from the group when useful.
+-   [ ] Preserve remaining formation slots when individual Flexible members peel off; do not use Charm's member-removal mechanism for ordinary tactical splitting.
+-   [ ] Allow doctrine defaults to be configured on the Army screen, then allow doctrine to be selected or overridden for individual units/formations during battlefield deployment.
+-   [ ] Treat the Army-screen doctrine as a default and the deployment choice as the active battle instruction.
+-   [ ] Later provide in-battle group selection and direct commands; do not require the command UI to be part of the initial targeting implementation.
+
+**Architecture findings:** current Disciplined behaviour is not player-directed: anchors still march towards autonomous strategic targets, front ranks acquire targets, support ranks join fights, and personal threats can pull soldiers off slots. Flexible formations already support individual commitment without removing members from the group. There is currently no in-battle selection or Attack/Move command API. `FormationGroup` strategic fields may support future orders; `objective_group_id` is reserved for reinforcement assignment and should remain distinct.
+
+#### C. Opportunistic melee engagement
+
+**Approved design direction:** units may exploit enemies already within immediate attack range without compromising pursuit of their assigned primary target.
+
+-   [ ] If the primary target is within normal attack range, attack the primary target.
+-   [ ] If the primary target is outside attack range, a melee unit may attack another viable hostile already within normal attack range.
+-   [ ] Opportunistic attacks must not change the unit's assigned `target_id`, primary objective, formation assignment or movement destination.
+-   [ ] Never pursue an opportunistic target. The unit only takes advantage of proximity.
+-   [ ] When no suitable opportunistic target remains in range, resume pursuit of the primary target.
+-   [ ] The primary target takes precedence as soon as it becomes attackable.
+-   [ ] Opportunistic attacks may ignore normal engagement-capacity preference because the enemy is already within immediate attack range.
+-   [ ] Keep one attack cooldown per soldier; do not grant extra attacks.
+-   [ ] Use deterministic selection (nearest in-range hostile, stable ID tie-break) and do not change a queued strike's target.
+-   [ ] Skip opportunistic attacks during charge-closing, active attack clips, root/impale/flee/invocation states and other movement/action locks as appropriate.
+-   [ ] Keep this separate from the existing ranged weapon target-swap behaviour.
+
+**Architecture findings:** `_commit_melee` accepts an explicit target ID, while movement and primary assignment use `BattleUnit.target_id`. The proposed implementation can commit a strike against another ID without writing it into `target_id`, avoiding formation reassignment and attacker-count churn. A committed `MeleeStrike` already stores its target ID.
+
+#### Recommended implementation stages
+
+1. [ ] **Stage 1 — Footprint-based capacity** in grouped melee target selection only; preserve sticky targets, overflow, ranged behaviour, Slave claims and ungrouped acquisition. Test mixed radii, approaching reservations, overflow and same-radius compatibility.
+2. [ ] **Stage 2 — Opportunistic melee**; attack a different in-range enemy without changing the primary target. Test no pursuit, primary precedence, death during a swing, deterministic neighbour selection and capacity bypass for immediate strikes.
+3. [ ] **Stage 3 — Disciplined doctrine semantics**; introduce order-locked strategic objectives and stop autonomous grouped target/support acquisition for Disciplined formations. Preserve Flexible behaviour. Update tests whose current expectations deliberately encode autonomous Disciplined front-rank chasing.
+4. [ ] **Stage 4 — Player selection and command UI**; add group/unit selection and direct orders after the underlying doctrine and order API are stable.
+5. [ ] **Stage 5 — Ungrouped melee capacity coverage**; assess and integrate ungrouped melee without unintended changes to established acquisition timing.
+
+Keep each stage independently testable. Preserve deterministic simulation and existing tests; rewrite tests only where the intended Disciplined behaviour deliberately changes.
+
+### Unit/formation selection and contextual status UI
+
+**Approved future UX direction:** reduce battlefield visual noise by moving detailed buff/debuff information into a contextual panel shown when a unit or formation is selected.
+
+-   [ ] Default to a clean battlefield with no permanent overhead buff/debuff icons; retain existing health-bar presentation unless separately redesigned.
+-   [ ] When an individual unit is selected, show its active buffs and debuffs in a selection information panel.
+-   [ ] Include useful duration/remaining-time information and stack counts where relevant.
+-   [ ] When a formation is selected, show formation-level information while preserving individual differences; make clear which members are affected rather than implying the whole formation shares a status.
+-   [ ] Offer an optional player setting to show status indicators overhead on the battlefield.
+-   [ ] Consider display modes such as Minimal (default), Selected and Everything; exact modes and interaction remain open.
+-   [ ] Integrate this with future unit/formation selection and command UI rather than building a disconnected status screen.
+
+**Design principle:** information remains available without forcing all of it to be permanently visible. The player may opt into detailed overhead status display when desired.
+
+
 ### Tactical command layer --- preserve the auto-battler identity
 
 **Approved design direction to prototype:** retain autonomous real-time
@@ -214,6 +292,7 @@ requiring direct control of every soldier.
 -   [ ] Explore slower, more deliberate, unit-specific movement speeds
     so positioning and tactical choices matter; do not apply one blanket
     speed reduction to every unit.
+-   [ ] Allow formation doctrine to be configured during battlefield deployment, not only on the Army screen. Army-screen doctrine provides defaults; deployment allows per-unit or per-formation selection/override before combat.
 -   [ ] Prototype a tactical pause that freezes combat while the player
     inspects the field and issues or revises orders, then resumes
     autonomous execution.
@@ -1503,34 +1582,32 @@ The Reliquary should feel tactile, ancient and mysterious.
 ## 9. Recommended implementation order
 
 This is a suggested sequence, not a requirement to implement every item
-before revisiting priorities.
+before revisiting priorities. Reorder as project needs evolve.
 
-1.  [x] Complete the Scumqueen footprint/escort-spacing adjustment and verify melee access (completed; continue observing during future battles).
-2.  [ ] Refine Slave formation cohesion, including the proposed forward-facing triangle and 63 speed, after the collision footprint is validated.
-3.  [ ] Define the evolution discovery/unlock framework before adding
-    more campaign-gated evolution content.
-4.  [ ] Alchemist as a separate family.
-5.  [ ] Archetypes and instincts.
-6.  [ ] Wolf, Boar and Brute.
-7.  [ ] Goblin family implementation, beginning with Slimebug and
-    progressing through the revised branches after hierarchy and recipes
-    are finalized.
-8.  [ ] Archer branches (Crossbowman and Ballista).
-9.  [ ] Prototype shared ranged threat response, active flanking and
-    Warden/Crossbowman-specific behaviours.
-10. [ ] Obstacle system.
-11. [ ] Hazard awareness and persistent hazard avoidance.
-12. [ ] Physical interactions and formation cohesion.
-13. [ ] Prototype larger battlefields, fog of war, scouting, territorial control and forward deployment after core battle systems are stable.
-14. [ ] Larger roster and family/unit counter balancing.
-15. [ ] Weather simulation and environmental gameplay.
-16. [ ] Campaign expansion and progression.
+1.  [ ] **Melee AI Stage 1 — footprint-based engagement capacity** (current implementation task; Cursor has received the scoped prompt).
+2.  [ ] **Melee AI Stage 2 — opportunistic melee attacks** without changing primary target assignments.
+3.  [ ] **Melee AI Stage 3 — Disciplined player-directed doctrine**; preserve Flexible autonomous behaviour.
+4.  [ ] **Melee AI Stage 4 — unit/formation selection and player command UI.**
+5.  [ ] **Melee AI Stage 5 — extend engagement-capacity preference to ungrouped melee**, after grouped behaviour is validated.
+6.  [ ] Refine Slave formation cohesion, including the proposed forward-facing triangle and 63 speed, if still warranted after further field observation.
+7.  [ ] Define the evolution discovery/unlock framework before adding more campaign-gated evolution content.
+8.  [ ] Alchemist as a separate family.
+9.  [ ] Archetypes and instincts.
+10. [ ] Wolf, Boar and Brute.
+11. [ ] Goblin family implementation, progressing through revised branches after hierarchy and recipes are finalized.
+12. [ ] Archer branches (Crossbowman and Ballista).
+13. [ ] Prototype shared ranged threat response, active flanking and Warden/Crossbowman-specific behaviours.
+14. [ ] Obstacle system.
+15. [ ] Hazard awareness and persistent hazard avoidance.
+16. [ ] Physical interactions and formation cohesion.
+17. [ ] Prototype larger battlefields, fog of war, scouting, territorial control and forward deployment after core battle systems are stable.
+18. [ ] Larger roster and family/unit counter balancing.
+19. [ ] Weather simulation and environmental gameplay.
+20. [ ] Campaign expansion and progression.
 
 Run large-scale battle and performance validation alongside obstacle and
 physical-interaction development rather than leaving it until the very
 end.
-
-------------------------------------------------------------------------
 
 ## 10. Working conventions and guardrails
 
@@ -1560,15 +1637,47 @@ end.
 
 ## Current next action
 
-**Current focus: Map and battlefield design.**
+**Current focus: Melee engagement and formation AI.**
 
-The Scumqueen footprint/escort-spacing adjustment is complete for now. The next workstream is to plan the map and battlefield experience before committing to implementation details.
+Battle pause and speed controls are implemented in the existing battle
+top bar. The latest Cursor report records 1,761 checks passed with no
+failures. The simulation clock retains fixed 1/60-second ticks; player
+controls provide Pause/Resume, Space pause toggle and 0.5× / 1× / 1.5× /
+2× speed selection.
+
+The immediate task is **Melee AI Stage 1 — footprint-based engagement
+capacity**. Cursor has received the implementation prompt. Keep the
+initial change limited to grouped melee target selection; do not combine
+it with opportunistic attacks or Disciplined doctrine changes.
+
+-   [ ] Review Cursor's Stage 1 implementation report and verify the
+      capacity formula, regression coverage and full test result.
+-   [ ] After Stage 1 is validated, implement opportunistic melee attacks
+      as a separate milestone.
+-   [ ] Then change Disciplined formations to player-directed behaviour,
+      followed by unit/formation selection and command controls.
+-   [ ] Preserve the future Army-screen doctrine defaults and deployment-
+      phase doctrine override requirement.
+-   [ ] Plan the contextual selection panel for buffs/debuffs alongside
+      unit/formation selection; overhead status display should be
+      optional, with Minimal as the default.
+
+**Following workstream: Map and battlefield design.** The larger
+battlefield, camera, deployment, fog-of-war and territorial-control
+directions remain approved exploratory work, but are now sequenced after
+the current melee AI improvements.
 
 -   [ ] Define the intended battlefield scale, layout and playable boundaries.
--   [ ] Explore how the camera should navigate the battlefield (pan, zoom and edge behaviour).
+-   [ ] Explore camera navigation (pan, zoom and edge behaviour).
 -   [ ] Decide how deployment areas, reinforcements and reserves should work on larger maps.
 -   [ ] Establish whether and when fog of war, scouting and territorial control enter the experience.
--   [ ] Consider how terrain, obstacles and environmental hazards fit into the battlefield without prematurely expanding the first implementation milestone.
+-   [ ] Consider terrain, obstacles and environmental hazards without prematurely expanding the first implementation milestone.
 -   [ ] Break the agreed direction into small implementation milestones and validation scenarios.
 
-Keep the map/battlefield design discussion separate from committing to a full feature set. The previously approved directions for larger battlefields, fog of war, scouting, territorial control and forward deployment remain exploratory until their scope and sequence are agreed. Slave speed/formation refinement, melee approach positioning, combat immunity/resistance feedback and expanded Scumqueen environmental-immunity rules remain future work.
+Keep map/battlefield design separate from committing to a full feature
+set. The previously approved directions for larger battlefields, fog of
+war, scouting, territorial control and forward deployment remain
+exploratory until their scope and sequence are agreed. Slave
+speed/formation refinement, melee approach positioning, combat
+immunity/resistance feedback and expanded Scumqueen environmental-
+immunity rules remain future work.

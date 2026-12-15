@@ -94,6 +94,10 @@ const PHALANX_INCOMING_SCALE := 0.85
 # exact. PERSONAL_SPACE must stay smaller than any unit's attack_range, otherwise
 # the push would fight a unit trying to stand in range of its target.
 const PERSONAL_SPACE := 10.0
+## Melee room around a body, in attacker-radius units per pixel of that body.
+## TAU is one circumference. Equal attacker radii then rank two targets of the
+## same size in the same order as a headcount. A full target is still eligible.
+const ENGAGEMENT_BUDGET_SCALE := TAU
 ## A gap this close to the hold is smaller than a float step can close.
 ## Standing there used to leave an ungrouped soldier outside weapon reach for good.
 const HOLD_ARRIVE := 0.01
@@ -205,6 +209,10 @@ var _threat_cells: Dictionary = {}
 ## Rebuilt at the start of each tick's unit pass and adjusted as targets change,
 ## so a later soldier in the same tick sees the same counts a full scan would.
 var _attacker_counts: Dictionary = {}
+## team, target_id -> sum of melee body radii already assigned to that target.
+## Ranged soldiers stay in the headcount and add nothing here. An assigned
+## target counts while the soldier is still walking in.
+var _attacker_load: Dictionary = {}
 var _attacker_cache_tick := -1
 ## unit id -> tick_count of the last whole-army search that found nobody.
 ## That empty result is kept until the soldier's next slot. A target that
@@ -3329,8 +3337,9 @@ func _retarget(unit: BattleUnit, new_id: int) -> void:
 	if old_id == new_id:
 		return
 	if _attacker_cache_tick == tick_count and unit.alive:
-		_bump_attackers(unit.team, old_id, -1)
-		_bump_attackers(unit.team, new_id, 1)
+		var share := _melee_capacity_radius(unit)
+		_bump_attackers(unit.team, old_id, -1, share)
+		_bump_attackers(unit.team, new_id, 1, share)
 	unit.target_id = new_id
 
 
@@ -3339,26 +3348,40 @@ func _retarget(unit: BattleUnit, new_id: int) -> void:
 func _release_attacker(unit: BattleUnit) -> void:
 	if unit == null or _attacker_cache_tick != tick_count or not unit.alive:
 		return
-	_bump_attackers(unit.team, unit.target_id, -1)
+	_bump_attackers(unit.team, unit.target_id, -1, _melee_capacity_radius(unit))
 
 
-func _bump_attackers(team: BattleUnit.Team, target_id: int, delta: int) -> void:
+## Ranged soldiers do not take a melee place. Everyone else pays their body radius.
+func _melee_capacity_radius(unit: BattleUnit) -> float:
+	if unit == null or _is_ranged(unit):
+		return 0.0
+	return maxf(unit.radius, 0.0)
+
+
+func _bump_attackers(team: BattleUnit.Team, target_id: int, delta: int, radius: float) -> void:
 	if target_id == BattleUnit.NO_TARGET or delta == 0:
 		return
 	var key := Vector2i(int(team), target_id)
 	var next := int(_attacker_counts.get(key, 0)) + delta
+	var load_next := float(_attacker_load.get(key, 0.0)) + float(delta) * radius
 	if next <= 0:
 		_attacker_counts.erase(key)
+		_attacker_load.erase(key)
+		return
+	_attacker_counts[key] = next
+	if load_next <= 0.0001:
+		_attacker_load.erase(key)
 	else:
-		_attacker_counts[key] = next
+		_attacker_load[key] = load_next
 
 
 func _rebuild_attacker_counts() -> void:
 	_attacker_counts.clear()
+	_attacker_load.clear()
 	for other in units:
 		if not other.alive or other.target_id == BattleUnit.NO_TARGET:
 			continue
-		_bump_attackers(other.team, other.target_id, 1)
+		_bump_attackers(other.team, other.target_id, 1, _melee_capacity_radius(other))
 	_attacker_cache_tick = tick_count
 
 
@@ -5739,8 +5762,20 @@ func _support_attackers(group: FormationGroup, target_id: int, except_id: int) -
 	return count
 
 
+## Melee room left on this target for one soldier in the formation.
+## Only this formation's melee bodies spend the budget, matching the old support count.
+func _support_room(group: FormationGroup, target_id: int, except_id: int) -> float:
+	var load := 0.0
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if member == null or not member.alive or member.id == except_id or member.target_id != target_id:
+			continue
+		load += _melee_capacity_radius(member)
+	return _engagement_budget(target_id) - load
+
+
 ## Join an enemy the formation is already fighting. Keeps the current target
-## while it remains part of that fight, otherwise the least crowded one.
+## while it remains part of that fight, otherwise the one with more melee room.
 func _support_target(unit: BattleUnit, group: FormationGroup) -> int:
 	var formation := group.formation
 	if formation == null or _uses_flexible(group) or not _support_eligible(unit, formation):
@@ -5748,23 +5783,23 @@ func _support_target(unit: BattleUnit, group: FormationGroup) -> int:
 	if _has_valid_target(unit) and unit.target_id != BattleUnit.OBJECTIVE_TARGET and _support_candidate(unit, group, units[unit.target_id]):
 		return unit.target_id
 	var best_id := BattleUnit.NO_TARGET
-	var best_attackers := 0
+	var best_room := -INF
 	var best_distance := INF
 	for other in units:
 		if not _support_candidate(unit, group, other):
 			continue
 		var distance := unit.position.distance_to(other.position)
-		var attackers := _support_attackers(group, other.id, unit.id)
+		var room := _support_room(group, other.id, unit.id)
 		var better := best_id == BattleUnit.NO_TARGET
-		if not better and attackers != best_attackers:
-			better = attackers < best_attackers
+		if not better and absf(room - best_room) > 0.001:
+			better = room > best_room
 		elif not better and absf(distance - best_distance) > 0.5:
 			better = distance < best_distance
 		elif not better:
 			better = other.id < best_id
 		if better:
 			best_id = other.id
-			best_attackers = attackers
+			best_room = room
 			best_distance = distance
 	return best_id
 
@@ -5851,7 +5886,6 @@ func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
 		return BattleUnit.NO_TARGET
 	var origin := group.anchor
 	var best_id := BattleUnit.NO_TARGET
-	var best_attackers := 0
 	var best_distance := INF
 	for other in units:
 		if not other.alive or other.team == unit.team:
@@ -5859,15 +5893,13 @@ func _flexible_nearby(unit: BattleUnit, group: FormationGroup) -> int:
 		if not _flexible_candidate(group, other.position, other.id):
 			continue
 		var distance := origin.distance_to(other.position)
-		if _flexible_prefers(unit, other.id, distance, best_id, best_attackers, best_distance):
+		if _flexible_prefers(unit, other.id, distance, best_id, best_distance):
 			best_id = other.id
-			best_attackers = _flexible_attackers(unit.team, other.id, unit.id)
 			best_distance = distance
 	if _objective_for(unit.team) and _flexible_candidate(group, objective.position, BattleUnit.OBJECTIVE_TARGET):
 		var objective_distance := origin.distance_to(objective.position)
-		if _flexible_prefers(unit, BattleUnit.OBJECTIVE_TARGET, objective_distance, best_id, best_attackers, best_distance):
+		if _flexible_prefers(unit, BattleUnit.OBJECTIVE_TARGET, objective_distance, best_id, best_distance):
 			best_id = BattleUnit.OBJECTIVE_TARGET
-			best_attackers = _flexible_attackers(unit.team, BattleUnit.OBJECTIVE_TARGET, unit.id)
 	return best_id
 
 
@@ -5905,15 +5937,17 @@ func _formation_already_fighting(group: FormationGroup, target_id: int) -> bool:
 	return false
 
 
-func _flexible_prefers(unit: BattleUnit, candidate_id: int, distance: float, best_id: int, best_attackers: int, best_distance: float) -> bool:
+func _flexible_prefers(unit: BattleUnit, candidate_id: int, distance: float, best_id: int, best_distance: float) -> bool:
 	if best_id == BattleUnit.NO_TARGET:
 		return true
-	# Attacker count breaks ties between fights that are already similarly close.
-	# A much nearer enemy stays the fight even when someone else is already on them.
+	# Melee room breaks ties between fights that are already similarly close.
+	# Equal radii reproduce the old headcount order. A much nearer enemy stays
+	# the fight even when the nearer body is already full.
 	if absf(distance - best_distance) <= TARGET_RETAIN_MARGIN:
-		var attackers := _flexible_attackers(unit.team, candidate_id, unit.id)
-		if attackers != best_attackers:
-			return attackers < best_attackers
+		var room := _engagement_room(unit, candidate_id)
+		var best_room := _engagement_room(unit, best_id)
+		if absf(room - best_room) > 0.001:
+			return room > best_room
 		if absf(distance - best_distance) > 0.5:
 			return distance < best_distance
 		return candidate_id < best_id
@@ -5959,20 +5993,44 @@ func _gap_to_target(unit: BattleUnit, target_id: int) -> float:
 	return unit.position.distance_to(_hostile_position(target_id)) - unit.radius - _hostile_radius(target_id)
 
 
-## Within the retain margin, the enemy with fewer soldiers already committed wins.
+## Within the retain margin, the enemy with more melee room wins.
 ## Outside it, the nearer enemy wins. Equal gaps keep the lower id.
+## A full enemy is never dropped from the choice. Equal attacker radii on
+## equal-sized targets keep the old fewer-soldiers order.
 func _prefers_engagement(unit: BattleUnit, other_id: int, gap: float, best_id: int, best_gap: float) -> bool:
 	if best_id == BattleUnit.NO_TARGET:
 		return true
 	if absf(gap - best_gap) <= TARGET_RETAIN_MARGIN:
-		var attackers := _flexible_attackers(unit.team, other_id, unit.id)
-		var best_attackers := _flexible_attackers(unit.team, best_id, unit.id)
-		if attackers != best_attackers:
-			return attackers < best_attackers
+		var room := _engagement_room(unit, other_id)
+		var best_room := _engagement_room(unit, best_id)
+		if absf(room - best_room) > 0.001:
+			return room > best_room
 		if absf(gap - best_gap) > 0.5:
 			return gap < best_gap
 		return other_id < best_id
 	return gap < best_gap
+
+
+## Circumference budget for one body. The objective uses its own radius.
+func _engagement_budget(target_id: int) -> float:
+	return ENGAGEMENT_BUDGET_SCALE * maxf(_hostile_radius(target_id), 0.0)
+
+
+## Melee radii already committed to this target, excluding one choosing soldier.
+func _engagement_load(team: BattleUnit.Team, target_id: int, except_id: int) -> float:
+	if _attacker_cache_tick != tick_count:
+		_rebuild_attacker_counts()
+	var load := float(_attacker_load.get(Vector2i(int(team), target_id), 0.0))
+	if except_id >= 0 and except_id < units.size():
+		var excluded := units[except_id]
+		var share := _melee_capacity_radius(excluded)
+		if share > 0.0 and excluded.alive and excluded.team == team and excluded.target_id == target_id:
+			load -= share
+	return maxf(load, 0.0)
+
+
+func _engagement_room(unit: BattleUnit, target_id: int) -> float:
+	return _engagement_budget(target_id) - _engagement_load(unit.team, target_id, unit.id)
 
 
 func _significantly_closer(unit: BattleUnit, candidate_id: int, current_id: int) -> bool:

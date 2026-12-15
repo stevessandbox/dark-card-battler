@@ -37,6 +37,7 @@ func _run() -> void:
 	_test_formation_combat()
 	_test_line_engagement()
 	_test_engagement_doctrine()
+	_test_engagement_capacity()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -875,6 +876,165 @@ func _test_engagement_doctrine() -> void:
 	_check("encounters default to Disciplined and an explicit doctrine is kept", plain_fight.groups.size() == 1 and plain_fight.groups[0].doctrine == EngagementDoctrine.Kind.DISCIPLINED and opening_flexible)
 	_check("reinforcements inherit the encounter doctrine unless a wave sets its own", wave_flexible and wave_disciplined)
 	_check("counter-reserves use the encounter doctrine", reserve_flexible)
+
+
+func _test_engagement_capacity() -> void:
+	print("--- engagement capacity ---")
+	var body := 14.0
+	var scale := BattleSimulation.ENGAGEMENT_BUDGET_SCALE
+	var small_budget := scale * body
+	var large_radius := 52.0
+	var fillers := int(small_budget / body) + 1
+	var small_full: bool = float(fillers) * body > small_budget
+	var large_open: bool = float(fillers) * body < scale * large_radius
+	var more_on_large: bool = int(scale * large_radius / body) > int(small_budget / body)
+	var strike := _strike()
+	var foot := _unit(&"footman")
+	var sizes := BattleSimulation.new(BattleSetup.ARENA)
+	var chooser := sizes.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var small := _add_statue(sizes, Vector2(400.0, 280.0))
+	var large := _add_statue(sizes, Vector2(400.0, 320.0))
+	small.radius = body
+	large.radius = large_radius
+	for index in fillers:
+		var on_small := sizes.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(20.0, 20.0 + float(index) * 12.0))
+		on_small.radius = body
+		on_small.target_id = small.id
+		var on_large := sizes.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(40.0, 20.0 + float(index) * 12.0))
+		on_large.radius = body
+		on_large.target_id = large.id
+	var small_room: float = sizes._engagement_room(chooser, small.id)
+	var large_room: float = sizes._engagement_room(chooser, large.id)
+	var prefers_large: bool = sizes._prefers_engagement(chooser, large.id, 30.0, small.id, 30.0)
+	_check(
+		"a larger body keeps room after a small body is full of the same attackers",
+		more_on_large and small_full and large_open and small_room < 0.0 and large_room > 0.0 and prefers_large and large.id > small.id
+	)
+
+	var weight := BattleSimulation.new(BattleSetup.ARENA)
+	var picker := weight.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var light := _add_statue(weight, Vector2(400.0, 260.0))
+	var heavy := _add_statue(weight, Vector2(400.0, 340.0))
+	light.radius = body
+	heavy.radius = body
+	var grunt := weight.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(30.0, 40.0))
+	grunt.radius = body
+	grunt.target_id = light.id
+	var brute := weight.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(30.0, 80.0))
+	brute.radius = body * 2.0
+	brute.target_id = heavy.id
+	var light_load: float = weight._engagement_load(BattleUnit.Team.FRIENDLY, light.id, BattleUnit.NO_TARGET)
+	var heavy_load: float = weight._engagement_load(BattleUnit.Team.FRIENDLY, heavy.id, BattleUnit.NO_TARGET)
+	var prefers_light: bool = weight._prefers_engagement(picker, light.id, 20.0, heavy.id, 20.0)
+	_check(
+		"a larger attacker spends more melee room than a smaller one",
+		is_equal_approx(light_load, body) and is_equal_approx(heavy_load, body * 2.0) and prefers_light and heavy.id > light.id
+	)
+
+	var reserve := BattleSimulation.new(BattleSetup.ARENA)
+	var walker := reserve.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(80.0, 80.0))
+	var reserved := _add_statue(reserve, Vector2(700.0, 80.0))
+	var vacant := _add_statue(reserve, Vector2(700.0, 200.0))
+	reserved.radius = body
+	vacant.radius = body
+	walker.radius = body
+	walker.target_id = reserved.id
+	var bystander := reserve.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var reserved_load: float = reserve._engagement_load(BattleUnit.Team.FRIENDLY, reserved.id, BattleUnit.NO_TARGET)
+	var vacant_load: float = reserve._engagement_load(BattleUnit.Team.FRIENDLY, vacant.id, BattleUnit.NO_TARGET)
+	var prefers_vacant: bool = reserve._prefers_engagement(bystander, vacant.id, 40.0, reserved.id, 40.0)
+	_check(
+		"an attacker still out of reach reserves melee room",
+		walker.position.distance_to(reserved.position) > walker.attack_range + walker.radius + reserved.radius and is_equal_approx(reserved_load, body) and is_equal_approx(vacant_load, 0.0) and prefers_vacant
+	)
+
+	var crowd := _form_battle(&"line", 1, Vector2(400.0, 400.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var crowd_sim: BattleSimulation = crowd["sim"]
+	var crowd_group: FormationGroup = crowd["group"]
+	var soldier: BattleUnit = crowd_sim.units[crowd_group.member_ids[0]]
+	soldier.move_speed = 0.0
+	var packed := _add_statue(crowd_sim, soldier.position + Vector2(100.0, 0.0))
+	var spare := _add_statue(crowd_sim, soldier.position + Vector2(0.0, 100.0))
+	packed.attack = 0
+	spare.attack = 0
+	packed.radius = body
+	spare.radius = body
+	for index in fillers:
+		var claimed := crowd_sim.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(24.0, 24.0 + float(index) * 10.0))
+		claimed.move_speed = 0.0
+		claimed.radius = body
+		claimed.target_id = packed.id
+	soldier.target_id = packed.id
+	var would_leave: bool = crowd_sim._prefers_engagement(soldier, spare.id, 100.0, packed.id, 100.0)
+	var kept_assignment: bool = crowd_sim._retain_target(soldier, crowd_group, spare.id, BattleUnit.NO_TARGET)
+	var guard := 0
+	while posmod(crowd_sim.tick_count + 1, BattleSimulation.TARGET_REASSESS_TICKS) != posmod(soldier.id, BattleSimulation.TARGET_REASSESS_TICKS) and guard < BattleSimulation.TARGET_REASSESS_TICKS:
+		crowd_sim.tick()
+		guard += 1
+	crowd_sim.tick()
+	_check(
+		"a soldier keeps a full target when another body has more room",
+		would_leave and kept_assignment and soldier.target_id == packed.id and crowd_sim._engagement_room(soldier, packed.id) < 0.0
+	)
+
+	var overflow := _form_battle(&"line", 1, Vector2(480.0, 420.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var overflow_sim: BattleSimulation = overflow["sim"]
+	var overflow_group: FormationGroup = overflow["group"]
+	var late: BattleUnit = overflow_sim.units[overflow_group.member_ids[0]]
+	late.move_speed = 0.0
+	var only := _add_statue(overflow_sim, late.position + Vector2(100.0, 0.0))
+	only.attack = 0
+	only.radius = body
+	for index in fillers:
+		var ahead := overflow_sim.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(16.0, 16.0 + float(index) * 10.0))
+		ahead.move_speed = 0.0
+		ahead.radius = body
+		ahead.target_id = only.id
+	var before_room: float = overflow_sim._engagement_room(late, only.id)
+	overflow_sim.tick()
+	_check(
+		"a full target is still taken when it is the only candidate",
+		before_room < 0.0 and late.target_id == only.id
+	)
+
+	var shots := BattleSimulation.new(BattleSetup.ARENA)
+	var seeker := shots.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(180.0, 300.0))
+	var watched := _add_statue(shots, Vector2(420.0, 280.0))
+	var quiet := _add_statue(shots, Vector2(420.0, 340.0))
+	watched.radius = body
+	quiet.radius = body
+	var melee := shots.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(40.0, 40.0))
+	melee.radius = body
+	melee.target_id = watched.id
+	var archer := shots.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(60.0, 60.0))
+	archer.target_id = quiet.id
+	var archer_load: float = shots._engagement_load(BattleUnit.Team.FRIENDLY, quiet.id, BattleUnit.NO_TARGET)
+	var archer_count: int = shots._flexible_attackers(BattleUnit.Team.FRIENDLY, quiet.id, BattleUnit.NO_TARGET)
+	var prefers_quiet: bool = shots._prefers_engagement(seeker, quiet.id, 25.0, watched.id, 25.0)
+	_check(
+		"a ranged attacker does not spend melee room",
+		shots._is_ranged(archer) and is_equal_approx(archer_load, 0.0) and archer_count == 1 and prefers_quiet and quiet.id > watched.id
+	)
+
+	var tied := BattleSimulation.new(BattleSetup.ARENA)
+	var judge := tied.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var busy := _add_statue(tied, Vector2(460.0, 260.0))
+	var quieter := _add_statue(tied, Vector2(460.0, 360.0))
+	busy.radius = body
+	quieter.radius = body
+	for index in 2:
+		var marked := tied.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(12.0, 12.0 + float(index) * 16.0))
+		marked.radius = body
+		marked.target_id = busy.id
+	var single := tied.add_unit(foot, strike, BattleUnit.Team.FRIENDLY, Vector2(12.0, 80.0))
+	single.radius = body
+	single.target_id = quieter.id
+	var fewer_wins: bool = tied._prefers_engagement(judge, quieter.id, 22.0, busy.id, 22.0)
+	var nearer_full: bool = tied._prefers_engagement(judge, busy.id, 10.0, quieter.id, 50.0)
+	_check(
+		"equal radii keep the headcount order inside the margin and distance outside it",
+		fewer_wins and nearer_full and quieter.id > busy.id and tied._flexible_attackers(BattleUnit.Team.FRIENDLY, busy.id, BattleUnit.NO_TARGET) == 2
+	)
 
 
 func _test_formation_engagement() -> void:
