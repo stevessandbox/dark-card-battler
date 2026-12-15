@@ -53,6 +53,9 @@ const FRIENDLY_RING := Color(0.85, 0.93, 1.0)
 const SELECT_COLOR := Color(0.78, 0.9, 1.0, 0.95)
 const SELECT_GAP := 10.0
 const SELECT_WIDTH := 2.0
+## Downward mark above a soldier the player has ordered someone to attack.
+## Crimson, and above the body, so it is not the selection ring or the Move cross.
+const COMMAND_COLOR := Color(0.93, 0.22, 0.18, 0.95)
 const ENEMY_RING := Color(0.3, 0.08, 0.08)
 ## Team halo drawn just outside the body, so the same unit type (for example a
 ## Goblin) is easy to tell apart on the two sides.
@@ -74,6 +77,7 @@ var projection: BattlefieldProjection = BattlefieldProjection.new()
 
 var _unit: BattleUnit
 var _soldier_selected := false
+var _command_target := false
 var _jolt_remaining := 0.0
 var _recoil_direction := Vector2.ZERO
 var _dodge_active := false
@@ -170,6 +174,18 @@ func set_soldier_selected(selected: bool) -> void:
 	if _soldier_selected == selected:
 		return
 	_soldier_selected = selected
+	queue_redraw()
+
+
+func command_target() -> bool:
+	return _command_target
+
+
+## Presentation only. Cleared when that Attack order is gone or the soldier is not a living hostile.
+func set_command_target(marked: bool) -> void:
+	if _command_target == marked:
+		return
+	_command_target = marked
 	queue_redraw()
 
 
@@ -676,6 +692,10 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, _unit.radius + 8.0, 0.0, TAU, 40, Color(0.95, 0.84, 0.45, 0.9), 2.5, true)
 	if _soldier_selected and _unit.alive:
 		draw_arc(Vector2.ZERO, _unit.radius + SELECT_GAP, 0.0, TAU, 32, SELECT_COLOR, SELECT_WIDTH, true)
+	if _command_target and _unit.alive:
+		var tip := Vector2(0.0, -body_crown() - 10.0)
+		draw_line(tip + Vector2(-8.0, -11.0), tip, COMMAND_COLOR, 2.5)
+		draw_line(tip + Vector2(8.0, -11.0), tip, COMMAND_COLOR, 2.5)
 	if _sprite != null:
 		_sprite.queue_status()
 		return

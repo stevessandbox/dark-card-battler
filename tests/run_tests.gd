@@ -48,6 +48,7 @@ func _run() -> void:
 	_test_unit_overrides()
 	await _test_battle_selection()
 	await _test_move_commands()
+	await _test_attack_commands()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -4895,6 +4896,16 @@ func _test_melee_lunge() -> void:
 		"MeleeLunge peaks at the contact frame and returns, and the Hobgoblin lunge is unchanged",
 		sheet != null and is_equal_approx(sheet.melee_lunge_distance, 16.0) and is_equal_approx(sheet.melee_lunge_extend, 0.12) and is_equal_approx(sheet.melee_lunge_recover, 0.18) and sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and knight_sheet != null and is_equal_approx(knight_sheet.melee_lunge_distance, 12.0) and is_equal_approx(knight_sheet.melee_lunge_extend, 0.18) and is_equal_approx(knight_sheet.melee_lunge_recover, 0.24) and knight_sheet.melee_lunge_ease == MeleeLunge.Ease.SMOOTH and bucket_sheet.melee_lunge_distance == 0.0 and is_equal_approx(contact, 7.0 / 13.0) and peak.distance_to(reach) < 0.01 and home.length() < 0.01 and windup.length() < reach.length() * 0.2 and windup.length() > 1.0 and down.y > 15.0 and absf(down.x) < 0.01 and absf(slant.x) > 8.0 and slant.y > 8.0 and crowded.length() > 0.5 and crowded.length() < 2.5
 	)
+	var justiciar_sheet := UnitBattleSprite.presentation_for(&"justiciar")
+	var justiciar_open := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(600.0, 400.0), 14.0, 14.0, justiciar_sheet.melee_lunge_distance, flat)
+	var justiciar_crowded := MeleeLunge.displacement(Vector2(400.0, 400.0), Vector2(430.0, 400.0), 14.0, 14.0, justiciar_sheet.melee_lunge_distance, flat)
+	var justiciar_contact := UnitBattleSprite.attack_contact_seconds(&"justiciar")
+	var justiciar_peak := MeleeLunge.sample(justiciar_contact, justiciar_contact, justiciar_sheet.melee_lunge_extend, justiciar_sheet.melee_lunge_recover, justiciar_open, MeleeLunge.Ease.SMOOTH)
+	var justiciar_home := MeleeLunge.sample(justiciar_contact + justiciar_sheet.melee_lunge_recover, justiciar_contact, justiciar_sheet.melee_lunge_extend, justiciar_sheet.melee_lunge_recover, justiciar_open, MeleeLunge.Ease.SMOOTH)
+	_check(
+		"the Justiciar lunge reaches 12px and still stops short of the target",
+		justiciar_sheet != null and is_equal_approx(justiciar_sheet.melee_lunge_distance, 12.0) and is_equal_approx(justiciar_sheet.melee_lunge_extend, 0.16) and is_equal_approx(justiciar_sheet.melee_lunge_recover, 0.22) and justiciar_open.length() > 11.5 and justiciar_open.length() < 12.5 and justiciar_crowded.length() > 0.5 and justiciar_crowded.length() < 2.5 and justiciar_peak.distance_to(justiciar_open) < 0.01 and justiciar_home.length() < 0.01
+	)
 
 	var sim := BattleSimulation.new(BattleSetup.ARENA)
 	var hob := sim.add_unit(_unit(&"hobgoblin"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(360.0, 420.0))
@@ -6670,12 +6681,12 @@ func _test_move_commands() -> void:
 	)
 	_right_click(view, view.screen_from_logical(enemy.position, screen_size))
 	_check(
-		"a right-click on an enemy does not order a move",
-		input_sim.effective_order(mover.id).kind == BattleOrder.Kind.NONE and not view.move_marker_active() and view.selected_soldier_ids()[0] == mover.id
+		"a right-click on an enemy orders an attack and not a move",
+		input_sim.effective_order(mover.id).kind == BattleOrder.Kind.ATTACK and input_sim.effective_order(mover.id).target_id == enemy.id and not view.move_marker_active() and view.selected_soldier_ids()[0] == mover.id
 	)
 	view.apply_soldier_click(Vector2(40.0, 40.0), false, false)
 	_right_click(view, view.screen_from_logical(ground, screen_size))
-	_check("a right-click with nothing selected does nothing", input_sim.effective_order(mover.id).kind == BattleOrder.Kind.NONE and not view.move_marker_active() and view.selected_soldier_ids().is_empty())
+	_check("a right-click with nothing selected does nothing", input_sim.effective_order(mover.id).kind == BattleOrder.Kind.ATTACK and input_sim.effective_order(mover.id).target_id == enemy.id and not view.move_marker_active() and view.selected_soldier_ids().is_empty())
 	view.apply_soldier_click(mover.position, false, false)
 	var aimed: Vector2 = view.screen_from_logical(ground, screen_size)
 	_right_click(view, aimed)
@@ -6707,6 +6718,267 @@ func _test_move_commands() -> void:
 	_check(
 		"a right-click on a control does not order a move",
 		over_ui and input_sim.effective_order(mover.id).destination.distance_to(before_ui) < 0.01 and input_sim.effective_order(mover.id).kind == BattleOrder.Kind.MOVE
+	)
+	host.queue_free()
+
+
+func _test_attack_commands() -> void:
+	print("--- attack commands ---")
+	var host := SubViewport.new()
+	host.size = Vector2i(1280, 720)
+	host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(host)
+	var view = load("res://scenes/battle/battle_view.tscn").instantiate()
+	host.add_child(view)
+
+	var alone := BattleSimulation.new(BattleSetup.ARENA)
+	var soldier := alone.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var spare := alone.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 520.0))
+	var bystander := alone.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(460.0, 400.0))
+	var foe := _add_statue(alone, Vector2(620.0, 400.0))
+	var other := _add_statue(alone, Vector2(860.0, 240.0))
+	foe.attack = 0
+	other.attack = 0
+	view.begin_simulation(alone)
+	view.apply_soldier_click(soldier.position, false, false)
+	var issued: bool = view.issue_attack(foe.id)
+	_check(
+		"a selected soldier is ordered to attack that enemy",
+		issued and alone.effective_order(soldier.id).kind == BattleOrder.Kind.ATTACK and alone.effective_order(soldier.id).target_id == foe.id and soldier.order_override.target_id == foe.id and view.attack_mark_on(foe.id) and not view.attack_mark_on(other.id) and not view.move_marker_active() and _same_ids(view.selected_soldier_ids(), [soldier.id]) and spare.order_override == null and bystander.order_override == null
+	)
+	var from_here: Vector2 = soldier.position
+	_tick_for(alone, 0.8)
+	_check(
+		"that soldier walks toward the enemy and does not pick someone else",
+		soldier.target_id == foe.id and soldier.position.distance_to(foe.position) < from_here.distance_to(foe.position) - 20.0 and other.health == other.max_health and spare.order_override == null
+	)
+	foe.position = Vector2(760.0, 360.0)
+	var before_follow: Vector2 = soldier.position
+	_tick_for(alone, 0.6)
+	_check(
+		"an attack order follows the enemy's current position",
+		soldier.target_id == foe.id and soldier.position.distance_to(foe.position) < before_follow.distance_to(foe.position) - 15.0 and alone.effective_order(soldier.id).target_id == foe.id
+	)
+	view.issue_attack(other.id)
+	_check(
+		"a later attack replaces the target and keeps the selection",
+		soldier.order_override.target_id == other.id and view.attack_mark_on(other.id) and not view.attack_mark_on(foe.id) and _same_ids(view.selected_soldier_ids(), [soldier.id])
+	)
+	var ground := Vector2(420.0, 300.0)
+	view.issue_ground_move(ground)
+	_check(
+		"a move replaces that attack",
+		soldier.order_override.kind == BattleOrder.Kind.MOVE and soldier.order_override.destination.distance_to(ground) < 0.01 and view.move_marker_active() and not view.attack_mark_on(other.id) and not view.attack_mark_on(foe.id)
+	)
+	view.issue_attack(foe.id)
+	_check(
+		"an attack replaces that move",
+		soldier.order_override.kind == BattleOrder.Kind.ATTACK and soldier.order_override.target_id == foe.id and view.attack_mark_on(foe.id) and not view.move_marker_active()
+	)
+	view.apply_soldier_click(spare.position, true, false)
+	view.issue_attack(other.id)
+	_check(
+		"two individually selected soldiers share that attack, and the other soldier does not",
+		soldier.order_override.target_id == other.id and spare.order_override.target_id == other.id and bystander.order_override == null and view.selected_soldier_ids().size() == 2 and view.attack_mark_on(other.id)
+	)
+	other.alive = false
+	other.health = 0
+	_tick_for(alone, 0.4)
+	view._process(0.0)
+	_check(
+		"a dead target stays on the order and is not replaced",
+		soldier.order_override.kind == BattleOrder.Kind.ATTACK and soldier.order_override.target_id == other.id and soldier.target_id == BattleUnit.NO_TARGET and spare.target_id == BattleUnit.NO_TARGET and soldier.target_id != foe.id and not view.attack_mark_on(other.id) and not view.attack_mark_on(foe.id) and foe.alive
+	)
+
+	var loose := BattleSimulation.new(BattleSetup.ARENA)
+	var loner := loose.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(280.0, 300.0))
+	var loner_foe := _add_statue(loose, Vector2(560.0, 300.0))
+	var loner_keep := _add_statue(loose, Vector2(1100.0, 80.0))
+	loner_foe.attack = 0
+	loner_keep.attack = 0
+	view.begin_simulation(loose)
+	view.apply_soldier_click(loner.position, false, false)
+	view.issue_attack(loner_foe.id)
+	var loner_at: Vector2 = loner.position
+	_tick_for(loose, 0.7)
+	_check(
+		"an ungrouped soldier attacks only the named enemy",
+		loner.group_id == BattleUnit.NO_GROUP and loner.order_override.target_id == loner_foe.id and loner.target_id == loner_foe.id and loner.position.distance_to(loner_foe.position) < loner_at.distance_to(loner_foe.position) - 15.0 and loner_keep.health == loner_keep.max_health
+	)
+	loose.begin_displacement(loner, Vector2.DOWN, 48.0)
+	var shoved_at: float = loner.position.y
+	_tick_for(loose, 0.16)
+	_check(
+		"knockback still moves a soldier who is under an attack order",
+		loner.position.y > shoved_at + 8.0 and loner.order_override.kind == BattleOrder.Kind.ATTACK and loner.order_override.target_id == loner_foe.id
+	)
+
+	var swing := BattleSimulation.new(BattleSetup.ARENA)
+	var swinger := swing.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 400.0))
+	var primary := _add_statue(swing, swinger.position + Vector2(swinger.radius + 14.0 + swinger.attack_range + 80.0, 0.0))
+	var neighbour := _add_statue(swing, swinger.position + Vector2(0.0, swinger.radius + 14.0 + 6.0))
+	var swing_keep := _add_statue(swing, Vector2(1100.0, 80.0))
+	primary.attack = 0
+	neighbour.attack = 0
+	swing_keep.attack = 0
+	view.begin_simulation(swing)
+	view.apply_soldier_click(swinger.position, false, false)
+	view.issue_attack(primary.id)
+	swinger.target_id = primary.id
+	_check(
+		"an attack order still allows an opportunistic swing at someone already in reach",
+		swing._opportunistic_melee(swinger) and swinger.target_id == primary.id and swinger.order_override.target_id == primary.id
+	)
+
+	var ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := ranged.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(220.0, 400.0))
+	var near_body := _add_statue(ranged, Vector2(340.0, 400.0))
+	var far_body := _add_statue(ranged, Vector2(820.0, 400.0))
+	var ranged_keep := _add_statue(ranged, Vector2(1100.0, 80.0))
+	near_body.attack = 0
+	far_body.attack = 0
+	ranged_keep.attack = 0
+	view.begin_simulation(ranged)
+	view.apply_soldier_click(shooter.position, false, false)
+	view.issue_attack(far_body.id)
+	_tick_for(ranged, 0.5)
+	_check(
+		"a ranged attack order shoots the named enemy and not the nearer one",
+		shooter.order_override.target_id == far_body.id and shooter.target_id == far_body.id and near_body.health == near_body.max_health
+	)
+
+	var formed: Dictionary = _form_battle(&"line", 4, Vector2(280.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var formed_sim: BattleSimulation = formed["sim"]
+	var formed_group: FormationGroup = formed["group"]
+	var quarry := _add_statue(formed_sim, Vector2(760.0, 400.0))
+	var formed_keep := _add_statue(formed_sim, Vector2(1100.0, 80.0))
+	quarry.attack = 0
+	formed_keep.attack = 0
+	var held: BattleUnit = formed_sim.units[formed_group.member_ids[0]]
+	formed_sim.set_unit_order(held.id, BattleOrder.Kind.MOVE, Vector2(280.0, 80.0))
+	view.begin_simulation(formed_sim)
+	view.apply_soldier_click(formed_sim.units[formed_group.member_ids[1]].position, false, true)
+	var anchor_at: Vector2 = formed_group.anchor
+	view.issue_attack(quarry.id)
+	var body_order := formed_sim.formation_order(formed_group.id)
+	_check(
+		"a complete disciplined selection attacks as a formation and leaves an existing override",
+		body_order.kind == BattleOrder.Kind.ATTACK and body_order.target_id == quarry.id and held.order_override.kind == BattleOrder.Kind.MOVE and view.attack_mark_on(quarry.id) and _same_ids(view.selected_soldier_ids(), formed_group.member_ids)
+	)
+	_tick_for(formed_sim, 1.0)
+	var followed := 0.0
+	var followed_count := 0
+	for body_id in formed_group.member_ids:
+		if int(body_id) == held.id:
+			continue
+		var marched: BattleUnit = formed_sim.units[body_id]
+		followed += marched.position.distance_to(formed_group.slot_position(marched.home_offset))
+		followed_count += 1
+	_check(
+		"the formation anchor advances on that enemy and the soldiers keep their slots",
+		formed_group.anchor.x > anchor_at.x + 20.0 and followed / float(followed_count) < 28.0 and held.order_override.kind == BattleOrder.Kind.MOVE and formed_sim.formation_order(formed_group.id).target_id == quarry.id
+	)
+
+	var partial: Dictionary = _form_battle(&"line", 4, Vector2(280.0, 460.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var partial_sim: BattleSimulation = partial["sim"]
+	var partial_group: FormationGroup = partial["group"]
+	var partial_foe := _add_statue(partial_sim, Vector2(640.0, 460.0))
+	var partial_keep := _add_statue(partial_sim, Vector2(1100.0, 80.0))
+	partial_foe.attack = 0
+	partial_keep.attack = 0
+	var walker: BattleUnit = partial_sim.units[partial_group.member_ids[0]]
+	var partner: BattleUnit = partial_sim.units[partial_group.member_ids[1]]
+	var stayed: BattleUnit = partial_sim.units[partial_group.member_ids[2]]
+	view.begin_simulation(partial_sim)
+	view.apply_soldier_click(walker.position, false, false)
+	view.apply_soldier_click(partner.position, true, false)
+	var partial_anchor: Vector2 = partial_group.anchor
+	var walker_at: Vector2 = walker.position
+	view.issue_attack(partial_foe.id)
+	_tick_for(partial_sim, 0.8)
+	_check(
+		"a partial disciplined selection orders only those soldiers and leaves the anchor",
+		walker.order_override.target_id == partial_foe.id and partner.order_override.target_id == partial_foe.id and stayed.order_override == null and partial_sim.formation_order(partial_group.id).kind == BattleOrder.Kind.NONE and partial_group.anchor.distance_to(partial_anchor) < 2.0 and walker.position.distance_to(partial_foe.position) < walker_at.distance_to(partial_foe.position) - 15.0 and walker.target_id == partial_foe.id and stayed.position.distance_to(partial_group.slot_position(stayed.home_offset)) < 16.0
+	)
+
+	var flex: Dictionary = _form_battle(&"line", 3, Vector2(260.0, 220.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_sim: BattleSimulation = flex["sim"]
+	var flex_group: FormationGroup = flex["group"]
+	var flex_far := _add_statue(flex_sim, Vector2(780.0, 220.0))
+	var flex_near := _add_statue(flex_sim, Vector2(340.0, 220.0))
+	var flex_keep := _add_statue(flex_sim, Vector2(1100.0, 80.0))
+	flex_far.attack = 0
+	flex_near.attack = 0
+	flex_keep.attack = 0
+	var flex_one: BattleUnit = flex_sim.units[flex_group.member_ids[0]]
+	view.begin_simulation(flex_sim)
+	view.apply_soldier_click(flex_one.position, false, true)
+	view.issue_attack(flex_far.id)
+	var flex_orders := true
+	for flex_id in flex_group.member_ids:
+		var flex_member: BattleUnit = flex_sim.units[flex_id]
+		if flex_member.order_override == null or flex_member.order_override.target_id != flex_far.id:
+			flex_orders = false
+	_check(
+		"a selected flexible formation gets individual attacks and no formation order",
+		flex_orders and flex_sim.formation_order(flex_group.id).kind == BattleOrder.Kind.NONE and flex_group.doctrine == EngagementDoctrine.Kind.FLEXIBLE and view.attack_mark_on(flex_far.id)
+	)
+	for flex_id in flex_group.member_ids:
+		flex_sim.clear_unit_order(int(flex_id))
+	view.apply_soldier_click(flex_one.position, false, false)
+	view.issue_attack(flex_far.id)
+	var flex_at: Vector2 = flex_one.position
+	_tick_for(flex_sim, 0.7)
+	var others_clear := true
+	for flex_id in flex_group.member_ids:
+		if int(flex_id) == flex_one.id:
+			continue
+		if flex_sim.units[flex_id].order_override != null:
+			others_clear = false
+	_check(
+		"one flexible soldier pursues the named enemy and the rest keep their own orders",
+		flex_one.order_override.target_id == flex_far.id and flex_one.target_id == flex_far.id and flex_one.position.distance_to(flex_far.position) < flex_at.distance_to(flex_far.position) - 15.0 and others_clear and flex_sim.formation_order(flex_group.id).kind == BattleOrder.Kind.NONE
+	)
+
+	var input_sim := BattleSimulation.new(BattleSetup.ARENA)
+	var mover := input_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 420.0))
+	var friend := input_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	var enemy := input_sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(760.0, 420.0))
+	var input_keep := _add_statue(input_sim, Vector2(1100.0, 80.0))
+	enemy.attack = 0
+	input_keep.attack = 0
+	view.begin_simulation(input_sim)
+	view.apply_soldier_click(mover.position, false, false)
+	var aimed: Vector2 = view.screen_from_logical(enemy.position)
+	_right_click(view, aimed)
+	_check(
+		"a right-click on an enemy orders that enemy",
+		input_sim.effective_order(mover.id).kind == BattleOrder.Kind.ATTACK and input_sim.effective_order(mover.id).target_id == enemy.id and view.attack_mark_on(enemy.id) and view.selected_soldier_ids().size() == 1
+	)
+	var friend_screen: Vector2 = view.screen_from_logical(friend.position)
+	_right_click(view, friend_screen)
+	_check(
+		"a right-click on a friendly soldier does not attack him",
+		input_sim.effective_order(mover.id).target_id == enemy.id and friend.order_override == null and not view.attack_mark_on(friend.id)
+	)
+	view.apply_soldier_click(Vector2(80.0, 80.0), false, false)
+	_right_click(view, aimed)
+	_check(
+		"a right-click with nothing selected does not attack",
+		view.selected_soldier_ids().is_empty() and input_sim.effective_order(mover.id).target_id == enemy.id
+	)
+	view.apply_soldier_click(mover.position, false, false)
+	view.set_view_zoom(1.6)
+	_right_drag(view, Vector2(480.0, 320.0), Vector2(528.0, 320.0))
+	_check(
+		"a right-button drag does not order an attack",
+		input_sim.effective_order(mover.id).target_id == enemy.id and view.selected_soldier_ids().size() == 1
+	)
+	var open: Vector2 = view.screen_from_logical(Vector2(460.0, 300.0))
+	_right_click(view, open)
+	_check(
+		"a right-click on empty ground still orders a move",
+		input_sim.effective_order(mover.id).kind == BattleOrder.Kind.MOVE and view.move_marker_active() and not view.attack_mark_on(enemy.id)
 	)
 	host.queue_free()
 

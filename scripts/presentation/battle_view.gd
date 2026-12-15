@@ -566,7 +566,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 				_panning = false
 				_right_dragged = false
 				if not dragged and not _pointer_over_ui():
-					_command_move_at_screen(button.position)
+					_command_at_screen(button.position)
 				return true
 			return false
 	if event is InputEventMouseMotion and (_panning or _right_down):
@@ -586,6 +586,7 @@ func _process(delta: float) -> void:
 		_refresh_development_range()
 	advance_battle(delta)
 	_present_move_marker(delta)
+	_sync_attack_marks()
 	var motion := combat_delta(delta)
 	_present_ballista_shots(motion)
 	_present_flight_shots(motion)
@@ -1337,14 +1338,19 @@ func move_marker_at() -> Vector2:
 	return _move_mark
 
 
-## Right-click on empty ground. A soldier under the pointer is not a destination.
-func _command_move_at_screen(screen: Vector2) -> void:
+## Right-click. A living enemy is an Attack. Empty ground is a Move.
+## A friendly soldier is neither.
+func _command_at_screen(screen: Vector2) -> void:
 	if _simulation == null or not _started or not battle_is_ongoing():
 		return
 	if _pointer_over_ui():
 		return
 	var logical := logical_from_screen(screen, get_viewport_rect().size)
-	if _soldier_at(logical) >= 0:
+	var unit_id := _soldier_at(logical)
+	if unit_id >= 0:
+		var unit := _simulation.get_unit(unit_id)
+		if unit != null and unit.alive and unit.team != BattleUnit.Team.FRIENDLY:
+			issue_attack(unit_id)
 		return
 	issue_ground_move(logical)
 
@@ -1401,6 +1407,7 @@ func issue_ground_move(logical: Vector2) -> bool:
 			watch.append({"formation": false, "unit_id": unit_id, "at": logical})
 	if not wrote:
 		return false
+	_sync_attack_marks()
 	_move_mark = logical
 	_move_mark_on = true
 	_move_mark_age = 0.0
@@ -1409,6 +1416,83 @@ func issue_ground_move(logical: Vector2) -> bool:
 	_move_watch = watch
 	queue_redraw()
 	return true
+
+
+## Orders the current selection to Attack that enemy. A complete Disciplined
+## formation gets one formation order. Everyone else gets an individual override.
+## Flexible groups are not given a formation order. The selection stays.
+func issue_attack(target_id: int) -> bool:
+	if _simulation == null or not _started or not battle_is_ongoing():
+		return false
+	_selection.retain_valid(_simulation.units)
+	if _selection.is_empty():
+		return false
+	var target := _simulation.get_unit(target_id)
+	if target == null or not target.alive or target.team == BattleUnit.Team.FRIENDLY:
+		return false
+	var grouped := {}
+	var loose: Array[int] = []
+	for unit_id in _selection.ids():
+		var unit := _simulation.get_unit(unit_id)
+		if unit == null or not unit.alive or unit.team != BattleUnit.Team.FRIENDLY:
+			continue
+		if unit.group_id < 0 or unit.group_id >= _simulation.groups.size():
+			loose.append(unit.id)
+			continue
+		if not grouped.has(unit.group_id):
+			grouped[unit.group_id] = []
+		var bucket: Array = grouped[unit.group_id]
+		bucket.append(unit.id)
+	var wrote := false
+	for key in grouped.keys():
+		var group_id := int(key)
+		var chosen: Array = grouped[key]
+		var group: FormationGroup = _simulation.groups[group_id]
+		if _formation_moves_as_body(group, chosen):
+			if _simulation.set_formation_order(group_id, BattleOrder.Kind.ATTACK, Vector2.ZERO, target.id):
+				wrote = true
+			continue
+		for member_id in chosen:
+			if _simulation.set_unit_order(int(member_id), BattleOrder.Kind.ATTACK, Vector2.ZERO, target.id):
+				wrote = true
+	for unit_id in loose:
+		if _simulation.set_unit_order(unit_id, BattleOrder.Kind.ATTACK, Vector2.ZERO, target.id):
+			wrote = true
+	if not wrote:
+		return false
+	_move_mark_on = false
+	_move_watch = []
+	_sync_attack_marks()
+	queue_redraw()
+	return true
+
+
+func attack_mark_on(unit_id: int) -> bool:
+	if unit_id < 0 or unit_id >= _views.size():
+		return false
+	var view := _views[unit_id]
+	return view != null and view.command_target()
+
+
+## Marks each living hostile the current selection is ordered to Attack.
+func _sync_attack_marks() -> void:
+	var marked := {}
+	if _simulation != null and battle_is_ongoing():
+		for unit_id in _selection.ids():
+			var soldier := _simulation.get_unit(unit_id)
+			if soldier == null or not soldier.alive:
+				continue
+			var order := _simulation.effective_order(unit_id)
+			if order.kind != BattleOrder.Kind.ATTACK:
+				continue
+			var target := _simulation.get_unit(order.target_id)
+			if target == null or not target.alive or target.team == soldier.team:
+				continue
+			marked[target.id] = true
+	for view in _views:
+		if view == null:
+			continue
+		view.set_command_target(marked.has(view.battle_unit_id()))
 
 
 ## Every living friendly member is in this selection, and the group is Disciplined.
@@ -1603,6 +1687,7 @@ func _sync_selection_visuals() -> void:
 		if view == null:
 			continue
 		view.set_soldier_selected(_selection.has_id(view.battle_unit_id()))
+	_sync_attack_marks()
 
 
 func _finish_soldier_click(click: InputEventMouseButton) -> void:
