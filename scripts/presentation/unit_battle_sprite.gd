@@ -17,6 +17,10 @@ var _shown_alpha := 1.0
 var _marks: Node2D
 var _last_logical := Vector2.ZERO
 var _has_sample := false
+## Playback before the battle speed is applied. 1 is the authored clip rate.
+var _base_rate := 1.0
+## 1 outside a battle. 0 while the simulation is paused.
+var _time_scale := 1.0
 signal attack_released
 
 var _attacking := false
@@ -334,20 +338,59 @@ func bind(view: UnitView) -> void:
 		_play_clip(&"idle")
 
 
-func sync(unit: BattleUnit, delta: float) -> void:
-	var travel := Vector2.ZERO
-	var speed := 0.0
-	if _has_sample and delta > 0.0:
-		travel = unit.position - _last_logical
-		speed = travel.length() / delta
-	_last_logical = unit.position
-	_has_sample = true
-	_last_speed = speed
-	_last_travel = travel
+func set_time_scale(value: float) -> void:
+	_time_scale = value
+	speed_scale = _base_rate * _time_scale
+
+
+## Authored rate, then the battle speed. Pausing stores the rate and stops the clip.
+func _set_rate(rate: float) -> void:
+	_base_rate = rate
+	speed_scale = _base_rate * _time_scale
+
+
+func _live_time_scale() -> float:
+	var battle := BattleHost.find(self)
+	if battle == null:
+		return _time_scale
+	if battle.simulation_paused():
+		return 0.0
+	if battle.simulation_steps() < 0:
+		return 1.0
+	return battle.simulation_speed()
+
+
+func _notification(what: int) -> void:
+	if what != NOTIFICATION_INTERNAL_PROCESS:
+		return
+	_time_scale = _live_time_scale()
+	speed_scale = _base_rate * _time_scale
+
+
+## delta advances presentation timers such as the charge recovery.
+## hold_movement keeps the last gait when this frame contained no simulation tick.
+## stepped_ticks is the number of 1/60 steps just run. Negative keeps the old frame-delta sample.
+func sync(unit: BattleUnit, delta: float, hold_movement: bool = false, stepped_ticks: int = -1) -> void:
+	var travel := _last_travel
+	var speed := _last_speed
+	var measure := not (hold_movement and _has_sample)
+	if measure:
+		var sample := delta
+		if stepped_ticks > 0:
+			sample = float(stepped_ticks) * BattleSimulation.TICK_SECONDS
+		travel = Vector2.ZERO
+		speed = 0.0
+		if _has_sample and sample > 0.0:
+			travel = unit.position - _last_logical
+			speed = travel.length() / sample
+		_last_logical = unit.position
+		_has_sample = true
+		_last_speed = speed
+		_last_travel = travel
 	if _stunned and not _dying:
 		_apply_facing(unit.facing)
 		if animation != &"stunned" or not is_playing():
-			speed_scale = 1.0
+			_set_rate(1.0)
 			_play_clip(&"stunned")
 		return
 	if _charge_recover > 0.0:
@@ -455,12 +498,12 @@ func play_strike(clip_name: StringName = &"attack") -> void:
 	_attacking = true
 	_release_sent = false
 	_strike_clip = clip_name
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_charge_strike_rate = -1.0
 	if clip_name == &"charge":
 		var charge_rate := _charge_playback_scale(&"charge", _shown_charge_pace, false)
 		if charge_rate >= 0.0:
-			speed_scale = charge_rate
+			_set_rate(charge_rate)
 			if _shown_charge_pace > 0.0:
 				_charge_strike_rate = charge_rate
 		_align_charge_strike_to_gallop()
@@ -473,7 +516,7 @@ func play_invocation() -> void:
 		return
 	_hitting = false
 	_invoking = true
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_play_clip(&"invocation")
 
 
@@ -483,18 +526,18 @@ func play_testament() -> void:
 	_hitting = false
 	_attacking = false
 	_invoking = false
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_play_clip(&"last_testament")
 
 
 func play_channel() -> void:
 	if _dying or presentation == null or not sprite_frames.has_animation(&"channel"):
 		return
+	_set_rate(1.0)
 	if animation == &"channel":
 		return
 	_hitting = false
 	_invoking = false
-	speed_scale = 1.0
 	_play_clip(&"channel")
 
 
@@ -506,7 +549,7 @@ func play_stunned() -> void:
 	_hitting = false
 	_attacking = false
 	_invoking = false
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_play_clip(&"stunned")
 
 
@@ -515,7 +558,7 @@ func play_hit() -> void:
 		return
 	cancel_strike()
 	_hitting = true
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_play_clip(&"hit")
 
 
@@ -576,7 +619,7 @@ func play_death() -> void:
 	_clear_melee_lunge()
 	if presentation == null or not sprite_frames.has_animation(&"death"):
 		return
-	speed_scale = 1.0
+	_set_rate(1.0)
 	_play_clip(&"death")
 
 
@@ -632,7 +675,7 @@ func _sync_scumbucket_hop(unit: BattleUnit) -> bool:
 	if animation != &"walk":
 		_play_clip(&"walk")
 	frame = ScumbucketHop.frame_index(unit.hop_elapsed)
-	speed_scale = 0.0
+	_set_rate(0.0)
 	pause()
 	return true
 
@@ -654,12 +697,12 @@ func _sync_locomotion(speed: float, travel: Vector2) -> void:
 		var rate := speed / _clip_reference(gait)
 		if backing:
 			rate = -maxf(absf(rate), RETREAT_MIN_PLAYBACK)
-		speed_scale = rate
+		_set_rate(rate)
 	elif sprite_frames.has_animation(&"idle"):
 		_gait = &"walk"
 		if not _is_playing_clip(&"idle"):
 			_play_clip(&"idle")
-		speed_scale = 1.0
+		_set_rate(1.0)
 
 
 ## The charge run plays frames 1–6 once, then frames 7–12 until the lance
@@ -681,9 +724,9 @@ func _play_charge_run(speed: float) -> bool:
 	var on_intro := animation == &"charge_run_intro"
 	var locked := _charge_playback_scale(&"charge_run", _shown_charge_pace, on_intro)
 	if locked >= 0.0:
-		speed_scale = locked
+		_set_rate(locked)
 	else:
-		speed_scale = maxf(speed / _clip_reference(&"charge_run"), 0.0)
+		_set_rate(maxf(speed / _clip_reference(&"charge_run"), 0.0))
 	return true
 
 
@@ -753,7 +796,7 @@ func _apply_charge_strike_rate(pace: float) -> void:
 	elif _charge_strike_rate >= 0.0:
 		rate = _charge_strike_rate
 	if rate >= 0.0:
-		speed_scale = rate
+		_set_rate(rate)
 
 
 ## Ordinary movement uses the walk cycle. The Warden's walk cycle is her trot.
@@ -808,7 +851,7 @@ func _play_stationary_intro() -> void:
 		_play_clip(&"charge_run")
 	var locked := _charge_playback_scale(&"charge_run", 0.0, true)
 	if locked >= 0.0:
-		speed_scale = locked
+		_set_rate(locked)
 
 
 ## The simulation finishes whatever trot step is on screen. Record that step

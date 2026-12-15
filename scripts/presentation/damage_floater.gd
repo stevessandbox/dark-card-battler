@@ -153,9 +153,13 @@ func dodge_flags() -> Array[bool]:
 func _process(delta: float) -> void:
 	if _active.is_empty():
 		return
+	var motion := delta
+	var battle := BattleHost.find(self)
+	if battle != null:
+		motion = battle.combat_delta(delta)
 	var changed := false
 	for index in range(_active.size() - 1, -1, -1):
-		var age := float(_active[index]["age"]) + delta
+		var age := float(_active[index]["age"]) + motion
 		_active[index]["age"] = age
 		changed = true
 		if age >= DURATION:

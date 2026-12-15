@@ -563,46 +563,67 @@ func play_death() -> void:
 		_sprite.play_death()
 
 
+## Simulation time for this frame. Real frame time when this soldier is not on a battlefield.
+func _combat_motion(frame_delta: float) -> float:
+	var battle := BattleHost.find(self)
+	if battle == null:
+		return frame_delta
+	return battle.combat_delta(frame_delta)
+
+
 func _process(delta: float) -> void:
 	if _unit == null:
 		return
+	var motion := _combat_motion(delta)
 
 	var needs_redraw := false
 
 	if _jolt_remaining > 0.0:
-		_jolt_remaining = maxf(0.0, _jolt_remaining - delta)
+		_jolt_remaining = maxf(0.0, _jolt_remaining - motion)
 		needs_redraw = true
 	if _dodge_active:
-		_dodge_time += delta
+		_dodge_time += motion
 		if _dodge_time >= DODGE_OUT + DODGE_BACK:
 			_dodge_active = false
 			_dodge_time = 0.0
 		needs_redraw = true
 	if _ritual_flash > 0.0:
-		_ritual_flash = maxf(0.0, _ritual_flash - delta)
+		_ritual_flash = maxf(0.0, _ritual_flash - motion)
 
 	if _death_progress >= 0.0 and _death_progress < 1.0 and not _holds_death_frame():
-		_death_progress = minf(1.0, _death_progress + delta / DEATH_DURATION)
+		_death_progress = minf(1.0, _death_progress + motion / DEATH_DURATION)
 		needs_redraw = true
 
 	position = projection.project(_unit.position)
-	_sync_status_icons(delta)
-	_sync_blind_indicator(delta)
-	_sync_status_marks(delta)
-	_sync_testament_mark(delta)
+	_sync_status_icons(motion)
+	_sync_blind_indicator(motion)
+	_sync_status_marks(motion)
+	_sync_testament_mark(motion)
 	_layout_status_marks()
 
 	if _sprite != null:
 		if _sprite.is_striking() and _unit.flee_remaining > 0.0:
 			_sprite.cancel_strike()
-		_sprite.sync(_unit, delta)
+		var battle := BattleHost.find(self)
+		var steps := -1
+		var hold := false
+		if battle != null:
+			var scale := 1.0
+			if battle.simulation_paused():
+				scale = 0.0
+			elif battle.simulation_steps() >= 0:
+				scale = battle.simulation_speed()
+			_sprite.set_time_scale(scale)
+			steps = battle.simulation_steps()
+			hold = steps == 0
+		_sprite.sync(_unit, motion, hold, steps)
 		_sprite.apply_body(_shown_alpha(), false, _death_progress)
 		_apply_ritual_flash()
 		_apply_visual_jolt()
 	if _wheel_dust != null:
-		_wheel_dust.follow(_unit, _sprite, delta)
+		_wheel_dust.follow(_unit, _sprite, motion)
 	if _sand != null:
-		_sand.follow(_unit, _sprite, delta)
+		_sand.follow(_unit, _sprite, motion)
 	_place_floater()
 
 	var numbers_done := _floater == null or _floater.texts().is_empty()

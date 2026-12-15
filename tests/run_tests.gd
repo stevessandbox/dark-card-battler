@@ -76,6 +76,7 @@ func _run() -> void:
 	_test_victory_and_events()
 	_test_defeat_and_double_death()
 	_test_determinism()
+	_test_simulation_speed()
 	_test_damage_and_speeds()
 	_test_knockback()
 	_test_charge_path()
@@ -90,6 +91,7 @@ func _run() -> void:
 	_test_campaign_state()
 	_test_campaign_balance()
 	await _test_game_scene()
+	await _test_battle_time_controls()
 	await _test_army_screen()
 	await _test_army_layout()
 	await _test_evolution_screen()
@@ -5167,6 +5169,212 @@ func _test_determinism() -> void:
 	_check("uneven frame times give the same battle", _fingerprint(c) == _fingerprint(a), "%d vs %d ticks" % [c.tick_count, a.tick_count])
 
 
+func _test_simulation_speed() -> void:
+	print("--- simulation speed ---")
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	var ally := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	var foe := sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 300.0))
+	ally.move_speed = 0.0
+	foe.move_speed = 0.0
+	sim.set_speed(1.6)
+	var snapped: bool = is_equal_approx(sim.speed, 1.5) and not sim.paused
+	sim.set_speed(0.0)
+	var frozen_ticks := sim.tick_count
+	var frozen_health := foe.health
+	sim.advance(1.0)
+	sim.tick()
+	var paused_clock: bool = sim.paused and sim.speed == 0.0 and sim.tick_count == frozen_ticks and foe.health == frozen_health and sim.steps_this_frame == 0
+	sim.set_speed(1.0)
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var normal_step: bool = not sim.paused and sim.steps_this_frame == 1 and sim.tick_count == frozen_ticks + 1
+	sim.set_speed(2.0)
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var double_step: bool = sim.steps_this_frame == 2 and sim.tick_count == frozen_ticks + 3
+	sim.set_speed(0.5)
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var slow_wait: bool = sim.steps_this_frame == 0 and sim.tick_count == frozen_ticks + 3
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var slow_step: bool = sim.steps_this_frame == 1 and sim.tick_count == frozen_ticks + 4
+	var direct_before := sim.tick_count
+	sim.tick()
+	var direct_tick: bool = sim.tick_count == direct_before + 1
+	sim.set_speed(2.0)
+	var elapsed_before := sim.elapsed
+	sim.advance(1.0 / 30.0)
+	var ordinary_frame: bool = sim.steps_this_frame == 4 and is_equal_approx(sim.elapsed - elapsed_before, 4.0 * BattleSimulation.TICK_SECONDS)
+	elapsed_before = sim.elapsed
+	sim.advance(0.1)
+	var hitch: bool = sim.steps_this_frame == 12 and is_equal_approx(sim.elapsed - elapsed_before, 12.0 * BattleSimulation.TICK_SECONDS)
+	elapsed_before = sim.elapsed
+	sim.advance(1.0)
+	var capped: bool = sim.steps_this_frame == BattleSimulation.MAX_TICKS_PER_ADVANCE and is_equal_approx(sim.elapsed - elapsed_before, float(BattleSimulation.MAX_TICKS_PER_ADVANCE) * BattleSimulation.TICK_SECONDS)
+	sim.paused = true
+	var manual_before := sim.tick_count
+	sim.advance(0.5)
+	var manual_pause: bool = sim.speed == 2.0 and sim.tick_count == manual_before
+	sim.paused = false
+
+	var mirror := BattleSimulation.new(BattleSetup.ARENA)
+	var left := mirror.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var right := mirror.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	left.move_speed = 0.0
+	right.move_speed = 0.0
+	var other := BattleSimulation.new(BattleSetup.ARENA)
+	var left_fast := other.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var right_fast := other.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	left_fast.move_speed = 0.0
+	right_fast.move_speed = 0.0
+	other.set_speed(2.0)
+	var taken := 0
+	while mirror.result == BattleSimulation.Result.ONGOING and taken < 180:
+		mirror.tick()
+		taken += 1
+	var batch := taken
+	while batch > 0:
+		var piece := mini(batch, 10)
+		other.advance(float(piece) * BattleSimulation.TICK_SECONDS * 0.5)
+		batch -= piece
+	var same_fight: bool = mirror.tick_count == other.tick_count and left.health == left_fast.health and right.health == right_fast.health and mirror.result == other.result
+
+	var melee := BattleSimulation.new(BattleSetup.ARENA)
+	var attacker := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	var defender := melee.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 400.0))
+	attacker.move_speed = 0.0
+	defender.move_speed = 0.0
+	var swings := 0
+	while attacker.attack_motion_remaining <= 0.0 and swings < 40:
+		melee.tick()
+		swings += 1
+	var motion := attacker.attack_motion_remaining
+	var before_hit := defender.health
+	melee.set_speed(0.0)
+	melee.advance(0.5)
+	var melee_paused: bool = motion > 0.0 and is_equal_approx(attacker.attack_motion_remaining, motion) and defender.health == before_hit
+	melee.set_speed(2.0)
+	var resume_ticks := int(ceil(motion / BattleSimulation.TICK_SECONDS)) + 2
+	while resume_ticks > 0:
+		var piece := mini(resume_ticks, 8)
+		melee.advance(float(piece) * BattleSimulation.TICK_SECONDS * 0.5)
+		resume_ticks -= piece
+	var melee_resumed: bool = defender.health < before_hit
+
+	var bows := BattleSimulation.new(BattleSetup.ARENA)
+	_hold_battle(bows)
+	var shooter := bows.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(200.0, 280.0))
+	shooter.move_speed = 0.0
+	var bow_target := _still_soldier(&"footman", BattleUnit.Team.ENEMY, Vector2(460.0, 280.0), bows)
+	var armed: bool = bows._launch_ranged(shooter, bow_target.id) and bows.projectiles.is_empty()
+	bows.set_speed(0.0)
+	bows.release_armed_throw(shooter.id)
+	bows.advance(1.0)
+	var throw_paused: bool = armed and bows.projectiles.is_empty()
+	bows.set_speed(1.0)
+	var release_guard := 0
+	while bows.projectiles.is_empty() and release_guard < 90:
+		bows.tick()
+		release_guard += 1
+	var shot_at := Vector2.ZERO
+	if not bows.projectiles.is_empty():
+		shot_at = bows.projectiles[0].position
+	bows.set_speed(0.0)
+	bows.advance(0.4)
+	var flight_paused: bool = release_guard > 0 and bows.projectiles.size() == 1 and bows.projectiles[0].active and bows.projectiles[0].position.is_equal_approx(shot_at)
+	bows.set_speed(2.0)
+	bows.advance(BattleSimulation.TICK_SECONDS)
+	var flight_resumed: bool = flight_paused and bows.projectiles[0].position.distance_to(shot_at) > 0.2
+
+	var rite := BattleSimulation.new(BattleSetup.ARENA)
+	var caster := rite.add_unit(_unit(&"shaman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(400.0, 400.0))
+	caster.move_speed = 0.0
+	caster.attack = 0
+	var marked := rite.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.ENEMY, Vector2(560.0, 400.0))
+	marked.move_speed = 0.0
+	marked.attack = 0
+	marked.health = 5000
+	marked.max_health = 5000
+	var cast_guard := 0
+	while not caster.invoking and not caster.ritual_holding and cast_guard < 400:
+		rite.tick()
+		cast_guard += 1
+	var cast_elapsed := caster.invocation_elapsed
+	var cast_roots := rite.blood_roots.size()
+	rite.set_speed(0.0)
+	rite.advance(1.0)
+	var cast_paused: bool = (caster.invoking or caster.ritual_holding) and is_equal_approx(caster.invocation_elapsed, cast_elapsed) and rite.blood_roots.size() == cast_roots
+	rite.set_speed(2.0)
+	var cast_ticks := rite.tick_count
+	rite.advance(0.05)
+	var cast_resumed: bool = cast_paused and rite.tick_count == cast_ticks + 6
+
+	melee.set_speed(1.0)
+	melee.apply_poison(defender, 2, 5.0, 1.0)
+	var poison_left := defender.poison_remaining
+	melee.set_speed(0.0)
+	melee.advance(2.0)
+	var poison_paused: bool = poison_left > 0.0 and is_equal_approx(defender.poison_remaining, poison_left)
+
+	var knight := BattleUnit.new(0, _unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2.ZERO)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(knight)
+	view.set_process(false)
+	var body := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var walking := false
+	var held_walk := false
+	var settled := false
+	var doubled := false
+	var stopped_clip := false
+	if body != null:
+		body.sync(knight, 0.016, false, -1)
+		knight.position = Vector2(40.0, 0.0)
+		body.sync(knight, 0.016, false, 1)
+		walking = body.animation == &"walk" and body.is_playing()
+		body.sync(knight, 0.0, true, 0)
+		held_walk = walking and body.animation == &"walk" and body.is_playing()
+		body.sync(knight, 0.016, false, 1)
+		settled = body.animation == &"idle" or body.animation == &"idle_intro"
+		body.set_time_scale(2.0)
+		body.play_strike()
+		doubled = is_equal_approx(body.speed_scale, 2.0)
+		body.set_time_scale(0.0)
+		body.play_strike()
+		stopped_clip = is_zero_approx(body.speed_scale)
+	view.free()
+
+	var field = load("res://scenes/battle/battle_view.tscn").instantiate()
+	root.add_child(field)
+	var shown := BattleSimulation.new(BattleSetup.ARENA)
+	shown.add_unit(_unit(&"knight"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(300.0, 300.0))
+	shown.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(900.0, 300.0))
+	field.begin_simulation(shown)
+	shown.set_speed(0.0)
+	var paused_motion: bool = is_zero_approx(field.combat_delta(0.05))
+	shown.set_speed(2.0)
+	var fast_motion: bool = is_equal_approx(field.combat_delta(0.05), 0.1)
+	var soldier: Node = field.get_node("Stage/Units").get_child(0)
+	shown.set_speed(0.0)
+	soldier._process(0.05)
+	var soldier_body := soldier.get_node_or_null("UnitSprite") as UnitBattleSprite
+	var paused_sprite: bool = soldier_body != null and is_zero_approx(soldier_body.speed_scale)
+	field.free()
+
+	_check(
+		"simulation speed scales the accumulator, pauses at 0, and keeps tick() fixed",
+		snapped and paused_clock and normal_step and double_step and slow_wait and slow_step and direct_tick and ordinary_frame and hitch and capped and manual_pause and same_fight,
+		"ticks %d steps %d" % [sim.tick_count, sim.steps_this_frame]
+	)
+	_check(
+		"pause freezes melee, throws, flight, invocation and poison, and resume keeps the clock",
+		melee_paused and melee_resumed and throw_paused and flight_paused and flight_resumed and cast_paused and cast_resumed and poison_paused,
+		"motion %.3f roots %d guard %d" % [motion, cast_roots, cast_guard]
+	)
+	_check(
+		"a frame with no tick keeps the walk, and battle speed scales the attack clip",
+		held_walk and settled and doubled and stopped_clip and paused_motion and fast_motion and paused_sprite,
+		"walk %s idle %s pause_sprite %s fast %s" % [held_walk, settled, paused_sprite, fast_motion]
+	)
+
+
 func _test_damage_and_speeds() -> void:
 	print("--- damage formula, attack_speed vs move_speed ---")
 	var attacker := BattleUnit.new(0, _unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2.ZERO)
@@ -5484,6 +5692,167 @@ func _test_battle_roster() -> void:
 		if simulation.units[index].position != BattleSetup.reinforcement_positions(5)[index - 1]:
 			appended = false
 	_check("reinforcements append at the edge without moving anyone already there", appended and army.to_dict() == before)
+
+
+func _test_battle_time_controls() -> void:
+	print("--- battle time controls ---")
+	_gm().ensure_session()
+	var trial: StringName = _gm().development_trial
+	_gm().development_trial = &""
+	var host := SubViewport.new()
+	host.size = Vector2i(1280, 720)
+	host.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	root.add_child(host)
+	var game = load("res://scenes/game/game.tscn").instantiate()
+	host.add_child(game)
+	await process_frame
+	var view = game.get_node("%BattleView")
+	var controls: Control = game.get_node("Screen/TopBar/TimeControls")
+	var pause: Button = controls.get_node("PauseButton")
+	var half := _speed_button(controls, "0.5×")
+	var normal := _speed_button(controls, "1×")
+	var fast := _speed_button(controls, "1.5×")
+	var fastest := _speed_button(controls, "2×")
+	var hidden: bool = not controls.visible and view.is_preparing() and view.get_simulation() == null
+	var sim := BattleSimulation.new(BattleSetup.ARENA)
+	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.FRIENDLY, Vector2(200.0, 300.0))
+	sim.add_unit(_unit(&"footman"), _strike(), BattleUnit.Team.ENEMY, Vector2(980.0, 300.0))
+	view.begin_simulation(sim)
+	await process_frame
+	var opened: bool = controls.visible and controls.get_parent().name == "TopBar" and pause.text == "Pause" and normal.button_pressed and not half.button_pressed and not fast.button_pressed and not fastest.button_pressed and is_equal_approx(view.battle_speed(), 1.0) and not view.is_battle_paused() and is_equal_approx(sim.speed, 1.0)
+	var bar: Control = game.get_node("Screen/TopBar")
+	var inside: bool = bar.get_global_rect().encloses(controls.get_global_rect())
+	pause.pressed.emit()
+	await process_frame
+	var button_paused: bool = view.is_battle_paused() and pause.text == "Resume" and is_equal_approx(sim.speed, 1.0) and is_equal_approx(view.battle_speed(), 1.0)
+	var frozen_ticks := sim.tick_count
+	sim.advance(0.5)
+	var frozen: bool = sim.tick_count == frozen_ticks
+	fastest.toggled.emit(true)
+	await process_frame
+	var staged: bool = view.is_battle_paused() and is_equal_approx(sim.speed, 2.0) and is_equal_approx(view.battle_speed(), 2.0) and fastest.button_pressed and pause.text == "Resume"
+	var pan_before: Vector2 = view.camera_position()
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_RIGHT
+	press.pressed = true
+	press.position = Vector2(480.0, 320.0)
+	view._unhandled_input(press)
+	var drag := InputEventMouseMotion.new()
+	drag.relative = Vector2(48.0, 0.0)
+	drag.position = Vector2(528.0, 320.0)
+	view._unhandled_input(drag)
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_RIGHT
+	release.pressed = false
+	release.position = Vector2(528.0, 320.0)
+	view._unhandled_input(release)
+	var panned: bool = view.camera_position().distance_to(pan_before) > 1.0
+	var zoom_before: float = view.view_zoom()
+	var wheel := InputEventMouseButton.new()
+	wheel.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel.pressed = true
+	wheel.position = Vector2(480.0, 320.0)
+	view._unhandled_input(wheel)
+	var zoomed: bool = view.view_zoom() > zoom_before + 0.01
+	var restart_hits := [0]
+	game.get_node("%RestartButton").pressed.connect(func() -> void: restart_hits[0] += 1)
+	var space := InputEventKey.new()
+	space.pressed = true
+	space.keycode = KEY_SPACE
+	space.physical_keycode = KEY_SPACE
+	game._input(space)
+	var consumed: bool = game.get_viewport().is_input_handled()
+	game._process(0.0)
+	var resumed: bool = not view.is_battle_paused() and is_equal_approx(sim.speed, 2.0) and restart_hits[0] == 0 and consumed and pause.text == "Pause"
+	space.echo = true
+	game._input(space)
+	var echo_ignored: bool = not view.is_battle_paused()
+	space.echo = false
+	game._input(space)
+	var space_paused: bool = view.is_battle_paused() and is_equal_approx(sim.speed, 2.0)
+	half.toggled.emit(true)
+	var changed: bool = view.is_battle_paused() and is_equal_approx(sim.speed, 0.5) and is_equal_approx(view.battle_speed(), 0.5)
+	game._input(space)
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var slow_wait: bool = not view.is_battle_paused() and sim.steps_this_frame == 0
+	sim.advance(BattleSimulation.TICK_SECONDS)
+	var slow_step: bool = sim.steps_this_frame == 1
+	game._input(space)
+	for rate in [0.5, 1.0, 1.5, 2.0]:
+		view.set_battle_speed(rate)
+		view.set_battle_paused(true)
+		view.set_battle_paused(false)
+	var restored: bool = not view.is_battle_paused() and is_equal_approx(sim.speed, 2.0)
+	sim.paused = true
+	var direct_speed := sim.speed
+	var direct_ticks := sim.tick_count
+	sim.advance(0.4)
+	sim.tick()
+	var direct_pause: bool = sim.paused and sim.tick_count == direct_ticks and is_equal_approx(sim.speed, direct_speed)
+	sim.paused = false
+	sim.set_speed(0.0)
+	var zeroed: bool = sim.paused and is_equal_approx(sim.speed, 0.0)
+	view.set_battle_paused(false)
+	var resumed_choice: bool = not sim.paused and is_equal_approx(sim.speed, view.battle_speed()) and sim.speed > 0.0
+	var buttons_present: bool = half != null and fast != null
+	var label := pause.text
+	var rate := sim.speed
+	var zoom: float = view.view_zoom()
+	var missing := PackedStringArray()
+	if not hidden:
+		missing.append("hidden")
+	if not opened:
+		missing.append("opened")
+	if not inside:
+		missing.append("inside")
+	if not button_paused:
+		missing.append("button")
+	if not frozen:
+		missing.append("frozen")
+	if not staged:
+		missing.append("staged")
+	if not panned:
+		missing.append("pan")
+	if not zoomed:
+		missing.append("zoom")
+	if not resumed:
+		missing.append("resumed")
+	if not echo_ignored:
+		missing.append("echo")
+	if not space_paused:
+		missing.append("space")
+	if not changed:
+		missing.append("changed")
+	if not slow_wait:
+		missing.append("slow_wait")
+	if not slow_step:
+		missing.append("slow_step")
+	if not restored:
+		missing.append("restored")
+	if not direct_pause:
+		missing.append("direct")
+	if not zeroed:
+		missing.append("zeroed")
+	if not resumed_choice:
+		missing.append("choice")
+	if not buttons_present:
+		missing.append("buttons")
+	game.free()
+	host.free()
+	_gm().development_trial = trial
+	_check(
+		"the battle bar pauses from the button and from Space, and keeps the chosen speed",
+		missing.is_empty(),
+		"pause %s speed %.2f zoom %.3f missing %s" % [label, rate, zoom, " ".join(missing)]
+	)
+
+
+func _speed_button(box: Node, label: String) -> Button:
+	for child in box.get_children():
+		var button := child as Button
+		if button != null and button.text == label:
+			return button
+	return null
 
 
 func _test_game_scene() -> void:

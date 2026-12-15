@@ -61,7 +61,10 @@ const SHOVE_SECONDS := 0.28
 ## How long a Charm lasts when the caller does not pass a duration.
 const CHARM_DURATION := 10.0
 ## If the game stalls, drop the backlog instead of running a huge catch-up burst.
-const MAX_TICKS_PER_ADVANCE := 10
+## 20 ticks is one third of a simulation second. At 2× that is the same ~167 ms
+## of wall time the previous cap of 10 absorbed at 1×, so a normal hitch still
+## catches up at the fastest speed. A longer stall still discards the rest.
+const MAX_TICKS_PER_ADVANCE := 20
 
 ## Every hit does at least this much, so a fight can never stall on high defense.
 const MIN_DAMAGE := 1
@@ -175,6 +178,12 @@ var ritual_volleys: Array[RitualVolley] = []
 var _next_root_id := 0
 ## While set, advance() and tick() do nothing. Durations stay on the simulation clock.
 var paused := false
+## Discrete battle speeds. 0 pauses. Tick length stays 1/60 s.
+const SPEED_STEPS: Array[float] = [0.0, 0.5, 1.0, 1.5, 2.0]
+## How fast the accumulator receives frame time. Individual ticks are unchanged.
+var speed := 1.0
+## Ticks run by the latest advance(). Zero when paused or when the frame did not reach a step.
+var steps_this_frame := 0
 var _has_evade := false
 
 var _accumulator := 0.0
@@ -2076,7 +2085,7 @@ func _release_wait(unit: BattleUnit, profile: ProjectileProfile) -> float:
 ## Releases the armed throw for this soldier if the animation reached its frame.
 ## A second call, or the timer afterwards, does not launch another shot.
 func release_armed_throw(unit_id: int) -> void:
-	if result != Result.ONGOING:
+	if paused or result != Result.ONGOING:
 		return
 	for armed in _armed_throws:
 		if armed.unit_id == unit_id and not armed.released:
@@ -2659,11 +2668,26 @@ func _incoming_damage_scale(unit: BattleUnit) -> float:
 	return 1.0
 
 
-## Feed real elapsed time in; runs as many fixed ticks as that time covers.
+## Snaps to a discrete speed. Zero uses the existing pause, so durations stay put.
+func set_speed(value: float) -> void:
+	var chosen := SPEED_STEPS[0]
+	var nearest := absf(value - chosen)
+	for option in SPEED_STEPS:
+		var gap := absf(value - option)
+		if gap < nearest:
+			nearest = gap
+			chosen = option
+	speed = chosen
+	paused = speed == 0.0
+
+
+## Feed frame time in. The speed scales how fast the accumulator fills.
+## Each tick is still TICK_SECONDS, and tick() itself ignores the speed.
 func advance(delta: float) -> void:
+	steps_this_frame = 0
 	if paused or result != Result.ONGOING:
 		return
-	_accumulator += delta
+	_accumulator += delta * speed
 	var ticks := 0
 	while _accumulator >= TICK_SECONDS and result == Result.ONGOING:
 		if ticks >= MAX_TICKS_PER_ADVANCE:
@@ -2672,6 +2696,7 @@ func advance(delta: float) -> void:
 		tick()
 		_accumulator -= TICK_SECONDS
 		ticks += 1
+	steps_this_frame = ticks
 
 
 ## Runs exactly one fixed step. Public so tests can run battles without real time.

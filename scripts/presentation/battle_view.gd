@@ -98,6 +98,8 @@ var _charm_log: Label
 var _charm_lines: PackedStringArray = PackedStringArray()
 var _start_delay_remaining := 0.0
 var _started := false
+## Speed restored by Resume. Pause does not clear it, and 0 is not a choice.
+var _chosen_speed := 1.0
 ## unit id -> centre of that type's formation block. Empty when the fight opens.
 var _centers: Dictionary = {}
 var _roster_drag: StringName = &""
@@ -546,8 +548,36 @@ func _process(delta: float) -> void:
 	if _development_grid:
 		_refresh_development_range()
 	advance_battle(delta)
-	_present_ballista_shots(delta)
-	_present_flight_shots(delta)
+	var motion := combat_delta(delta)
+	_present_ballista_shots(motion)
+	_present_flight_shots(motion)
+
+
+## Frame time scaled by the simulation speed. Zero while the battle is paused.
+## Nodes outside a running battle keep the frame delta they were given.
+func combat_delta(frame_delta: float) -> float:
+	if _simulation != null and _simulation.paused:
+		return 0.0
+	if _simulation == null:
+		return frame_delta
+	return frame_delta * _simulation.speed
+
+
+func simulation_speed() -> float:
+	if _simulation == null:
+		return 1.0
+	return _simulation.speed
+
+
+func simulation_paused() -> bool:
+	return _simulation != null and _simulation.paused
+
+
+## Ticks consumed by the latest advance. -1 before the battle is running.
+func simulation_steps() -> int:
+	if _simulation == null or not _started:
+		return -1
+	return _simulation.steps_this_frame
 
 
 ## Feeds the pre-fight delay, then the simulation. Reinforcements are refused
@@ -556,10 +586,12 @@ func _process(delta: float) -> void:
 func advance_battle(delta: float) -> void:
 	if not _started or _simulation == null:
 		return
+	_simulation.steps_this_frame = 0
 	if _start_delay_remaining > 0.0:
-		_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
+		if not _simulation.paused:
+			_start_delay_remaining = maxf(0.0, _start_delay_remaining - delta)
 		_refresh_hazards()
-		_present_victim_indicators(delta)
+		_present_victim_indicators(combat_delta(delta))
 		return
 	_simulation.advance(delta)
 	_release_field_charm_if_spent()
@@ -578,7 +610,7 @@ func advance_battle(delta: float) -> void:
 	if _toxic_pools != null:
 		_toxic_pools.present(_simulation.effects, projection)
 	_present_slime_trails()
-	_present_victim_indicators(delta)
+	_present_victim_indicators(combat_delta(delta))
 
 
 ## Parents each living Slimebug ribbon under the field and projects it with the soldiers.
@@ -615,10 +647,7 @@ func _present_slime_trails() -> void:
 func _present_victim_indicators(delta: float) -> void:
 	if _victim_indicators == null or _simulation == null:
 		return
-	var indicator_delta := delta
-	if _simulation.paused:
-		indicator_delta = 0.0
-	_victim_indicators.present(_views, indicator_delta)
+	_victim_indicators.present(_views, delta)
 
 
 func is_preparing() -> bool:
@@ -904,6 +933,7 @@ func restart() -> void:
 	_clear_drag()
 	_start_delay_remaining = 0.0
 	_trial_id = &""
+	_chosen_speed = 1.0
 	_encounter = get_encounter()
 	queue_redraw()
 	if trial != &"":
@@ -940,6 +970,7 @@ func start_battle() -> bool:
 	else:
 		_simulation = BattleSetup.create_prepared_battle(GameData, session.army, centres, &"goblin", BattleSetup.FIRST_BATTLE_GOBLINS, 1.0, formations, &"", [], [], 8.0, null, &"", "", battle_arena())
 	_connect_simulation()
+	_reset_battle_clock()
 
 	var entering: Array[StringName] = field["entering"]
 	_roster.lock_in(entering)
@@ -950,6 +981,57 @@ func start_battle() -> bool:
 
 func get_simulation() -> BattleSimulation:
 	return _simulation
+
+
+## The speed Resume will use. Never zero. Pause leaves this value in place.
+func battle_speed() -> float:
+	return _chosen_speed
+
+
+func is_battle_paused() -> bool:
+	return _simulation != null and _simulation.paused
+
+
+## Selects 0.5×, 1×, 1.5×, or 2×. A change while paused does not resume the fight.
+func set_battle_speed(value: float) -> void:
+	_chosen_speed = _play_speed(value)
+	if _simulation == null:
+		return
+	if _simulation.paused:
+		_simulation.speed = _chosen_speed
+	else:
+		_simulation.set_speed(_chosen_speed)
+
+
+func set_battle_paused(want: bool) -> void:
+	if _simulation == null or not _started:
+		return
+	if want:
+		if _simulation.speed > 0.0:
+			_chosen_speed = _play_speed(_simulation.speed)
+		_simulation.paused = true
+		if _simulation.speed <= 0.0:
+			_simulation.speed = _chosen_speed
+		return
+	_simulation.set_speed(_chosen_speed)
+
+
+func _reset_battle_clock() -> void:
+	_chosen_speed = 1.0
+	if _simulation != null:
+		_simulation.set_speed(1.0)
+
+
+func _play_speed(value: float) -> float:
+	var options: Array[float] = [0.5, 1.0, 1.5, 2.0]
+	var chosen := options[0]
+	var nearest := absf(value - chosen)
+	for option in options:
+		var gap := absf(value - option)
+		if gap < nearest:
+			nearest = gap
+			chosen = option
+	return chosen
 
 
 ## Starts a loaded trial, or one of the eight development fields.
@@ -985,6 +1067,7 @@ func begin_trial(trial_id: StringName) -> void:
 	_simulation = simulation
 	_selected_id = -1
 	_connect_simulation()
+	_reset_battle_clock()
 	_attach_views_from(0)
 	_apply_environment_choice()
 	_use_development_grid()
@@ -1015,6 +1098,7 @@ func begin_simulation(simulation: BattleSimulation) -> void:
 	_simulation = simulation
 	_selected_id = -1
 	_connect_simulation()
+	_reset_battle_clock()
 	_attach_views_from(0)
 	_apply_environment_choice()
 	_use_development_grid()
@@ -1582,7 +1666,7 @@ func _unit_color(unit_id: StringName) -> Color:
 
 
 func _on_attack_released(unit_id: int) -> void:
-	if _simulation != null:
+	if _simulation != null and not _simulation.paused:
 		_simulation.release_armed_throw(unit_id)
 
 

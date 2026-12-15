@@ -16,6 +16,8 @@ extends Control
 
 const VICTORY_COLOR := Color(0.55, 1.0, 0.55)
 const DEFEAT_COLOR := Color(1.0, 0.45, 0.45)
+const SPEED_MARK := Color(0.95, 0.76, 0.2)
+const PLAY_SPEEDS: Array[float] = [0.5, 1.0, 1.5, 2.0]
 
 @onready var _battle_view: BattleView = %BattleView
 @onready var _restart_button: Button = %RestartButton
@@ -47,6 +49,9 @@ var _roster_signature := ""
 var _selector_unit: StringName = &""
 var _selector_pinned := false
 var _roster_collapsed := false
+var _time_controls: HBoxContainer
+var _pause_button: Button
+var _speed_buttons: Array[Button] = []
 
 
 func _ready() -> void:
@@ -68,6 +73,7 @@ func _ready() -> void:
 	_start_button.disabled = true
 	_roster_scroll = %RosterScroll
 	_style_roster()
+	_build_time_controls()
 	_build_roster()
 	if GameManager.development_trial != &"":
 		_army_button.hide()
@@ -99,10 +105,102 @@ func _process(_delta: float) -> void:
 	_layout_roster_card()
 	_paint_backdrop()
 	var simulation := _battle_view.get_simulation()
+	_refresh_time_controls(simulation, preparing)
 	if simulation == null:
 		_status_label.text = "Place your army, then start the battle"
 		return
 	_status_label.text = _status_text(simulation)
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey:
+		return
+	var key := event as InputEventKey
+	if not key.pressed or key.echo or key.keycode != KEY_SPACE:
+		return
+	if _battle_view.is_preparing() or _battle_view.get_simulation() == null:
+		return
+	_battle_view.set_battle_paused(not _battle_view.is_battle_paused())
+	get_viewport().set_input_as_handled()
+
+
+func _build_time_controls() -> void:
+	var bar := $Screen/TopBar as HBoxContainer
+	_time_controls = HBoxContainer.new()
+	_time_controls.name = "TimeControls"
+	_time_controls.add_theme_constant_override("separation", 4)
+	_time_controls.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_time_controls.visible = false
+	_pause_button = Button.new()
+	_pause_button.name = "PauseButton"
+	_pause_button.focus_mode = Control.FOCUS_NONE
+	_pause_button.custom_minimum_size = Vector2(76, 0)
+	_pause_button.add_theme_font_size_override("font_size", 13)
+	_pause_button.text = "Pause"
+	_pause_button.pressed.connect(_on_pause_pressed)
+	_time_controls.add_child(_pause_button)
+	var group := ButtonGroup.new()
+	group.allow_unpress = false
+	for speed in PLAY_SPEEDS:
+		var button := Button.new()
+		button.name = "SpeedButton"
+		button.toggle_mode = true
+		button.button_group = group
+		button.focus_mode = Control.FOCUS_NONE
+		button.add_theme_font_size_override("font_size", 13)
+		button.text = _speed_label(speed)
+		button.set_meta(&"speed", speed)
+		button.toggled.connect(_on_speed_toggled.bind(speed))
+		_time_controls.add_child(button)
+		_speed_buttons.append(button)
+	bar.add_child(_time_controls)
+	bar.move_child(_time_controls, _army_button.get_index())
+
+
+func _refresh_time_controls(simulation: BattleSimulation, preparing: bool) -> void:
+	if _time_controls == null:
+		return
+	var show := simulation != null and not preparing
+	_time_controls.visible = show
+	if not show:
+		return
+	var paused := _battle_view.is_battle_paused()
+	_pause_button.text = "Resume" if paused else "Pause"
+	if paused:
+		_pause_button.add_theme_color_override("font_color", SPEED_MARK)
+	else:
+		_pause_button.remove_theme_color_override("font_color")
+	var chosen := _battle_view.battle_speed()
+	for button in _speed_buttons:
+		var speed := float(button.get_meta(&"speed"))
+		var selected := is_equal_approx(speed, chosen)
+		if button.button_pressed != selected:
+			button.set_pressed_no_signal(selected)
+		if selected:
+			button.add_theme_color_override("font_color", SPEED_MARK)
+			button.add_theme_color_override("font_pressed_color", SPEED_MARK)
+			button.add_theme_color_override("font_hover_color", SPEED_MARK)
+		else:
+			button.remove_theme_color_override("font_color")
+			button.remove_theme_color_override("font_pressed_color")
+			button.remove_theme_color_override("font_hover_color")
+
+
+func _speed_label(speed: float) -> String:
+	if is_equal_approx(speed, 0.5):
+		return "0.5×"
+	if is_equal_approx(speed, 1.5):
+		return "1.5×"
+	return "%d×" % int(speed)
+
+
+func _on_pause_pressed() -> void:
+	_battle_view.set_battle_paused(not _battle_view.is_battle_paused())
+
+
+func _on_speed_toggled(on: bool, speed: float) -> void:
+	if on:
+		_battle_view.set_battle_speed(speed)
 
 
 func _unhandled_input(event: InputEvent) -> void:

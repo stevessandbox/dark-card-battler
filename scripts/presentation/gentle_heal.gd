@@ -66,7 +66,11 @@ func showing() -> bool:
 
 
 func _process(delta: float) -> void:
-	_age += delta
+	var motion := delta
+	var battle := BattleHost.find(self)
+	if battle != null:
+		motion = battle.combat_delta(delta)
+	_age += motion
 	var length := float(FRAME_COUNT) / PLAYBACK_FPS
 	var frame := mini(FRAME_COUNT - 1, int(floor(_age * PLAYBACK_FPS)))
 	_show_frame(frame)

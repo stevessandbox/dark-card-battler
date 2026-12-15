@@ -62,7 +62,11 @@ func age() -> float:
 
 
 func _process(delta: float) -> void:
-	_age += delta
+	var motion := delta
+	var battle := BattleHost.find(self)
+	if battle != null:
+		motion = battle.combat_delta(delta)
+	_age += motion
 	var t := clampf(_age / DURATION, 0.0, 1.0)
 	# Ease out so the cloud opens quickly, then settles as it fades.
 	var grow := 1.0 - (1.0 - t) * (1.0 - t)
