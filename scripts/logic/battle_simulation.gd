@@ -5946,8 +5946,10 @@ func _uses_flexible(group: FormationGroup) -> bool:
 ## Disciplined, with no player order, and no living reinforcement assignment.
 ## The anchor and its soldiers stay on their slots. A reinforcement whose
 ## assigned group is still alive is not holding: that assignment is its destination.
+## An opening campaign body is the exception. It still has no order, and it
+## uses this formation's own engagement against the player's army.
 func _disciplined_holds(group: FormationGroup) -> bool:
-	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group)
+	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group) and not group.seeks_battle
 
 
 ## Disciplined Defend order, and no living reinforcement assignment.

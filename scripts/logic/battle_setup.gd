@@ -60,7 +60,8 @@ static func create_battle(
 	enemy_stat_multiplier: float = 1.0,
 	enemy_formation: FormationData = null,
 	enemy_doctrine: String = "",
-	arena: Rect2 = ARENA
+	arena: Rect2 = ARENA,
+	enemy_seeks_battle: bool = false
 ) -> BattleSimulation:
 	var simulation := BattleSimulation.new(arena)
 
@@ -82,7 +83,7 @@ static func create_battle(
 	if enemy_unit == null:
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
-	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, enemy_formation, EngagementDoctrine.parse(enemy_doctrine, EngagementDoctrine.Kind.DISCIPLINED))
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, enemy_formation, EngagementDoctrine.parse(enemy_doctrine, EngagementDoctrine.Kind.DISCIPLINED), enemy_seeks_battle)
 	return simulation
 
 
@@ -103,7 +104,7 @@ static func create_encounter_battle(
 	var enemy_id: StringName = &"goblin" if encounter == null else encounter.enemy_id
 	var enemy_count := FIRST_BATTLE_GOBLINS if encounter == null else encounter.enemy_count
 	var enemy_scale := 1.0 if encounter == null else encounter.enemy_stat_multiplier
-	var simulation := create_battle(content, army, preparation, enemy_id, enemy_count, enemy_scale, resolve_enemy_formation(content, formation_id), doctrine_text, arena)
+	var simulation := create_battle(content, army, preparation, enemy_id, enemy_count, enemy_scale, resolve_enemy_formation(content, formation_id), doctrine_text, arena, true)
 	if encounter != null and encounter.type == MapNodeData.Type.BOSS:
 		simulation.protect_enemies_from_charm()
 	if encounter != null:
@@ -347,7 +348,7 @@ static func create_prepared_battle(
 		push_error("BattleSetup: missing '%s' enemy definition or its unit." % enemy_id)
 		return simulation
 	var doctrine := EngagementDoctrine.parse(enemy_doctrine, EngagementDoctrine.Kind.DISCIPLINED)
-	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id), doctrine)
+	_spawn_enemies(simulation, enemy_unit, _basic_ability(content, enemy_unit), enemy_count, enemy.stat_multiplier * enemy_stat_multiplier, resolve_enemy_formation(content, enemy_formation_id), doctrine, true)
 	schedule_enemy_waves(simulation, content, reinforcement_waves, enemy_stat_multiplier, doctrine)
 	schedule_enemy_reserves(simulation, content, reserve_stacks, enemy_stat_multiplier, counter_response_delay, doctrine)
 	attach_objective(simulation, objective)
@@ -679,15 +680,18 @@ static func schedule_enemy_reserves(simulation: BattleSimulation, content: Objec
 		simulation.add_enemy_reserve(reserve)
 
 
-static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED) -> void:
+static func _spawn_enemies(simulation: BattleSimulation, unit_data: UnitData, ability: AbilityData, count: int, stat_multiplier: float, formation: FormationData, doctrine: int = EngagementDoctrine.Kind.DISCIPLINED, seeks_battle: bool = false) -> void:
 	if formation == null:
 		spawn_group(simulation, unit_data, ability, BattleUnit.Team.ENEMY, count, stat_multiplier)
 		return
 	var ids: Array[int] = []
 	for point in enemy_formation_positions(formation, count, simulation.arena):
 		ids.append(simulation.add_unit(unit_data, ability, BattleUnit.Team.ENEMY, point, stat_multiplier).id)
-	if not ids.is_empty():
-		simulation.add_group(formation, Vector2.LEFT, ids, doctrine)
+	if ids.is_empty():
+		return
+	var group := simulation.add_group(formation, Vector2.LEFT, ids, doctrine)
+	if group != null:
+		group.seeks_battle = seeks_battle
 
 
 static func _centroid(points: PackedVector2Array, arena: Rect2 = ARENA) -> Vector2:

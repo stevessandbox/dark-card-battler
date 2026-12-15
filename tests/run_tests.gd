@@ -5824,10 +5824,31 @@ func _test_enemy_waves() -> void:
 	var start: MapNodeData = region.find_node(&"start")
 	var army := GameSession.new().army
 	var encounter := BattleSetup.create_encounter_battle(_content, army, start, _field(army, [&"footman"]))
-	var plain := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), start.enemy_id, start.enemy_count, start.enemy_stat_multiplier, BattleSetup.resolve_enemy_formation(_content, start.enemy_formation_id))
+	var plain := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), start.enemy_id, start.enemy_count, start.enemy_stat_multiplier, BattleSetup.resolve_enemy_formation(_content, start.enemy_formation_id), "", BattleSetup.ARENA, true)
 	_tick_for(encounter, 2.0)
 	_tick_for(plain, 2.0)
 	_check("an encounter without waves matches a battle with no waves", start.reinforcement_waves.is_empty() and _fingerprint(encounter) == _fingerprint(plain))
+
+	var opening := BattleSetup.create_encounter_battle(_content, army, start, _field(army, [&"footman"]))
+	var goblins: FormationGroup = null
+	for group in opening.groups:
+		var sample: BattleUnit = opening.units[group.member_ids[0]]
+		if sample.team == BattleUnit.Team.ENEMY:
+			goblins = group
+	for unit in opening.units:
+		if unit.team == BattleUnit.Team.FRIENDLY:
+			unit.attack = 0
+			unit.move_speed = 0.0
+	var goblin_x: float = goblins.anchor.x
+	_tick_for(opening, 2.0)
+	var goblin_engaged := false
+	for member_id in goblins.member_ids:
+		if opening.units[member_id].target_id != BattleUnit.NO_TARGET:
+			goblin_engaged = true
+	_check(
+		"the first campaign map's goblins advance and take a target",
+		start.enemy_doctrine == "" and goblins.doctrine == EngagementDoctrine.Kind.DISCIPLINED and goblins.order.kind == BattleOrder.Kind.NONE and goblins.anchor.x < goblin_x - 20.0 and goblin_engaged
+	)
 
 	var mixed := _enemy_wave(1.0, &"wedge", 2, Vector2.ZERO)
 	var extra := ReinforcementStack.new()
@@ -5953,7 +5974,7 @@ func _test_enemy_counters() -> void:
 	quiet.enemy_count = 2
 	quiet.counter_response_delay = 1.0
 	var with_delay := BattleSetup.create_encounter_battle(_content, army, quiet, _field(army, [&"footman"]))
-	var without := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), &"goblin", 2, 1.0, BattleSetup.resolve_enemy_formation(_content, &""))
+	var without := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), &"goblin", 2, 1.0, BattleSetup.resolve_enemy_formation(_content, &""), "", BattleSetup.ARENA, true)
 	_tick_for(with_delay, 1.5)
 	_tick_for(without, 1.5)
 	_check("an encounter without reserves matches a battle with none", quiet.reserve_stacks.is_empty() and _fingerprint(with_delay) == _fingerprint(without))
@@ -24421,7 +24442,7 @@ func _test_terrain_and_fire() -> void:
 	plain.enemy_count = 2
 	var army := GameSession.new().army
 	var configured := BattleSetup.create_encounter_battle(_content, army, plain, _field(army, [&"footman"]))
-	var bare := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), &"goblin", 2, 1.0, BattleSetup.resolve_enemy_formation(_content, &""))
+	var bare := BattleSetup.create_battle(_content, army, _field(army, [&"footman"]), &"goblin", 2, 1.0, BattleSetup.resolve_enemy_formation(_content, &""), "", BattleSetup.ARENA, true)
 	_tick_for(configured, 0.5)
 	_tick_for(bare, 0.5)
 	_check("an encounter without terrain matches one that never mentions it", configured.terrain.data == null and configured.terrain_at(Vector2(800.0, 400.0)) == TerrainData.Kind.DRY and _fingerprint(configured) == _fingerprint(bare))
