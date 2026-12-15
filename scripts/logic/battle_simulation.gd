@@ -4593,7 +4593,17 @@ func _update_groups(dt: float) -> void:
 			_clear_strategic_lock(group)
 			_contain_group(group)
 			continue
-		_strategic_focus(group)
+		if _disciplined_attacking(group):
+			var marked := _living_attack_target(group)
+			# The order record stays on the group. A dead target holds here
+			# instead of asking the autonomous search for someone else.
+			if marked == BattleUnit.NO_TARGET:
+				_clear_strategic_lock(group)
+				_contain_group(group)
+				continue
+			_aim_anchor_at_unit(group, marked)
+		else:
+			_strategic_focus(group)
 		if _group_member_evading(group):
 			continue
 		# A ranged formation keeps its distance as a group. Flexible's "anyone
@@ -4602,7 +4612,10 @@ func _update_groups(dt: float) -> void:
 		# they can shoot and stop them backing away. Those holds stay in force
 		# for any group that still has a living melee soldier.
 		if _living_are_ranged(group):
-			_update_ranged_anchor(group, dt)
+			var only_id := BattleUnit.NO_TARGET
+			if _disciplined_attacking(group):
+				only_id = group.strategic_unit_id
+			_update_ranged_anchor(group, dt, only_id)
 			_contain_group(group)
 			continue
 		if not group.strategic_active:
@@ -4619,8 +4632,10 @@ func _update_groups(dt: float) -> void:
 		# An objective march and a defend order still hold for their own reasons.
 		var arrived := _anchor_reached(group, sample, distance)
 		var keep_pursuit := not group.strategic_objective and not group.strategic_defend and not arrived
+		# A named Attack target is the only body that may stop this anchor.
+		var ordered_attack := _disciplined_attacking(group) and group.strategic_active
 		var tactical_hold := false
-		if not keep_pursuit:
+		if not keep_pursuit and not ordered_attack:
 			if _uses_flexible(group) and group.objective_group_id < 0 and _flexible_group_holding(group):
 				tactical_hold = true
 			elif _front_in_contact(group) and (not marching or _objective_blocks_front(group)):
@@ -4643,7 +4658,7 @@ func _update_groups(dt: float) -> void:
 			var speed := _slowest_speed(group) * group.formation.move_speed_scale * pace
 			# A soldier already behind the slots slows the anchor so the slot can
 			# be caught. Someone ahead of a trailing slot does not.
-			if keep_pursuit and (_front_in_contact(group) or _member_returning(group)):
+			if keep_pursuit and not ordered_attack and (_front_in_contact(group) or _member_returning(group)):
 				pace = minf(pace, clampf(group.formation.cohesion, 0.2, 1.0) * 0.5)
 				speed = _slowest_speed(group) * group.formation.move_speed_scale * pace
 			# A large turn keeps the anchor put. Stepping along the old facing
@@ -4717,6 +4732,14 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var defending := false
 	if _disciplined_holds(group):
 		target_id = BattleUnit.NO_TARGET
+	elif _disciplined_attacking(group):
+		var marked := _living_attack_target(group)
+		# Engaging ranks and every ranged soldier take the named enemy.
+		# Ranks behind the formation's engage limit stay on their slots.
+		if marked != BattleUnit.NO_TARGET and (_is_ranged(unit) or may_chase or formation.engage == FormationData.EngageMode.LOCAL):
+			target_id = marked
+		else:
+			target_id = BattleUnit.NO_TARGET
 	elif unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 		target_id = unit.target_id
@@ -5481,8 +5504,12 @@ func _closest_hostile_edge(group: FormationGroup) -> float:
 ## Face the strategic target, approach until the front is at the preferred
 ## distance, and step straight back along that facing when an enemy is closer.
 ## One archer stepping back does not hold the anchor; the whole block moves.
-func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
+func _update_ranged_anchor(group: FormationGroup, dt: float, only_id: int = BattleUnit.NO_TARGET) -> void:
 	var separation := _closest_hostile_edge(group)
+	var threat_point := _nearest_hostile_point(group)
+	if only_id >= 0 and only_id < units.size() and units[only_id].alive:
+		separation = _edge_to_unit(group, units[only_id])
+		threat_point = units[only_id].position
 	var preferred := _group_preferred_distance(group)
 	var offset := group.strategic_point - group.anchor
 	var distance := offset.length()
@@ -5498,7 +5525,7 @@ func _update_ranged_anchor(group: FormationGroup, dt: float) -> void:
 	if group.strategic_active and distance > 8.0:
 		_turn_group(group, toward, _orientation_rate(group) * dt)
 	if retreating:
-		var threat := _nearest_hostile_point(group)
+		var threat := threat_point
 		var away := group.anchor - threat
 		if away.length_squared() < 0.0001:
 			away = -group.facing
@@ -5665,6 +5692,8 @@ func _ranged_weapon_choice(unit: BattleUnit, lost_target: bool = false) -> int:
 		return BattleUnit.NO_TARGET
 	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_holds(groups[unit.group_id]):
 		return BattleUnit.NO_TARGET
+	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_attacking(groups[unit.group_id]):
+		return _living_attack_target(groups[unit.group_id])
 	var living := _is_living_hostile_target(unit, unit.target_id)
 	if _is_siege(unit):
 		var nearest := _nearest_in_weapon_reach(unit)
@@ -5776,6 +5805,50 @@ func _disciplined_holds(group: FormationGroup) -> bool:
 	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group)
 
 
+## Disciplined Attack order, and no living reinforcement assignment.
+## The assignment still owns the anchor. Flexible groups ignore the order.
+func _disciplined_attacking(group: FormationGroup) -> bool:
+	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.ATTACK and not _assigned_objective_alive(group)
+
+
+## The named enemy while it is alive and on the other team. A dead, missing,
+## or friendly id is not a pursuit. The order itself is left unchanged.
+func _living_attack_target(group: FormationGroup) -> int:
+	if group == null or group.order.kind != BattleOrder.Kind.ATTACK:
+		return BattleUnit.NO_TARGET
+	var sample := _living_member(group)
+	if sample == null:
+		return BattleUnit.NO_TARGET
+	var target_id := group.order.target_id
+	if target_id < 0 or target_id >= units.size():
+		return BattleUnit.NO_TARGET
+	var other := units[target_id]
+	if other.alive and other.team != sample.team:
+		return other.id
+	return BattleUnit.NO_TARGET
+
+
+## This tick's destination only. The stored order stays on the group.
+func _aim_anchor_at_unit(group: FormationGroup, unit_id: int) -> void:
+	var enemy := units[unit_id]
+	group.strategic_group_id = -1
+	group.strategic_objective = false
+	group.strategic_defend = false
+	group.strategic_unit_id = enemy.id
+	group.strategic_active = true
+	group.strategic_point = enemy.position
+
+
+func _edge_to_unit(group: FormationGroup, enemy: BattleUnit) -> float:
+	var best := INF
+	for member_id in group.member_ids:
+		var member := units[member_id]
+		if not member.alive:
+			continue
+		best = minf(best, member.position.distance_to(enemy.position) - member.radius - enemy.radius)
+	return best
+
+
 func _assigned_objective_alive(group: FormationGroup) -> bool:
 	if group == null or group.objective_group_id < 0 or group.objective_group_id >= groups.size():
 		return false
@@ -5783,8 +5856,8 @@ func _assigned_objective_alive(group: FormationGroup) -> bool:
 
 
 ## None, Move, and a Defend order with nobody to fight do not start a swing.
-## An Attack order, a Defend order that already has a living enemy, and every
-## Flexible soldier keep the existing opportunistic swing.
+## Attack allows one only while its named enemy is alive and is still this
+## soldier's target. Flexible soldiers keep the existing swing.
 func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return false
@@ -5793,7 +5866,8 @@ func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
 		return false
 	var order := effective_order(unit.id)
 	if order.kind == BattleOrder.Kind.ATTACK:
-		return false
+		# The swing is allowed only while that named enemy is still the fight.
+		return unit.target_id != order.target_id or _living_attack_target(group) != order.target_id
 	if order.kind == BattleOrder.Kind.DEFEND and _defend_engagement_active(unit):
 		return false
 	return true

@@ -1,6 +1,6 @@
 class_name BattleOrder
 extends RefCounted
-## One explicit player instruction. Combat does not read this.
+## One explicit player instruction.
 ##
 ## None means the player has not ordered anything. Move and Defend keep a
 ## battlefield point. Attack keeps an enemy id. The id is the instruction,

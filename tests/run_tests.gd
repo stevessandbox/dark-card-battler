@@ -42,6 +42,7 @@ func _run() -> void:
 	_test_battle_orders()
 	_test_charm_clears_order()
 	_test_disciplined_hold()
+	_test_disciplined_attack()
 	_test_formation_engagement()
 	_test_disciplined_adjustment()
 	_test_strategic_movement()
@@ -1448,6 +1449,176 @@ func _test_disciplined_hold() -> void:
 	body.root_anchor = body.position + Vector2(0.0, 24.0)
 	shoved_sim.tick()
 	_check("knockback and rooting still move a disciplined soldier who is holding", knocked and body.position.distance_to(body.root_anchor) < 0.01 and body.target_id == BattleUnit.NO_TARGET, "dx %.2f root %.3f target %d" % [body.position.x - body_at.x, body.position.distance_to(body.root_anchor), body.target_id])
+
+
+func _test_disciplined_attack() -> void:
+	print("--- disciplined attack ---")
+	var made := _form_battle(&"wedge", 6, Vector2(280.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var sim: BattleSimulation = made["sim"]
+	var group: FormationGroup = made["group"]
+	var held_at: Vector2 = group.anchor
+	var tip_at: Vector2 = _member_of_rank(sim, group, 0).position
+	var passer := _add_statue(sim, tip_at + Vector2(0.0, 64.0))
+	passer.attack = 0
+	_tick_for(sim, 0.4)
+	_check(
+		"a disciplined formation still holds until it is given an attack order",
+		group.order.kind == BattleOrder.Kind.NONE and group.anchor.distance_to(held_at) < 1.0 and _member_of_rank(sim, group, 0).target_id == BattleUnit.NO_TARGET and passer.health == passer.max_health
+	)
+	var marked := _add_statue(sim, Vector2(640.0, 400.0))
+	marked.attack = 0
+	var anchor_at: Vector2 = group.anchor
+	var gap_before: float = anchor_at.distance_to(marked.position)
+	sim.set_formation_order(group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, marked.id)
+	_tick_for(sim, 1.2)
+	var tip := _member_of_rank(sim, group, 0)
+	var second := _member_of_rank(sim, group, 1)
+	var back := _member_of_rank(sim, group, 2)
+	var ignored := true
+	for member_id in group.member_ids:
+		if sim.units[member_id].target_id == passer.id:
+			ignored = false
+	var rear_error: float = back.position.distance_to(group.slot_position(back.home_offset))
+	_check(
+		"a disciplined formation pursues its designated attack target",
+		group.order.kind == BattleOrder.Kind.ATTACK and group.order.target_id == marked.id and tip.target_id == marked.id and second.target_id == marked.id and ignored,
+		"tip %d second %d" % [tip.target_id, second.target_id]
+	)
+	_check(
+		"the attack order moves the anchor toward that enemy",
+		group.anchor.x > anchor_at.x + 20.0 and group.anchor.distance_to(marked.position) < gap_before - 20.0 and group.strategic_unit_id == marked.id and group.strategic_group_id < 0,
+		"moved %.1f gap %.1f" % [group.anchor.x - anchor_at.x, gap_before - group.anchor.distance_to(marked.position)]
+	)
+	_check(
+		"engaging ranks share that enemy and the rank behind them stays on its slot",
+		group.formation.engage_ranks == 2 and back.target_id == BattleUnit.NO_TARGET and rear_error < 36.0,
+		"rear %.2f target %d" % [rear_error, back.target_id]
+	)
+	marked.alive = false
+	marked.health = 0
+	var stopped: Vector2 = group.anchor
+	_tick_for(sim, 0.8)
+	var acquired := false
+	for member_id in group.member_ids:
+		if sim.units[member_id].target_id != BattleUnit.NO_TARGET:
+			acquired = true
+	_check(
+		"a dead attack target stays recorded and the formation holds without a replacement",
+		group.order.kind == BattleOrder.Kind.ATTACK and group.order.target_id == marked.id and group.anchor.distance_to(stopped) < 1.0 and not group.strategic_active and not acquired,
+		"anchor %.2f" % group.anchor.distance_to(stopped)
+	)
+
+	var close := _form_battle(&"line", 3, Vector2(300.0, 240.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var close_sim: BattleSimulation = close["sim"]
+	var close_group: FormationGroup = close["group"]
+	var foe := _add_statue(close_sim, close_group.anchor + Vector2(150.0, 0.0))
+	var centre_soldier: BattleUnit = close_sim.units[close_group.member_ids[0]]
+	for member_id in close_group.member_ids:
+		var member: BattleUnit = close_sim.units[member_id]
+		if member.position.distance_to(close_group.anchor) < centre_soldier.position.distance_to(close_group.anchor):
+			centre_soldier = member
+	var decoy := _add_statue(close_sim, centre_soldier.position + Vector2(-64.0, 0.0))
+	foe.attack = 0
+	decoy.attack = 0
+	close_sim.set_formation_order(close_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, foe.id)
+	_tick_for(close_sim, 2.6)
+	var on_foe := true
+	for member_id in close_group.member_ids:
+		if close_sim.units[member_id].target_id != foe.id:
+			on_foe = false
+	_check(
+		"melee soldiers engage the designated enemy and do not pursue a nearer passer-by",
+		on_foe and foe.health < foe.max_health and decoy.health == decoy.max_health,
+		"foe %.1f decoy %.1f" % [foe.health, decoy.health]
+	)
+
+	var swing := _form_battle(&"line", 1, Vector2(300.0, 520.0), EngagementDoctrine.Kind.DISCIPLINED)
+	var swing_sim: BattleSimulation = swing["sim"]
+	var fighter: BattleUnit = swing_sim.units[0]
+	var primary := _add_statue(swing_sim, fighter.position + Vector2(fighter.radius + 14.0 + fighter.attack_range + 90.0, 0.0))
+	var neighbour := _add_statue(swing_sim, fighter.position + Vector2(0.0, fighter.radius + 14.0 + 6.0))
+	primary.attack = 0
+	neighbour.attack = 0
+	fighter.target_id = primary.id
+	swing_sim.set_formation_order(swing["group"].id, BattleOrder.Kind.ATTACK, Vector2.ZERO, primary.id)
+	var swung: bool = swing_sim._opportunistic_melee(fighter)
+	var swung_at := BattleUnit.NO_TARGET
+	if not swing_sim._melee_strikes.is_empty():
+		swung_at = swing_sim._melee_strikes[0].target_id
+	_check("opportunistic melee still swings at a neighbour while the attack target is alive", swung and swung_at == neighbour.id and fighter.target_id == primary.id)
+	var strikes_after := swing_sim._melee_strikes.size()
+	primary.alive = false
+	primary.health = 0
+	var refused: bool = not swing_sim._opportunistic_melee(fighter)
+	_check("opportunistic melee stops when the designated target dies", refused and swing_sim._melee_strikes.size() == strikes_after and fighter.target_id == primary.id)
+	var swing_anchor: Vector2 = swing["group"].anchor
+	_tick_for(swing_sim, 0.6)
+	_check(
+		"no replacement target is acquired after the designated enemy dies",
+		swing["group"].order.kind == BattleOrder.Kind.ATTACK and swing["group"].order.target_id == primary.id and fighter.target_id == BattleUnit.NO_TARGET and swing["group"].anchor.distance_to(swing_anchor) < 1.0 and not swing["group"].strategic_active
+	)
+
+	var ranged := BattleSimulation.new(BattleSetup.ARENA)
+	var shooter := ranged.add_unit(_unit(&"archer"), _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, Vector2(240.0, 360.0))
+	var ranged_group := ranged.add_group(_formation(&"line"), Vector2.RIGHT, [shooter.id], EngagementDoctrine.Kind.DISCIPLINED)
+	var nearer := _add_statue(ranged, Vector2(330.0, 360.0))
+	var quarry := _add_statue(ranged, Vector2(560.0, 360.0))
+	nearer.attack = 0
+	quarry.attack = 0
+	var ranged_at: float = ranged_group.anchor.x
+	ranged.set_formation_order(ranged_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, quarry.id)
+	_tick_for(ranged, 1.6)
+	var shot_quarry := false
+	var shot_nearer := false
+	for shot in ranged.projectiles:
+		if shot.target_id == quarry.id:
+			shot_quarry = true
+		if shot.target_id == nearer.id:
+			shot_nearer = true
+	_check(
+		"ranged soldiers attack only the designated target",
+		shooter.target_id == quarry.id and (shot_quarry or quarry.health < quarry.max_health) and not shot_nearer and nearer.health == nearer.max_health and ranged_group.anchor.x > ranged_at + 10.0,
+		"target %d quarry %.1f x %.1f" % [shooter.target_id, quarry.health, ranged_group.anchor.x]
+	)
+	quarry.alive = false
+	quarry.health = 0
+	var ranged_stopped: Vector2 = ranged_group.anchor
+	var nearer_left: float = nearer.health
+	_tick_for(ranged, 0.8)
+	_check(
+		"ranged soldiers hold when the designated target dies",
+		ranged_group.order.kind == BattleOrder.Kind.ATTACK and ranged_group.order.target_id == quarry.id and shooter.target_id == BattleUnit.NO_TARGET and ranged_group.anchor.distance_to(ranged_stopped) < 1.0 and nearer.health == nearer_left
+	)
+
+	var flex := _form_battle(&"line", 3, Vector2(280.0, 160.0), EngagementDoctrine.Kind.FLEXIBLE)
+	var flex_sim: BattleSimulation = flex["sim"]
+	var flex_group: FormationGroup = flex["group"]
+	var flex_near := _add_statue(flex_sim, flex_group.anchor + Vector2(100.0, 0.0))
+	var flex_far := _add_statue(flex_sim, flex_group.anchor + Vector2(480.0, 0.0))
+	flex_near.attack = 0
+	flex_far.attack = 0
+	flex_sim.set_formation_order(flex_group.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, flex_far.id)
+	var flex_at: float = flex_group.anchor.x
+	_tick_for(flex_sim, 0.8)
+	_check(
+		"a flexible formation ignores an attack order and keeps its own target",
+		flex_group.order.target_id == flex_far.id and flex_group.strategic_unit_id == flex_near.id and flex_group.anchor.x > flex_at + 10.0 and _member_of_rank(flex_sim, flex_group, 0).target_id == flex_near.id
+	)
+
+	var counter := _counter_encounter(1, [_reserve_stack(3)], 0.0)
+	var assigned := _player_group(counter, &"line", 4, Vector2(300.0, 520.0))
+	var other := _player_group(counter, &"line", 2, Vector2(300.0, 180.0))
+	counter.elapsed = 0.0
+	counter.release_counter_reinforcement()
+	var answer: FormationGroup = counter.groups[counter.groups.size() - 1]
+	var named: int = other.member_ids[0]
+	counter.set_formation_order(answer.id, BattleOrder.Kind.ATTACK, Vector2.ZERO, named)
+	var answer_at: Vector2 = answer.anchor
+	_tick_for(counter, 0.8)
+	_check(
+		"a reinforcement assignment still outranks an attack order",
+		answer.order.kind == BattleOrder.Kind.ATTACK and answer.order.target_id == named and answer.objective_group_id == assigned.id and answer.strategic_group_id == assigned.id and answer.anchor.distance_to(assigned.anchor) < answer_at.distance_to(assigned.anchor) - 15.0
+	)
 
 
 func _test_formation_engagement() -> void:
@@ -15288,7 +15459,7 @@ func _test_scumbucket_combat() -> void:
 	beside.attack = 0
 	beside.attack_range = 0.0
 	cornered.add_group(_formation(&"line"), Vector2.RIGHT, [pinned.id], EngagementDoctrine.Kind.DISCIPLINED)
-	cornered.set_formation_order(cornered.groups[0].id, BattleOrder.Kind.ATTACK)
+	cornered.set_formation_order(cornered.groups[0].id, BattleOrder.Kind.MOVE)
 	var pinned_y: float = pinned.position.y
 	_tick_for(cornered, 1.0)
 	_check(
@@ -21552,7 +21723,7 @@ func _test_ranged_combat() -> void:
 	_check("a flexible archer also holds the preferred distance and fires", flexible.groups[0].doctrine == EngagementDoctrine.Kind.FLEXIBLE and flexible.projectiles.size() > 0 and flexible_edge > 150.0 and flexible_edge < 220.0, "edge %.1f" % flexible_edge)
 
 	var retreat := _ranged_field(75.0, 0.0, Vector2(520.0, 400.0), Vector2(588.0, 400.0), EngagementDoctrine.Kind.DISCIPLINED, 4)
-	retreat.set_formation_order(retreat.groups[0].id, BattleOrder.Kind.ATTACK)
+	retreat.set_formation_order(retreat.groups[0].id, BattleOrder.Kind.MOVE)
 	var retreat_before := _pair_edge(retreat.units[0], retreat.units[4])
 	var span_before := retreat.units[0].position.distance_to(retreat.units[3].position)
 	var anchor_before: float = retreat.groups[0].anchor.x
@@ -22099,7 +22270,7 @@ func _test_battlefield_bounds() -> void:
 	for point in FormationLayout.positions(line, 6, Vector2.LEFT, Vector2(520.0, centre.y)):
 		formed_ids.append(formed.add_unit(formed_data, _strike(), BattleUnit.Team.FRIENDLY, point).id)
 	var formed_group := formed.add_group(line, Vector2.LEFT, formed_ids, EngagementDoctrine.Kind.DISCIPLINED)
-	formed.set_formation_order(formed_group.id, BattleOrder.Kind.ATTACK)
+	formed.set_formation_order(formed_group.id, BattleOrder.Kind.MOVE)
 	var low_y := INF
 	var high_y := -INF
 	for member_id in formed_group.member_ids:
@@ -22132,7 +22303,7 @@ func _test_battlefield_bounds() -> void:
 	var local_line := line.duplicate()
 	local_line.engage = FormationData.EngageMode.LOCAL
 	var crowded_group := crowded.add_group(local_line, Vector2.RIGHT, crowded_ids, EngagementDoctrine.Kind.DISCIPLINED)
-	crowded.set_formation_order(crowded_group.id, BattleOrder.Kind.ATTACK)
+	crowded.set_formation_order(crowded_group.id, BattleOrder.Kind.MOVE)
 	var crowded_enemy := _unit(&"slimebug").duplicate()
 	crowded_enemy.attack = 0
 	crowded_enemy.move_speed = 0.0
@@ -22223,12 +22394,12 @@ func _test_battlefield_bounds() -> void:
 		for point in FormationLayout.positions(line, 6, Vector2.RIGHT, near):
 			archer_ids.append(chase.add_unit(tough_archer, _content.get_ability(&"shoot"), BattleUnit.Team.FRIENDLY, point).id)
 		var archers := chase.add_group(line, Vector2.RIGHT, archer_ids, EngagementDoctrine.Kind.DISCIPLINED)
-		chase.set_formation_order(archers.id, BattleOrder.Kind.ATTACK)
+		chase.set_formation_order(archers.id, BattleOrder.Kind.MOVE)
 		var goblin_ids: Array[int] = []
 		for point in FormationLayout.positions(line, 6, Vector2.LEFT, near - outward * 220.0):
 			goblin_ids.append(chase.add_unit(tough_goblin, _strike(), BattleUnit.Team.ENEMY, point).id)
 		var hunters := chase.add_group(line, -outward, goblin_ids, EngagementDoctrine.Kind.DISCIPLINED)
-		chase.set_formation_order(hunters.id, BattleOrder.Kind.ATTACK)
+		chase.set_formation_order(hunters.id, BattleOrder.Kind.MOVE)
 		var held := archers.anchor
 		var armed := false
 		var drift := 0.0
@@ -22997,7 +23168,7 @@ func _test_objective_targeting() -> void:
 	parked.move_speed = 0.0
 	var blocker := split.add_unit(parked, _strike(), BattleUnit.Team.ENEMY, Vector2(430.0, 280.0))
 	var split_group := split.add_group(_content.get_formation(&"line"), Vector2.RIGHT, [threatened.id, steady.id], EngagementDoctrine.Kind.DISCIPLINED)
-	split.set_formation_order(split_group.id, BattleOrder.Kind.ATTACK)
+	split.set_formation_order(split_group.id, BattleOrder.Kind.MOVE)
 	var split_anchor := split_group.anchor
 	var threatened_offset := threatened.home_offset
 	var steady_offset := steady.home_offset
