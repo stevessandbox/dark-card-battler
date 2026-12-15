@@ -102,6 +102,7 @@ const ENGAGEMENT_BUDGET_SCALE := TAU
 ## Standing there used to leave an ungrouped soldier outside weapon reach for good.
 const HOLD_ARRIVE := 0.01
 const ORDER_ARRIVE := 8.0
+const DEFEND_ZONE := 180.0
 const SEPARATION_STRENGTH := 0.5
 const MAX_SEPARATION_PER_TICK := 3.0
 ## Extra pixels past both bodies before a step counts as blocked by a friendly.
@@ -4603,7 +4604,7 @@ func _update_groups(dt: float) -> void:
 				_contain_group(group)
 				continue
 			_aim_anchor_at_unit(group, marked)
-		elif _disciplined_moving(group):
+		elif _disciplined_moving(group) or _disciplined_defending(group):
 			# The destination stays on the order. This only names where to step.
 			_aim_anchor_at_point(group, group.order.destination)
 		else:
@@ -4615,7 +4616,7 @@ func _update_groups(dt: float) -> void:
 		# treat weapon range as a melee, which would freeze archers the moment
 		# they can shoot and stop them backing away. Those holds stay in force
 		# for any group that still has a living melee soldier.
-		if _living_are_ranged(group) and not _disciplined_moving(group):
+		if _living_are_ranged(group) and not _disciplined_moving(group) and not _disciplined_defending(group):
 			var only_id := BattleUnit.NO_TARGET
 			if _disciplined_attacking(group):
 				only_id = group.strategic_unit_id
@@ -4635,7 +4636,7 @@ func _update_groups(dt: float) -> void:
 		# ranged line cannot freeze the pursuit by touching a single pursuer.
 		# An objective march and a defend order still hold for their own reasons.
 		var ordered_attack := _disciplined_attacking(group) and group.strategic_active
-		var ordered_move := _disciplined_moving(group) and group.strategic_active
+		var ordered_move := (_disciplined_moving(group) or _disciplined_defending(group)) and group.strategic_active
 		var arrived := _anchor_reached(group, sample, distance)
 		if ordered_move:
 			arrived = distance <= ORDER_ARRIVE
@@ -4750,6 +4751,8 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 		target_id = BattleUnit.NO_TARGET
 	elif _disciplined_moving(group):
 		target_id = BattleUnit.NO_TARGET
+	elif _disciplined_defending(group):
+		target_id = _defensive_assignment(unit, group)
 	elif _disciplined_attacking(group):
 		var marked := _living_attack_target(group)
 		# Engaging ranks and every ranged soldier take the named enemy.
@@ -5714,6 +5717,8 @@ func _ranged_weapon_choice(unit: BattleUnit, lost_target: bool = false) -> int:
 		return _living_attack_target(groups[unit.group_id])
 	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_moving(groups[unit.group_id]):
 		return BattleUnit.NO_TARGET
+	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_defending(groups[unit.group_id]):
+		return _defensive_assignment(unit, groups[unit.group_id])
 	var living := _is_living_hostile_target(unit, unit.target_id)
 	if _is_siege(unit):
 		var nearest := _nearest_in_weapon_reach(unit)
@@ -5825,6 +5830,61 @@ func _disciplined_holds(group: FormationGroup) -> bool:
 	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group)
 
 
+## Disciplined Defend order, and no living reinforcement assignment.
+## The anchor uses the same point march as Move. Soldiers fight only after
+## arrival, and only inside the zone around the ordered point.
+func _disciplined_defending(group: FormationGroup) -> bool:
+	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.DEFEND and not _assigned_objective_alive(group)
+
+
+func _defend_on_station(group: FormationGroup) -> bool:
+	return group != null and group.anchor.distance_to(group.order.destination) <= ORDER_ARRIVE
+
+
+func _defensive_enemy_valid(group: FormationGroup, target_id: int) -> bool:
+	var sample := _living_member(group)
+	if sample == null or target_id < 0 or target_id >= units.size():
+		return false
+	var other := units[target_id]
+	return other.alive and other.team != sample.team and other.position.distance_to(group.order.destination) <= DEFEND_ZONE
+
+
+## Nearest hostile centre inside the defend zone. An equal distance keeps the lower id.
+func _nearest_defensive_enemy(group: FormationGroup) -> int:
+	var sample := _living_member(group)
+	if sample == null:
+		return BattleUnit.NO_TARGET
+	var origin := group.order.destination
+	var best_id := BattleUnit.NO_TARGET
+	var best_dist := INF
+	for other in units:
+		if not other.alive or other.team == sample.team:
+			continue
+		var dist := other.position.distance_to(origin)
+		if dist > DEFEND_ZONE:
+			continue
+		var nearer := best_id == BattleUnit.NO_TARGET or dist < best_dist - 0.001
+		var tied := absf(dist - best_dist) <= 0.001 and other.id < best_id
+		if nearer or tied:
+			best_dist = dist
+			best_id = other.id
+	return best_id
+
+
+## Front ranks, loose formations, and ranged soldiers take a zone target.
+## A target already inside the zone is kept. Ranks behind the engage limit stay home.
+func _defensive_assignment(unit: BattleUnit, group: FormationGroup) -> int:
+	if group == null or group.formation == null or not _defend_on_station(group):
+		return BattleUnit.NO_TARGET
+	var formation := group.formation
+	var may_chase := unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL
+	if not (_is_ranged(unit) or may_chase or formation.engage == FormationData.EngageMode.LOCAL):
+		return BattleUnit.NO_TARGET
+	if _defensive_enemy_valid(group, unit.target_id):
+		return unit.target_id
+	return _nearest_defensive_enemy(group)
+
+
 ## Disciplined Move order, and no living reinforcement assignment.
 ## The assignment still owns the anchor. Flexible groups ignore the order.
 func _disciplined_moving(group: FormationGroup) -> bool:
@@ -5891,9 +5951,10 @@ func _assigned_objective_alive(group: FormationGroup) -> bool:
 	return _living_count(groups[group.objective_group_id]) > 0
 
 
-## None, Move, and a Defend order with nobody to fight do not start a swing.
-## Attack allows one only while its named enemy is alive and is still this
-## soldier's target. Flexible soldiers keep the existing swing.
+## None and Move do not start a swing. Attack allows one only while its named
+## enemy is alive and is still this soldier's target. Defend allows one only
+## while that target is alive inside the defended zone. Flexible soldiers keep
+## the existing swing.
 func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
 	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
 		return false
@@ -5915,7 +5976,10 @@ func _defend_engagement_active(unit: BattleUnit) -> bool:
 	if unit.target_id < 0 or unit.target_id >= units.size():
 		return false
 	var other := units[unit.target_id]
-	return other.alive and other.team != unit.team
+	if not other.alive or other.team == unit.team:
+		return false
+	var order := effective_order(unit.id)
+	return other.position.distance_to(order.destination) <= DEFEND_ZONE
 
 
 ## Hold the anchor for the whole local fight, including the walk in, and while
