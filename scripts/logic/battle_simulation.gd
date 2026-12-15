@@ -2004,6 +2004,8 @@ func _opportunistic_melee(unit: BattleUnit) -> bool:
 		return false
 	if unit.charge_closing or unit.charge_moving or unit.charge_hold > 0.0 or unit.charge_trot_left > 0.0:
 		return false
+	if _disciplined_refuses_opportunistic(unit):
+		return false
 	var reach := _attack_reach(unit)
 	var best_id := BattleUnit.NO_TARGET
 	var best_gap := reach
@@ -4583,6 +4585,14 @@ func _update_groups(dt: float) -> void:
 		var sample := _living_member(group)
 		if sample == null:
 			continue
+		if _disciplined_holds(group):
+			# No order and no living reinforcement assignment. Drop a dead
+			# assignment instead of searching for another enemy.
+			if group.objective_group_id >= 0:
+				group.objective_group_id = -1
+			_clear_strategic_lock(group)
+			_contain_group(group)
+			continue
 		_strategic_focus(group)
 		if _group_member_evading(group):
 			continue
@@ -4705,7 +4715,9 @@ func _update_grouped_unit(unit: BattleUnit, dt: float) -> void:
 	var may_chase := flexible or (unit.rank < formation.engage_ranks and formation.engage != FormationData.EngageMode.LOCAL)
 	var target_id := BattleUnit.NO_TARGET
 	var defending := false
-	if unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
+	if _disciplined_holds(group):
+		target_id = BattleUnit.NO_TARGET
+	elif unit.team == BattleUnit.Team.FRIENDLY and _objective_for(unit.team):
 		_refresh_objective_target(unit)
 		target_id = unit.target_id
 		defending = target_id != BattleUnit.OBJECTIVE_TARGET
@@ -5651,6 +5663,8 @@ func _nearest_hostile_point(group: FormationGroup) -> Vector2:
 func _ranged_weapon_choice(unit: BattleUnit, lost_target: bool = false) -> int:
 	if not _is_ranged(unit):
 		return BattleUnit.NO_TARGET
+	if unit.group_id != BattleUnit.NO_GROUP and unit.group_id < groups.size() and _disciplined_holds(groups[unit.group_id]):
+		return BattleUnit.NO_TARGET
 	var living := _is_living_hostile_target(unit, unit.target_id)
 	if _is_siege(unit):
 		var nearest := _nearest_in_weapon_reach(unit)
@@ -5753,6 +5767,45 @@ func _update_ranged_soldier(unit: BattleUnit, group: FormationGroup, direction: 
 
 func _uses_flexible(group: FormationGroup) -> bool:
 	return group != null and group.doctrine == EngagementDoctrine.Kind.FLEXIBLE
+
+
+## Disciplined, with no player order, and no living reinforcement assignment.
+## The anchor and its soldiers stay on their slots. A reinforcement whose
+## assigned group is still alive is not holding: that assignment is its destination.
+func _disciplined_holds(group: FormationGroup) -> bool:
+	return group != null and not _uses_flexible(group) and group.order.kind == BattleOrder.Kind.NONE and not _assigned_objective_alive(group)
+
+
+func _assigned_objective_alive(group: FormationGroup) -> bool:
+	if group == null or group.objective_group_id < 0 or group.objective_group_id >= groups.size():
+		return false
+	return _living_count(groups[group.objective_group_id]) > 0
+
+
+## None, Move, and a Defend order with nobody to fight do not start a swing.
+## An Attack order, a Defend order that already has a living enemy, and every
+## Flexible soldier keep the existing opportunistic swing.
+func _disciplined_refuses_opportunistic(unit: BattleUnit) -> bool:
+	if unit.group_id == BattleUnit.NO_GROUP or unit.group_id >= groups.size():
+		return false
+	var group := groups[unit.group_id]
+	if _uses_flexible(group):
+		return false
+	var order := effective_order(unit.id)
+	if order.kind == BattleOrder.Kind.ATTACK:
+		return false
+	if order.kind == BattleOrder.Kind.DEFEND and _defend_engagement_active(unit):
+		return false
+	return true
+
+
+func _defend_engagement_active(unit: BattleUnit) -> bool:
+	if unit.target_id == BattleUnit.NO_TARGET or unit.target_id == BattleUnit.OBJECTIVE_TARGET:
+		return false
+	if unit.target_id < 0 or unit.target_id >= units.size():
+		return false
+	var other := units[unit.target_id]
+	return other.alive and other.team != unit.team
 
 
 ## Hold the anchor for the whole local fight, including the walk in, and while

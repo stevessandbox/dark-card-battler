@@ -242,7 +242,7 @@ static func add_reinforcements(simulation: BattleSimulation, content: Object, ar
 		var unit := simulation.add_unit(unit_data, ability, BattleUnit.Team.FRIENDLY, point)
 		ids.append(unit.id)
 	if formation != null and not ids.is_empty():
-		simulation.add_group(formation, Vector2.RIGHT, ids)
+		simulation.add_group(formation, Vector2.RIGHT, ids, army.get_doctrine(unit_id))
 	return simulation.units.size() - before
 
 
