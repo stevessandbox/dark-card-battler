@@ -14,5 +14,9 @@ enum Pattern { SINGLE, ALL_ENEMIES }
 @export var pattern: Pattern = Pattern.SINGLE
 ## Chance, from 0 to 1, that each damaged enemy is marked Poisoned. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0
+## Chance, from 0 to 1, that the damaged enemy misses its next side turn. 0 never rolls.
+@export_range(0.0, 1.0, 0.01) var hamstring_chance: float = 0.0
+## A single-target card with this set can only hit a unit whose role is not ranged.
+@export var melee_only: bool = false
 ## Unit definition ids allowed to play this card. Empty means any living unit on that side.
 @export var eligible_unit_ids: Array[StringName] = []

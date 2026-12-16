@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 0
+cost = 2
+damage = 5
+melee_only = true
+hamstring_chance = 0.5
+eligible_unit_ids = Array[StringName]([&"knight"])
+id = &"hamstring"
+display_name = "Hamstring"
+description = "Deal 5 damage to one melee enemy. There is a 50% chance he cannot move, and so cannot act, on his next turn."

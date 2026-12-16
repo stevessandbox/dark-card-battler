@@ -25,18 +25,22 @@ var acting: BattleUnit.Team = BattleUnit.Team.FRIENDLY
 var seed := 0
 
 var _rng := RandomNumberGenerator.new()
-## Poison rolls only. Deck shuffling uses `_rng`, so a poison test can replay this seed.
+## Poison and Hamstring rolls. Deck shuffling uses `_rng`, so a test can replay this seed.
 var _effect_rng := RandomNumberGenerator.new()
 var _decks: Dictionary = {}
 var _energy: Dictionary = {}
 var _poisoned: Dictionary = {}
+## Will miss the next side turn that has not started yet.
+var _hamstring_pending: Dictionary = {}
+## Missing the side turn that is underway. Cleared when that turn ends.
+var _hamstring_skipping: Dictionary = {}
 var _next_instance_id := 1
 
 
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
 	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence"]
 	if side == BattleUnit.Team.FRIENDLY:
-		pair = [&"shoot", &"strike"]
+		pair = [&"shoot", &"strike", &"hamstring"]
 	var ids: Array[StringName] = []
 	for _copy in COPIES_PER_CARD:
 		for card_id in pair:
@@ -124,9 +128,28 @@ func eligible_actors(card: CardInstance) -> Array[BattleUnit]:
 	return found
 
 
+func is_hamstrung(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive:
+		return false
+	return _hamstring_pending.has(unit_id) or _hamstring_skipping.has(unit_id)
+
+
+## Units that cannot act on the side turn underway.
+func skipping_ids() -> Array:
+	var ids: Array = []
+	for unit_id in _hamstring_skipping.keys():
+		ids.append(int(unit_id))
+	ids.sort()
+	return ids
+
+
 func end_turn() -> void:
 	if result != Result.ONGOING:
 		return
+	for unit_id in _hamstring_skipping.keys():
+		_hamstring_pending.erase(unit_id)
+	_hamstring_skipping.clear()
 	var next := BattleUnit.Team.ENEMY if acting == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
 	_start_side(next)
 
@@ -189,14 +212,17 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	var any_killed := false
 	for target in victims:
 		var poisoned := _roll_poison(target, card.data)
+		var hamstrung := _roll_hamstring(target, card.data)
 		target.health = maxi(0, target.health - dealt)
 		var killed := target.health == 0
 		if killed:
 			target.alive = false
 			_poisoned.erase(target.id)
+			_clear_hamstring(target.id)
 			poisoned = false
+			hamstrung = false
 		any_killed = any_killed or killed
-		hits.append({"target_id": target.id, "damage": dealt, "killed": killed, "poisoned": poisoned})
+		hits.append({"target_id": target.id, "damage": dealt, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung})
 		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 			launches.append(target.id)
 	var reported_target := target_id
@@ -225,6 +251,10 @@ func _start_side(side: BattleUnit.Team) -> void:
 	acting = side
 	_energy[side] = ENERGY_CAP
 	_deck(side).draw_up_to(HAND_LIMIT, _rng)
+	_hamstring_skipping.clear()
+	for unit in living(side):
+		if _hamstring_pending.has(unit.id):
+			_hamstring_skipping[unit.id] = true
 	turn_started.emit(side)
 
 
@@ -244,6 +274,8 @@ func _can_act(unit: BattleUnit, data: CardData) -> bool:
 	if unit == null or data == null or not unit.alive or unit.team != acting:
 		return false
 	if data.side != acting:
+		return false
+	if _hamstring_skipping.has(unit.id):
 		return false
 	if data.eligible_unit_ids.is_empty():
 		return true
@@ -266,9 +298,17 @@ func _victims(data: CardData, target_id: int) -> Array[BattleUnit]:
 		var opposing := BattleUnit.Team.ENEMY if acting == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
 		return living(opposing)
 	var target := get_unit(target_id)
-	if target != null and target.alive and target.team != acting:
+	if target != null and target.alive and target.team != acting and _role_allows(data, target):
 		found.append(target)
 	return found
+
+
+func _role_allows(data: CardData, target: BattleUnit) -> bool:
+	if not data.melee_only:
+		return true
+	if target.data == null:
+		return false
+	return target.data.combat_role != &"ranged"
 
 
 ## One roll per living enemy, in id order. Immune units take the damage and are not marked.
@@ -280,6 +320,21 @@ func _roll_poison(target: BattleUnit, data: CardData) -> bool:
 	if rolled:
 		_poisoned[target.id] = true
 	return rolled
+
+
+## A successful roll marks the next side turn. A mark that is already waiting is left as it is.
+func _roll_hamstring(target: BattleUnit, data: CardData) -> bool:
+	if data.hamstring_chance <= 0.0:
+		return _hamstring_pending.has(target.id)
+	var rolled := _effect_rng.randf() < data.hamstring_chance
+	if rolled and not _hamstring_pending.has(target.id):
+		_hamstring_pending[target.id] = true
+	return rolled or _hamstring_pending.has(target.id)
+
+
+func _clear_hamstring(unit_id: int) -> void:
+	_hamstring_pending.erase(unit_id)
+	_hamstring_skipping.erase(unit_id)
 
 
 func _failure() -> Dictionary:

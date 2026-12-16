@@ -25,6 +25,7 @@ func _run() -> void:
 	_test_enemy_choice(content)
 	_test_secret_deck(content)
 	_test_bucket_violence(content)
+	_test_hamstring(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -204,7 +205,7 @@ func _test_scene() -> void:
 		if child is Button:
 			buttons += 1
 			texts += (child as Button).text
-	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0)
+	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0 or texts.find("Hamstring") >= 0)
 	var hud := battle_view.get_node("Hud").get_child(0)
 	var energy := (hud.get_node("EnergyLabel") as Label).text
 	_check("the scene plants six soldiers and only the player hand", units == 6 and buttons == 5 and player_cards and energy == "Energy 3 / 3")
@@ -291,6 +292,94 @@ func _test_bucket_violence(content: Node) -> void:
 			rolls_match = false
 	var mixed := bool(pattern[0]) != bool(pattern[1]) or bool(pattern[1]) != bool(pattern[2])
 	_check("each living enemy rolls poison on its own", mixed and result_hits.size() == 3 and rolls_match)
+
+
+func _test_hamstring(content: Node) -> void:
+	var card: CardData = content.get_card(&"hamstring")
+	_check("hamstring costs 2 and deals 5", card != null and card.cost == 2 and card.damage == 5 and is_equal_approx(card.hamstring_chance, 0.5) and card.melee_only and card.eligible_unit_ids.has(&"knight"))
+	var applied_seed := _hamstring_seed(true, 1)
+	var missed_seed := _hamstring_seed(false, 1)
+	var battle := _hamstring_battle(content, applied_seed)
+	var hob := battle.get_unit(3)
+	var before := hob.health
+	var instance_id := battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring")
+	var wrong_actor := battle.play(instance_id, 0, hob.id)
+	var ranged := battle.play(instance_id, 2, 5)
+	_check("only the knight can play hamstring", wrong_actor["ok"] == false and wrong_actor["reason"] == "actor" and hob.health == before and battle.energy(BattleUnit.Team.FRIENDLY) == 3)
+	_check("scumbucket cannot be hamstrung", ranged["ok"] == false and ranged["reason"] == "target" and battle.get_unit(5).health == battle.get_unit(5).max_health)
+	var landed := battle.play(instance_id, 2, hob.id)
+	_check("a successful hamstring deals 5 once and marks the hobgoblin", landed["ok"] == true and landed["damage"] == 5 and bool(landed["hits"][0]["hamstrung"]) and hob.health == before - 5 and battle.is_hamstrung(hob.id) and battle.energy(BattleUnit.Team.FRIENDLY) == 1)
+	var missed := _hamstring_battle(content, missed_seed)
+	var missed_hob := missed.get_unit(3)
+	var missed_before := missed_hob.health
+	var missed_play := missed.play(missed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, missed_hob.id)
+	_check("a missed roll still deals 5 and does not mark the hobgoblin", missed_play["ok"] == true and missed_play["damage"] == 5 and bool(missed_play["hits"][0]["hamstrung"]) == false and missed_hob.health == missed_before - 5 and missed.is_hamstrung(missed_hob.id) == false)
+	battle.end_turn()
+	var blocked := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), hob.id, 0)
+	var other := battle.enemy_choice()
+	_check("the hamstrung hobgoblin skips one turn while the other hobgoblin acts", blocked["ok"] == false and blocked["reason"] == "actor" and int(other["actor_id"]) == 4 and battle.energy(BattleUnit.Team.ENEMY) == 3)
+	var drawing := _battle_with(content, [&"hamstring"], [&"hack", &"hack", &"hack", &"hack", &"hack", &"hack"], applied_seed)
+	drawing.end_turn()
+	var spent := drawing.enemy_choice()
+	drawing.play(int(spent["instance_id"]), int(spent["actor_id"]), int(spent["target_id"]))
+	drawing.end_turn()
+	drawing.play(drawing.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, 3)
+	var before_draw := drawing.hand_size(BattleUnit.Team.ENEMY)
+	drawing.end_turn()
+	_check("hamstring still refills energy and draws", before_draw == 4 and drawing.hand_size(BattleUnit.Team.ENEMY) == 5 and drawing.energy(BattleUnit.Team.ENEMY) == 3 and drawing.is_hamstrung(3))
+	var bucket_side := _battle_with(content, [&"hamstring"], [&"fling", &"fling"], applied_seed)
+	bucket_side.play(bucket_side.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, 3)
+	bucket_side.end_turn()
+	var bucket_play := bucket_side.play(bucket_side.first_hand_instance(BattleUnit.Team.ENEMY, &"fling"), 5, 0)
+	_check("the scumbucket can act while a hobgoblin is hamstrung", bucket_play["ok"] == true and bucket_side.energy(BattleUnit.Team.ENEMY) == 1)
+	battle.end_turn()
+	_check("hamstring expires when the skipped turn ends", battle.is_hamstrung(hob.id) == false and battle.skipping_ids().is_empty())
+	battle.end_turn()
+	var resumed := battle.enemy_choice()
+	_check("the effect does not skip a second turn", int(resumed["actor_id"]) == hob.id and battle.is_hamstrung(hob.id) == false)
+	var twice_seed := _hamstring_seed(true, 2)
+	var twice := _hamstring_battle(content, twice_seed)
+	var twice_id := twice.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring")
+	twice.play(twice_id, 2, 3)
+	twice._energy[BattleUnit.Team.FRIENDLY] = CardBattle.ENERGY_CAP
+	var second_id := twice.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring")
+	var second := twice.play(second_id, 2, 3)
+	_check("a second hamstring does not add another skip", second["ok"] == true and twice.is_hamstrung(3))
+	twice.end_turn()
+	twice.end_turn()
+	_check("the repeated hamstring still lasts one turn", twice.is_hamstrung(3) == false)
+	var dying := _hamstring_battle(content, applied_seed)
+	dying.get_unit(3).health = 5
+	var fatal := dying.play(dying.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, 3)
+	dying.end_turn()
+	_check("a dead unit does not keep hamstring", fatal["killed"] == true and dying.is_hamstrung(3) == false and dying.skipping_ids().has(3) == false)
+
+
+func _hamstring_battle(content: Node, battle_seed: int) -> CardBattle:
+	var player: Array[StringName] = [&"hamstring", &"hamstring", &"hamstring"]
+	var enemy: Array[StringName] = [&"hack", &"hack", &"hack", &"hack", &"hack", &"fling"]
+	return _battle_with(content, player, enemy, battle_seed)
+
+
+func _hamstring_seed(want: bool, rolls: int) -> int:
+	for candidate in 80:
+		var flags := _chance_flags(candidate, rolls, 0.5)
+		var matched := true
+		for flag in flags:
+			if bool(flag) != want:
+				matched = false
+		if matched:
+			return candidate
+	return 1
+
+
+func _chance_flags(battle_seed: int, count: int, chance: float) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = battle_seed
+	var flags: Array = []
+	for _index in count:
+		flags.append(rng.randf() < chance)
+	return flags
 
 
 func _poison_rolls(battle_seed: int, count: int) -> Array:

@@ -51,6 +51,7 @@ func _ready() -> void:
 	_flight_shots.projection = projection
 	_stage.add_child(_flight_shots)
 	_battle.card_played.connect(_on_card_played)
+	_battle.turn_started.connect(_on_turn_started)
 	_battle.battle_ended.connect(_on_battle_ended)
 	_battle.begin(get_node("/root/GameData"), 1)
 	for unit in _battle.units:
@@ -109,7 +110,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var instance_id := _selected_instance
 	_selected_instance = -1
 	_selected_actor = -1
-	_battle.play(instance_id, actor_id, unit.id)
+	var outcome: Dictionary = _battle.play(instance_id, actor_id, unit.id)
+	if outcome.get("ok", false) == false and str(outcome.get("reason", "")) == "target":
+		_log_label.text = "%s is not a valid target." % unit.data.display_name
 	_refresh()
 
 
@@ -245,6 +248,7 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		_log_one(actor_name, card_name, hits, damage)
 		_play_strike(actor_id)
 		_show_hits(hits)
+		_sync_hamstring_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	else:
 		_log_volley(actor_name, card_name, hits, damage)
@@ -263,7 +267,7 @@ func _on_battle_ended(result: CardBattle.Result) -> void:
 
 func _refresh() -> void:
 	var player_turn := _battle.acting == BattleUnit.Team.FRIENDLY and _battle.result == CardBattle.Result.ONGOING
-	_turn_label.text = "Your turn" if player_turn else "Enemy turn"
+	_turn_label.text = _turn_text(player_turn)
 	if _battle.result == CardBattle.Result.VICTORY:
 		_turn_label.text = "Victory"
 	elif _battle.result == CardBattle.Result.DEFEAT:
@@ -275,6 +279,7 @@ func _refresh() -> void:
 	_end_button.disabled = _busy or not player_turn
 	_refresh_hand()
 	_refresh_marks()
+	_sync_hamstring_marks()
 
 
 func _refresh_hand() -> void:
@@ -301,6 +306,8 @@ func _refresh_marks() -> void:
 			continue
 		var actor := card != null and _actor_allowed(card, unit) and (_selected_actor < 0 or unit.id == _selected_actor)
 		var target := card != null and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive
+		if target and card.data.melee_only and unit.data != null and unit.data.combat_role == &"ranged":
+			target = false
 		view.set_soldier_selected(actor)
 		view.set_command_target(target)
 
@@ -364,6 +371,63 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 	_log_label.text = "%s plays %s. %s takes %d." % [actor_name, card_name, target_name, damage]
 	if bool(hits[0]["killed"]):
 		_log_label.text += " %s falls." % target_name
+	elif bool(hits[0].get("hamstrung", false)):
+		_log_label.text += " %s is hamstrung and cannot act next turn." % target_name
+
+
+func _on_turn_started(_side: BattleUnit.Team) -> void:
+	_sync_hamstring_marks()
+	if _battle.skipping_ids().is_empty():
+		return
+	var names: PackedStringArray = []
+	for unit_id in _battle.skipping_ids():
+		var unit := _battle.get_unit(int(unit_id))
+		if unit != null and unit.data != null:
+			names.append(unit.data.display_name)
+	if not names.is_empty():
+		_log_label.text = "%s cannot act this turn." % ", ".join(names)
+
+
+func _turn_text(player_turn: bool) -> String:
+	var label := "Your turn" if player_turn else "Enemy turn"
+	if _battle.skipping_ids().is_empty():
+		return label
+	var names: PackedStringArray = []
+	for unit_id in _battle.skipping_ids():
+		var unit := _battle.get_unit(int(unit_id))
+		if unit != null and unit.data != null:
+			names.append(unit.data.display_name)
+	if names.is_empty():
+		return label
+	return "%s. %s cannot act." % [label, ", ".join(names)]
+
+
+func _sync_hamstring_marks() -> void:
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		var mark := view.get_node_or_null("HamstringMark") as Label
+		var show := _battle.is_hamstrung(unit.id)
+		if not show:
+			if mark != null:
+				mark.visible = false
+			continue
+		if mark == null:
+			mark = Label.new()
+			mark.name = "HamstringMark"
+			mark.text = "Hamstrung"
+			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mark.z_index = 5
+			mark.add_theme_font_size_override("font_size", 14)
+			mark.add_theme_color_override("font_color", Color(0.95, 0.72, 0.28))
+			var crown := 140.0
+			var sprite := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+			if sprite != null:
+				crown = sprite.visual_crown()
+			mark.position = Vector2(-58.0, -crown - 16.0)
+			view.add_child(mark)
+		mark.visible = true
 
 
 func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int) -> void:
