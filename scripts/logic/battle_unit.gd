@@ -576,7 +576,7 @@ func cancel_invocation() -> void:
 
 class StatusStack:
 	extends RefCounted
-	enum Kind { NONE, BURNING, POISONING }
+	enum Kind { NONE, BURNING, POISONING, BLEEDING }
 	var kind: int = Kind.NONE
 	var damage := 0
 	var interval := 1.0

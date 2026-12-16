@@ -24,6 +24,8 @@ const DODGE_RISE := 18.0
 const HEAL_COLOR := Color(0.4, 0.92, 0.45)
 ## Card-battle Poison. A plain number, green, and the same rise as an ordinary hit.
 const POISON_COLOR := Color(0.45, 0.95, 0.4)
+## Card-battle Bleeding. A plain number, red, and the same rise as an ordinary hit.
+const BLEED_COLOR := Color(0.95, 0.22, 0.2)
 const HEAL_FONT_SIZE := 16
 const HEAL_RISE := 22.0
 ## Last Testament swallowed the whole hit. Gold, and not a health number.
@@ -119,6 +121,7 @@ func spawn_poison(amount: int) -> void:
 	entry["heal"] = false
 	entry["absorb"] = false
 	entry["poison"] = true
+	entry["bleed"] = false
 	_active.append(entry)
 	while _active.size() > MAX_SHOWN:
 		_pool.append(_active.pop_front())
@@ -129,6 +132,34 @@ func poison_flags() -> Array[bool]:
 	var flags: Array[bool] = []
 	for entry in _active:
 		flags.append(bool(entry.get("poison", false)))
+	return flags
+
+
+## Card-battle Bleeding damage. The number is the tick, drawn in red.
+func spawn_bleed(amount: int) -> void:
+	if amount <= 0:
+		return
+	var entry := _take()
+	entry["text"] = str(amount)
+	entry["age"] = 0.0
+	entry["shift"] = float(_active.size() % 3 - 1) * STAGGER
+	entry["critical"] = false
+	entry["miss"] = false
+	entry["dodge"] = false
+	entry["heal"] = false
+	entry["absorb"] = false
+	entry["poison"] = false
+	entry["bleed"] = true
+	_active.append(entry)
+	while _active.size() > MAX_SHOWN:
+		_pool.append(_active.pop_front())
+	queue_redraw()
+
+
+func bleed_flags() -> Array[bool]:
+	var flags: Array[bool] = []
+	for entry in _active:
+		flags.append(bool(entry.get("bleed", false)))
 	return flags
 
 
@@ -207,12 +238,13 @@ func _draw() -> void:
 		var heal := bool(entry.get("heal", false))
 		var absorb := bool(entry.get("absorb", false))
 		var poison := bool(entry.get("poison", false))
+		var bleed := bool(entry.get("bleed", false))
 		var ratio := clampf(float(entry["age"]) / DURATION, 0.0, 1.0)
-		var rise := ABSORB_RISE if absorb else (HEAL_RISE if heal or poison else (DODGE_RISE if dodge else (MISS_RISE if miss else (CRITICAL_RISE if critical else RISE))))
-		var size := ABSORB_FONT_SIZE if absorb else (HEAL_FONT_SIZE if heal or poison else (DODGE_FONT_SIZE if dodge else (MISS_FONT_SIZE if miss else (CRITICAL_FONT_SIZE if critical else FONT_SIZE))))
-		var width := ABSORB_WIDTH if absorb else (48.0 if heal or poison else (64.0 if dodge else (56.0 if miss else (44.0 if critical else 36.0))))
+		var rise := ABSORB_RISE if absorb else (HEAL_RISE if heal or poison or bleed else (DODGE_RISE if dodge else (MISS_RISE if miss else (CRITICAL_RISE if critical else RISE))))
+		var size := ABSORB_FONT_SIZE if absorb else (HEAL_FONT_SIZE if heal or poison or bleed else (DODGE_FONT_SIZE if dodge else (MISS_FONT_SIZE if miss else (CRITICAL_FONT_SIZE if critical else FONT_SIZE))))
+		var width := ABSORB_WIDTH if absorb else (48.0 if heal or poison or bleed else (64.0 if dodge else (56.0 if miss else (44.0 if critical else 36.0))))
 		var at := Vector2(float(entry["shift"]) - (width * 0.5 if absorb else (28.0 if miss else 18.0)), -rise * ratio)
-		var ink := ABSORB_COLOR if absorb else (POISON_COLOR if poison else (HEAL_COLOR if heal else (DODGE_COLOR if dodge else (MISS_COLOR if miss else (CRITICAL_COLOR if critical else NUMBER_COLOR)))))
+		var ink := ABSORB_COLOR if absorb else (BLEED_COLOR if bleed else (POISON_COLOR if poison else (HEAL_COLOR if heal else (DODGE_COLOR if dodge else (MISS_COLOR if miss else (CRITICAL_COLOR if critical else NUMBER_COLOR))))))
 		var color := Color(ink, 1.0 - ratio * ratio)
 		var outline := Color(0.05, 0.04, 0.03, color.a)
 		var text := String(entry["text"])
@@ -224,7 +256,8 @@ func _draw() -> void:
 
 func _take() -> Dictionary:
 	if _pool.is_empty():
-		return {"text": "", "age": 0.0, "shift": 0.0, "critical": false, "miss": false, "dodge": false, "heal": false, "absorb": false, "poison": false}
+		return {"text": "", "age": 0.0, "shift": 0.0, "critical": false, "miss": false, "dodge": false, "heal": false, "absorb": false, "poison": false, "bleed": false}
 	var reused: Dictionary = _pool.pop_back()
 	reused["poison"] = false
+	reused["bleed"] = false
 	return reused

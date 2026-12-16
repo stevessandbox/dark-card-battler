@@ -53,6 +53,7 @@ func _ready() -> void:
 	_battle.card_played.connect(_on_card_played)
 	_battle.turn_started.connect(_on_turn_started)
 	_battle.poison_ticked.connect(_on_poison_ticked)
+	_battle.bleed_ticked.connect(_on_bleed_ticked)
 	_battle.battle_ended.connect(_on_battle_ended)
 	_battle.begin(get_node("/root/GameData"), 1)
 	for unit in _battle.units:
@@ -281,6 +282,7 @@ func _refresh() -> void:
 	_refresh_hand()
 	_refresh_marks()
 	_sync_hamstring_marks()
+	_sync_bleed_marks()
 
 
 func _refresh_hand() -> void:
@@ -377,16 +379,27 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 
 
 func _on_poison_ticked(ticks: Array) -> void:
+	_present_ailment(ticks, "poison", false)
+
+
+func _on_bleed_ticked(ticks: Array) -> void:
+	_present_ailment(ticks, "bleeding", true)
+
+
+func _present_ailment(ticks: Array, noun: String, bleeding: bool) -> void:
 	var lines: PackedStringArray = []
 	for tick in ticks:
 		var unit := _battle.get_unit(int(tick["unit_id"]))
 		var unit_name := unit.data.display_name if unit != null and unit.data != null else "Unit"
 		var view := _views.get(int(tick["unit_id"])) as UnitView
 		if view != null:
-			view.show_poison_damage(int(tick["damage"]))
+			if bleeding:
+				view.show_bleed_damage(int(tick["damage"]))
+			else:
+				view.show_poison_damage(int(tick["damage"]))
 			if bool(tick["killed"]):
 				view.play_death()
-		lines.append("%s takes %d from poison." % [unit_name, int(tick["damage"])])
+		lines.append("%s takes %d from %s." % [unit_name, int(tick["damage"]), noun])
 		if bool(tick["killed"]):
 			lines.append("%s falls." % unit_name)
 	if lines.is_empty() or _log_label == null:
@@ -396,6 +409,18 @@ func _on_poison_ticked(ticks: Array) -> void:
 		_log_label.text = sentence
 	else:
 		_log_label.text += " " + sentence
+	_sync_bleed_marks()
+
+
+func _sync_bleed_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		var count := _battle.bleed_count(unit.id) if unit.alive else 0
+		view.sync_bleed_marks(count)
 
 
 func _on_turn_started(_side: BattleUnit.Team) -> void:

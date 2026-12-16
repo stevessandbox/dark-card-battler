@@ -528,6 +528,48 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 	queue_redraw()
 
 
+const BLEED_MARK_COLOR := Color(0.92, 0.16, 0.16)
+
+
+## One red label per Bleeding stack. Poison keeps the green droplet row.
+func sync_bleed_marks(count: int) -> void:
+	var existing: Array[Label] = []
+	for child in get_children():
+		if String(child.name).begins_with("BleedMark"):
+			existing.append(child as Label)
+	while existing.size() > count:
+		var extra: Label = existing.pop_back()
+		if extra != null:
+			extra.free()
+	var crown := 140.0
+	var sprite := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if sprite != null:
+		crown = sprite.visual_crown()
+	for index in count:
+		var mark: Label
+		if index < existing.size():
+			mark = existing[index]
+		else:
+			mark = Label.new()
+			mark.name = "BleedMark%d" % index
+			mark.text = "Bleed"
+			mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			mark.z_index = 5
+			mark.add_theme_font_size_override("font_size", 14)
+			mark.add_theme_color_override("font_color", BLEED_MARK_COLOR)
+			add_child(mark)
+		mark.position = Vector2(-28.0 + float(index) * 36.0, -crown - 52.0)
+		mark.visible = true
+
+
+## Card-battle Bleeding tick. Red number, no hit clip.
+func show_bleed_damage(amount: int) -> void:
+	if _floater != null:
+		_floater.spawn_bleed(amount)
+	_place_floater()
+	queue_redraw()
+
+
 ## Card-battle Poison tick. Green number, no hit clip.
 func show_poison_damage(amount: int) -> void:
 	if _floater != null:

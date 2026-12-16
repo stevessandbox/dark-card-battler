@@ -12,6 +12,7 @@ extends RefCounted
 signal card_played(side: BattleUnit.Team, card_name: String, actor_id: int, target_id: int, damage: int, killed: bool, hits: Array, launches: Array)
 signal turn_started(side: BattleUnit.Team)
 signal poison_ticked(ticks: Array)
+signal bleed_ticked(ticks: Array)
 signal battle_ended(result: Result)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
@@ -23,6 +24,10 @@ const COPIES_PER_CARD := 6
 const POISON_DAMAGE := 2
 ## Working prototype. A stack ticks this many of the victim's side turns, then expires.
 const POISON_TURNS := 3
+## Working prototype, from the Mental Deficiency description. Each stack deals this much.
+const BLEED_DAMAGE := 3
+## Working prototype. A Bleeding stack ticks this many of the victim's side turns, then expires.
+const BLEED_TURNS := 3
 
 var units: Array[BattleUnit] = []
 var result := Result.ONGOING
@@ -113,10 +118,7 @@ func poison_count(unit_id: int) -> int:
 
 ## Remaining side turns for each Poison stack, oldest first.
 func poison_durations(unit_id: int) -> Array:
-	var turns: Array = []
-	for stack in _poison_entries(get_unit(unit_id)):
-		turns.append(int(stack.remaining))
-	return turns
+	return _durations(unit_id, BattleUnit.StatusStack.Kind.POISONING)
 
 
 ## One independent stack. Immune and dead units refuse it. An existing stack keeps its own duration.
@@ -125,6 +127,28 @@ func apply_poison(unit_id: int) -> bool:
 	if unit == null or not unit.alive or unit.poison_immune:
 		return false
 	return unit.add_status_stack(BattleUnit.StatusStack.Kind.POISONING, POISON_DAMAGE, float(POISON_TURNS), 1.0, 0.0)
+
+
+func is_bleeding(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.alive and bleed_count(unit_id) > 0
+
+
+func bleed_count(unit_id: int) -> int:
+	return _entries(get_unit(unit_id), BattleUnit.StatusStack.Kind.BLEEDING).size()
+
+
+## Remaining side turns for each Bleeding stack, oldest first.
+func bleed_durations(unit_id: int) -> Array:
+	return _durations(unit_id, BattleUnit.StatusStack.Kind.BLEEDING)
+
+
+## One independent stack. Dead units refuse it. An existing stack keeps its own duration.
+func apply_bleed(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive:
+		return false
+	return unit.add_status_stack(BattleUnit.StatusStack.Kind.BLEEDING, BLEED_DAMAGE, float(BLEED_TURNS), 1.0, 0.0)
 
 
 func get_unit(unit_id: int) -> BattleUnit:
@@ -242,7 +266,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		var killed := target.health == 0
 		if killed:
 			target.alive = false
-			_strip_poison(target)
+			_strip_turn_stacks(target)
 			_clear_hamstring(target.id)
 			poisoned = false
 			hamstrung = false
@@ -276,14 +300,18 @@ func _start_side(side: BattleUnit.Team) -> void:
 	acting = side
 	_energy[side] = ENERGY_CAP
 	_deck(side).draw_up_to(HAND_LIMIT, _rng)
-	var ticks := _tick_poison(side)
+	var ailments := _tick_ailments(side)
 	_hamstring_skipping.clear()
 	for unit in living(side):
 		if _hamstring_pending.has(unit.id):
 			_hamstring_skipping[unit.id] = true
 	turn_started.emit(side)
-	if not ticks.is_empty():
-		poison_ticked.emit(ticks)
+	var poison_ticks: Array = ailments["poison"]
+	var bleed_ticks: Array = ailments["bleed"]
+	if not poison_ticks.is_empty():
+		poison_ticked.emit(poison_ticks)
+	if not bleed_ticks.is_empty():
+		bleed_ticked.emit(bleed_ticks)
 	_check_result()
 
 
@@ -351,56 +379,94 @@ func _roll_poison(target: BattleUnit, data: CardData) -> bool:
 	return rolled
 
 
-## Start of this side's turn. Each stack deals its damage once, then loses one turn.
+## Start of this side's turn. Poison and Bleeding each deal their own total once.
 ## A stack applied on the other side's turn waits until this call. Dead units are cleared and not damaged.
-func _tick_poison(side: BattleUnit.Team) -> Array:
-	var ticks: Array = []
+func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
+	var poison_ticks: Array = []
+	var bleed_ticks: Array = []
 	for unit in units:
 		if unit.team != side or unit.alive:
 			continue
-		_strip_poison(unit)
+		_strip_turn_stacks(unit)
 	for unit in living(side):
-		var stacks := _poison_entries(unit)
-		if stacks.is_empty():
+		var poison_stacks := _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
+		var bleed_stacks := _entries(unit, BattleUnit.StatusStack.Kind.BLEEDING)
+		var poison_dealt := _stack_damage(poison_stacks)
+		var bleed_dealt := _stack_damage(bleed_stacks)
+		if poison_dealt == 0 and bleed_dealt == 0:
 			continue
-		var dealt := POISON_DAMAGE * stacks.size()
-		unit.health = maxi(0, unit.health - dealt)
+		unit.health = maxi(0, unit.health - poison_dealt - bleed_dealt)
 		var killed := unit.health == 0
 		if killed:
 			unit.alive = false
-			_strip_poison(unit)
+			_strip_turn_stacks(unit)
 			_clear_hamstring(unit.id)
 		else:
-			var index := unit.status_stacks.size() - 1
-			while index >= 0:
-				var stack := unit.status_stacks[index] as BattleUnit.StatusStack
-				if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
-					stack.remaining -= 1.0
-					if stack.remaining <= 0.0:
-						unit.status_stacks.remove_at(index)
-				index -= 1
-		ticks.append({"unit_id": unit.id, "damage": dealt, "killed": killed, "stacks": poison_count(unit.id)})
-	return ticks
+			if poison_dealt > 0:
+				_decay_kind(unit, BattleUnit.StatusStack.Kind.POISONING)
+			if bleed_dealt > 0:
+				_decay_kind(unit, BattleUnit.StatusStack.Kind.BLEEDING)
+		if poison_dealt > 0:
+			poison_ticks.append({"unit_id": unit.id, "damage": poison_dealt, "killed": killed, "stacks": poison_count(unit.id)})
+		if bleed_dealt > 0:
+			bleed_ticks.append({"unit_id": unit.id, "damage": bleed_dealt, "killed": killed, "stacks": bleed_count(unit.id)})
+	return {"poison": poison_ticks, "bleed": bleed_ticks}
+
+
+func _stack_damage(stacks: Array) -> int:
+	var dealt := 0
+	for entry in stacks:
+		var stack := entry as BattleUnit.StatusStack
+		if stack != null:
+			dealt += stack.damage
+	return dealt
+
+
+func _decay_kind(unit: BattleUnit, kind: int) -> void:
+	var index := unit.status_stacks.size() - 1
+	while index >= 0:
+		var stack := unit.status_stacks[index] as BattleUnit.StatusStack
+		if stack != null and stack.kind == kind:
+			stack.remaining -= 1.0
+			if stack.remaining <= 0.0:
+				unit.status_stacks.remove_at(index)
+		index -= 1
 
 
 func _poison_entries(unit: BattleUnit) -> Array:
+	return _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
+
+
+func _durations(unit_id: int, kind: int) -> Array:
+	var turns: Array = []
+	for stack in _entries(get_unit(unit_id), kind):
+		turns.append(int(stack.remaining))
+	return turns
+
+
+func _entries(unit: BattleUnit, kind: int) -> Array:
 	var found: Array = []
 	if unit == null:
 		return found
 	for entry in unit.status_stacks:
 		var stack := entry as BattleUnit.StatusStack
-		if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
+		if stack != null and stack.kind == kind:
 			found.append(stack)
 	return found
 
 
-func _strip_poison(unit: BattleUnit) -> void:
+func _strip_turn_stacks(unit: BattleUnit) -> void:
+	_strip_kind(unit, BattleUnit.StatusStack.Kind.POISONING)
+	_strip_kind(unit, BattleUnit.StatusStack.Kind.BLEEDING)
+
+
+func _strip_kind(unit: BattleUnit, kind: int) -> void:
 	if unit == null:
 		return
 	var index := unit.status_stacks.size() - 1
 	while index >= 0:
 		var stack := unit.status_stacks[index] as BattleUnit.StatusStack
-		if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
+		if stack != null and stack.kind == kind:
 			unit.status_stacks.remove_at(index)
 		index -= 1
 

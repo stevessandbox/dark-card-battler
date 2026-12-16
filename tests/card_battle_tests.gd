@@ -27,6 +27,7 @@ func _run() -> void:
 	_test_bucket_violence(content)
 	_test_hamstring(content)
 	_test_poison(content)
+	_test_bleeding(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -518,6 +519,144 @@ func _test_poison(content: Node) -> void:
 	var other := mixed.enemy_choice()
 	mixed.end_turn()
 	_check("poison does not change hamstring", skipped["ok"] == false and skipped["reason"] == "actor" and int(other["actor_id"]) == 4 and mixed_hob.health == mixed_health - 5 - CardBattle.POISON_DAMAGE and mixed.is_hamstrung(mixed_hob.id) == false and mixed.poison_durations(mixed_hob.id) == [2])
+
+
+func _test_bleeding(content: Node) -> void:
+	var battle := _battle_with(content, [&"shoot"], [&"hack"], 11)
+	var hob := battle.get_unit(3)
+	var health := hob.health
+	_check("one bleeding stack is applied and does not tick yet", battle.apply_bleed(hob.id) and battle.bleed_count(hob.id) == 1 and battle.bleed_durations(hob.id) == [CardBattle.BLEED_TURNS] and hob.health == health and battle.is_bleeding(hob.id))
+	battle.apply_bleed(hob.id)
+	var pulses := {"count": 0, "damage": 0}
+	battle.bleed_ticked.connect(func(tick_rows: Array) -> void:
+		pulses["count"] = int(pulses["count"]) + 1
+		pulses["damage"] = int(tick_rows[0]["damage"])
+	)
+	battle.end_turn()
+	_check("two bleeding stacks deal 6 once", hob.health == health - CardBattle.BLEED_DAMAGE * 2 and int(pulses["count"]) == 1 and int(pulses["damage"]) == CardBattle.BLEED_DAMAGE * 2 and battle.bleed_durations(hob.id) == [2, 2] and battle.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP)
+	var held := hob.health
+	battle.end_turn()
+	_check("bleeding does not tick on the opposing turn", hob.health == held and battle.bleed_durations(hob.id) == [2, 2])
+	var single := _battle_with(content, [&"shoot"], [&"hack"], 12)
+	var victim := single.get_unit(3)
+	var single_health := victim.health
+	single.apply_bleed(victim.id)
+	var single_pulses := {"count": 0}
+	single.bleed_ticked.connect(func(tick_rows: Array) -> void:
+		single_pulses["count"] = int(single_pulses["count"]) + tick_rows.size()
+	)
+	single.end_turn()
+	single.end_turn()
+	single.end_turn()
+	single.end_turn()
+	single.end_turn()
+	_check("one bleeding stack ticks three times and then expires", victim.health == single_health - CardBattle.BLEED_DAMAGE * 3 and single.bleed_count(victim.id) == 0 and single.is_bleeding(victim.id) == false and int(single_pulses["count"]) == 3)
+	var quiet := victim.health
+	single.end_turn()
+	single.end_turn()
+	_check("an expired bleeding stack does not tick again", victim.health == quiet and int(single_pulses["count"]) == 3)
+	var staggered := _battle_with(content, [&"shoot"], [&"hack"], 13)
+	var staggered_unit := staggered.get_unit(3)
+	var staggered_health := staggered_unit.health
+	staggered.apply_bleed(staggered_unit.id)
+	staggered.end_turn()
+	staggered.end_turn()
+	staggered.apply_bleed(staggered_unit.id)
+	_check("a new bleeding stack does not refresh an older one", staggered.bleed_durations(staggered_unit.id) == [2, 3] and staggered_unit.health == staggered_health - CardBattle.BLEED_DAMAGE)
+	staggered.end_turn()
+	staggered.end_turn()
+	staggered.end_turn()
+	_check("bleeding stacks applied on different turns expire on their own", staggered.bleed_durations(staggered_unit.id) == [1] and staggered_unit.health == staggered_health - CardBattle.BLEED_DAMAGE * 5)
+	staggered.end_turn()
+	staggered.end_turn()
+	_check("the later bleeding stack expires on its own third tick", staggered.bleed_count(staggered_unit.id) == 0 and staggered_unit.health == staggered_health - CardBattle.BLEED_DAMAGE * 6)
+	var slain := _battle_with(content, [&"shoot"], [&"hack"], 14)
+	slain.get_unit(3).alive = false
+	_check("a dead unit cannot receive bleeding", slain.apply_bleed(3) == false and slain.bleed_count(3) == 0)
+	var corpse := _battle_with(content, [&"shoot"], [&"hack"], 15)
+	corpse.apply_bleed(3)
+	corpse.get_unit(3).health = 0
+	corpse.get_unit(3).alive = false
+	var ticked := {"ids": []}
+	corpse.bleed_ticked.connect(func(tick_rows: Array) -> void:
+		for row in tick_rows:
+			ticked["ids"].append(int(row["unit_id"]))
+	)
+	corpse.end_turn()
+	_check("a dead unit does not keep bleeding", corpse.bleed_count(3) == 0 and ticked["ids"].has(3) == false)
+	var fatal := _battle_with(content, [&"shoot"], [&"hack"], 16)
+	fatal.get_unit(3).health = CardBattle.BLEED_DAMAGE
+	fatal.apply_bleed(3)
+	fatal.end_turn()
+	_check("bleeding can kill a unit", fatal.get_unit(3).alive == false and fatal.bleed_count(3) == 0)
+	var victory := _battle_with(content, [&"shoot"], [&"hack"], 17)
+	for unit in victory.living(BattleUnit.Team.ENEMY):
+		unit.health = CardBattle.BLEED_DAMAGE
+		victory.apply_bleed(unit.id)
+	victory.end_turn()
+	var after_victory := victory.play(1, 5, 0)
+	_check("bleeding killing the enemy side wins the battle", victory.result == CardBattle.Result.VICTORY and after_victory["ok"] == false and after_victory["reason"] == "battle over")
+	var defeat := _battle_with(content, [&"shoot"], [&"hack"], 18)
+	defeat.end_turn()
+	for unit in defeat.living(BattleUnit.Team.FRIENDLY):
+		unit.health = CardBattle.BLEED_DAMAGE
+		defeat.apply_bleed(unit.id)
+	defeat.end_turn()
+	var after_defeat := defeat.play(1, 0, 3)
+	_check("bleeding killing the player side loses the battle", defeat.result == CardBattle.Result.DEFEAT and after_defeat["ok"] == false and after_defeat["reason"] == "battle over")
+	var both := _battle_with(content, [&"shoot"], [&"hack"], 19)
+	var shared := both.get_unit(3)
+	var shared_health := shared.health
+	both.apply_poison(shared.id)
+	both.apply_bleed(shared.id)
+	var kinds := {"poison": 0, "bleed": 0}
+	both.poison_ticked.connect(func(tick_rows: Array) -> void:
+		kinds["poison"] = int(kinds["poison"]) + int(tick_rows[0]["damage"])
+	)
+	both.bleed_ticked.connect(func(tick_rows: Array) -> void:
+		kinds["bleed"] = int(kinds["bleed"]) + int(tick_rows[0]["damage"])
+	)
+	both.end_turn()
+	_check("poison and bleeding tick once each on the same turn", shared.health == shared_health - CardBattle.POISON_DAMAGE - CardBattle.BLEED_DAMAGE and int(kinds["poison"]) == CardBattle.POISON_DAMAGE and int(kinds["bleed"]) == CardBattle.BLEED_DAMAGE and both.poison_durations(shared.id) == [2] and both.bleed_durations(shared.id) == [2] and shared.poison_remaining == 0.0)
+	var marked := _battle_with(content, [&"shoot"], [&"hack"], 20)
+	marked.apply_poison(3)
+	marked.apply_bleed(3)
+	marked.apply_bleed(3)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(marked.get_unit(3))
+	view.sync_bleed_marks(marked.bleed_count(3))
+	var marks: Array[Label] = []
+	for child in view.get_children():
+		if String(child.name).begins_with("BleedMark"):
+			marks.append(child as Label)
+	var icons := view.get_node("StatusIcons")
+	var host := CardBattleView.new()
+	var label := Label.new()
+	host._log_label = label
+	host._battle = marked
+	host._views[3] = view
+	host._on_bleed_ticked([{"unit_id": 3, "damage": CardBattle.BLEED_DAMAGE, "killed": false, "stacks": 2}])
+	var floater: DamageFloater = view.get_node("DamageFloater")
+	var mark_color: Color = marks[0].get_theme_color("font_color")
+	_check("bleeding marks are red and separate from the poison droplet", marks.size() == 2 and mark_color == UnitView.BLEED_MARK_COLOR and icons.icon_count() == 1 and label.text == "Hobgoblin takes 3 from bleeding." and floater.texts() == PackedStringArray(["3"]) and true in floater.bleed_flags() and DamageFloater.BLEED_COLOR.r > DamageFloater.BLEED_COLOR.g and DamageFloater.POISON_COLOR.g > DamageFloater.POISON_COLOR.r)
+	view.sync_bleed_marks(0)
+	var remaining := 0
+	for child in view.get_children():
+		if String(child.name).begins_with("BleedMark"):
+			remaining += 1
+	_check("bleeding marks disappear when no stacks remain", remaining == 0)
+	view.free()
+	var mixed := _hamstring_battle(content, _hamstring_seed(true, 1))
+	var mixed_hob := mixed.get_unit(3)
+	var mixed_health := mixed_hob.health
+	mixed.apply_bleed(mixed_hob.id)
+	mixed.play(mixed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, mixed_hob.id)
+	mixed.end_turn()
+	var skipped := mixed.play(mixed.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), mixed_hob.id, 0)
+	var other := mixed.enemy_choice()
+	mixed.end_turn()
+	_check("bleeding does not change hamstring", skipped["ok"] == false and skipped["reason"] == "actor" and int(other["actor_id"]) == 4 and mixed_hob.health == mixed_health - 5 - CardBattle.BLEED_DAMAGE and mixed.is_hamstrung(mixed_hob.id) == false and mixed.bleed_durations(mixed_hob.id) == [2])
 
 
 func _hamstring_battle(content: Node, battle_seed: int) -> CardBattle:
