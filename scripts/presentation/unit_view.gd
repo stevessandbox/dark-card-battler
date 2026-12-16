@@ -528,6 +528,14 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 	queue_redraw()
 
 
+## Card-battle Poison tick. Green number, no hit clip.
+func show_poison_damage(amount: int) -> void:
+	if _floater != null:
+		_floater.spawn_poison(amount)
+	_place_floater()
+	queue_redraw()
+
+
 ## A direct attack failed its hit check. No jolt and no hit clip.
 ## Green +N for Divine Healing. Zero is still shown, as +0.
 func show_heal(amount: int) -> void:

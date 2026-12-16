@@ -52,6 +52,7 @@ func _ready() -> void:
 	_stage.add_child(_flight_shots)
 	_battle.card_played.connect(_on_card_played)
 	_battle.turn_started.connect(_on_turn_started)
+	_battle.poison_ticked.connect(_on_poison_ticked)
 	_battle.battle_ended.connect(_on_battle_ended)
 	_battle.begin(get_node("/root/GameData"), 1)
 	for unit in _battle.units:
@@ -373,6 +374,28 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 		_log_label.text += " %s falls." % target_name
 	elif bool(hits[0].get("hamstrung", false)):
 		_log_label.text += " %s is hamstrung and cannot act next turn." % target_name
+
+
+func _on_poison_ticked(ticks: Array) -> void:
+	var lines: PackedStringArray = []
+	for tick in ticks:
+		var unit := _battle.get_unit(int(tick["unit_id"]))
+		var unit_name := unit.data.display_name if unit != null and unit.data != null else "Unit"
+		var view := _views.get(int(tick["unit_id"])) as UnitView
+		if view != null:
+			view.show_poison_damage(int(tick["damage"]))
+			if bool(tick["killed"]):
+				view.play_death()
+		lines.append("%s takes %d from poison." % [unit_name, int(tick["damage"])])
+		if bool(tick["killed"]):
+			lines.append("%s falls." % unit_name)
+	if lines.is_empty() or _log_label == null:
+		return
+	var sentence := " ".join(lines)
+	if _log_label.text == "":
+		_log_label.text = sentence
+	else:
+		_log_label.text += " " + sentence
 
 
 func _on_turn_started(_side: BattleUnit.Team) -> void:

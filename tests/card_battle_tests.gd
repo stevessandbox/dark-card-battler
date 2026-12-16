@@ -26,6 +26,7 @@ func _run() -> void:
 	_test_secret_deck(content)
 	_test_bucket_violence(content)
 	_test_hamstring(content)
+	_test_poison(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -353,6 +354,170 @@ func _test_hamstring(content: Node) -> void:
 	var fatal := dying.play(dying.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, 3)
 	dying.end_turn()
 	_check("a dead unit does not keep hamstring", fatal["killed"] == true and dying.is_hamstrung(3) == false and dying.skipping_ids().has(3) == false)
+
+
+func _test_poison(content: Node) -> void:
+	var success_seed := 1
+	var success_pattern: Array = []
+	for candidate in 40:
+		success_pattern = _poison_rolls(candidate, 3)
+		if bool(success_pattern[0]) and not bool(success_pattern[1]):
+			success_seed = candidate
+			break
+	var rolled := _battle_with(content, [&"shoot"], [&"bucket_violence"], success_seed)
+	rolled.end_turn()
+	var volley := rolled.enemy_choice()
+	var played := rolled.play(int(volley["instance_id"]), 5, -1)
+	var hits: Array = played["hits"]
+	var first: Dictionary = hits[0]
+	var second: Dictionary = hits[1]
+	var marked := rolled.get_unit(int(first["target_id"]))
+	var clean := rolled.get_unit(int(second["target_id"]))
+	_check("a successful poison roll creates one stack and a miss creates none", bool(first["poisoned"]) and marked.health == marked.max_health - 5 and rolled.poison_count(marked.id) == 1 and rolled.poison_durations(marked.id) == [CardBattle.POISON_TURNS] and bool(second["poisoned"]) == false and rolled.poison_count(clean.id) == 0 and marked.poison_remaining == 0.0)
+	var immune := _battle_with(content, [&"shoot"], [&"hack"], 2)
+	var scumbucket := immune.get_unit(5)
+	var immune_before := scumbucket.health
+	scumbucket.health -= 5
+	var hob := immune.get_unit(3)
+	hob.poison_immune = true
+	var hob_before := hob.health
+	hob.health -= 5
+	_check("immune units take damage and refuse poison", immune.apply_poison(scumbucket.id) == false and immune.poison_count(scumbucket.id) == 0 and scumbucket.health == immune_before - 5 and immune.apply_poison(hob.id) == false and immune.poison_count(hob.id) == 0 and hob.health == hob_before - 5)
+	var ticking := _battle_with(content, [&"shoot"], [&"hack"], 3)
+	var victim := ticking.get_unit(3)
+	var health := victim.health
+	ticking.apply_poison(victim.id)
+	_check("poison waits for the victim's side turn", victim.health == health and ticking.poison_durations(victim.id) == [3])
+	var pulses := {"count": 0, "damage": 0}
+	ticking.poison_ticked.connect(func(tick_rows: Array) -> void:
+		pulses["count"] = int(pulses["count"]) + 1
+		pulses["damage"] = int(tick_rows[0]["damage"])
+	)
+	ticking.end_turn()
+	_check("one stack deals 2 damage once on the victim's turn", victim.health == health - CardBattle.POISON_DAMAGE and int(pulses["count"]) == 1 and int(pulses["damage"]) == CardBattle.POISON_DAMAGE and ticking.poison_durations(victim.id) == [2] and ticking.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP and victim.poison_remaining == 0.0)
+	var after_tick := victim.health
+	ticking.end_turn()
+	_check("poison does not tick on the opposing turn", victim.health == after_tick and ticking.poison_durations(victim.id) == [2])
+	ticking.end_turn()
+	ticking.end_turn()
+	ticking.end_turn()
+	_check("one stack ticks three times and then expires", victim.health == health - CardBattle.POISON_DAMAGE * 3 and ticking.poison_count(victim.id) == 0 and ticking.is_poisoned(victim.id) == false)
+	var quiet := victim.health
+	ticking.end_turn()
+	ticking.end_turn()
+	_check("an expired stack does not tick a fourth time", victim.health == quiet and int(pulses["count"]) == 3)
+	var paired := _battle_with(content, [&"shoot"], [&"hack"], 4)
+	var doubled := paired.get_unit(3)
+	var doubled_health := doubled.health
+	paired.apply_poison(doubled.id)
+	paired.apply_poison(doubled.id)
+	paired.end_turn()
+	_check("two stacks deal 4 damage", doubled.health == doubled_health - 4 and paired.poison_durations(doubled.id) == [2, 2])
+	var staggered := _battle_with(content, [&"shoot"], [&"hack"], 5)
+	var staggered_unit := staggered.get_unit(3)
+	var staggered_health := staggered_unit.health
+	staggered.apply_poison(staggered_unit.id)
+	staggered.end_turn()
+	staggered.end_turn()
+	staggered.apply_poison(staggered_unit.id)
+	_check("a new stack does not refresh an older one", staggered.poison_durations(staggered_unit.id) == [2, 3] and staggered_unit.health == staggered_health - 2)
+	staggered.end_turn()
+	_check("both stacks tick together", staggered_unit.health == staggered_health - 6 and staggered.poison_durations(staggered_unit.id) == [1, 2])
+	staggered.end_turn()
+	staggered.end_turn()
+	_check("stacks applied on different turns expire on their own", staggered.poison_durations(staggered_unit.id) == [1] and staggered_unit.health == staggered_health - 10)
+	staggered.end_turn()
+	staggered.end_turn()
+	_check("the later stack expires on its own third tick", staggered.poison_count(staggered_unit.id) == 0 and staggered_unit.health == staggered_health - 12)
+	var slain := _battle_with(content, [&"shoot"], [&"hack"], 6)
+	slain.get_unit(3).health = CardBattle.POISON_DAMAGE
+	slain.apply_poison(3)
+	slain.end_turn()
+	_check("poison can kill a unit and the corpse keeps no stack", slain.get_unit(3).alive == false and slain.get_unit(3).health == 0 and slain.is_poisoned(3) == false and slain.poison_count(3) == 0)
+	var victory := _battle_with(content, [&"shoot"], [&"hack"], 7)
+	var immune_enemy := victory.get_unit(5)
+	immune_enemy.health = 0
+	immune_enemy.alive = false
+	for unit in victory.living(BattleUnit.Team.ENEMY):
+		unit.health = CardBattle.POISON_DAMAGE
+		victory.apply_poison(unit.id)
+	victory.end_turn()
+	var after_victory := victory.play(1, 5, 0)
+	_check("poison killing the enemy side wins the battle", victory.result == CardBattle.Result.VICTORY and after_victory["ok"] == false and after_victory["reason"] == "battle over" and victory.enemy_choice().is_empty())
+	var defeat := _battle_with(content, [&"shoot"], [&"hack"], 8)
+	defeat.end_turn()
+	for unit in defeat.living(BattleUnit.Team.FRIENDLY):
+		unit.health = CardBattle.POISON_DAMAGE
+		defeat.apply_poison(unit.id)
+	defeat.end_turn()
+	var after_defeat := defeat.play(1, 0, 3)
+	_check("poison killing the player side loses the battle", defeat.result == CardBattle.Result.DEFEAT and after_defeat["ok"] == false and after_defeat["reason"] == "battle over")
+	var corpse := _battle_with(content, [&"shoot"], [&"hack"], 9)
+	corpse.apply_poison(3)
+	corpse.get_unit(3).health = 0
+	corpse.get_unit(3).alive = false
+	var ticked := {"ids": []}
+	corpse.poison_ticked.connect(func(tick_rows: Array) -> void:
+		for row in tick_rows:
+			ticked["ids"].append(int(row["unit_id"]))
+	)
+	corpse.end_turn()
+	_check("a dead unit does not tick or keep poison", corpse.poison_count(3) == 0 and ticked["ids"].has(3) == false)
+	var fatal_seed := 1
+	for candidate in 40:
+		var flags := _poison_rolls(candidate, 3)
+		if bool(flags[0]):
+			fatal_seed = candidate
+			break
+	var fatal := _battle_with(content, [&"shoot"], [&"bucket_violence"], fatal_seed)
+	fatal.get_unit(0).health = 5
+	fatal.end_turn()
+	var fatal_choice := fatal.enemy_choice()
+	var fatal_play := fatal.play(int(fatal_choice["instance_id"]), 5, -1)
+	var fatal_hit: Dictionary = fatal_play["hits"][0]
+	_check("a killing blow leaves no poison stack", bool(fatal_hit["killed"]) and bool(fatal_hit["poisoned"]) == false and fatal.poison_count(0) == 0 and fatal.get_unit(0).poison_remaining == 0.0)
+	var shown := _battle_with(content, [&"shoot"], [&"hack"], 10)
+	shown.apply_poison(3)
+	shown.apply_poison(3)
+	var view := UnitView.new()
+	root.add_child(view)
+	view.setup(shown.get_unit(3))
+	var icons := view.get_node("StatusIcons")
+	var textures: Array = icons.icon_textures()
+	var droplets := textures.size() == 2
+	for path in textures:
+		if String(path).ends_with("poison_droplet.png") == false:
+			droplets = false
+	var host := CardBattleView.new()
+	var label := Label.new()
+	host._log_label = label
+	host._battle = shown
+	host._views[3] = view
+	host._on_poison_ticked([{"unit_id": 3, "damage": 4, "killed": false, "stacks": 2}])
+	var floater: DamageFloater = view.get_node("DamageFloater")
+	_check("the poison icon counts stacks and the tick prints a green number", icons.icon_count() == 2 and droplets and label.text == "Hobgoblin takes 4 from poison." and floater.texts() == PackedStringArray(["4"]) and true in floater.poison_flags() and DamageFloater.POISON_COLOR.g > DamageFloater.POISON_COLOR.r and DamageFloater.POISON_COLOR.g > DamageFloater.POISON_COLOR.b)
+	for _turn in 6:
+		shown.end_turn()
+	icons.sync(shown.get_unit(3), 0.0, 40.0)
+	_check("the poison icon disappears when the stacks expire", icons.icon_count() == 0 and shown.poison_count(3) == 0)
+	shown.get_unit(3).alive = true
+	shown.get_unit(3).health = 10
+	shown.apply_poison(3)
+	icons.sync(shown.get_unit(3), 0.0, 40.0)
+	shown.get_unit(3).alive = false
+	icons.sync(shown.get_unit(3), 0.0, 40.0)
+	_check("the poison icon disappears when the unit dies", icons.icon_count() == 0)
+	view.queue_free()
+	var mixed := _hamstring_battle(content, _hamstring_seed(true, 1))
+	var mixed_hob := mixed.get_unit(3)
+	var mixed_health := mixed_hob.health
+	mixed.apply_poison(mixed_hob.id)
+	mixed.play(mixed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, mixed_hob.id)
+	mixed.end_turn()
+	var skipped := mixed.play(mixed.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), mixed_hob.id, 0)
+	var other := mixed.enemy_choice()
+	mixed.end_turn()
+	_check("poison does not change hamstring", skipped["ok"] == false and skipped["reason"] == "actor" and int(other["actor_id"]) == 4 and mixed_hob.health == mixed_health - 5 - CardBattle.POISON_DAMAGE and mixed.is_hamstrung(mixed_hob.id) == false and mixed.poison_durations(mixed_hob.id) == [2])
 
 
 func _hamstring_battle(content: Node, battle_seed: int) -> CardBattle:

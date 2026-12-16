@@ -11,6 +11,7 @@ extends RefCounted
 
 signal card_played(side: BattleUnit.Team, card_name: String, actor_id: int, target_id: int, damage: int, killed: bool, hits: Array, launches: Array)
 signal turn_started(side: BattleUnit.Team)
+signal poison_ticked(ticks: Array)
 signal battle_ended(result: Result)
 
 enum Result { ONGOING, VICTORY, DEFEAT }
@@ -18,6 +19,10 @@ enum Result { ONGOING, VICTORY, DEFEAT }
 const ENERGY_CAP := 3
 const HAND_LIMIT := 5
 const COPIES_PER_CARD := 6
+## Working prototype. Each stack deals this much at the start of the victim's side turn.
+const POISON_DAMAGE := 2
+## Working prototype. A stack ticks this many of the victim's side turns, then expires.
+const POISON_TURNS := 3
 
 var units: Array[BattleUnit] = []
 var result := Result.ONGOING
@@ -29,7 +34,6 @@ var _rng := RandomNumberGenerator.new()
 var _effect_rng := RandomNumberGenerator.new()
 var _decks: Dictionary = {}
 var _energy: Dictionary = {}
-var _poisoned: Dictionary = {}
 ## Will miss the next side turn that has not started yet.
 var _hamstring_pending: Dictionary = {}
 ## Missing the side turn that is underway. Cleared when that turn ends.
@@ -96,10 +100,31 @@ func remove_enemy_draw_card(card_id: StringName) -> bool:
 	return _deck(BattleUnit.Team.ENEMY).remove_from_draw(card_id)
 
 
-## True when this living unit was marked Poisoned by a card. The real-time poison clock is not running.
+## True when this living unit has at least one card-battle Poison stack.
+## The real-time poison clock is not running.
 func is_poisoned(unit_id: int) -> bool:
 	var unit := get_unit(unit_id)
-	return unit != null and unit.alive and bool(_poisoned.get(unit_id, false))
+	return unit != null and unit.alive and poison_count(unit_id) > 0
+
+
+func poison_count(unit_id: int) -> int:
+	return _poison_entries(get_unit(unit_id)).size()
+
+
+## Remaining side turns for each Poison stack, oldest first.
+func poison_durations(unit_id: int) -> Array:
+	var turns: Array = []
+	for stack in _poison_entries(get_unit(unit_id)):
+		turns.append(int(stack.remaining))
+	return turns
+
+
+## One independent stack. Immune and dead units refuse it. An existing stack keeps its own duration.
+func apply_poison(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive or unit.poison_immune:
+		return false
+	return unit.add_status_stack(BattleUnit.StatusStack.Kind.POISONING, POISON_DAMAGE, float(POISON_TURNS), 1.0, 0.0)
 
 
 func get_unit(unit_id: int) -> BattleUnit:
@@ -217,7 +242,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		var killed := target.health == 0
 		if killed:
 			target.alive = false
-			_poisoned.erase(target.id)
+			_strip_poison(target)
 			_clear_hamstring(target.id)
 			poisoned = false
 			hamstrung = false
@@ -251,11 +276,15 @@ func _start_side(side: BattleUnit.Team) -> void:
 	acting = side
 	_energy[side] = ENERGY_CAP
 	_deck(side).draw_up_to(HAND_LIMIT, _rng)
+	var ticks := _tick_poison(side)
 	_hamstring_skipping.clear()
 	for unit in living(side):
 		if _hamstring_pending.has(unit.id):
 			_hamstring_skipping[unit.id] = true
 	turn_started.emit(side)
+	if not ticks.is_empty():
+		poison_ticked.emit(ticks)
+	_check_result()
 
 
 func _check_result() -> void:
@@ -312,14 +341,68 @@ func _role_allows(data: CardData, target: BattleUnit) -> bool:
 
 
 ## One roll per living enemy, in id order. Immune units take the damage and are not marked.
-## A killing blow does not leave a poison mark. The roll itself is still taken first.
+## A killing blow does not leave a poison stack. The roll itself is still taken first.
 func _roll_poison(target: BattleUnit, data: CardData) -> bool:
 	if data.poison_chance <= 0.0 or target.poison_immune:
 		return false
 	var rolled := _effect_rng.randf() < data.poison_chance
 	if rolled:
-		_poisoned[target.id] = true
+		apply_poison(target.id)
 	return rolled
+
+
+## Start of this side's turn. Each stack deals its damage once, then loses one turn.
+## A stack applied on the other side's turn waits until this call. Dead units are cleared and not damaged.
+func _tick_poison(side: BattleUnit.Team) -> Array:
+	var ticks: Array = []
+	for unit in units:
+		if unit.team != side or unit.alive:
+			continue
+		_strip_poison(unit)
+	for unit in living(side):
+		var stacks := _poison_entries(unit)
+		if stacks.is_empty():
+			continue
+		var dealt := POISON_DAMAGE * stacks.size()
+		unit.health = maxi(0, unit.health - dealt)
+		var killed := unit.health == 0
+		if killed:
+			unit.alive = false
+			_strip_poison(unit)
+			_clear_hamstring(unit.id)
+		else:
+			var index := unit.status_stacks.size() - 1
+			while index >= 0:
+				var stack := unit.status_stacks[index] as BattleUnit.StatusStack
+				if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
+					stack.remaining -= 1.0
+					if stack.remaining <= 0.0:
+						unit.status_stacks.remove_at(index)
+				index -= 1
+		ticks.append({"unit_id": unit.id, "damage": dealt, "killed": killed, "stacks": poison_count(unit.id)})
+	return ticks
+
+
+func _poison_entries(unit: BattleUnit) -> Array:
+	var found: Array = []
+	if unit == null:
+		return found
+	for entry in unit.status_stacks:
+		var stack := entry as BattleUnit.StatusStack
+		if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
+			found.append(stack)
+	return found
+
+
+func _strip_poison(unit: BattleUnit) -> void:
+	if unit == null:
+		return
+	var index := unit.status_stacks.size() - 1
+	while index >= 0:
+		var stack := unit.status_stacks[index] as BattleUnit.StatusStack
+		if stack != null and stack.kind == BattleUnit.StatusStack.Kind.POISONING:
+			unit.status_stacks.remove_at(index)
+		index -= 1
 
 
 ## A successful roll marks the next side turn. A mark that is already waiting is left as it is.
