@@ -36,6 +36,7 @@ func _run() -> void:
 	await _test_bloody_hands(content)
 	await _test_wicked_thoughts(content)
 	await _test_flames_of_solace(content)
+	await _test_prodigal_shot(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -222,7 +223,7 @@ func _test_scene() -> void:
 		if child is Button:
 			buttons += 1
 			texts += (child as Button).text
-	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0 or texts.find("Hamstring") >= 0 or texts.find("Daze") >= 0 or texts.find("Defensive Posture") >= 0 or texts.find("Flames of Solace") >= 0)
+	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0 or texts.find("Hamstring") >= 0 or texts.find("Daze") >= 0 or texts.find("Defensive Posture") >= 0 or texts.find("Flames of Solace") >= 0 or texts.find("Prodigal Shot") >= 0)
 	var hud := battle_view.get_node("Hud").get_child(0)
 	var energy := (hud.get_node("EnergyLabel") as Label).text
 	_check("the scene plants six soldiers and only the player hand", units == 6 and buttons == 5 and player_cards and energy == "Energy 3 / 3")
@@ -1840,6 +1841,148 @@ func _test_wicked_thoughts(content: Node) -> void:
 	_check(
 		"the skittish label leaves and I don't think so stays on the attacker",
 		(gone == null or gone.visible == false) and doubt != null and doubt.visible and doubt.text == "I don't think so!" and live.has_betrayal(0) and live.is_skittish(4) == false
+	)
+	battle_view.free()
+	await process_frame
+
+
+func _test_prodigal_shot(content: Node) -> void:
+	var card: CardData = content.get_card(&"prodigal_shot")
+	var shoot: CardData = content.get_card(&"shoot")
+	_check(
+		"prodigal shot is an archer card with printed damage 10 and a provisional cost of 0",
+		card != null and card.cost == 0 and card.damage == 10 and card.guaranteed_critical and card.pattern == CardData.Pattern.SINGLE and card.side == BattleUnit.Team.FRIENDLY and card.eligible_unit_ids.size() == 1 and card.eligible_unit_ids.has(&"archer") and card.poison_chance == 0.0 and card.bleed_chance == 0.0 and card.hamstring_chance == 0.0 and shoot.damage == 10
+	)
+	var aimed := _battle_with(content, [&"shoot"], [&"shoot"], 4)
+	var knight_refused := aimed.play(_put_card(aimed, BattleUnit.Team.FRIENDLY, card), 2, 3)
+	var goblin_refused := aimed.play(_put_card(aimed, BattleUnit.Team.FRIENDLY, card), 3, 0)
+	aimed.get_unit(3).alive = false
+	var dead_refused := aimed.play(_put_card(aimed, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	var ally_refused := aimed.play(_put_card(aimed, BattleUnit.Team.FRIENDLY, card), 0, 2)
+	_check("only an archer can play prodigal shot", knight_refused["reason"] == "actor" and goblin_refused["reason"] == "actor")
+	_check("prodigal shot targets one living enemy", dead_refused["reason"] == "target" and ally_refused["reason"] == "target" and aimed.get_unit(2).health == aimed.get_unit(2).max_health)
+	var sure := _battle_with(content, [&"shoot"], [&"shoot"], _flames_seed([false]))
+	var before := sure.get_unit(3).health
+	var energy_before := sure.energy(BattleUnit.Team.FRIENDLY)
+	var hand_before := sure.hand_size(BattleUnit.Team.FRIENDLY)
+	var notices := {"count": 0}
+	sure.card_played.connect(func(_side, _name, _actor, _target, _damage, _killed, _hits, _launches) -> void:
+		notices["count"] = int(notices["count"]) + 1
+	)
+	var first := sure.play(_put_card(sure, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	var second := sure.play(_put_card(sure, BattleUnit.Team.FRIENDLY, card), 1, 4)
+	var discarded := 0
+	for tossed in sure._deck(BattleUnit.Team.FRIENDLY).discard_pile:
+		if tossed.data.id == &"prodigal_shot":
+			discarded += 1
+	_check(
+		"every connecting shot crits for half again the printed damage",
+		bool(first["hits"][0]["critical"]) and int(first["damage"]) == 15 and sure.get_unit(3).health == before - 15 and bool(second["hits"][0]["critical"]) and int(second["damage"]) == 15 and card.damage == 10 and CardBattle.boosted_damage(10) == 15
+	)
+	_check(
+		"a critical hit adds no poison, bleeding, or hamstring",
+		bool(first["hits"][0]["poisoned"]) == false and bool(first["hits"][0]["bled"]) == false and bool(first["hits"][0]["hamstrung"]) == false and sure.poison_count(3) == 0 and sure.bleed_count(3) == 0 and sure.is_hamstrung(3) == false
+	)
+	_check(
+		"each play spends no energy and discards one card",
+		sure.energy(BattleUnit.Team.FRIENDLY) == energy_before and sure.hand_size(BattleUnit.Team.FRIENDLY) == hand_before and int(notices["count"]) == 2 and discarded == 2
+	)
+	var guarded := _battle_with(content, [&"shoot"], [&"shoot"], 5)
+	guarded._defensive_posture[3] = 5
+	var guarded_health := guarded.get_unit(3).health
+	var guarded_shot := guarded.play(_put_card(guarded, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"defensive posture rounds the critical damage",
+		int(guarded_shot["damage"]) == 14 and CardBattle.reduced_damage(15) == 14 and guarded.get_unit(3).health == guarded_health - 14 and bool(guarded_shot["hits"][0]["critical"])
+	)
+	var boost: CardData = shoot.duplicate(true)
+	boost.damage = 0
+	boost.cost = 0
+	boost.next_damage_boost = true
+	var stacked := _battle_with(content, [&"shoot"], [&"shoot"], 6)
+	stacked.play(_put_card(stacked, BattleUnit.Team.FRIENDLY, boost), 0, 3)
+	stacked._bloody_hands[0] = 2
+	stacked._defensive_posture[3] = 5
+	var stacked_health := stacked.get_unit(3).health
+	var stacked_shot := stacked.play(_put_card(stacked, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"the critical bonus comes before the damage buff, bloody hands, and posture",
+		CardBattle.boosted_damage(15) == 23 and CardBattle.bloody_hands_damage(23) == 28 and CardBattle.reduced_damage(28) == 25 and int(stacked_shot["hits"][0]["damage"]) == 25 and stacked.get_unit(3).health == stacked_health - 25 and stacked.has_damage_buff(0) == false and stacked.has_bloody_hands(0) and stacked.has_defensive_posture(3) and bool(stacked_shot["hits"][0]["critical"])
+	)
+	var dazed := _battle_with(content, [&"shoot"], [&"shoot"], _flag_seed([true]))
+	_grant_flames(dazed, content.get_card(&"flames_of_solace"), 0, 0)
+	dazed._next_damage_buff[0] = true
+	dazed._dazed[0] = true
+	var daze_health := dazed.get_unit(3).health
+	var daze_shot := dazed.play(_put_card(dazed, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"daze misses the critical, deals nothing, and keeps the damage buff",
+		bool(daze_shot["hits"][0]["missed"]) and int(daze_shot["damage"]) == 0 and bool(daze_shot["hits"][0].get("critical", false)) == false and dazed.get_unit(3).health == daze_health and dazed.has_damage_buff(0) and dazed.flames_charges(0) == 1 and dazed.poison_count(3) == 0
+	)
+	var blinded := _battle_with(content, [&"shoot"], [&"shoot"], 7)
+	blinded._next_damage_buff[0] = true
+	blinded._blind_active[0] = true
+	var blind_health := blinded.get_unit(3).health
+	var blind_shot := blinded.play(_put_card(blinded, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"blind misses the critical and deals nothing",
+		bool(blind_shot["hits"][0]["blind_miss"]) and int(blind_shot["damage"]) == 0 and bool(blind_shot["hits"][0].get("critical", false)) == false and blinded.get_unit(3).health == blind_health and blinded.has_damage_buff(0)
+	)
+	var stirred := _battle_with(content, [&"shoot"], [&"shoot"], _flag_seed([true]))
+	stirred._next_damage_buff[0] = true
+	stirred._stir_active[5] = true
+	var stir_shot := stirred.play(_put_card(stirred, BattleUnit.Team.FRIENDLY, card), 0, 5)
+	_check(
+		"stir can evade the critical",
+		bool(stir_shot["hits"][0]["stir_miss"]) and int(stir_shot["damage"]) == 0 and bool(stir_shot["hits"][0].get("critical", false)) == false and stirred.get_unit(5).health == stirred.get_unit(5).max_health and stirred.has_damage_buff(0) and stirred.poison_count(5) == 0
+	)
+	var wicked := _battle_with(content, [&"shoot"], [&"shoot"], 8)
+	wicked._wicked_pending[3] = 4
+	var slipped := wicked.play(_put_card(wicked, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"wicked thoughts still escapes a critical shot",
+		bool(slipped["hits"][0].get("wicked_miss", false)) and int(slipped["damage"]) == 0 and bool(slipped["hits"][0].get("critical", false)) == false and wicked.get_unit(3).health == wicked.get_unit(3).max_health and wicked.has_betrayal(0)
+	)
+	var doubled := _battle_with(content, [&"shoot"], [&"shoot"], _flames_seed([true, false]))
+	_grant_flames(doubled, content.get_card(&"flames_of_solace"), 0, 0)
+	var doubled_health := doubled.get_unit(3).health
+	var doubled_shot := doubled.play(_put_card(doubled, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	_check(
+		"flames adds one extra critical hit without another roll or charge",
+		doubled_shot["hits"].size() == 2 and _extra_hits(doubled_shot["hits"]) == 1 and bool(doubled_shot["hits"][0]["critical"]) and bool(doubled_shot["hits"][1]["critical"]) and int(doubled_shot["hits"][0]["damage"]) == 15 and int(doubled_shot["hits"][1]["damage"]) == 15 and doubled.get_unit(3).health == doubled_health - 30 and doubled.flames_charges(0) == 1 and doubled.poison_count(3) == 0
+	)
+	var hidden := _battle_with(content, [&"prodigal_shot"], [&"shoot"], 9)
+	var enemy_named := false
+	for held in hidden._deck(BattleUnit.Team.ENEMY).hand:
+		if held.data.display_name.find("Prodigal") >= 0:
+			enemy_named = true
+	var player_side := true
+	for held_card in hidden.player_hand():
+		if held_card.data.side != BattleUnit.Team.FRIENDLY:
+			player_side = false
+	_check("prodigal shot stays out of the enemy hand", enemy_named == false and player_side and content.get_card(&"prodigal_shot").damage == 10)
+	var packed: PackedScene = load("res://scenes/card_battle/card_battle.tscn")
+	var battle_view := packed.instantiate() as CardBattleView
+	root.add_child(battle_view)
+	await process_frame
+	await process_frame
+	var live: CardBattle = battle_view._battle
+	live._flames[0] = CardBattle.FLAMES_CHARGES
+	live._effect_rng.seed = _flames_seed([true])
+	var shown := live.play(_put_card(live, BattleUnit.Team.FRIENDLY, card), 0, 3)
+	await create_timer(0.4).timeout
+	var shot_log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var hob_view := battle_view._views[3] as UnitView
+	var floater_text := ""
+	var both_critical := false
+	if hob_view._floater != null:
+		var floater := hob_view._floater as DamageFloater
+		floater_text = " ".join(floater.texts())
+		both_critical = floater.critical_flags().size() == 2 and bool(floater.critical_flags()[0]) and bool(floater.critical_flags()[1])
+	var archer_sprite := (battle_view._views[0] as UnitView).get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"the critical log, gold numbers, and one attack clip present both hits",
+		_extra_hits(shown["hits"]) == 1 and shot_log.find("plays Prodigal Shot") >= 0 and shot_log.count("plays Prodigal Shot") == 1 and shot_log.find("Critical hit.") >= 0 and shot_log.find("flames strike again for 15") >= 0 and floater_text == "15 15" and both_critical and archer_sprite._strike_clip == &"attack"
 	)
 	battle_view.free()
 	await process_frame

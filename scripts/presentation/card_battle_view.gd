@@ -376,6 +376,8 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		var turned := _battle.get_unit(int(hits[0]["target_id"]))
 		var turned_name := turned.data.display_name if turned != null and turned.data != null else "Unit"
 		_log_label.text = "%s plays %s. I don't think so! It turns on %s, who takes %d." % [actor_name, card_name, turned_name, damage]
+		if bool(hits[0].get("critical", false)):
+			_log_label.text += " Critical hit."
 		if bool(hits[0]["killed"]):
 			_log_label.text += " %s falls." % turned_name
 		_play_strike(actor_id)
@@ -552,6 +554,8 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 	var target := _battle.get_unit(int(hits[0]["target_id"]))
 	var target_name := target.data.display_name if target != null and target.data != null else "Unit"
 	_log_label.text = "%s plays %s. %s takes %d." % [actor_name, card_name, target_name, damage]
+	if bool(hits[0].get("critical", false)):
+		_log_label.text += " Critical hit."
 	if bool(hits[0]["killed"]):
 		_log_label.text += " %s falls." % target_name
 	elif bool(hits[0].get("hamstrung", false)):
@@ -851,7 +855,7 @@ func _show_hits(hits: Array) -> void:
 			_present_escapes([hit])
 			continue
 		var amount := int(hit["damage"])
-		target_view.play_hit(amount, false, BattleSimulation.Impact.SIGNIFICANT)
+		target_view.play_hit(amount, bool(hit.get("critical", false)), BattleSimulation.Impact.SIGNIFICANT)
 		if bool(hit["killed"]):
 			target_view.play_death()
 

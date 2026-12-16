@@ -99,7 +99,7 @@ var _next_instance_id := 1
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
 	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir", &"bloody_hands", &"wicked_thoughts"]
 	if side == BattleUnit.Team.FRIENDLY:
-		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture", &"flames_of_solace"]
+		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture", &"flames_of_solace", &"prodigal_shot"]
 	var ids: Array[StringName] = []
 	for _copy in COPIES_PER_CARD:
 		for card_id in pair:
@@ -528,8 +528,13 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		_check_result()
 		return missed_outcome
 	var spent_buff := base > 0 and has_damage_buff(actor.id)
-	# One-shot buff once, then Bloody Hands once. Posture reduces the result per target.
-	var dealt := boosted_damage(base) if spent_buff else base
+	# Printed damage, then a guaranteed critical, then the one-shot buff, then Bloody Hands. Posture is per target.
+	var dealt := base
+	var critical := base > 0 and card.data.guaranteed_critical
+	if critical:
+		dealt = boosted_damage(dealt)
+	if spent_buff:
+		dealt = boosted_damage(dealt)
 	if has_bloody_hands(actor.id):
 		dealt = bloody_hands_damage(dealt)
 	var hits: Array = []
@@ -551,7 +556,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 				launches.append(target.id)
 			continue
-		var blow := _apply_strike(target, dealt, spent_buff, card.data, redirected)
+		var blow := _apply_strike(target, dealt, spent_buff, card.data, redirected, critical)
 		any_killed = any_killed or bool(blow["killed"])
 		if int(blow["damage"]) > 0 or dealt == 0:
 			connected = true
@@ -571,7 +576,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 				survivors.append(struck)
 		if not survivors.is_empty() and _effect_rng.randf() < FLAMES_CHANCE:
 			for living_target in survivors:
-				var extra := _apply_strike(living_target, dealt, spent_buff, card.data, redirected)
+				var extra := _apply_strike(living_target, dealt, spent_buff, card.data, redirected, critical)
 				extra["flames"] = true
 				any_killed = any_killed or bool(extra["killed"])
 				hits.append(extra)
@@ -796,7 +801,7 @@ func _roll_bleed(target: BattleUnit, data: CardData) -> bool:
 
 
 ## Printed damage, buffs, and posture are already in dealt. This pass rolls on-hit effects once.
-func _apply_strike(target: BattleUnit, dealt: int, spent_buff: bool, data: CardData, redirected: bool) -> Dictionary:
+func _apply_strike(target: BattleUnit, dealt: int, spent_buff: bool, data: CardData, redirected: bool, critical: bool = false) -> Dictionary:
 	var poisoned := _roll_poison(target, data)
 	var bled := _roll_bleed(target, data)
 	var hamstrung := _roll_hamstring(target, data)
@@ -834,6 +839,7 @@ func _apply_strike(target: BattleUnit, dealt: int, spent_buff: bool, data: CardD
 		"stir_miss": false,
 		"redirected": redirected,
 		"flames": false,
+		"critical": critical,
 	}
 
 

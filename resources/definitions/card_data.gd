@@ -41,3 +41,5 @@ enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES, ALLY }
 @export var grants_wicked_thoughts: bool = false
 ## On a successful play, the chosen living Solace unit may strike twice on each of its next two damaging attacks.
 @export var grants_flames: bool = false
+## A connecting hit deals 50% more than the printed damage. The bonus is not rolled.
+@export var guaranteed_critical: bool = false
