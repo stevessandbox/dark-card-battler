@@ -19,6 +19,7 @@ const CATEGORY_EVOLUTIONS := &"evolutions"
 const CATEGORY_FAMILIES := &"families"
 const CATEGORY_CLASSIFICATIONS := &"classifications"
 const CATEGORY_TRIALS := &"trials"
+const CATEGORY_CARDS := &"cards"
 
 const DATA_ROOT := "res://data/"
 
@@ -27,7 +28,7 @@ var _definitions: Dictionary = {}
 
 
 func _ready() -> void:
-	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES, CATEGORY_CLASSIFICATIONS, CATEGORY_TRIALS]:
+	for category: StringName in [CATEGORY_UNITS, CATEGORY_ABILITIES, CATEGORY_ITEMS, CATEGORY_ENEMIES, CATEGORY_REGIONS, CATEGORY_VENDORS, CATEGORY_REEL_SYMBOLS, CATEGORY_RELIQUARIES, CATEGORY_FORMATIONS, CATEGORY_TERRAIN, CATEGORY_EVOLUTIONS, CATEGORY_FAMILIES, CATEGORY_CLASSIFICATIONS, CATEGORY_TRIALS, CATEGORY_CARDS]:
 		_load_category(category)
 	for region: RegionData in get_all(CATEGORY_REGIONS):
 		for problem in region.validate():
@@ -119,6 +120,10 @@ func get_classification(id: StringName) -> UnitClassification:
 
 func get_trial(id: StringName) -> TrialData:
 	return get_definition(CATEGORY_TRIALS, id) as TrialData
+
+
+func get_card(id: StringName) -> CardData:
+	return get_definition(CATEGORY_CARDS, id) as CardData
 
 
 func _load_category(category: StringName) -> void:

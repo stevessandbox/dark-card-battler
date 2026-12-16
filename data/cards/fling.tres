@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 1
+cost = 2
+damage = 9
+eligible_unit_ids = Array[StringName]([&"scumbucket"])
+id = &"fling"
+display_name = "Fling"
+description = "Deal 9 damage to one enemy."

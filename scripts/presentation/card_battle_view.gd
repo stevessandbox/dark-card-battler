@@ -1,0 +1,482 @@
+class_name CardBattleView
+extends Node2D
+## Staged 3v3 card battle. The rules object decides every play.
+## This view shows the player hand only. Enemy cards appear in the log when they resolve.
+
+
+const PLAY_GAP := 0.65
+const PICK_RADIUS := 56.0
+
+var projection := BattlefieldProjection.new()
+var _environment: BattlefieldEnvironment
+var _battle: CardBattle
+var _stage: Node2D
+var _camera: Camera2D
+var _views := {}
+var _hand_box: HBoxContainer
+var _energy_label: Label
+var _turn_label: Label
+var _log_label: Label
+var _end_button: Button
+var _result_label: Label
+var _flight_shots: Node2D
+var _visual_shots: Array[Projectile] = []
+var _selected_instance := -1
+var _selected_actor := -1
+var _busy := false
+var _next_shot_id := 1
+
+
+func _ready() -> void:
+	_environment = BattlefieldEnvironments.get_environment(&"village_outskirts")
+	if _environment == null:
+		_environment = BattlefieldEnvironments.plain_ground()
+	_stage = Node2D.new()
+	_stage.name = "Stage"
+	_stage.y_sort_enabled = true
+	add_child(_stage)
+	_camera = Camera2D.new()
+	_camera.name = "BattlefieldCamera"
+	_camera.enabled = true
+	add_child(_camera)
+	var presentation := _environment.resolved_presentation(1, &"card_battle")
+	for piece in presentation.scenery:
+		var scenery := SceneryView.new()
+		scenery.setup(piece, projection)
+		_stage.add_child(scenery)
+	_battle = CardBattle.new()
+	_flight_shots = preload("res://scripts/presentation/flight_shot_view.gd").new()
+	_flight_shots.name = "FlightShots"
+	_flight_shots.z_index = 2
+	_flight_shots.projection = projection
+	_stage.add_child(_flight_shots)
+	_battle.card_played.connect(_on_card_played)
+	_battle.battle_ended.connect(_on_battle_ended)
+	_battle.begin(get_node("/root/GameData"), 1)
+	for unit in _battle.units:
+		var view := UnitView.new()
+		view.name = "Unit%d" % unit.id
+		view.setup(unit, projection)
+		_stage.add_child(view)
+		_views[unit.id] = view
+	_build_hud()
+	_fit_camera()
+	_refresh()
+
+
+func _process(delta: float) -> void:
+	if _flight_shots == null:
+		return
+	for shot in _visual_shots:
+		if shot.active:
+			shot.advance(delta)
+	_flight_shots.present(_visual_shots, delta)
+
+
+func _draw() -> void:
+	if _environment == null:
+		return
+	var ground := _environment.resolved_ground()
+	projection.draw_rect(self, ground, _environment.ground_color)
+	for road in _environment.resolved_roads():
+		projection.draw_rect(self, road, _environment.road_color)
+	projection.draw_rect(self, _environment.resolved_arena(), Color(0.93, 0.88, 0.72, 0.4), false, 2.0)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _busy or _battle == null or _battle.result != CardBattle.Result.ONGOING:
+		return
+	if _battle.acting != BattleUnit.Team.FRIENDLY or _selected_instance < 0:
+		return
+	var mouse := event as InputEventMouseButton
+	if mouse == null or not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var unit := _unit_at(get_global_mouse_position())
+	if unit == null:
+		return
+	var card := _selected_card()
+	if card == null:
+		return
+	if _selected_actor < 0:
+		if unit.team == BattleUnit.Team.FRIENDLY and _actor_allowed(card, unit):
+			_selected_actor = unit.id
+			_refresh_marks()
+		return
+	if unit.team != BattleUnit.Team.ENEMY or not unit.alive:
+		return
+	get_viewport().set_input_as_handled()
+	var actor_id := _selected_actor
+	var instance_id := _selected_instance
+	_selected_instance = -1
+	_selected_actor = -1
+	_battle.play(instance_id, actor_id, unit.id)
+	_refresh()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_SIZE_CHANGED:
+		_fit_camera()
+
+
+func _build_hud() -> void:
+	var layer := CanvasLayer.new()
+	layer.name = "Hud"
+	add_child(layer)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(root)
+	var top := Label.new()
+	top.name = "TurnLabel"
+	top.position = Vector2(24, 16)
+	top.add_theme_font_size_override("font_size", 22)
+	top.add_theme_color_override("font_color", Color(0.95, 0.9, 0.78))
+	root.add_child(top)
+	_turn_label = top
+	var energy := Label.new()
+	energy.name = "EnergyLabel"
+	energy.position = Vector2(24, 48)
+	energy.add_theme_font_size_override("font_size", 18)
+	energy.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
+	root.add_child(energy)
+	_energy_label = energy
+	var log := Label.new()
+	log.name = "LogLabel"
+	log.position = Vector2(24, 80)
+	log.custom_minimum_size = Vector2(900, 28)
+	log.add_theme_font_size_override("font_size", 16)
+	log.add_theme_color_override("font_color", Color(0.9, 0.88, 0.8))
+	root.add_child(log)
+	_log_label = log
+	var menu := Button.new()
+	menu.name = "MenuButton"
+	menu.text = "Main Menu"
+	menu.position = Vector2(1100, 16)
+	menu.pressed.connect(func() -> void: get_node("/root/GameManager").return_to_main_menu())
+	root.add_child(menu)
+	var bar := PanelContainer.new()
+	bar.name = "HandBar"
+	bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bar.offset_top = -132.0
+	bar.offset_bottom = -8.0
+	bar.offset_left = 16.0
+	bar.offset_right = -16.0
+	root.add_child(bar)
+	var row := HBoxContainer.new()
+	row.name = "HandRow"
+	row.add_theme_constant_override("separation", 8)
+	bar.add_child(row)
+	_hand_box = HBoxContainer.new()
+	_hand_box.name = "PlayerHand"
+	_hand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hand_box.add_theme_constant_override("separation", 8)
+	row.add_child(_hand_box)
+	_end_button = Button.new()
+	_end_button.name = "EndTurnButton"
+	_end_button.text = "End Turn"
+	_end_button.custom_minimum_size = Vector2(120, 64)
+	_end_button.pressed.connect(_on_end_turn)
+	row.add_child(_end_button)
+	_result_label = Label.new()
+	_result_label.name = "ResultLabel"
+	_result_label.set_anchors_preset(Control.PRESET_CENTER)
+	_result_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_result_label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_result_label.add_theme_font_size_override("font_size", 48)
+	_result_label.hide()
+	root.add_child(_result_label)
+
+
+func _on_end_turn() -> void:
+	if _busy or _battle.result != CardBattle.Result.ONGOING or _battle.acting != BattleUnit.Team.FRIENDLY:
+		return
+	_selected_instance = -1
+	_selected_actor = -1
+	_battle.end_turn()
+	_refresh()
+	_run_enemy_turn()
+
+
+func _run_enemy_turn() -> void:
+	while _battle.result == CardBattle.Result.ONGOING and _battle.acting == BattleUnit.Team.ENEMY:
+		var choice := _battle.enemy_choice()
+		if choice.is_empty():
+			_battle.end_turn()
+			break
+		_refresh()
+		var outcome: Dictionary = _battle.play(int(choice["instance_id"]), int(choice["actor_id"]), int(choice["target_id"]))
+		if outcome.get("ok", false) == false:
+			break
+		while _busy:
+			await get_tree().process_frame
+		if _battle.result != CardBattle.Result.ONGOING:
+			break
+	_busy = false
+	_refresh()
+
+
+func _on_card_pressed(instance_id: int) -> void:
+	if _busy or _battle.acting != BattleUnit.Team.FRIENDLY or _battle.result != CardBattle.Result.ONGOING:
+		return
+	var card := _card_in_hand(instance_id)
+	if card == null or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost:
+		return
+	var actors := _battle.eligible_actors(card)
+	if actors.is_empty():
+		return
+	if card.data.pattern == CardData.Pattern.ALL_ENEMIES and actors.size() == 1:
+		_selected_instance = -1
+		_selected_actor = -1
+		_battle.play(instance_id, actors[0].id, -1)
+		_refresh()
+		return
+	_selected_instance = instance_id
+	_selected_actor = actors[0].id if actors.size() == 1 else -1
+	_refresh_marks()
+	_refresh_hand()
+
+
+func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _target_id: int, damage: int, _killed: bool, hits: Array, launches: Array) -> void:
+	_busy = true
+	var actor := _battle.get_unit(actor_id)
+	var actor_name := actor.data.display_name if actor != null and actor.data != null else "Unit"
+	if launches.is_empty():
+		_log_one(actor_name, card_name, hits, damage)
+		_play_strike(actor_id)
+		_show_hits(hits)
+		await get_tree().create_timer(PLAY_GAP).timeout
+	else:
+		_log_volley(actor_name, card_name, hits, damage)
+		await _play_volley(actor_id, hits, launches)
+	_busy = false
+	_refresh()
+
+
+func _on_battle_ended(result: CardBattle.Result) -> void:
+	_result_label.text = "Victory" if result == CardBattle.Result.VICTORY else "Defeat"
+	_result_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.55) if result == CardBattle.Result.VICTORY else Color(1.0, 0.45, 0.45))
+	_result_label.show()
+	_end_button.disabled = true
+	_refresh_hand()
+
+
+func _refresh() -> void:
+	var player_turn := _battle.acting == BattleUnit.Team.FRIENDLY and _battle.result == CardBattle.Result.ONGOING
+	_turn_label.text = "Your turn" if player_turn else "Enemy turn"
+	if _battle.result == CardBattle.Result.VICTORY:
+		_turn_label.text = "Victory"
+	elif _battle.result == CardBattle.Result.DEFEAT:
+		_turn_label.text = "Defeat"
+	if player_turn:
+		_energy_label.text = "Energy %d / %d" % [_battle.energy(BattleUnit.Team.FRIENDLY), CardBattle.ENERGY_CAP]
+	else:
+		_energy_label.text = ""
+	_end_button.disabled = _busy or not player_turn
+	_refresh_hand()
+	_refresh_marks()
+
+
+func _refresh_hand() -> void:
+	for child in _hand_box.get_children():
+		_hand_box.remove_child(child)
+		child.free()
+	var player_turn := _battle.acting == BattleUnit.Team.FRIENDLY and _battle.result == CardBattle.Result.ONGOING and not _busy
+	for card in _battle.player_hand():
+		var button := Button.new()
+		button.text = "%s\n%d" % [card.data.display_name, card.data.cost]
+		button.custom_minimum_size = Vector2(110, 88)
+		button.disabled = not player_turn or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost or _battle.eligible_actors(card).is_empty()
+		if card.instance_id == _selected_instance:
+			button.modulate = Color(1.0, 0.9, 0.55)
+		button.pressed.connect(_on_card_pressed.bind(card.instance_id))
+		_hand_box.add_child(button)
+
+
+func _refresh_marks() -> void:
+	var card := _selected_card()
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		var actor := card != null and _actor_allowed(card, unit) and (_selected_actor < 0 or unit.id == _selected_actor)
+		var target := card != null and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive
+		view.set_soldier_selected(actor)
+		view.set_command_target(target)
+
+
+func _selected_card() -> CardInstance:
+	return _card_in_hand(_selected_instance)
+
+
+func _card_in_hand(instance_id: int) -> CardInstance:
+	for card in _battle.player_hand():
+		if card.instance_id == instance_id:
+			return card
+	return null
+
+
+func _actor_allowed(card: CardInstance, unit: BattleUnit) -> bool:
+	if card == null or unit == null or not unit.alive:
+		return false
+	for actor in _battle.eligible_actors(card):
+		if actor.id == unit.id:
+			return true
+	return false
+
+
+func _unit_at(world: Vector2) -> BattleUnit:
+	var best: BattleUnit = null
+	var best_distance := PICK_RADIUS
+	for unit in _battle.units:
+		if not unit.alive:
+			continue
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		var distance := world.distance_to(view.global_position)
+		if distance <= best_distance:
+			best = unit
+			best_distance = distance
+	return best
+
+
+func _fit_camera() -> void:
+	if _camera == null or _environment == null:
+		return
+	var arena := _environment.resolved_arena()
+	_camera.position = projection.project(arena.get_center())
+	var span := projection.project(arena.end) - projection.project(arena.position)
+	var screen := get_viewport_rect().size
+	var usable_y := maxf(screen.y - 170.0, 1.0)
+	var zoom_x := screen.x / maxf(absf(span.x), 1.0)
+	var zoom_y := usable_y / maxf(absf(span.y), 1.0)
+	var fitted := minf(zoom_x, zoom_y) * 0.92
+	_camera.zoom = Vector2(fitted, fitted)
+
+
+func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -> void:
+	if hits.is_empty():
+		_log_label.text = "%s plays %s." % [actor_name, card_name]
+		return
+	var target := _battle.get_unit(int(hits[0]["target_id"]))
+	var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+	_log_label.text = "%s plays %s. %s takes %d." % [actor_name, card_name, target_name, damage]
+	if bool(hits[0]["killed"]):
+		_log_label.text += " %s falls." % target_name
+
+
+func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int) -> void:
+	var names: PackedStringArray = []
+	var poisoned := 0
+	for hit in hits:
+		var target := _battle.get_unit(int(hit["target_id"]))
+		var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+		if bool(hit["killed"]):
+			target_name += " falls"
+		names.append(target_name)
+		if bool(hit["poisoned"]):
+			poisoned += 1
+	_log_label.text = "%s plays %s. %s take %d." % [actor_name, card_name, ", ".join(names), damage]
+	if poisoned > 0:
+		_log_label.text += " Poisoned: %d." % poisoned
+
+
+func _play_strike(actor_id: int) -> UnitBattleSprite:
+	var actor_view := _views.get(actor_id) as UnitView
+	if actor_view == null:
+		return null
+	var sprite := actor_view.get_node_or_null("UnitSprite") as UnitBattleSprite
+	if sprite != null:
+		sprite.play_strike()
+	return sprite
+
+
+func _show_hits(hits: Array) -> void:
+	for hit in hits:
+		var target_view := _views.get(int(hit["target_id"])) as UnitView
+		if target_view == null:
+			continue
+		var amount := int(hit["damage"])
+		target_view.play_hit(amount, false, BattleSimulation.Impact.SIGNIFICANT)
+		if bool(hit["killed"]):
+			target_view.play_death()
+
+
+## The attack clip's release frame launches one visual sludge shot per enemy.
+## Damage was already applied. These shots do not resolve a second hit.
+func _play_volley(actor_id: int, hits: Array, launches: Array) -> void:
+	var sprite := _play_strike(actor_id)
+	await _wait_for_release(sprite)
+	var profile := load("res://data/projectiles/sludge.tres") as ProjectileProfile
+	var actor := _battle.get_unit(actor_id)
+	var origin := actor.position if actor != null else Vector2.ZERO
+	for target_id in launches:
+		var target := _battle.get_unit(int(target_id))
+		if target == null:
+			continue
+		var shot := _visual_sludge(profile, origin, target.position, int(target_id))
+		_visual_shots.append(shot)
+		_flight_shots.launch(shot)
+	while _volley_flying():
+		await get_tree().process_frame
+	_show_hits(hits)
+
+
+func _wait_for_release(sprite: UnitBattleSprite) -> void:
+	if sprite == null:
+		return
+	var released := {"done": false}
+	var notice := func() -> void: released["done"] = true
+	sprite.attack_released.connect(notice, CONNECT_ONE_SHOT)
+	var elapsed := 0.0
+	while not bool(released["done"]) and elapsed < 1.5:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+
+
+func _volley_flying() -> bool:
+	for shot in _visual_shots:
+		if shot.active:
+			return true
+	return false
+
+
+func _visual_sludge(profile: ProjectileProfile, from: Vector2, aim: Vector2, target_id: int) -> Projectile:
+	var shot := Projectile.new()
+	shot.id = _next_shot_id
+	_next_shot_id += 1
+	shot.target_id = target_id
+	shot.aim = aim
+	shot.damage = 0
+	shot.active = true
+	var travel := aim - from
+	var direction := travel.normalized() if travel.length_squared() > 0.0001 else Vector2.RIGHT
+	var forward := 0.0 if profile == null else maxf(profile.launch_forward, 0.0)
+	shot.origin = from + direction * forward
+	shot.position = shot.origin
+	shot.direction = direction
+	shot.trajectory = Projectile.Trajectory.ARC
+	shot.impact = Projectile.Impact.GROUND
+	if profile != null:
+		shot.travel_duration = profile.travel_duration if profile.travel_duration > 0.0 else 0.7
+		shot.arc_height = maxf(profile.arc_height, 0.0)
+		shot.launch_height = maxf(profile.launch_height, 0.0)
+		shot.spin_speed = profile.spin_speed
+		shot.visual_scale = maxf(profile.visual_scale, 0.1)
+		shot.drawn_scale = profile.drawn_scale
+		shot.speed = profile.speed
+		shot.sprite_path = profile.sprite_path
+		shot.sprite_sheet = profile.sprite_sheet
+		shot.sprite_sheet_columns = maxi(profile.sprite_sheet_columns, 0)
+		shot.sprite_sheet_rows = maxi(profile.sprite_sheet_rows, 0)
+		shot.sheet_loop_start = maxi(profile.sheet_loop_start, 0)
+		shot.sheet_loop_count = maxi(profile.sheet_loop_count, 0)
+		shot.sheet_settle_start = profile.sheet_settle_start
+		shot.sheet_settle_count = maxi(profile.sheet_settle_count, 0)
+		shot.sheet_rest_start = profile.sheet_rest_start
+		shot.sheet_rest_count = maxi(profile.sheet_rest_count, 0)
+	shot.flight_limit = shot.solve_ground_progress()
+	shot.remaining_lifetime = shot.travel_duration * shot.flight_limit + 0.05
+	return shot
+

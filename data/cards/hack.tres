@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 1
+cost = 1
+damage = 8
+eligible_unit_ids = Array[StringName]([&"hobgoblin"])
+id = &"hack"
+display_name = "Hack"
+description = "Deal 8 damage to one enemy."

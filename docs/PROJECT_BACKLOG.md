@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 16 December 2026 (direction pivot to a small, turn-based 2D tactical survival campaign; three-character prototype scope recorded)*
+*Last consolidated: 16 December 2026 (pivot to a card-driven 3v3 survival-combat prototype recorded)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,999 checks, 0 failed (after the melee blocked-approach/contact-positioning change; Cursor reports the existing missing `blood_pool.png` log line is not a failed check). This is the last reported result from the previous real-time combat branch, not validation of the new tactical prototype.
+-   **Latest reported test result:** 1,999 checks, 0 failed (after the melee blocked-approach/contact-positioning change). This is the last reported result from the previous real-time combat branch, not validation of the new card-combat prototype.
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -18,7 +18,7 @@ that still need design decisions. Update it as milestones are completed.
 
 ------------------------------------------------------------------------
 
-## 1. Current milestone: Unit Variety
+## 1. Previous milestone: Unit Variety (historical record)
 
 ### Completed
 
@@ -117,7 +117,7 @@ Goblin Grunt stats. Further Goblin recipes are not implemented.
 
 ------------------------------------------------------------------------
 
-## 2. Battle Trials
+## 2. Battle Trials (previous real-time development infrastructure)
 
 ### Completed --- Stage 1: Trial Data Foundation
 
@@ -173,9 +173,9 @@ Keep repeatable trials and field scenes developer-only. Add focused scenarios wh
 
 ------------------------------------------------------------------------
 
-## 3. Combat mechanics and battlefield systems
+## 3. Previous real-time combat mechanics and battlefield systems
 
-> **Major direction update — 16 December 2026:** The current preferred direction is shifting away from the original real-time auto-battler structure toward a smaller, turn-based 2D tactical survival game. The older real-time systems and completed work remain documented as project history and potentially reusable content/technology, but they are no longer the assumed foundation for the next gameplay milestone. Do not continue expanding real-time formation, melee-navigation or command systems by default. First define and prototype the new individual-unit tactical loop. Preserve existing character models, animations, unit data, special behaviours, factions, campaign and narrative work wherever useful; this is not an instruction to discard them or assume a complete restart.
+> **Major direction update — 16 December 2026:** The project is now prioritising a compact, turn-based, card-driven 2D survival battle. The current sample uses staged opposing units, a shared shuffled card pool and no free battlefield movement. The older real-time systems and the intervening grid-based individual-unit concept remain documented as project history and possible sources of reusable ideas/technology, but neither defines the immediate prototype. Do not continue expanding real-time formation, melee-navigation or command systems by default. Preserve existing character art, animations, unit data, special behaviours, factions, campaign and narrative work wherever useful; this is not a complete restart.
 
 
 ### Melee engagement capacity, target distribution and opportunistic attacks
@@ -259,13 +259,12 @@ Keep each stage independently testable. Preserve deterministic simulation and ex
 **Design principle:** information remains available without forcing all of it to be permanently visible. The player may opt into detailed overhead status display when desired.
 
 
-### Tactical command layer --- preserve the auto-battler identity
+### Tactical command layer (previous real-time direction; superseded)
 
-**Approved design direction to prototype:** retain autonomous real-time
-auto-battler combat. Do not convert the game to turn-based combat as
-part of the current direction. Preserve the existing simulation,
-formation, targeting, reinforcement, casualty and battle systems rather
-than replacing them with a new turn/action framework.
+The following command-layer requirements document the previous real-time
+auto-battler direction. They are retained as implementation history only.
+They do not define the new card-driven combat loop. Reuse individual
+components only if they remain useful and compatible.
 
 The intended experience is a command-driven autonomous battle: the
 player prepares the army, deploys formations and establishes tactical
@@ -338,12 +337,8 @@ that closes a small weapon-range shortfall remains. This behaviour covers
 individual overrides and Disciplined/Flexible formation orders. Latest
 reported full suite: 1,990 checks, 0 failed.
 
-**Design guardrails:** preserve the spectacle and accessibility of an
-auto-battler. Avoid turning the experience into continuous
-micromanagement or a hidden turn-based system. Orders are priorities,
-not absolute control. These are design directions to prototype; exact
-command vocabulary, targeting rules, priority details and balance values
-are not finalized.
+**Historical design guardrails:** these applied to the previous real-time
+auto-battler and are not constraints on the new turn-based card combat.
 
 ### Battlefield size, camera and deployment orientation
 
@@ -1253,90 +1248,248 @@ Do not implement Convergence during the current unit-variety milestone.
 
 ------------------------------------------------------------------------
 
-## 7. New direction: turn-based tactical survival prototype
+## 7. New direction: card-driven survival combat prototype
 
-**Current preferred design direction (16 December 2026; exploratory, not a finalized specification):** evolve the project toward a smaller, turn-based 2D tactical game built around independent individual units. Put 3D on the backburner. First establish whether the 2D tactical structure looks and feels good before considering a 3D transition.
+**Current preferred direction (16 December 2026):** build a compact,
+beautiful 2D survival game with a Slay-the-Spire-inspired card combat
+structure, while retaining the project's atmospheric three-quarter
+battlefield presentation, lighting, character sprites and animation
+assets. Units face off on a staged battlefield and take turns through
+cards. There is no free battlefield movement in the initial prototype.
+Target selection and card effects provide the tactical decisions without
+requiring a crowded real-time battlefield or exhaustive directional
+animation sets.
 
-### Core battlefield and unit model
+The wider journey remains: travel across maps, uncover who the player
+and their companions are, survive difficult encounters, and make
+bargains along the way. Keep the mysterious benefactor/goddess and
+forgotten-memory story direction available, but do not let campaign
+content delay the first playable battle.
 
-- [ ] Prototype independent individual battlefield units rather than mandatory formations. Each unit has its own position, health, movement, actions, abilities and tactical decisions.
-- [ ] Make teamwork emerge through proximity, positioning, protection, flanking, abilities and coordinated turn order, rather than requiring units to belong to a formation.
-- [ ] Explore an underlying square grid for spatial occupancy, movement planning, terrain and attack-position availability, while retaining smooth continuous 2D movement and animation. Grid occupancy should not inherently make units snap between tiles.
-- [ ] Define cell size relative to current unit footprints and battlefield scale.
-- [ ] Define how unit footprints occupy cells: standard units may occupy one cell; larger units may occupy two or four or another suitable footprint. Exact sizes and rules remain open.
-- [ ] Ensure occupancy and movement reservations prevent units from claiming the same space simultaneously, while allowing smooth movement between cells.
-- [ ] Define orthogonal and diagonal movement costs, corner-cutting restrictions and how larger footprints navigate. A weighted diagonal cost is a candidate to avoid diagonal routes becoming disproportionately efficient.
-- [ ] Explore attack positions and engagement capacity through available adjacent/reachable cells around a target, accounting for target size, attacker size, weapon reach and obstacles.
-- [ ] Keep formations out of the required core model. Units may cooperate or make coordinated attacks through individual actions; do not recreate mandatory formation membership under another name.
+### First encounter: sample 3v3
 
-### Initial turn structure and action economy
+- [ ] Build one compact sample encounter with **two Archers and one
+      Knight** against **two Hobgoblins and one Scumbucket**.
+- [ ] Present the encounter on a polished 2D battlefield using the
+      existing three-quarter camera perspective, environment art and
+      lighting direction.
+- [ ] Stage the six units in readable opposing positions. No free
+      movement, pathfinding, grid occupancy or formation simulation is
+      required for this prototype.
+- [ ] Keep unit sprites, attack animations, projectile assets and
+      existing visual effects in use wherever practical.
+- [ ] Use temporary numerical/status feedback for effects whose required
+      animations do not yet exist. Do not block a playable battle on
+      creating every bespoke animation or VFX asset.
+- [ ] Support a complete battle loop: setup, player turn, enemy turn,
+      victory/defeat resolution and restart/return.
 
-- [ ] Begin with a simple side-based round: one side completes its turn, then the opposing side completes its turn.
-- [ ] Let the encounter/scenario initially determine which side starts: player first or enemy first.
-- [ ] Keep initiative statistics and ambush/being-ambushed rules for a later iteration that can determine the starting side.
-- [ ] Give movement and actions separate point budgets rather than combining them into one pool.
-- [ ] Define initial movement-point and action-point budgets, costs, refresh rules and whether any abilities consume both. Values remain undecided.
-- [ ] Prototype individual unit movement, basic attacks and ability use within the side's turn. The player should be able to coordinate the order in which their units act.
+### Shared shuffled card system
 
-### Enemy tactical behaviour
+**Approved direction:** use a shared card pool/deck rather than a
+hybrid system with separate personal decks for each unit. Shuffle the
+deck to keep draws unpredictable. For the first sample only, make all
+listed prototype cards available in the pool so the encounter can be
+tested without needing a large card collection. This is a temporary
+prototype convenience, not the intended final deck size or balance.
 
-- [ ] Build an understandable enemy decision hierarchy that generally favours self-preservation.
-- [ ] Allow an enemy to pursue a kill against a low-health player unit when the kill is realistically achievable.
-- [ ] Otherwise prioritise valuable targets (for example, casters or support units) when they are within reasonable reach.
-- [ ] Consider accessible targets, threat, distance, exposure and escape options; avoid making enemies behave as though they know information they could not reasonably perceive.
-- [ ] Allow enemy families and individual unit types to develop distinct tactical personalities later. Keep the first prototype AI simple and testable.
+- [ ] Define the shared deck lifecycle: draw pile, hand, discard pile,
+      reshuffle behaviour and card exhaustion.
+- [ ] Define hand size, draw count, whether unused cards remain in hand,
+      and when cards are discarded. These are open decisions.
+- [ ] Define the shared energy/action-point budget, refresh timing and
+      whether unused points carry over. Costs listed below are initial
+      working values, not a fully balanced economy.
+- [ ] Ensure both sides use cards: the enemy team should draw/play cards
+      too, creating surprises and occasional funny or chaotic moments.
+- [ ] Give enemy card use clear rules and readable feedback. Decide
+      whether enemy plays are shown as explicit intent before resolution
+      or revealed as they happen; preserve excitement without making
+      outcomes feel arbitrary.
+- [ ] Keep card ownership/shared availability, energy costs, targeting,
+      effects and resolution data-driven where practical.
+- [ ] Support unit-specific cards that can only be played by the relevant
+      class/unit, alongside general cards if added later. The current
+      prototype list is a shared deck/pool, not separate class decks.
+- [ ] Make card effects resolve consistently through a central combat
+      rules path rather than bespoke one-off UI logic.
 
-### Survival campaign, permanent death and replenishment
+### Initial card set — prototype values
 
-- [ ] Adopt a survival/attrition campaign direction in which a unit killed in battle is permanently lost for that playthrough.
-- [ ] Make retreat/withdrawal and encounter defeat distinct from automatically fighting until every character is dead; explore ways to preserve surviving units when a battle is going badly.
-- [ ] Design campaign opportunities to replenish the player's force, such as recruiting survivors, rescuing prisoners, finding individuals, settlements, quests or mercenaries.
-- [ ] Allow the player to continue with a reduced force when replenishment is unavailable; encounters and tactical options should account for attrition.
-- [ ] Define how wounded survivors recover, what happens after a total-party loss and how campaign failure/progression works. These details remain open.
+These are the user's initial working card designs for the sample
+encounter. Preserve the wording and intent; damage, costs, chances and
+durations are prototype values to test, not final balance.
 
-### Individual experience and class advancement
+#### Archer
 
-- [ ] Give individual units experience for surviving and meaningfully participating in battles, not solely for securing kills.
-- [ ] At selected experience thresholds, unlock personal advancement quests for eligible units.
-- [ ] Make completion of an individual quest allow that unit to advance its class/evolve along an appropriate path.
-- [ ] Explore quests that reflect a unit's experiences, role, choices or history, rather than relying only on generic level-up prompts.
-- [ ] Define experience awards, thresholds, quest availability, class paths, quest failure/death consequences and whether advancement is optional. All remain open.
+- [ ] **Shoot** — deal 10 damage; 8% chance to critically hit.
+- [ ] **Prodigal Shot** — guaranteed critical hit; deals 50% more damage
+      (15 damage at the current 10-damage baseline).
+- [ ] **Daze** — clips the enemy's head, reducing that enemy's chance to
+      hit by 50% on its next attack.
 
-### Roster and prototype scope
+#### Knight
 
-- [ ] Target an eventual available player force of approximately **6–7 individual characters**, with each character having a distinctive gameplay identity and meaningful progression. This is a working target, not a hard limit.
-- [ ] Start the first playable prototype with just **3 player characters**. Expand only after evaluating how the core gameplay feels.
-- [ ] Give each prototype character a distinct role and at least one meaningful tactical interaction with another character.
-- [ ] Begin with a small number of enemies and one compact encounter; prove that movement, turns, combat readability and teamwork are enjoyable before building a campaign.
-- [ ] Keep 3D out of the initial prototype. Reassess only after the 2D version has been played and evaluated.
+- [ ] **Strike** — melee attack for 12 damage; 5% critical-hit chance;
+      costs 2 points.
+- [ ] **Hamstring** — deal 5 damage and has a 50% chance to inflict
+      Hamstring, preventing a melee enemy from moving and therefore
+      preventing its next attack; costs 2 points.
+- [ ] **Slash** — wide strike that hits two targets for 10 damage each;
+      costs 3 points.
 
-### Preserve and reuse existing project work
+#### General / Solace
 
-- [ ] Audit existing project architecture before making major changes. Identify which simulation, presentation, data, campaign and UI systems can be reused, adapted or cleanly retired.
-- [ ] Preserve existing character models/artwork, animations, unit definitions, special behaviours, factions, evolution concepts, Provisions, campaign and narrative work as reusable assets/content.
-- [ ] Reuse existing units as future player characters, recruits, enemies, bosses or encounter-specific characters where appropriate; do not assume every existing unit must appear in the first three-character prototype.
-- [ ] Keep presentation separate from the new tactical simulation so existing 2D character assets and animations can be integrated without dictating the underlying rules.
-- [ ] Avoid carrying over real-time formation and autonomous-combat assumptions where they conflict with independent turn-based units. Reuse selectively rather than porting old systems wholesale.
+- [ ] **Flames of Solace** — remembering their burning kingdom gives
+      Solace soldiers a 20% chance to hit the enemy twice on each of
+      their next two attacks; costs 3 points.
+- [ ] **Defensive Posture** — Solace soldiers take 10% less damage for
+      the following five turns; costs 2 points.
 
-### Suggested prototype sequence
+#### General / Goblin
 
-1. [ ] Inspect the existing Godot project and report reusable systems, dependencies and likely replacement areas; make no changes during the initial investigation.
-2. [ ] Define the smallest tactical ruleset: grid/occupancy, unit footprints, movement, side-based turns, separate movement/action points and basic attacks.
-3. [ ] Build one small 2D encounter with three player characters and a handful of enemies.
-4. [ ] Add simple enemy self-preservation and target-priority decisions.
-5. [ ] Playtest movement, positioning, combat readability and cooperation; adjust the rules before adding content.
-6. [ ] Add permanent death and a basic persistent roster.
-7. [ ] Add individual experience and a first quest-gated class advancement example.
-8. [ ] Expand toward the 6–7-character roster only when the core loop justifies it.
+- [ ] **Bloody Hands** — can only be triggered after a unit has been
+      damaged. Goblins deal 20% increased damage for the next two turns;
+      costs 3 points.
+- [ ] **Wicked Thoughts** — the lowest-health Goblin unit jumps behind a
+      nearby comrade to avoid taking a strike for two turns; costs 3
+      points. The prototype can represent the protection/target-redirection
+      effect numerically if a dedicated animation is unavailable.
+
+#### Hobgoblin
+
+- [ ] **Sand in the Eye** — throw sand into the selected enemy's eyes,
+      blinding them for one turn; costs 2 points.
+- [ ] **Hack** — melee attack for 8 damage with a 10% chance to inflict
+      Bleed. Energy cost and Bleed details remain to be specified.
+- [ ] **Mental Deficiency** — the Hobgoblin scratches himself in
+      frustration, causing 3 Bleed damage per turn for three turns, but
+      increases the damage of his next attack by 50%; costs 2 points.
+
+#### Scumbucket
+
+- [ ] **Fling** — throw muck for 9 damage with a 5% chance to poison the
+      target; costs 2 points.
+- [ ] **Bucket Violence** — spin the bucket in a circle, launching one
+      existing sludge projectile at each enemy; each enemy takes 5
+      damage and has a 30% chance to be poisoned; costs 3 points.
+- [ ] **Stir** — stir the bucket and release noxious fumes, making the
+      Scumbucket harder to hit; reduces the chance to hit him by 50% for
+      one turn; costs 2 points.
+
+### Signature spectacle and animation approach
+
+- [ ] Make card plays feel impactful through character animation,
+      projectile motion, hit reactions, status feedback, sound and
+      battlefield lighting/effects.
+- [ ] Reuse existing character animation assets rather than generating
+      new full animation suites as a prerequisite.
+- [ ] **Scumbucket — Bucket Violence:** use his existing spinning
+      animation as the centrepiece. During the looping spin, launch one
+      existing sludge projectile at each enemy. Reuse the current
+      projectile asset/logic; do not create a new projectile solely for
+      this card.
+- [ ] For cards that require animations not yet available (for example,
+      head-clipping, sand throwing, self-scratching or defensive poses),
+      first implement their gameplay numbers/effects with the closest
+      available animation or a simple placeholder. Add bespoke animation
+      polish after the battle loop is playable.
+- [ ] Make multi-target effects visibly resolve against each affected
+      enemy so the player can follow what happened.
+- [ ] Add satisfying impact, poison, bleed, buff and defensive feedback.
+      Exact VFX/audio assets and timings remain open.
+
+### Rules that still need decisions
+
+- [ ] Confirm turn order and whether the player and enemy each complete
+      a full side turn, or whether units alternate within a round.
+- [ ] Define the shared point/energy pool, starting amount, refresh,
+      per-card costs and whether any cards are free.
+- [ ] Define draw count, hand size, reshuffle, discard and card retention.
+- [ ] Define how enemy AI chooses cards, targets and timing, including
+      when it should use defensive or status cards.
+- [ ] Define critical-hit calculation and whether critical chance stacks
+      with guaranteed critical effects.
+- [ ] Define Bleed and Poison damage, duration, tick timing, stacking,
+      cleansing and whether effects trigger at the start or end of a turn.
+- [ ] Define the exact meaning of “next attack” for Daze and whether the
+      accuracy penalty is consumed by an attempted attack or a successful
+      hit.
+- [ ] Define how Hamstring prevents the next attack and when it expires.
+- [ ] Define whether “turns” on buffs/debuffs count the affected unit's
+      turns, the owning side's turns or complete rounds.
+- [ ] Define target selection and legal targets for Slash, Bucket Violence
+      and Wicked Thoughts.
+- [ ] Define how target redirection/protection works when a comrade is
+      unavailable or already protected.
+- [ ] Define enemy intent visibility and the balance between readable
+      tactical information and surprise.
+- [ ] Add card descriptions/tooltips that clearly communicate cost,
+      target, duration, chance and effect.
+
+### Survival journey and campaign direction
+
+- [ ] Retain the journey across maps, gradually revealing the player's
+      identity, companions' histories and the larger mystery.
+- [ ] Build survival as the central pressure: health, resources, bargains
+      and the risk of losing characters should matter between encounters.
+- [ ] Explore bargains and offers along the route, with meaningful
+      rewards, costs or unexpected consequences. Keep the benefactor's
+      true motives mysterious initially.
+- [ ] Preserve the mysterious goddess/benefactor and forgotten-memory
+      concepts as working narrative directions, not finalized canon.
+- [ ] Keep the first milestone focused on one excellent sample battle;
+      campaign maps, event chains, relics and progression can follow once
+      combat is enjoyable.
+
+### Prototype scope and implementation sequence
+
+1. [ ] Inspect the current Godot architecture and report reusable,
+       adaptable, conflicting and replaceable systems. Investigation only;
+       make no file changes.
+2. [ ] Write a short combat rules specification covering turns, shared
+       energy, deck lifecycle, targeting and status timing.
+3. [ ] Implement the smallest playable card/deck/energy/targeting loop
+       with placeholder presentation.
+4. [ ] Build the 3v3 encounter: two Archers and a Knight versus two
+       Hobgoblins and a Scumbucket.
+5. [ ] Add enemy card draws and plays, simple enemy decision-making and
+       clear combat feedback.
+6. [ ] Integrate existing animations and the Scumbucket spinning
+       multi-projectile spectacle.
+7. [ ] Playtest, tune costs/damage/statuses and refine pacing/readability.
+8. [ ] Only then expand the card pool, character roster and survival
+       campaign systems.
+
+### Earlier tactical-grid exploration (superseded for the immediate prototype)
+
+The previous 16 December exploration considered independent units moving
+on a square occupancy grid with movement/action point budgets, footprints,
+side-based turns, self-preservation AI, permanent death, individual XP
+and quest-gated class advancement. Those remain possible future design
+ingredients, but the current immediate direction is the staged card
+battle above: no free movement or grid is required for the first 3v3
+prototype. Revisit grid movement only if later card-combat design
+demonstrates a clear need.
+
+- [ ] If revisited, retain the earlier principle that individual units
+      should have distinct roles and cooperate through abilities and
+      protection rather than mandatory formations.
+- [ ] Treat the 6–7-character roster as a longer-term working target,
+      not a requirement for the first battle.
+- [ ] Treat permanent death, replenishment, individual XP and personal
+      advancement quests as campaign systems to design after the combat
+      prototype proves fun.
 
 ## 8. Campaign and progression systems
 
 ### Initial campaign and roster scope
 
-**Approved working scope direction:** aim for approximately eight core unit
-families across a ten-map campaign. Treat these numbers as a focused
-production target to develop, not a finalized campaign structure or locked
-launch roster.
+**Earlier campaign scope exploration (not the current prototype target):**
+approximately eight core unit families across a ten-map campaign was an
+older production target. The current immediate priority is the compact 3v3
+card-combat prototype; revisit campaign length and roster breadth only after
+its core loop is validated.
 
 - [ ] Define the initial set of approximately eight core families.
 - [ ] Plan a ten-map campaign structure and the pacing of family/unit
@@ -1732,20 +1885,38 @@ The Reliquary should feel tactile, ancient and mysterious.
 
 ## 10. Recommended implementation order
 
-This is the current suggested sequence for the new direction, not a requirement to implement every item before revisiting priorities.
+This is the current suggested sequence for the card-driven survival
+combat direction. Keep each milestone small and validate the battle loop
+before expanding campaign or content scope.
 
-1. [ ] **Project architecture investigation** — inspect the existing Godot project and identify reusable systems, dependencies and replacement areas. Do not modify files during the investigation.
-2. [ ] **Define the tactical ruleset** — settle initial grid occupancy, unit footprints, movement, side-based turns, separate movement/action points and basic combat.
-3. [ ] **Three-character 2D prototype** — build one compact encounter with three independent player characters and a handful of enemies.
-4. [ ] **Enemy tactical AI** — implement simple self-preservation, achievable low-health kills and priority-target selection.
-5. [ ] **Playtest and refine** — assess tactical readability, positioning, cooperation, pacing and whether the loop is enjoyable.
-6. [ ] **Survival campaign foundation** — persistent roster, permanent death, retreat and replenishment opportunities.
-7. [ ] **Veteran progression** — individual experience and quest-gated class advancement.
-8. [ ] **Roster expansion** — work toward the 6–7-character target based on playtest needs.
-9. [ ] Reassess campaign, faction, evolution, Provisions and narrative systems for adaptation to the new structure.
-10. [ ] Reconsider 3D only after the 2D prototype demonstrates a compelling game.
+1. [ ] **Architecture investigation** — inspect the existing Godot
+       project and identify reusable, adaptable, conflicting and
+       replaceable systems. No file changes.
+2. [ ] **Combat rules specification** — settle side/turn order, shared
+       energy, shuffled deck lifecycle, card targeting and status timing.
+3. [ ] **Minimal card-combat framework** — implement deck, hand, energy,
+       card play, targeting, effects and turn resolution with placeholders.
+4. [ ] **Sample 3v3 encounter** — two Archers and a Knight versus two
+       Hobgoblins and a Scumbucket, staged on the atmospheric 2D battlefield.
+5. [ ] **Enemy card play and AI** — enemies draw and play from the shared
+       card pool, making readable but sometimes surprising decisions.
+6. [ ] **Spectacle and animation integration** — reuse existing character
+       animations/projectiles; implement Scumbucket's spinning
+       multi-projectile Bucket Violence.
+7. [ ] **Playtest and refine** — tune energy, cards, status effects,
+       targeting, readability and battle pacing.
+8. [ ] **Expand content** — add cards, characters, encounters and VFX only
+       where playtesting demonstrates a need.
+9. [ ] **Survival campaign foundation** — connect battles to map travel,
+       bargains, attrition, persistent characters and replenishment.
+10. [ ] **Veteran progression and wider narrative** — add individual
+        progression, personal quests, relics and deeper story systems as
+        justified by the campaign.
 
-The previous real-time melee-navigation, formation, obstacle, weather, large-battlefield and formation-cohesion workstreams are retained as historical design/implementation records. Revisit individual elements only when they serve the new tactical direction.
+The previous real-time formation, navigation, obstacle, weather and
+large-battlefield workstreams remain historical records and potential
+sources of reusable assets/ideas. The previous square-grid tactical
+movement concept is not required for the immediate card-battle prototype.
 
 ## 11. Working conventions and guardrails
 
@@ -1775,14 +1946,25 @@ The previous real-time melee-navigation, formation, obstacle, weather, large-bat
 
 ## Current next action
 
-**Current focus: define and prototype the new turn-based 2D tactical structure.**
+**Current focus: prepare the first card-driven 3v3 survival battle.**
 
-The preferred direction is a small tactical survival game built around independent individual units, with teamwork emerging through proximity, positioning, protection, flanking and abilities. Start with a player phase followed by an enemy phase; the scenario initially determines which side starts. Movement and actions have separate point budgets. Enemy AI should generally favour self-preservation, pursue achievable kills against low-health units, and otherwise prioritise valuable targets within reasonable reach.
+The immediate prototype is a compact 2D encounter on the existing
+three-quarter-view battlefield presentation: two Archers and a Knight
+against two Hobgoblins and a Scumbucket. Combat is turn-based and driven
+by a shuffled shared card pool. Both player and enemy sides play cards.
+For this first sample, all listed cards can be available in the pool so
+we can test the loop before building a larger collection.
 
-The campaign direction is survival/attrition: battlefield deaths are permanent for the playthrough, and the player must find ways to replenish the force or continue with fewer characters. Individual units gain experience through survival and participation; experience thresholds may unlock personal quests that allow class advancement.
+Use existing character sprites, animations, projectiles and VFX wherever
+possible. Prioritise a functional battle loop and clear numerical/status
+feedback over creating missing animations. The Scumbucket's Bucket
+Violence should reuse his existing spinning animation and launch one
+existing sludge projectile at each enemy during the spin.
 
-**Prototype scope:** begin with three player characters and a handful of enemies on a small 2D battlefield. The eventual available force target is approximately 6–7 characters, subject to playtesting. Use an underlying grid for occupancy and tactical movement decisions while retaining smooth continuous 2D movement. Keep 3D on the backburner.
+**Immediate task: investigation only.** Ask Cursor to inspect the current
+Godot architecture and report which systems can be reused, adapted,
+isolated or replaced for this card-driven battle. Include the existing
+battle presentation, unit data/animations, projectile/effect systems,
+input/UI, combat resolution, turn/state management and tests. Do not
+modify files during this investigation.
 
-**Preservation requirement:** existing character artwork/models, animations, unit designs, special behaviours, factions, evolution concepts, Provisions, campaign and narrative work remain potential reusable content. Inspect before changing architecture; do not assume a complete restart or port the old real-time systems wholesale.
-
-**Immediate task: investigation only.** Ask Cursor to inspect the current Godot architecture and report what can be reused, what conflicts with the new design, what should be isolated or replaced, and a minimal implementation sequence for the three-character prototype. Do not modify files during that investigation.

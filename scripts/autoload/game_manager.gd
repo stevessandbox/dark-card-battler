@@ -11,6 +11,7 @@ const ARMY_SCENE := "res://scenes/army/army_screen.tscn"
 const GAME_SCENE := "res://scenes/game/game.tscn"
 const MAP_SCENE := "res://scenes/campaign/campaign_map.tscn"
 const CAMP_SCENE := "res://scenes/campaign/camp_screen.tscn"
+const CARD_BATTLE_SCENE := "res://scenes/card_battle/card_battle.tscn"
 
 ## The only region for now. Later regions are reached through RegionData.next_region_id
 ## (not built yet).
@@ -141,6 +142,13 @@ func return_to_main_menu() -> void:
 
 func quit_game() -> void:
 	get_tree().quit()
+
+
+## Opens the staged card battle. The real-time campaign is left untouched.
+func open_card_battle() -> void:
+	development_trial = &""
+	if _change_scene(CARD_BATTLE_SCENE):
+		state = State.IN_GAME
 
 
 ## Temporary debug shortcut for the Knight battle trial. Debug builds only.
