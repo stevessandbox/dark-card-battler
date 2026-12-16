@@ -103,6 +103,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _selected_actor < 0:
 		if unit.team == BattleUnit.Team.FRIENDLY and _actor_allowed(card, unit):
 			_selected_actor = unit.id
+			if card.data.pattern == CardData.Pattern.ALL_ALLIES:
+				get_viewport().set_input_as_handled()
+				var posture_actor := _selected_actor
+				var posture_card := _selected_instance
+				_selected_instance = -1
+				_selected_actor = -1
+				_battle.play(posture_card, posture_actor, posture_actor)
+				_refresh()
+				return
 			_refresh_marks()
 		return
 	if unit.team != BattleUnit.Team.ENEMY or not unit.alive:
@@ -236,6 +245,12 @@ func _on_card_pressed(instance_id: int) -> void:
 		_battle.play(instance_id, actors[0].id, -1)
 		_refresh()
 		return
+	if card.data.pattern == CardData.Pattern.ALL_ALLIES and actors.size() == 1:
+		_selected_instance = -1
+		_selected_actor = -1
+		_battle.play(instance_id, actors[0].id, actors[0].id)
+		_refresh()
+		return
 	_selected_instance = instance_id
 	_selected_actor = actors[0].id if actors.size() == 1 else -1
 	_refresh_marks()
@@ -248,15 +263,22 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 	var actor_name := actor.data.display_name if actor != null and actor.data != null else "Unit"
 	var self_bleed := not hits.is_empty() and bool(hits[0].get("self_bleed", false))
 	var missed := not hits.is_empty() and bool(hits[0].get("missed", false))
+	var blind_miss := missed and bool(hits[0].get("blind_miss", false))
+	var blinded := not hits.is_empty() and bool(hits[0].get("blinded", false))
 	var dazed := not hits.is_empty() and bool(hits[0].get("dazed", false))
+	var posture := not hits.is_empty() and bool(hits[0].get("posture", false))
 	if missed:
-		_log_label.text = "%s plays %s, but the attack misses." % [actor_name, card_name]
+		if blind_miss:
+			_log_label.text = "%s plays %s, but they are blinded and the attack misses." % [actor_name, card_name]
+		else:
+			_log_label.text = "%s plays %s, but the attack misses." % [actor_name, card_name]
 		_play_strike(actor_id)
 		for hit in hits:
 			var target_view := _views.get(int(hit["target_id"])) as UnitView
 			if target_view != null:
 				target_view.show_miss()
 		_sync_daze_marks()
+		_sync_blind_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	elif dazed:
 		var dazed_unit := _battle.get_unit(int(hits[0]["target_id"]))
@@ -265,6 +287,28 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		_play_strike(actor_id)
 		_show_hits(hits)
 		_sync_daze_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif blinded:
+		var target := _battle.get_unit(int(hits[0]["target_id"]))
+		var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+		if bool(hits[0].get("blind_kept", false)):
+			_log_label.text = "%s plays %s. %s is already blinded, so the turn is unchanged." % [actor_name, card_name, target_name]
+		else:
+			_log_label.text = "%s plays %s. %s is blinded for their next turn." % [actor_name, card_name, target_name]
+		_play_strike(actor_id, &"sand_throw")
+		_sync_blind_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif posture:
+		var renewed := false
+		for hit in hits:
+			if not bool(hit.get("posture_kept", false)):
+				renewed = true
+		if renewed:
+			_log_label.text = "%s plays %s. Solace takes 10%% less damage from enemy attacks for %d turns." % [actor_name, card_name, CardBattle.DEFENSIVE_POSTURE_TURNS]
+		else:
+			_log_label.text = "%s plays %s. The posture already in place is left unchanged." % [actor_name, card_name]
+		_play_strike(actor_id)
+		_sync_posture_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	elif self_bleed:
 		_log_label.text = "%s plays %s. %s starts bleeding. His next damaging card deals 50%% more." % [actor_name, card_name, actor_name]
@@ -313,6 +357,8 @@ func _refresh() -> void:
 	_sync_bleed_marks()
 	_sync_buff_marks()
 	_sync_daze_marks()
+	_sync_posture_marks()
+	_sync_blind_marks()
 
 
 func _refresh_hand() -> void:
@@ -338,7 +384,7 @@ func _refresh_marks() -> void:
 		if view == null:
 			continue
 		var actor := card != null and _actor_allowed(card, unit) and (_selected_actor < 0 or unit.id == _selected_actor)
-		var target := card != null and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive
+		var target := card != null and card.data.pattern != CardData.Pattern.ALL_ALLIES and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive
 		if target and card.data.melee_only and unit.data != null and unit.data.combat_role == &"ranged":
 			target = false
 		view.set_soldier_selected(actor)
@@ -546,6 +592,26 @@ func _sync_buff_marks() -> void:
 		if view == null:
 			continue
 		view.sync_buff_mark(_battle.has_damage_buff(unit.id))
+
+
+func _sync_posture_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_posture_mark(_battle.has_defensive_posture(unit.id))
+
+
+func _sync_blind_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_blind_mark(_battle.is_blinded(unit.id))
 
 
 func _play_strike(actor_id: int, clip_name: StringName = &"attack") -> UnitBattleSprite:

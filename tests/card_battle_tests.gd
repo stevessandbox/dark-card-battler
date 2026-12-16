@@ -30,6 +30,8 @@ func _run() -> void:
 	_test_bleeding(content)
 	_test_mental_deficiency(content)
 	_test_daze(content)
+	await _test_defensive_posture(content)
+	await _test_sand_in_the_eye(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -209,7 +211,7 @@ func _test_scene() -> void:
 		if child is Button:
 			buttons += 1
 			texts += (child as Button).text
-	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0 or texts.find("Hamstring") >= 0 or texts.find("Daze") >= 0)
+	var player_cards := texts.find("Hack") < 0 and texts.find("Fling") < 0 and (texts.find("Shoot") >= 0 or texts.find("Strike") >= 0 or texts.find("Hamstring") >= 0 or texts.find("Daze") >= 0 or texts.find("Defensive Posture") >= 0)
 	var hud := battle_view.get_node("Hud").get_child(0)
 	var energy := (hud.get_node("EnergyLabel") as Label).text
 	_check("the scene plants six soldiers and only the player hand", units == 6 and buttons == 5 and player_cards and energy == "Energy 3 / 3")
@@ -217,7 +219,7 @@ func _test_scene() -> void:
 	await create_timer(4.5).timeout
 	var log := (hud.get_node("LogLabel") as Label).text
 	var after := (hud.get_node("EnergyLabel") as Label).text
-	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0
+	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0 or log.find("plays Sand in the Eye") >= 0
 	_check("ending the turn shows the enemy card as it resolves", showed_card and after == "Energy 3 / 3")
 	battle_view.queue_free()
 	await process_frame
@@ -871,6 +873,294 @@ func _test_daze(content: Node) -> void:
 	_check("the dazed mark is removed when the effect is gone", (view.get_node("DazeMark") as Label).visible == false)
 	view.free()
 	archer_view.free()
+
+
+func _test_defensive_posture(content: Node) -> void:
+	var card: CardData = content.get_card(&"defensive_posture")
+	var hack: CardData = content.get_card(&"hack")
+	var fling: CardData = content.get_card(&"fling")
+	var bucket: CardData = content.get_card(&"bucket_violence")
+	_check(
+		"defensive posture costs 2 and prints no damage",
+		card != null and card.cost == 2 and card.damage == 0 and card.pattern == CardData.Pattern.ALL_ALLIES and card.grants_defensive_posture and card.side == BattleUnit.Team.FRIENDLY and card.eligible_unit_ids.is_empty() and CardBattle.DEFENSIVE_POSTURE_TURNS == 5
+	)
+	_check(
+		"ten percent rounds halfway away from zero and leaves printed damage alone",
+		CardBattle.reduced_damage(8) == 7 and CardBattle.reduced_damage(9) == 8 and CardBattle.reduced_damage(12) == 11 and CardBattle.reduced_damage(5) == 5 and hack.damage == 8 and fling.damage == 9 and bucket.damage == 5
+	)
+	var battle := _battle_with(content, [&"defensive_posture", &"defensive_posture", &"strike"], [&"hack", &"hack", &"hack", &"mental_deficiency"], 40)
+	var before_energy := battle.energy(BattleUnit.Team.FRIENDLY)
+	var played := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	var covered: bool = played["hits"].size() == 3
+	for unit in battle.living(BattleUnit.Team.FRIENDLY):
+		var marked := false
+		for hit in played["hits"]:
+			if int(hit["target_id"]) == unit.id and bool(hit["posture"]) and not bool(hit.get("posture_kept", false)):
+				marked = true
+		if not battle.has_defensive_posture(unit.id) or battle.defensive_posture_turns(unit.id) != 5 or not marked:
+			covered = false
+	for unit in battle.living(BattleUnit.Team.ENEMY):
+		if battle.has_defensive_posture(unit.id):
+			covered = false
+	_check(
+		"playing defensive posture costs 2 and guards every living Solace unit",
+		played["ok"] == true and played["damage"] == 0 and battle.energy(BattleUnit.Team.FRIENDLY) == before_energy - 2 and covered and battle.get_unit(0).health == battle.get_unit(0).max_health
+	)
+	battle._energy[BattleUnit.Team.FRIENDLY] = CardBattle.ENERGY_CAP
+	var struck := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"strike"), 2, 3)
+	_check("a Solace attack keeps its printed damage", struck["ok"] == true and struck["damage"] == 12 and battle.get_unit(3).health == battle.get_unit(3).max_health - 12 and hack.damage == 8)
+	battle.end_turn()
+	var hacked := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 3, 0)
+	_check("a direct enemy hit is reduced once, from 8 to 7", hacked["ok"] == true and hacked["damage"] == 7 and int(hacked["hits"][0]["damage"]) == 7 and battle.get_unit(0).health == battle.get_unit(0).max_health - 7 and hack.damage == 8)
+	var fling_card: CardData = fling.duplicate(true)
+	var fling_users: Array[StringName] = [&"hobgoblin"]
+	fling_card.eligible_unit_ids = fling_users
+	var fling_id := _put_card(battle, BattleUnit.Team.ENEMY, fling_card)
+	battle._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var flung := battle.play(fling_id, 3, 1)
+	_check("fling is reduced once, from 9 to 8", flung["damage"] == 8 and battle.get_unit(1).health == battle.get_unit(1).max_health - 8 and content.get_card(&"fling").damage == 9)
+	battle._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"mental_deficiency"), 4, 4)
+	battle._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var boosted := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 4, 2)
+	_check("the damage buff is applied once and then reduced once, 12 to 11", boosted["damage"] == 11 and bool(boosted["hits"][0]["buff_spent"]) and battle.get_unit(2).health == battle.get_unit(2).max_health - 11 and battle.has_damage_buff(4) == false)
+	var spread := _battle_with(content, [&"defensive_posture"], [&"hack"], 41)
+	spread.get_unit(0).health = 0
+	spread.get_unit(0).alive = false
+	var cast := spread.play(spread.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	var guarded_living: bool = cast["hits"].size() == 2 and spread.has_defensive_posture(1) and spread.has_defensive_posture(2) and spread.has_defensive_posture(0) == false
+	var area: CardData = hack.duplicate(true)
+	area.pattern = CardData.Pattern.ALL_ENEMIES
+	var area_id := _put_card(spread, BattleUnit.Team.ENEMY, area)
+	spread.end_turn()
+	var health_before := {1: spread.get_unit(1).health, 2: spread.get_unit(2).health}
+	var volley := spread.play(area_id, 3, -1)
+	var each_once: bool = volley["hits"].size() == 2
+	var lost := 0
+	for hit in volley["hits"]:
+		lost += int(hit["damage"])
+		var target_id := int(hit["target_id"])
+		if int(hit["damage"]) != 7 or spread.get_unit(target_id).health != int(health_before[target_id]) - 7:
+			each_once = false
+	_check(
+		"each living target is reduced once and a corpse is not guarded",
+		guarded_living and volley["ok"] == true and each_once and lost == 14 and spread.get_unit(0).health == 0 and spread.has_defensive_posture(0) == false and content.get_card(&"hack").pattern == CardData.Pattern.SINGLE and content.get_card(&"hack").damage == 8
+	)
+	spread.get_unit(1).health = 7
+	spread._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var lethal := spread.play(spread.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 3, 1)
+	_check("death removes the posture", lethal["killed"] == true and spread.get_unit(1).alive == false and spread.has_defensive_posture(1) == false and spread.has_defensive_posture(2))
+	var poisoned := _battle_with(content, [&"defensive_posture"], [&"mental_deficiency"], 42)
+	poisoned.play(poisoned.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	var poison_health := poisoned.get_unit(1).health
+	poisoned.apply_poison(1)
+	poisoned.end_turn()
+	_finish_enemy(poisoned)
+	_check("poison damage ignores defensive posture", poisoned.get_unit(1).health == poison_health - CardBattle.POISON_DAMAGE and poisoned.poison_durations(1) == [2] and poisoned.defensive_posture_turns(1) == 4)
+	var bleeding := _battle_with(content, [&"defensive_posture"], [&"mental_deficiency"], 43)
+	bleeding.play(bleeding.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	var bleed_health := bleeding.get_unit(1).health
+	bleeding.apply_bleed(1)
+	bleeding.end_turn()
+	_finish_enemy(bleeding)
+	_check("bleeding damage ignores defensive posture", bleeding.get_unit(1).health == bleed_health - CardBattle.BLEED_DAMAGE and bleeding.bleed_durations(1) == [2] and bleeding.defensive_posture_turns(1) == 4)
+	var renewed := _battle_with(content, [&"defensive_posture", &"defensive_posture"], [&"mental_deficiency"], 44)
+	renewed.play(renewed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 0, 0)
+	_to_next_player_turn(renewed)
+	var second := renewed.play(renewed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 1, 1)
+	var kept: bool = second["hits"].size() == 3
+	for hit in second["hits"]:
+		if not bool(hit["posture_kept"]) or renewed.defensive_posture_turns(int(hit["target_id"])) != 4:
+			kept = false
+	_check("a second play leaves the remaining turns in place", second["ok"] == true and kept and renewed.energy(BattleUnit.Team.FRIENDLY) == CardBattle.ENERGY_CAP - 2)
+	var timed := _battle_with(content, [&"defensive_posture"], [&"shoot"], 45)
+	timed.play(timed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	for _turn in 4:
+		_to_next_player_turn(timed)
+	_check("the posture is still active on the fifth player turn", timed.defensive_posture_turns(0) == 1 and timed.acting == BattleUnit.Team.FRIENDLY)
+	timed.end_turn()
+	var late_id := _put_card(timed, BattleUnit.Team.ENEMY, hack)
+	var late := timed.play(late_id, 3, 0)
+	var late_health := timed.get_unit(0).health
+	_check("the enemy turn after the fifth player turn is still reduced", late["damage"] == 7 and late_health == timed.get_unit(0).max_health - 7)
+	_finish_enemy(timed)
+	_check("the posture expires at the start of the sixth player turn", timed.acting == BattleUnit.Team.FRIENDLY and timed.has_defensive_posture(0) == false and timed.has_defensive_posture(1) == false and timed.has_defensive_posture(2) == false)
+	timed.end_turn()
+	var full_id := _put_card(timed, BattleUnit.Team.ENEMY, hack)
+	var full := timed.play(full_id, 3, 1)
+	_check("enemy card damage is full after the posture expires", full["damage"] == 8 and timed.get_unit(1).health == timed.get_unit(1).max_health - 8)
+	var shown := _battle_with(content, [&"defensive_posture"], [&"hack"], 46)
+	shown.play(shown.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	var mark_view := UnitView.new()
+	root.add_child(mark_view)
+	mark_view.setup(shown.get_unit(2))
+	mark_view.sync_posture_mark(shown.has_defensive_posture(2))
+	var posture_mark := mark_view.get_node("PostureMark") as Label
+	_check("the guarded label uses the posture color", posture_mark.text == "Guarded" and posture_mark.get_theme_color("font_color") == UnitView.POSTURE_MARK_COLOR)
+	mark_view.sync_posture_mark(false)
+	_check("the guarded label is hidden when the posture is gone", (mark_view.get_node("PostureMark") as Label).visible == false)
+	mark_view.free()
+	var packed: PackedScene = load("res://scenes/card_battle/card_battle.tscn")
+	var battle_view := packed.instantiate() as CardBattleView
+	root.add_child(battle_view)
+	await process_frame
+	await process_frame
+	var live: CardBattle = battle_view._battle
+	var live_id := _put_card(live, BattleUnit.Team.FRIENDLY, card)
+	live.play(live_id, 2, 2)
+	await create_timer(0.8).timeout
+	var log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var knight_view := battle_view._views[2] as UnitView
+	var live_mark := knight_view.get_node_or_null("PostureMark") as Label
+	var knight_sprite := knight_view.get_node("UnitSprite") as UnitBattleSprite
+	_check(
+		"the battle log, guarded label, and knight attack clip show the posture",
+		log.find("plays Defensive Posture") >= 0 and log.find("10% less damage") >= 0 and live_mark != null and live_mark.visible and live_mark.text == "Guarded" and knight_sprite._strike_clip == &"attack"
+	)
+	battle_view.free()
+	await process_frame
+
+
+func _test_sand_in_the_eye(content: Node) -> void:
+	var card: CardData = content.get_card(&"sand_in_the_eye")
+	_check(
+		"sand in the eye costs 2, deals nothing, and belongs to the hobgoblin",
+		card != null and card.cost == 2 and card.damage == 0 and card.applies_blind and card.pattern == CardData.Pattern.SINGLE and card.side == BattleUnit.Team.ENEMY and card.eligible_unit_ids.has(&"hobgoblin") and not card.eligible_unit_ids.has(&"scumbucket")
+	)
+	var battle := _battle_with(content, [&"shoot", &"shoot", &"strike", &"daze", &"hamstring"], [&"sand_in_the_eye", &"sand_in_the_eye", &"hack"], 60)
+	battle.end_turn()
+	var archer := battle.get_unit(0)
+	var health := archer.health
+	var refused := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 5, archer.id)
+	_check("only a hobgoblin can throw sand", refused["ok"] == false and refused["reason"] == "actor" and battle.is_blinded(archer.id) == false and battle.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP)
+	var before_energy := battle.energy(BattleUnit.Team.ENEMY)
+	var before_hand := battle.hand_size(BattleUnit.Team.ENEMY)
+	var thrown := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 3, archer.id)
+	var hidden := true
+	for held in battle.player_hand():
+		if held.data.id == &"sand_in_the_eye":
+			hidden = false
+	var discarded := false
+	for tossed in battle._deck(BattleUnit.Team.ENEMY).discard_pile:
+		if tossed.data.id == &"sand_in_the_eye":
+			discarded = true
+	_check(
+		"sand costs 2, blinds one living enemy, and leaves the player hand",
+		thrown["ok"] == true and thrown["damage"] == 0 and bool(thrown["hits"][0]["blinded"]) and thrown["launches"].is_empty() and battle.is_blinded(archer.id) and battle.is_blinded(1) == false and archer.health == health and battle.energy(BattleUnit.Team.ENEMY) == before_energy - 2 and battle.hand_size(BattleUnit.Team.ENEMY) == before_hand - 1 and hidden and discarded
+	)
+	battle._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var again := battle.play(battle.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 4, archer.id)
+	_check("a second sand does not extend the blind", again["ok"] == true and bool(again["hits"][0]["blind_kept"]) and battle.is_blinded(archer.id))
+	battle.end_turn()
+	var first_shot := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 3)
+	var second_shot := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 4)
+	battle._energy[BattleUnit.Team.FRIENDLY] = CardBattle.ENERGY_CAP
+	var knight_hit := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"strike"), 2, 3)
+	_check(
+		"every damaging card from the blinded unit misses, and another unit still hits",
+		first_shot["ok"] == true and first_shot["damage"] == 0 and bool(first_shot["hits"][0]["blind_miss"]) and bool(first_shot["hits"][0]["missed"]) and second_shot["damage"] == 0 and bool(second_shot["hits"][0]["missed"]) and archer.health == health and knight_hit["damage"] == 12 and battle.get_unit(3).health == battle.get_unit(3).max_health - 12
+	)
+	var dazed := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"daze"), 0, 4)
+	_check("a non-damaging card still resolves while blinded", dazed["ok"] == true and dazed["damage"] == 0 and bool(dazed["hits"][0]["dazed"]) and battle.is_dazed(4) and battle.is_blinded(archer.id))
+	battle.end_turn()
+	_check("blind expires at the end of that side turn", battle.is_blinded(archer.id) == false and battle.acting == BattleUnit.Team.ENEMY)
+	_finish_enemy(battle)
+	var later := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"hamstring"), 2, 3)
+	_check("the following turn is not blinded", later["ok"] == true and later["damage"] == 5 and battle.get_unit(3).health == battle.get_unit(3).max_health - 12 - 5 and battle.is_blinded(2) == false)
+	var spread := _battle_with(content, [&"shoot"], [&"sand_in_the_eye"], 61)
+	spread.end_turn()
+	spread.play(spread.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 3, 0)
+	spread.end_turn()
+	var area: CardData = content.get_card(&"shoot").duplicate(true)
+	area.pattern = CardData.Pattern.ALL_ENEMIES
+	area.poison_chance = 1.0
+	var area_id := _put_card(spread, BattleUnit.Team.FRIENDLY, area)
+	var volley := spread.play(area_id, 0, -1)
+	var every_miss: bool = volley["hits"].size() == 3 and volley["launches"].is_empty()
+	for hit in volley["hits"]:
+		if int(hit["damage"]) != 0 or bool(hit["missed"]) == false or bool(hit["poisoned"]):
+			every_miss = false
+		if spread.get_unit(int(hit["target_id"])).health != spread.get_unit(int(hit["target_id"])).max_health:
+			every_miss = false
+	_check("a blinded multi-target card misses every target and applies nothing", volley["ok"] == true and volley["damage"] == 0 and every_miss and spread.is_poisoned(3) == false and content.get_card(&"shoot").pattern == CardData.Pattern.SINGLE and content.get_card(&"shoot").poison_chance == 0.0)
+	var quiet := _battle_with(content, [&"shoot"], [&"sand_in_the_eye"], 62)
+	var boost: CardData = content.get_card(&"shoot").duplicate(true)
+	boost.damage = 0
+	boost.next_damage_boost = true
+	var boost_id := _put_card(quiet, BattleUnit.Team.FRIENDLY, boost)
+	quiet.play(boost_id, 0, 3)
+	quiet.end_turn()
+	quiet.play(quiet.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 3, 0)
+	quiet.end_turn()
+	var tainted: CardData = content.get_card(&"shoot").duplicate(true)
+	tainted.poison_chance = 1.0
+	tainted.hamstring_chance = 1.0
+	var tainted_id := _put_card(quiet, BattleUnit.Team.FRIENDLY, tainted)
+	var whiff := quiet.play(tainted_id, 0, 3)
+	_check(
+		"a blind miss spends the card and leaves poison, hamstring, and the damage buff alone",
+		whiff["damage"] == 0 and bool(whiff["hits"][0]["missed"]) and bool(whiff["hits"][0]["poisoned"]) == false and bool(whiff["hits"][0]["hamstrung"]) == false and bool(whiff["hits"][0]["buff_spent"]) == false and quiet.is_poisoned(3) == false and quiet.is_hamstrung(3) == false and quiet.has_damage_buff(0) and quiet.get_unit(3).health == quiet.get_unit(3).max_health
+	)
+	var both := _battle_with(content, [&"daze", &"shoot"], [&"hack", &"hack"], _roll_seed(true, false))
+	var friendly_sand: CardData = card.duplicate(true)
+	friendly_sand.side = BattleUnit.Team.FRIENDLY
+	var sand_users: Array[StringName] = [&"archer"]
+	friendly_sand.eligible_unit_ids = sand_users
+	var sand_id := _put_card(both, BattleUnit.Team.FRIENDLY, friendly_sand)
+	both.play(sand_id, 0, 3)
+	both.play(both.first_hand_instance(BattleUnit.Team.FRIENDLY, &"daze"), 0, 3)
+	both.end_turn()
+	var blocked := both.play(both.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 3, 0)
+	_check("blind misses without rolling or spending daze", blocked["damage"] == 0 and bool(blocked["hits"][0]["blind_miss"]) and both.is_dazed(3) and both.get_unit(0).health == both.get_unit(0).max_health and both.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP - 1)
+	both.end_turn()
+	both.end_turn()
+	var rolled := both.play(both.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 3, 1)
+	_check("the saved daze roll still misses on the next turn", both.is_blinded(3) == false and rolled["damage"] == 0 and bool(rolled["hits"][0]["missed"]) and bool(rolled["hits"][0].get("blind_miss", false)) == false and both.is_dazed(3) == false and both.get_unit(1).health == both.get_unit(1).max_health)
+	var slain := _battle_with(content, [&"shoot"], [&"sand_in_the_eye", &"hack"], 63)
+	slain.end_turn()
+	slain.play(slain.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 3, 0)
+	slain.get_unit(0).health = 8
+	var killed := slain.play(slain.first_hand_instance(BattleUnit.Team.ENEMY, &"hack"), 3, 0)
+	_check("death clears blind", killed["killed"] == true and slain.get_unit(0).alive == false and slain.is_blinded(0) == false)
+	var piles := _battle_with(content, [&"shoot"], [&"sand_in_the_eye"], 64)
+	piles.end_turn()
+	piles.play(piles.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye"), 3, 0)
+	piles.end_turn()
+	piles.end_turn()
+	_check("the discarded sand returns through the enemy draw pile", piles.acting == BattleUnit.Team.ENEMY and piles.first_hand_instance(BattleUnit.Team.ENEMY, &"sand_in_the_eye") >= 0 and piles.is_blinded(0) == false)
+	var mark_view := UnitView.new()
+	root.add_child(mark_view)
+	mark_view.setup(battle.get_unit(0))
+	mark_view.sync_blind_mark(true)
+	var blind_mark := mark_view.get_node("BlindMark") as Label
+	_check("the blind label uses the sand color", blind_mark.text == "Blind" and blind_mark.get_theme_color("font_color") == UnitView.BLIND_MARK_COLOR)
+	mark_view.sync_blind_mark(false)
+	_check("the blind label is hidden when the effect is gone", (mark_view.get_node("BlindMark") as Label).visible == false)
+	mark_view.free()
+	var packed: PackedScene = load("res://scenes/card_battle/card_battle.tscn")
+	var battle_view := packed.instantiate() as CardBattleView
+	root.add_child(battle_view)
+	await process_frame
+	await process_frame
+	var live: CardBattle = battle_view._battle
+	live.end_turn()
+	var live_id := _put_card(live, BattleUnit.Team.ENEMY, card)
+	live.play(live_id, 3, 0)
+	await create_timer(0.8).timeout
+	var log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var hob_sprite := (battle_view._views[3] as UnitView).get_node("UnitSprite") as UnitBattleSprite
+	var live_mark := (battle_view._views[0] as UnitView).get_node_or_null("BlindMark") as Label
+	_check(
+		"sand uses the hobgoblin throw and a blind label, without a damage number",
+		log.find("plays Sand in the Eye") >= 0 and log.find("blinded for their next turn") >= 0 and log.find("takes") < 0 and live_mark != null and live_mark.visible and live_mark.text == "Blind" and hob_sprite._strike_clip == &"sand_throw"
+	)
+	battle_view.free()
+	await process_frame
+
+
+func _to_next_player_turn(battle: CardBattle) -> void:
+	battle.end_turn()
+	_finish_enemy(battle)
 
 
 func _roll_seed(first_miss: bool, second_miss: bool) -> int:

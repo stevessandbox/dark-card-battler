@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 0
+cost = 2
+damage = 0
+pattern = 3
+grants_defensive_posture = true
+id = &"defensive_posture"
+display_name = "Defensive Posture"
+description = "Every living Solace soldier takes 10% less damage from enemy attack cards for five player turns, including this one. A second play does not extend or stack it. Poison and Bleeding are unchanged."

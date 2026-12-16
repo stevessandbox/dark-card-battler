@@ -531,6 +531,8 @@ func play_hit(amount: int, is_critical: bool = false, impact: int = BattleSimula
 const BLEED_MARK_COLOR := Color(0.92, 0.16, 0.16)
 const BUFF_MARK_COLOR := Color(0.62, 0.78, 1.0)
 const DAZE_MARK_COLOR := Color(0.78, 0.62, 0.95)
+const POSTURE_MARK_COLOR := Color(0.55, 0.78, 0.62)
+const BLIND_MARK_COLOR := Color(0.93, 0.78, 0.42)
 
 
 ## One red label per Bleeding stack. Poison keeps the green droplet row.
@@ -564,6 +566,30 @@ func sync_bleed_marks(count: int) -> void:
 		mark.visible = true
 
 
+## One sand-colored label while this unit will miss with damaging cards on their next turn.
+func sync_blind_mark(show: bool) -> void:
+	var mark := get_node_or_null("BlindMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "BlindMark"
+		mark.text = "Blind"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 14)
+		mark.add_theme_color_override("font_color", BLIND_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var body := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body != null:
+		crown = body.visual_crown()
+	mark.position = Vector2(-70.0, -crown - 74.0)
+	mark.visible = true
+
+
 ## One violet label while this unit's next damaging card may miss.
 func sync_daze_mark(show: bool) -> void:
 	var mark := get_node_or_null("DazeMark") as Label
@@ -585,6 +611,30 @@ func sync_daze_mark(show: bool) -> void:
 	if body != null:
 		crown = body.visual_crown()
 	mark.position = Vector2(8.0, -crown - 74.0)
+	mark.visible = true
+
+
+## One green label while enemy attack cards deal 10% less damage to this unit.
+func sync_posture_mark(show: bool) -> void:
+	var mark := get_node_or_null("PostureMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "PostureMark"
+		mark.text = "Guarded"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 14)
+		mark.add_theme_color_override("font_color", POSTURE_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var sprite := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if sprite != null:
+		crown = sprite.visual_crown()
+	mark.position = Vector2(-18.0, -crown - 96.0)
 	mark.visible = true
 
 

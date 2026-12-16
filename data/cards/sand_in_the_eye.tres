@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 1
+cost = 2
+damage = 0
+pattern = 0
+applies_blind = true
+eligible_unit_ids = Array[StringName]([&"hobgoblin"])
+id = &"sand_in_the_eye"
+display_name = "Sand in the Eye"
+description = "Throw sand into one enemy's eyes. For that enemy's next turn, every damaging card misses. The sand does not deal damage, and a second throw does not add another turn."

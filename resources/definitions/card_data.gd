@@ -10,7 +10,7 @@ extends GameDefinition
 ## Hit points removed from each chosen enemy. Zero is not a damage card.
 @export var damage: int = 0
 ## One enemy, every living enemy, or the actor. The rules apply the damage. A projectile is a picture of that result.
-enum Pattern { SINGLE, ALL_ENEMIES, SELF }
+enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES }
 @export var pattern: Pattern = Pattern.SINGLE
 ## Chance, from 0 to 1, that each damaged enemy is marked Poisoned. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0
@@ -26,3 +26,7 @@ enum Pattern { SINGLE, ALL_ENEMIES, SELF }
 @export var next_damage_boost: bool = false
 ## On a successful hit, each living target's next damaging card has a 50% chance to miss.
 @export var applies_daze: bool = false
+## On a successful play, every living unit on this side takes 10% less damage from enemy attack cards for five of this side's turns.
+@export var grants_defensive_posture: bool = false
+## On a successful play, each living target is blinded for their next side turn. Damaging cards miss automatically that turn.
+@export var applies_blind: bool = false
