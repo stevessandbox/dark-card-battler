@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 0
+cost = 3
+damage = 10
+pattern = 5
+eligible_unit_ids = Array[StringName]([&"knight"])
+id = &"slash"
+display_name = "Slash"
+description = "The Knight strikes one or two living enemies for 10 damage each. The same enemy cannot be chosen twice. Costs 3 energy."

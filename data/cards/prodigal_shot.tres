@@ -5,11 +5,11 @@
 [resource]
 script = ExtResource("1_card")
 side = 0
-cost = 0
+cost = 3
 damage = 10
 pattern = 0
 guaranteed_critical = true
 eligible_unit_ids = Array[StringName]([&"archer"])
 id = &"prodigal_shot"
 display_name = "Prodigal Shot"
-description = "An Archer's shot at one living enemy. The hit is always critical and deals 50% more than the printed 10 damage. The energy cost is provisional and has not been decided."
+description = "An Archer's shot at one living enemy. The hit is always critical and deals 50% more than the printed 10 damage. Costs 3 energy."

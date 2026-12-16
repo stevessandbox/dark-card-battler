@@ -23,6 +23,7 @@ var _flight_shots: Node2D
 var _visual_shots: Array[Projectile] = []
 var _selected_instance := -1
 var _selected_actor := -1
+var _pair_targets: Array[int] = []
 var _busy := false
 var _next_shot_id := 1
 
@@ -113,6 +114,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_refresh()
 				return
 			_refresh_marks()
+		return
+	if card.data.pattern == CardData.Pattern.PAIR:
+		get_viewport().set_input_as_handled()
+		_choose_pair_target(unit)
 		return
 	if _solace_target(card, unit):
 		get_viewport().set_input_as_handled()
@@ -218,6 +223,7 @@ func _on_end_turn() -> void:
 		return
 	_selected_instance = -1
 	_selected_actor = -1
+	_pair_targets.clear()
 	_battle.end_turn()
 	_refresh()
 	_run_enemy_turn()
@@ -250,6 +256,9 @@ func _on_card_pressed(instance_id: int) -> void:
 	var actors := _battle.eligible_actors(card)
 	if actors.is_empty():
 		return
+	if card.data.pattern == CardData.Pattern.PAIR and _selected_instance == instance_id and not _pair_targets.is_empty():
+		_confirm_pair()
+		return
 	if card.data.pattern == CardData.Pattern.ALL_ENEMIES and actors.size() == 1:
 		_selected_instance = -1
 		_selected_actor = -1
@@ -264,8 +273,45 @@ func _on_card_pressed(instance_id: int) -> void:
 		return
 	_selected_instance = instance_id
 	_selected_actor = actors[0].id if actors.size() == 1 else -1
+	_pair_targets.clear()
+	if card.data.pattern == CardData.Pattern.PAIR:
+		_log_label.text = "Choose one or two enemies, then press Slash. A second enemy swings at once."
 	_refresh_marks()
 	_refresh_hand()
+
+
+func _choose_pair_target(unit: BattleUnit) -> void:
+	if unit == null or not unit.alive or unit.team != BattleUnit.Team.ENEMY:
+		return
+	if _pair_targets.has(unit.id):
+		_log_label.text = "%s is already chosen." % unit.data.display_name
+		return
+	if _pair_targets.size() >= 2:
+		return
+	_pair_targets.append(unit.id)
+	if _pair_targets.size() >= 2:
+		_confirm_pair()
+		return
+	_log_label.text = "%s is marked. Choose another enemy, or press Slash to swing." % unit.data.display_name
+	_refresh_marks()
+
+
+func _confirm_pair() -> void:
+	if _pair_targets.is_empty() or _selected_actor < 0 or _selected_instance < 0:
+		return
+	var first := _pair_targets[0]
+	var second := -1
+	if _pair_targets.size() > 1:
+		second = _pair_targets[1]
+	var actor_id := _selected_actor
+	var instance_id := _selected_instance
+	_selected_instance = -1
+	_selected_actor = -1
+	_pair_targets.clear()
+	var outcome: Dictionary = _battle.play(instance_id, actor_id, first, second)
+	if outcome.get("ok", false) == false and str(outcome.get("reason", "")) == "target":
+		_log_label.text = "Those are not valid targets."
+	_refresh()
 
 
 func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _target_id: int, damage: int, _killed: bool, hits: Array, launches: Array) -> void:
@@ -298,9 +344,13 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		elif wicked_miss:
 			_log_label.text = _escape_line(actor_name, card_name, hits)
 		elif stir_miss:
-			var evader := _battle.get_unit(int(hits[0]["target_id"]))
-			var evader_name := evader.data.display_name if evader != null and evader.data != null else "Unit"
-			_log_label.text = "%s plays %s, but %s evades." % [actor_name, card_name, evader_name]
+			var evaded_names: PackedStringArray = []
+			for blow in hits:
+				if not bool(blow.get("stir_miss", false)):
+					continue
+				var evader := _battle.get_unit(int(blow["target_id"]))
+				evaded_names.append(evader.data.display_name if evader != null and evader.data != null else "Unit")
+			_log_label.text = "%s plays %s, but %s evades." % [actor_name, card_name, ", ".join(evaded_names)]
 		else:
 			_log_label.text = "%s plays %s, but the attack misses." % [actor_name, card_name]
 		_play_strike(actor_id)
@@ -553,6 +603,27 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 		return
 	var target := _battle.get_unit(int(hits[0]["target_id"]))
 	var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+	var opening: Array = []
+	for hit in hits:
+		if not bool(hit.get("flames", false)):
+			opening.append(hit)
+	if opening.size() > 1:
+		_log_label.text = "%s plays %s." % [actor_name, card_name]
+		for blow in opening:
+			var struck := _battle.get_unit(int(blow["target_id"]))
+			var struck_name := struck.data.display_name if struck != null and struck.data != null else "Unit"
+			if bool(blow.get("stir_miss", false)):
+				_log_label.text += " %s evades." % struck_name
+			elif bool(blow.get("missed", false)):
+				_log_label.text += " %s is missed." % struck_name
+			else:
+				_log_label.text += " %s takes %d." % [struck_name, int(blow["damage"])]
+				if bool(blow["killed"]):
+					_log_label.text += " %s falls." % struck_name
+		if bool(hits[0].get("buff_spent", false)):
+			_log_label.text += " The damage buff is spent."
+		_append_flames(hits)
+		return
 	_log_label.text = "%s plays %s. %s takes %d." % [actor_name, card_name, target_name, damage]
 	if bool(hits[0].get("critical", false)):
 		_log_label.text += " Critical hit."

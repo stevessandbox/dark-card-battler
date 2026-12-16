@@ -9,8 +9,8 @@ extends GameDefinition
 @export var cost: int = 1
 ## Hit points removed from each chosen enemy. Zero is not a damage card.
 @export var damage: int = 0
-## One enemy, every living enemy, or the actor. The rules apply the damage. A projectile is a picture of that result.
-enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES, ALLY }
+## One enemy, every living enemy, the actor, or up to two enemies. The rules apply the damage. A projectile is a picture of that result.
+enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES, ALLY, PAIR }
 @export var pattern: Pattern = Pattern.SINGLE
 ## Chance, from 0 to 1, that each damaged enemy is marked Poisoned. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0

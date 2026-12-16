@@ -99,7 +99,7 @@ var _next_instance_id := 1
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
 	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir", &"bloody_hands", &"wicked_thoughts"]
 	if side == BattleUnit.Team.FRIENDLY:
-		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture", &"flames_of_solace", &"prodigal_shot"]
+		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture", &"flames_of_solace", &"prodigal_shot", &"slash"]
 	var ids: Array[StringName] = []
 	for _copy in COPIES_PER_CARD:
 		for card_id in pair:
@@ -442,7 +442,7 @@ func enemy_choice() -> Dictionary:
 	}
 
 
-func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
+func play(instance_id: int, actor_id: int, target_id: int, second_id: int = -1) -> Dictionary:
 	var failed := _failure()
 	if result != Result.ONGOING:
 		failed["reason"] = "battle over"
@@ -466,7 +466,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	if not _can_act(actor, card.data):
 		failed["reason"] = "actor"
 		return failed
-	var victims := _victims(card.data, actor, target_id)
+	var victims: Array[BattleUnit] = _pair_victims(card.data, target_id, second_id) if card.data.pattern == CardData.Pattern.PAIR else _victims(card.data, actor, target_id)
 	if victims.is_empty():
 		failed["reason"] = "target"
 		return failed
@@ -741,6 +741,24 @@ func _choice_before(card: CardInstance, other: CardInstance) -> bool:
 	if card_name != other_name:
 		return card_name < other_name
 	return card.instance_id < other.instance_id
+
+
+## One or two distinct living enemies. A repeated, dead, or friendly id rejects the whole play.
+func _pair_victims(data: CardData, first_id: int, second_id: int) -> Array[BattleUnit]:
+	var found: Array[BattleUnit] = []
+	var ids: Array[int] = []
+	if first_id >= 0:
+		ids.append(first_id)
+	if second_id >= 0:
+		if second_id == first_id:
+			return found
+		ids.append(second_id)
+	for id in ids:
+		var target := get_unit(id)
+		if target == null or not target.alive or target.team == acting or not _role_allows(data, target):
+			return []
+		found.append(target)
+	return found
 
 
 func _victims(data: CardData, actor: BattleUnit, target_id: int) -> Array[BattleUnit]:
