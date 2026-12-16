@@ -38,6 +38,10 @@ const STIR_MISS_CHANCE := 0.5
 const DEFENSIVE_POSTURE_FACTOR := 0.9
 ## Player-side turns the posture lasts, counting the turn it is played.
 const DEFENSIVE_POSTURE_TURNS := 5
+## Bloody Hands. Card damage is multiplied by this once, after a one-shot damage buff and before posture.
+const BLOODY_HANDS_FACTOR := 1.2
+## Enemy-side turns the bonus lasts, counting the turn it is played.
+const BLOODY_HANDS_TURNS := 2
 
 var units: Array[BattleUnit] = []
 var result := Result.ONGOING
@@ -68,11 +72,14 @@ var _blind_active: Dictionary = {}
 var _stir_pending: Dictionary = {}
 ## Stir for the player turn underway. Cleared when that player turn ends.
 var _stir_active: Dictionary = {}
+## Remaining enemy-side turns of Bloody Hands, keyed by unit id.
+## A second play leaves the remaining count. It does not stack the bonus.
+var _bloody_hands: Dictionary = {}
 var _next_instance_id := 1
 
 
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
-	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir"]
+	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir", &"bloody_hands"]
 	if side == BattleUnit.Team.FRIENDLY:
 		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture"]
 	var ids: Array[StringName] = []
@@ -174,6 +181,48 @@ func apply_bleed(unit_id: int) -> bool:
 	if unit == null or not unit.alive:
 		return false
 	return unit.add_status_stack(BattleUnit.StatusStack.Kind.BLEEDING, BLEED_DAMAGE, float(BLEED_TURNS), 1.0, 0.0)
+
+
+## True when this living Goblin's damaging cards deal 20% more.
+func has_bloody_hands(unit_id: int) -> bool:
+	return bloody_hands_turns(unit_id) > 0
+
+
+## Enemy-side turns left, counting the current one. Zero when the unit is dead or unmarked.
+func bloody_hands_turns(unit_id: int) -> int:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive or not _bloody_hands.has(unit_id):
+		return 0
+	return int(_bloody_hands[unit_id])
+
+
+## True when every living Goblin is below maximum health. Dead Goblins are ignored.
+func bloody_hands_ready() -> bool:
+	var found := false
+	for unit in units:
+		if not _is_goblin(unit) or not unit.alive:
+			continue
+		found = true
+		if unit.health >= unit.max_health:
+			return false
+	return found
+
+
+## The hand button uses this. Bloody Hands is disabled until every living Goblin is wounded.
+func can_play(card: CardInstance) -> bool:
+	if card == null or card.data == null:
+		return false
+	if card.data.grants_bloody_hands and not bloody_hands_ready():
+		return false
+	return not eligible_actors(card).is_empty()
+
+
+## One 20% increase. Halfway values round away from zero, as boosted_damage does.
+## Printed card damage is not an input this function writes back.
+static func bloody_hands_damage(amount: int) -> int:
+	if amount <= 0:
+		return 0
+	return int(round(float(amount) * BLOODY_HANDS_FACTOR))
 
 
 ## True when this living unit's next damaging card is increased by half.
@@ -302,7 +351,7 @@ func enemy_choice() -> Dictionary:
 	for card in _deck(BattleUnit.Team.ENEMY).hand:
 		if energy(BattleUnit.Team.ENEMY) < card.data.cost:
 			continue
-		if eligible_actors(card).is_empty():
+		if not can_play(card):
 			continue
 		if chosen == null or _choice_before(card, chosen):
 			chosen = card
@@ -343,6 +392,9 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		return failed
 	if energy(acting) < card.data.cost:
 		failed["reason"] = "energy"
+		return failed
+	if card.data.grants_bloody_hands and not bloody_hands_ready():
+		failed["reason"] = "wounded"
 		return failed
 	var actor := get_unit(actor_id)
 	if not _can_act(actor, card.data):
@@ -389,7 +441,10 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		_check_result()
 		return missed_outcome
 	var spent_buff := base > 0 and has_damage_buff(actor.id)
+	# One-shot buff once, then Bloody Hands once. Posture reduces the result per target.
 	var dealt := boosted_damage(base) if spent_buff else base
+	if has_bloody_hands(actor.id):
+		dealt = bloody_hands_damage(dealt)
 	var hits: Array = []
 	var launches: Array = []
 	var any_killed := false
@@ -419,6 +474,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			_clear_defensive_posture(target.id)
 			_clear_blind(target.id)
 			_clear_stir(target.id)
+			_clear_bloody_hands(target.id)
 			poisoned = false
 			hamstrung = false
 		any_killed = any_killed or killed
@@ -464,6 +520,17 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 				for hit in hits:
 					if int(hit["target_id"]) == target.id:
 						hit["dazed"] = true
+	if card.data.grants_bloody_hands:
+		for target in victims:
+			if not target.alive or not _is_goblin(target):
+				continue
+			var kept := _bloody_hands.has(target.id)
+			if not kept:
+				_bloody_hands[target.id] = BLOODY_HANDS_TURNS
+			for hit in hits:
+				if int(hit["target_id"]) == target.id:
+					hit["bloody"] = true
+					hit["bloody_kept"] = kept
 	if card.data.grants_defensive_posture:
 		for target in victims:
 			if not target.alive:
@@ -504,6 +571,7 @@ func _start_side(side: BattleUnit.Team) -> void:
 	_deck(side).draw_up_to(HAND_LIMIT, _rng)
 	var ailments := _tick_ailments(side)
 	_decay_defensive_posture(side)
+	_decay_bloody_hands(side)
 	_arm_blind(side)
 	_arm_stir(side)
 	_hamstring_skipping.clear()
@@ -538,6 +606,8 @@ func _can_act(unit: BattleUnit, data: CardData) -> bool:
 	if data.side != acting:
 		return false
 	if _hamstring_skipping.has(unit.id):
+		return false
+	if data.grants_bloody_hands and not bloody_hands_ready():
 		return false
 	if data.eligible_unit_ids.is_empty():
 		return true
@@ -604,6 +674,7 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 		_clear_defensive_posture(unit.id)
 		_clear_blind(unit.id)
 		_clear_stir(unit.id)
+		_clear_bloody_hands(unit.id)
 	for unit in living(side):
 		var poison_stacks := _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
 		var bleed_stacks := _entries(unit, BattleUnit.StatusStack.Kind.BLEEDING)
@@ -628,6 +699,7 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 			_clear_defensive_posture(unit.id)
 			_clear_blind(unit.id)
 			_clear_stir(unit.id)
+			_clear_bloody_hands(unit.id)
 		if poison_dealt > 0:
 			poison_ticks.append({"unit_id": unit.id, "damage": poison_dealt, "killed": killed, "stacks": poison_count(unit.id)})
 		if bleed_dealt > 0:
@@ -763,6 +835,30 @@ func _decay_defensive_posture(side: BattleUnit.Team) -> void:
 
 func _clear_defensive_posture(unit_id: int) -> void:
 	_defensive_posture.erase(unit_id)
+
+
+## Spend one enemy-side turn. The turn the card is played has already started, so it is not spent here.
+func _decay_bloody_hands(side: BattleUnit.Team) -> void:
+	if side != BattleUnit.Team.ENEMY:
+		return
+	for unit_id in _bloody_hands.keys():
+		var unit := get_unit(int(unit_id))
+		if unit == null or not unit.alive:
+			_bloody_hands.erase(unit_id)
+			continue
+		var left := int(_bloody_hands[unit_id]) - 1
+		if left <= 0:
+			_bloody_hands.erase(unit_id)
+		else:
+			_bloody_hands[unit_id] = left
+
+
+func _clear_bloody_hands(unit_id: int) -> void:
+	_bloody_hands.erase(unit_id)
+
+
+func _is_goblin(unit: BattleUnit) -> bool:
+	return unit != null and unit.data != null and unit.data.family_id == &"goblin_infantry"
 
 
 func _clear_hamstring(unit_id: int) -> void:

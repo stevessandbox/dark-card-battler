@@ -33,6 +33,7 @@ func _run() -> void:
 	await _test_defensive_posture(content)
 	await _test_sand_in_the_eye(content)
 	await _test_stir(content)
+	await _test_bloody_hands(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -220,7 +221,7 @@ func _test_scene() -> void:
 	await create_timer(4.5).timeout
 	var log := (hud.get_node("LogLabel") as Label).text
 	var after := (hud.get_node("EnergyLabel") as Label).text
-	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0 or log.find("plays Sand in the Eye") >= 0 or log.find("plays Stir") >= 0
+	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0 or log.find("plays Sand in the Eye") >= 0 or log.find("plays Stir") >= 0 or log.find("plays Bloody Hands") >= 0
 	_check("ending the turn shows the enemy card as it resolves", showed_card and after == "Energy 3 / 3")
 	battle_view.queue_free()
 	await process_frame
@@ -1387,6 +1388,221 @@ func _test_stir(content: Node) -> void:
 	_check("a stir miss shows MISS, and a landed hit does not", presentation_ok)
 	battle_view.free()
 	await process_frame
+
+
+func _test_bloody_hands(content: Node) -> void:
+	var card: CardData = content.get_card(&"bloody_hands")
+	var hack: CardData = content.get_card(&"hack")
+	var fling: CardData = content.get_card(&"fling")
+	var bucket: CardData = content.get_card(&"bucket_violence")
+	_check(
+		"bloody hands costs 3, deals nothing, and raises damage by 20%",
+		card != null and card.cost == 3 and card.damage == 0 and card.grants_bloody_hands and card.pattern == CardData.Pattern.ALL_ALLIES and card.side == BattleUnit.Team.ENEMY and card.eligible_unit_ids.has(&"hobgoblin") and card.eligible_unit_ids.has(&"scumbucket") and not card.eligible_unit_ids.has(&"archer") and CardBattle.BLOODY_HANDS_TURNS == 2 and CardBattle.bloody_hands_damage(8) == 10 and CardBattle.bloody_hands_damage(9) == 11 and CardBattle.bloody_hands_damage(5) == 6 and CardBattle.bloody_hands_damage(12) == 14 and CardBattle.reduced_damage(10) == 9 and CardBattle.reduced_damage(14) == 13 and hack.damage == 8 and fling.damage == 9 and bucket.damage == 5
+	)
+	var battle := _battle_with(content, [&"shoot"], [&"shoot"], 80)
+	battle.end_turn()
+	var held_id := _put_card(battle, BattleUnit.Team.ENEMY, card)
+	var blocked := battle.play(held_id, 3, 3)
+	_check(
+		"bloody hands cannot be played while any living Goblin is unhurt",
+		blocked["ok"] == false and blocked["reason"] == "wounded" and battle.bloody_hands_ready() == false and battle.can_play(battle._deck(BattleUnit.Team.ENEMY).hand[0]) == false and battle.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP and battle.hand_size(BattleUnit.Team.ENEMY) == 1
+	)
+	battle.get_unit(3).health = battle.get_unit(3).max_health - 1
+	battle.get_unit(4).health = battle.get_unit(4).max_health - 1
+	var still_blocked := battle.play(held_id, 3, 3)
+	_check("one healthy Goblin keeps the card unavailable", still_blocked["reason"] == "wounded" and battle.bloody_hands_ready() == false and battle.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP)
+	_wound_goblins(battle)
+	var healed := battle.bloody_hands_ready()
+	battle.get_unit(5).health = battle.get_unit(5).max_health
+	var healed_play := battle.play(held_id, 3, 3)
+	_check("healing a Goblin to full health makes bloody hands unavailable again", healed and healed_play["reason"] == "wounded" and battle.bloody_hands_ready() == false)
+	_wound_goblins(battle)
+	var stranger := battle.play(held_id, 0, 0)
+	_check("an archer cannot play bloody hands", stranger["ok"] == false and stranger["reason"] == "actor" and battle.energy(BattleUnit.Team.ENEMY) == CardBattle.ENERGY_CAP)
+	var cast := battle.play(held_id, 5, 5)
+	var every := battle.has_bloody_hands(3) and battle.has_bloody_hands(4) and battle.has_bloody_hands(5) and battle.bloody_hands_turns(3) == 2 and battle.has_bloody_hands(0) == false
+	_check(
+		"a wounded roster lets Scumbucket buff every living Goblin for 2 turns",
+		cast["ok"] == true and cast["damage"] == 0 and every and battle.energy(BattleUnit.Team.ENEMY) == 0 and battle.get_unit(0).health == battle.get_unit(0).max_health and hack.damage == 8
+	)
+	var grave := _battle_with(content, [&"shoot"], [&"shoot"], 81)
+	grave.end_turn()
+	grave.get_unit(5).alive = false
+	grave.get_unit(5).health = grave.get_unit(5).max_health
+	_wound_goblins(grave)
+	var buried := grave.play(_put_card(grave, BattleUnit.Team.ENEMY, card), 3, 3)
+	_check(
+		"a dead Goblin is ignored by the wound check and does not receive the buff",
+		buried["ok"] == true and grave.bloody_hands_ready() and grave.has_bloody_hands(3) and grave.has_bloody_hands(4) and grave.has_bloody_hands(5) == false
+	)
+	grave.get_unit(3).alive = false
+	grave.get_unit(4).alive = false
+	grave._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var empty_play := grave.play(_put_card(grave, BattleUnit.Team.ENEMY, card), 3, 3)
+	_check("no living Goblin can satisfy bloody hands", empty_play["ok"] == false and empty_play["reason"] == "wounded" and grave.bloody_hands_ready() == false and grave.result == CardBattle.Result.ONGOING)
+	var span := _battle_with(content, [&"shoot"], [&"shoot"], 82)
+	_wound_goblins(span)
+	span.end_turn()
+	span.play(_put_card(span, BattleUnit.Team.ENEMY, card), 3, 3)
+	span._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var first_hack := span.play(_put_card(span, BattleUnit.Team.ENEMY, hack), 3, 0)
+	_check("the play turn is the first buffed enemy turn", first_hack["damage"] == 10 and span.bloody_hands_turns(3) == 2 and span.get_unit(0).health == span.get_unit(0).max_health - 10 and hack.damage == 8)
+	span.end_turn()
+	span.end_turn()
+	var second_hack := span.play(_put_card(span, BattleUnit.Team.ENEMY, hack), 4, 1)
+	_check("the next enemy turn is still buffed", second_hack["damage"] == 10 and span.bloody_hands_turns(4) == 1 and span.get_unit(1).health == span.get_unit(1).max_health - 10)
+	span.end_turn()
+	span.end_turn()
+	var third_hack := span.play(_put_card(span, BattleUnit.Team.ENEMY, hack), 3, 0)
+	_check("the buff expires after two enemy turns", third_hack["damage"] == 8 and span.has_bloody_hands(3) == false and span.has_bloody_hands(4) == false and span.has_bloody_hands(5) == false and hack.damage == 8)
+	var mixed := _battle_with(content, [&"defensive_posture"], [&"shoot"], 83)
+	mixed.play(mixed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	_wound_goblins(mixed)
+	mixed.end_turn()
+	mixed.play(_put_card(mixed, BattleUnit.Team.ENEMY, card), 3, 3)
+	mixed._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	mixed.play(_put_card(mixed, BattleUnit.Team.ENEMY, content.get_card(&"mental_deficiency")), 3, 3)
+	mixed._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var combined := mixed.play(_put_card(mixed, BattleUnit.Team.ENEMY, hack), 3, 0)
+	_check(
+		"the 50% buff, the 20% buff, and posture resolve once each",
+		combined["damage"] == 13 and bool(combined["hits"][0]["buff_spent"]) and mixed.has_damage_buff(3) == false and mixed.has_bloody_hands(3) and mixed.get_unit(0).health == mixed.get_unit(0).max_health - 13 and hack.damage == 8
+	)
+	mixed._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var follow := mixed.play(_put_card(mixed, BattleUnit.Team.ENEMY, hack), 4, 1)
+	_check("bloody hands remains after the one-shot buff is spent", follow["damage"] == 9 and mixed.has_bloody_hands(4) and mixed.get_unit(1).health == mixed.get_unit(1).max_health - 9)
+	var area := _battle_with(content, [&"shoot"], [&"shoot"], 84)
+	_wound_goblins(area)
+	area.end_turn()
+	area.play(_put_card(area, BattleUnit.Team.ENEMY, card), 5, 5)
+	area._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var volley := area.play(_put_card(area, BattleUnit.Team.ENEMY, bucket), 5, -1)
+	var each_six: bool = volley["hits"].size() == 3
+	for blow in volley["hits"]:
+		if int(blow["damage"]) != 6:
+			each_six = false
+	_check("a multi-target card gains the 20% once", each_six and area.get_unit(0).health == area.get_unit(0).max_health - 6 and area.get_unit(2).health == area.get_unit(2).max_health - 6 and bucket.damage == 5)
+	var ticks := _battle_with(content, [&"shoot"], [&"shoot"], 85)
+	_wound_goblins(ticks)
+	ticks.end_turn()
+	ticks.play(_put_card(ticks, BattleUnit.Team.ENEMY, card), 3, 3)
+	ticks.apply_bleed(3)
+	ticks.apply_poison(0)
+	ticks.apply_bleed(0)
+	var hob_health := ticks.get_unit(3).health
+	var archer_health := ticks.get_unit(0).health
+	ticks.end_turn()
+	_check(
+		"poison and bleeding are not increased while bloody hands is active",
+		ticks.has_bloody_hands(3) and ticks.get_unit(0).health == archer_health - CardBattle.POISON_DAMAGE - CardBattle.BLEED_DAMAGE and ticks.get_unit(3).health == hob_health
+	)
+	ticks.end_turn()
+	_check("a Goblin's bleeding tick stays at 3 under the damage buff", ticks.get_unit(3).health == hob_health - CardBattle.BLEED_DAMAGE and ticks.has_bloody_hands(3))
+	var miss_seed := _flag_seed([true])
+	var miss := _battle_with(content, [&"daze"], [&"shoot"], miss_seed)
+	miss.play(miss.first_hand_instance(BattleUnit.Team.FRIENDLY, &"daze"), 0, 3)
+	_wound_goblins(miss)
+	miss.end_turn()
+	miss.play(_put_card(miss, BattleUnit.Team.ENEMY, card), 3, 3)
+	miss._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var whiff := miss.play(_put_card(miss, BattleUnit.Team.ENEMY, hack), 3, 0)
+	miss._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var after_miss := miss.play(_put_card(miss, BattleUnit.Team.ENEMY, hack), 4, 1)
+	_check(
+		"a missed attack does not remove bloody hands",
+		bool(whiff["hits"][0]["missed"]) and whiff["damage"] == 0 and miss.has_bloody_hands(3) and miss.get_unit(0).health == miss.get_unit(0).max_health and after_miss["damage"] == 10 and miss.has_bloody_hands(4)
+	)
+	var dying := _battle_with(content, [&"shoot"], [&"shoot"], 86)
+	_wound_goblins(dying)
+	dying.end_turn()
+	dying.play(_put_card(dying, BattleUnit.Team.ENEMY, card), 3, 3)
+	dying.end_turn()
+	dying.get_unit(3).health = 10
+	var killed := dying.play(dying.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 3)
+	_check("death clears that Goblin's buff and leaves the others", killed["killed"] == true and dying.has_bloody_hands(3) == false and dying.has_bloody_hands(4) and dying.has_bloody_hands(5))
+	var renew := _battle_with(content, [&"shoot"], [&"shoot"], 87)
+	_wound_goblins(renew)
+	renew.end_turn()
+	renew.play(_put_card(renew, BattleUnit.Team.ENEMY, card), 3, 3)
+	renew.end_turn()
+	renew.end_turn()
+	var again := renew.play(_put_card(renew, BattleUnit.Team.ENEMY, card), 4, 4)
+	_check("playing bloody hands again does not refresh the remaining turn", again["ok"] == true and bool(again["hits"][0]["bloody_kept"]) and renew.bloody_hands_turns(3) == 1 and renew.bloody_hands_turns(4) == 1)
+	renew.end_turn()
+	renew.end_turn()
+	var expired := renew.play(_put_card(renew, BattleUnit.Team.ENEMY, hack), 3, 0)
+	_check("the repeated card still ends on the original second turn", expired["damage"] == 8 and renew.has_bloody_hands(3) == false)
+	var piles := _battle_with(content, [&"shoot"], [&"bloody_hands"], 88)
+	piles.end_turn()
+	var hidden := true
+	for held in piles.player_hand():
+		if held.data.display_name.find("Bloody") >= 0:
+			hidden = false
+	var waiting := piles.enemy_choice().is_empty() and piles.hand_size(BattleUnit.Team.ENEMY) == 1
+	_wound_goblins(piles)
+	var choice := piles.enemy_choice()
+	var played := piles.play(int(choice["instance_id"]), int(choice["actor_id"]), int(choice["target_id"]))
+	var discarded := false
+	for tossed in piles._deck(BattleUnit.Team.ENEMY).discard_pile:
+		if tossed.data.id == &"bloody_hands":
+			discarded = true
+	_check(
+		"bloody hands stays out of the player hand, and the enemy plays it only once the roster is wounded",
+		hidden and waiting and played["ok"] == true and played["card_name"] == "Bloody Hands" and piles.hand_size(BattleUnit.Team.ENEMY) == 0 and discarded and piles.energy(BattleUnit.Team.ENEMY) == 0
+	)
+	piles.end_turn()
+	piles.end_turn()
+	_check("the discarded card returns on the enemy draw", piles.acting == BattleUnit.Team.ENEMY and piles.first_hand_instance(BattleUnit.Team.ENEMY, &"bloody_hands") >= 0 and piles.hand_size(BattleUnit.Team.FRIENDLY) == 1 and piles.has_bloody_hands(3))
+	var packed: PackedScene = load("res://scenes/card_battle/card_battle.tscn")
+	var battle_view := packed.instantiate() as CardBattleView
+	root.add_child(battle_view)
+	await process_frame
+	await process_frame
+	var live: CardBattle = battle_view._battle
+	var shown: CardData = card.duplicate(true)
+	shown.side = BattleUnit.Team.FRIENDLY
+	var archers: Array[StringName] = [&"archer"]
+	shown.eligible_unit_ids = archers
+	_put_card(live, BattleUnit.Team.FRIENDLY, shown)
+	battle_view._refresh()
+	var hand := battle_view.get_node("Hud").get_child(0).get_node("HandBar/HandRow/PlayerHand")
+	var unavailable := false
+	for child in hand.get_children():
+		if child is Button and (child as Button).text.begins_with("Bloody Hands") and (child as Button).disabled:
+			unavailable = true
+	_wound_goblins(live)
+	battle_view._refresh()
+	var available := false
+	for child in hand.get_children():
+		if child is Button and (child as Button).text.begins_with("Bloody Hands") and (child as Button).disabled == false:
+			available = true
+	live.get_unit(5).health = live.get_unit(5).max_health
+	battle_view._refresh()
+	var unavailable_again := false
+	for child in hand.get_children():
+		if child is Button and (child as Button).text.begins_with("Bloody Hands") and (child as Button).disabled:
+			unavailable_again = true
+	_check("the hand button is disabled until every living Goblin is wounded", unavailable and available and unavailable_again)
+	_wound_goblins(live)
+	live.end_turn()
+	live.play(_put_card(live, BattleUnit.Team.ENEMY, card), 3, 3)
+	await create_timer(0.4).timeout
+	var log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var hob_view := battle_view._views[3] as UnitView
+	var hob_sprite := hob_view.get_node("UnitSprite") as UnitBattleSprite
+	var live_mark := hob_view.get_node_or_null("BloodyMark") as Label
+	_check(
+		"bloody hands uses the attack clip, a bloody label, and a combat log line",
+		log.find("plays Bloody Hands") >= 0 and log.find("20% more damage") >= 0 and log.find("takes") < 0 and live_mark != null and live_mark.visible and live_mark.text == "Bloody" and live_mark.get_theme_color("font_color") == UnitView.BLOODY_MARK_COLOR and hob_sprite._strike_clip == &"attack"
+	)
+	battle_view.free()
+	await process_frame
+
+
+func _wound_goblins(battle: CardBattle) -> void:
+	for unit in battle.units:
+		if unit.data != null and unit.data.family_id == &"goblin_infantry" and unit.alive:
+			unit.health = unit.max_health - 1
 
 
 func _to_next_player_turn(battle: CardBattle) -> void:

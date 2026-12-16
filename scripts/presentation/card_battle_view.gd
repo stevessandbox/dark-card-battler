@@ -273,6 +273,7 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 	var stirred := not hits.is_empty() and bool(hits[0].get("stirred", false))
 	var dazed := not hits.is_empty() and bool(hits[0].get("dazed", false))
 	var posture := not hits.is_empty() and bool(hits[0].get("posture", false))
+	var bloody := not hits.is_empty() and bool(hits[0].get("bloody", false))
 	if all_missed:
 		if blind_miss:
 			_log_label.text = "%s plays %s, but they are blinded and the attack misses." % [actor_name, card_name]
@@ -317,6 +318,18 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 			_log_label.text = "%s plays %s. %s has a 50%% chance to evade attacks on the next player turn." % [actor_name, card_name, stirred_name]
 		_play_strike(actor_id)
 		_sync_stir_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif bloody:
+		var fresh := false
+		for hit in hits:
+			if bool(hit.get("bloody", false)) and not bool(hit.get("bloody_kept", false)):
+				fresh = true
+		if fresh:
+			_log_label.text = "%s plays %s. The Goblins deal 20%% more damage for %d turns." % [actor_name, card_name, CardBattle.BLOODY_HANDS_TURNS]
+		else:
+			_log_label.text = "%s plays %s. The blood already on their hands is left unchanged." % [actor_name, card_name]
+		_play_strike(actor_id)
+		_sync_bloody_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	elif posture:
 		var renewed := false
@@ -380,6 +393,7 @@ func _refresh() -> void:
 	_sync_posture_marks()
 	_sync_blind_marks()
 	_sync_stir_marks()
+	_sync_bloody_marks()
 
 
 func _refresh_hand() -> void:
@@ -391,7 +405,7 @@ func _refresh_hand() -> void:
 		var button := Button.new()
 		button.text = "%s\n%d" % [card.data.display_name, card.data.cost]
 		button.custom_minimum_size = Vector2(110, 88)
-		button.disabled = not player_turn or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost or _battle.eligible_actors(card).is_empty()
+		button.disabled = not player_turn or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost or not _battle.can_play(card)
 		if card.instance_id == _selected_instance:
 			button.modulate = Color(1.0, 0.9, 0.55)
 		button.pressed.connect(_on_card_pressed.bind(card.instance_id))
@@ -632,6 +646,16 @@ func _sync_posture_marks() -> void:
 		if view == null:
 			continue
 		view.sync_posture_mark(_battle.has_defensive_posture(unit.id))
+
+
+func _sync_bloody_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_bloody_mark(_battle.has_bloody_hands(unit.id))
 
 
 func _sync_stir_marks() -> void:

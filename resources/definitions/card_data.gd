@@ -32,3 +32,5 @@ enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES }
 @export var applies_blind: bool = false
 ## On a successful play, the actor has a 50% chance to evade each incoming damaging card during the next player turn.
 @export var grants_stir: bool = false
+## On a successful play, every living Goblin deals 20% more card damage for two enemy turns. Playable only while every living Goblin is wounded.
+@export var grants_bloody_hands: bool = false
