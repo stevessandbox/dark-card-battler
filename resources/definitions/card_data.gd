@@ -9,8 +9,8 @@ extends GameDefinition
 @export var cost: int = 1
 ## Hit points removed from each chosen enemy. Zero is not a damage card.
 @export var damage: int = 0
-## One enemy, or every living enemy. The rules apply the damage. A projectile is a picture of that result.
-enum Pattern { SINGLE, ALL_ENEMIES }
+## One enemy, every living enemy, or the actor. The rules apply the damage. A projectile is a picture of that result.
+enum Pattern { SINGLE, ALL_ENEMIES, SELF }
 @export var pattern: Pattern = Pattern.SINGLE
 ## Chance, from 0 to 1, that each damaged enemy is marked Poisoned. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0
@@ -20,3 +20,9 @@ enum Pattern { SINGLE, ALL_ENEMIES }
 @export var melee_only: bool = false
 ## Unit definition ids allowed to play this card. Empty means any living unit on that side.
 @export var eligible_unit_ids: Array[StringName] = []
+## On a successful play, the actor gains one Bleeding stack. It does not tick during this play.
+@export var bleed_self: bool = false
+## On a successful play, the actor's next damaging card deals 50% more. A card with no damage does not spend it.
+@export var next_damage_boost: bool = false
+## On a successful hit, each living target's next damaging card has a 50% chance to miss.
+@export var applies_daze: bool = false

@@ -28,6 +28,10 @@ const POISON_TURNS := 3
 const BLEED_DAMAGE := 3
 ## Working prototype. A Bleeding stack ticks this many of the victim's side turns, then expires.
 const BLEED_TURNS := 3
+## Mental Deficiency. The next damaging card from that unit deals this multiple of its printed damage.
+const NEXT_DAMAGE_FACTOR := 1.5
+## Daze. The affected unit's next damaging card misses when the effect roll falls under this.
+const DAZE_MISS_CHANCE := 0.5
 
 var units: Array[BattleUnit] = []
 var result := Result.ONGOING
@@ -43,13 +47,17 @@ var _energy: Dictionary = {}
 var _hamstring_pending: Dictionary = {}
 ## Missing the side turn that is underway. Cleared when that turn ends.
 var _hamstring_skipping: Dictionary = {}
+## Unit ids whose next damaging card deals NEXT_DAMAGE_FACTOR. One use, then removed.
+var _next_damage_buff: Dictionary = {}
+## One pending miss chance per unit. A second application leaves the same pending effect.
+var _dazed: Dictionary = {}
 var _next_instance_id := 1
 
 
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
-	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence"]
+	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency"]
 	if side == BattleUnit.Team.FRIENDLY:
-		pair = [&"shoot", &"strike", &"hamstring"]
+		pair = [&"shoot", &"strike", &"hamstring", &"daze"]
 	var ids: Array[StringName] = []
 	for _copy in COPIES_PER_CARD:
 		for card_id in pair:
@@ -151,6 +159,25 @@ func apply_bleed(unit_id: int) -> bool:
 	return unit.add_status_stack(BattleUnit.StatusStack.Kind.BLEEDING, BLEED_DAMAGE, float(BLEED_TURNS), 1.0, 0.0)
 
 
+## True when this living unit's next damaging card is increased by half.
+func has_damage_buff(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.alive and _next_damage_buff.has(unit_id)
+
+
+## Printed card damage, or that damage plus half. Halfway values round away from zero.
+static func boosted_damage(base: int) -> int:
+	if base <= 0:
+		return 0
+	return int(round(float(base) * NEXT_DAMAGE_FACTOR))
+
+
+## True when this living unit's next damaging card may miss.
+func is_dazed(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.alive and _dazed.has(unit_id)
+
+
 func get_unit(unit_id: int) -> BattleUnit:
 	for unit in units:
 		if unit.id == unit_id:
@@ -218,8 +245,16 @@ func enemy_choice() -> Dictionary:
 	if chosen == null:
 		return {}
 	var actors := eligible_actors(chosen)
+	if actors.is_empty():
+		return {}
+	if chosen.data.pattern == CardData.Pattern.SELF:
+		return {
+			"instance_id": chosen.instance_id,
+			"actor_id": actors[0].id,
+			"target_id": actors[0].id,
+		}
 	var targets := living(BattleUnit.Team.FRIENDLY)
-	if actors.is_empty() or targets.is_empty():
+	if targets.is_empty():
 		return {}
 	return {
 		"instance_id": chosen.instance_id,
@@ -249,13 +284,44 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	if not _can_act(actor, card.data):
 		failed["reason"] = "actor"
 		return failed
-	var victims := _victims(card.data, target_id)
+	var victims := _victims(card.data, actor, target_id)
 	if victims.is_empty():
 		failed["reason"] = "target"
 		return failed
 	_energy[acting] = energy(acting) - card.data.cost
 	deck.discard(deck.take_from_hand(instance_id))
-	var dealt := maxi(0, card.data.damage)
+	var base := maxi(0, card.data.damage)
+	# Daze is rolled and spent before a damage buff. A miss skips the buff and every on-hit effect.
+	var missed := false
+	if base > 0 and is_dazed(actor.id):
+		missed = _effect_rng.randf() < DAZE_MISS_CHANCE
+		_clear_daze(actor.id)
+	if missed:
+		var missed_hits: Array = []
+		for target in victims:
+			missed_hits.append({"target_id": target.id, "damage": 0, "killed": false, "poisoned": false, "hamstrung": false, "self_bleed": false, "buff_spent": false, "missed": true, "dazed": false})
+		var missed_target := target_id
+		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
+			missed_target = -1
+		elif not missed_hits.is_empty():
+			missed_target = int(missed_hits[0]["target_id"])
+		var missed_outcome := {
+			"ok": true,
+			"reason": "",
+			"card_id": card.data.id,
+			"card_name": card.data.display_name,
+			"actor_id": actor.id,
+			"target_id": missed_target,
+			"damage": 0,
+			"killed": false,
+			"hits": missed_hits,
+			"launches": [],
+		}
+		card_played.emit(acting, card.data.display_name, actor.id, missed_target, 0, false, missed_hits, [])
+		_check_result()
+		return missed_outcome
+	var spent_buff := base > 0 and has_damage_buff(actor.id)
+	var dealt := boosted_damage(base) if spent_buff else base
 	var hits: Array = []
 	var launches: Array = []
 	var any_killed := false
@@ -268,12 +334,29 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			target.alive = false
 			_strip_turn_stacks(target)
 			_clear_hamstring(target.id)
+			_clear_damage_buff(target.id)
+			_clear_daze(target.id)
 			poisoned = false
 			hamstrung = false
 		any_killed = any_killed or killed
-		hits.append({"target_id": target.id, "damage": dealt, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung})
+		hits.append({"target_id": target.id, "damage": dealt, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung, "self_bleed": false, "buff_spent": spent_buff, "missed": false, "dazed": false})
 		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 			launches.append(target.id)
+	if spent_buff:
+		_clear_damage_buff(actor.id)
+	if actor.alive and card.data.bleed_self:
+		apply_bleed(actor.id)
+		if not hits.is_empty():
+			hits[0]["self_bleed"] = true
+	if actor.alive and card.data.next_damage_boost:
+		_next_damage_buff[actor.id] = true
+	if card.data.applies_daze:
+		for target in victims:
+			if target.alive:
+				_dazed[target.id] = true
+				for hit in hits:
+					if int(hit["target_id"]) == target.id:
+						hit["dazed"] = true
 	var reported_target := target_id
 	if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 		reported_target = -1
@@ -349,8 +432,12 @@ func _choice_before(card: CardInstance, other: CardInstance) -> bool:
 	return card.instance_id < other.instance_id
 
 
-func _victims(data: CardData, target_id: int) -> Array[BattleUnit]:
+func _victims(data: CardData, actor: BattleUnit, target_id: int) -> Array[BattleUnit]:
 	var found: Array[BattleUnit] = []
+	if data.pattern == CardData.Pattern.SELF:
+		if actor != null and actor.alive:
+			found.append(actor)
+		return found
 	if data.pattern == CardData.Pattern.ALL_ENEMIES:
 		var opposing := BattleUnit.Team.ENEMY if acting == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
 		return living(opposing)
@@ -388,6 +475,8 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 		if unit.team != side or unit.alive:
 			continue
 		_strip_turn_stacks(unit)
+		_clear_damage_buff(unit.id)
+		_clear_daze(unit.id)
 	for unit in living(side):
 		var poison_stacks := _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
 		var bleed_stacks := _entries(unit, BattleUnit.StatusStack.Kind.BLEEDING)
@@ -406,6 +495,9 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 				_decay_kind(unit, BattleUnit.StatusStack.Kind.POISONING)
 			if bleed_dealt > 0:
 				_decay_kind(unit, BattleUnit.StatusStack.Kind.BLEEDING)
+		if killed:
+			_clear_damage_buff(unit.id)
+			_clear_daze(unit.id)
 		if poison_dealt > 0:
 			poison_ticks.append({"unit_id": unit.id, "damage": poison_dealt, "killed": killed, "stacks": poison_count(unit.id)})
 		if bleed_dealt > 0:
@@ -479,6 +571,14 @@ func _roll_hamstring(target: BattleUnit, data: CardData) -> bool:
 	if rolled and not _hamstring_pending.has(target.id):
 		_hamstring_pending[target.id] = true
 	return rolled or _hamstring_pending.has(target.id)
+
+
+func _clear_damage_buff(unit_id: int) -> void:
+	_next_damage_buff.erase(unit_id)
+
+
+func _clear_daze(unit_id: int) -> void:
+	_dazed.erase(unit_id)
 
 
 func _clear_hamstring(unit_id: int) -> void:

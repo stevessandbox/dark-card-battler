@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 1
+cost = 2
+damage = 0
+pattern = 2
+bleed_self = true
+next_damage_boost = true
+eligible_unit_ids = Array[StringName]([&"hobgoblin"])
+id = &"mental_deficiency"
+display_name = "Mental Deficiency"
+description = "The Hobgoblin scratches himself. He bleeds for 3 damage on each of his next 3 turns, and his next damaging card deals 50% more."

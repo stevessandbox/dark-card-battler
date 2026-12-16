@@ -246,11 +246,39 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 	_busy = true
 	var actor := _battle.get_unit(actor_id)
 	var actor_name := actor.data.display_name if actor != null and actor.data != null else "Unit"
-	if launches.is_empty():
+	var self_bleed := not hits.is_empty() and bool(hits[0].get("self_bleed", false))
+	var missed := not hits.is_empty() and bool(hits[0].get("missed", false))
+	var dazed := not hits.is_empty() and bool(hits[0].get("dazed", false))
+	if missed:
+		_log_label.text = "%s plays %s, but the attack misses." % [actor_name, card_name]
+		_play_strike(actor_id)
+		for hit in hits:
+			var target_view := _views.get(int(hit["target_id"])) as UnitView
+			if target_view != null:
+				target_view.show_miss()
+		_sync_daze_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif dazed:
+		var dazed_unit := _battle.get_unit(int(hits[0]["target_id"]))
+		var dazed_name := dazed_unit.data.display_name if dazed_unit != null and dazed_unit.data != null else "Unit"
+		_log_label.text = "%s plays %s. %s is dazed and may miss the next damaging card." % [actor_name, card_name, dazed_name]
+		_play_strike(actor_id)
+		_show_hits(hits)
+		_sync_daze_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif self_bleed:
+		_log_label.text = "%s plays %s. %s starts bleeding. His next damaging card deals 50%% more." % [actor_name, card_name, actor_name]
+		_play_strike(actor_id, &"sand_throw")
+		_sync_bleed_marks()
+		_sync_buff_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif launches.is_empty():
 		_log_one(actor_name, card_name, hits, damage)
 		_play_strike(actor_id)
 		_show_hits(hits)
 		_sync_hamstring_marks()
+		_sync_bleed_marks()
+		_sync_buff_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	else:
 		_log_volley(actor_name, card_name, hits, damage)
@@ -283,6 +311,8 @@ func _refresh() -> void:
 	_refresh_marks()
 	_sync_hamstring_marks()
 	_sync_bleed_marks()
+	_sync_buff_marks()
+	_sync_daze_marks()
 
 
 func _refresh_hand() -> void:
@@ -376,6 +406,8 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 		_log_label.text += " %s falls." % target_name
 	elif bool(hits[0].get("hamstrung", false)):
 		_log_label.text += " %s is hamstrung and cannot act next turn." % target_name
+	if bool(hits[0].get("buff_spent", false)):
+		_log_label.text += " The damage buff is spent."
 
 
 func _on_poison_ticked(ticks: Array) -> void:
@@ -492,15 +524,37 @@ func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int
 	_log_label.text = "%s plays %s. %s take %d." % [actor_name, card_name, ", ".join(names), damage]
 	if poisoned > 0:
 		_log_label.text += " Poisoned: %d." % poisoned
+	if not hits.is_empty() and bool(hits[0].get("buff_spent", false)):
+		_log_label.text += " The damage buff is spent."
 
 
-func _play_strike(actor_id: int) -> UnitBattleSprite:
+func _sync_daze_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_daze_mark(_battle.is_dazed(unit.id))
+
+
+func _sync_buff_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_buff_mark(_battle.has_damage_buff(unit.id))
+
+
+func _play_strike(actor_id: int, clip_name: StringName = &"attack") -> UnitBattleSprite:
 	var actor_view := _views.get(actor_id) as UnitView
 	if actor_view == null:
 		return null
 	var sprite := actor_view.get_node_or_null("UnitSprite") as UnitBattleSprite
 	if sprite != null:
-		sprite.play_strike()
+		sprite.play_strike(clip_name)
 	return sprite
 
 

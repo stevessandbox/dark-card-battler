@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/definitions/card_data.gd" id="1_card"]
+
+[resource]
+script = ExtResource("1_card")
+side = 0
+cost = 0
+damage = 0
+applies_daze = true
+eligible_unit_ids = Array[StringName]([&"archer"])
+id = &"daze"
+display_name = "Daze"
+description = "Clip one enemy's head. That enemy's next damaging card has a 50% chance to miss. The backlog specifies no cost and no damage, so this shot deals none and charges no energy."
