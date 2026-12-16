@@ -123,6 +123,10 @@ var _bribe_mark
 var _testament_mark: Sprite2D
 ## Seconds left on the ritual damage tint. A new hit replaces it, so the colour cannot stack.
 var _ritual_flash := 0.0
+var _slide_from := Vector2.ZERO
+var _slide_to := Vector2.ZERO
+var _slide_time := 0.0
+var _slide_active := false
 
 
 func setup(unit: BattleUnit, shared: BattlefieldProjection = null) -> void:
@@ -535,6 +539,9 @@ const POSTURE_MARK_COLOR := Color(0.55, 0.78, 0.62)
 const BLIND_MARK_COLOR := Color(0.93, 0.78, 0.42)
 const STIR_MARK_COLOR := Color(0.62, 0.72, 0.28)
 const BLOODY_MARK_COLOR := Color(0.78, 0.18, 0.18)
+const WICKED_MARK_COLOR := Color(0.72, 0.48, 0.86)
+const FLAMES_MARK_COLOR := Color(0.95, 0.48, 0.16)
+const BETRAYAL_MARK_COLOR := Color(0.9, 0.4, 0.62)
 
 
 ## One red label per Bleeding stack. Poison keeps the green droplet row.
@@ -566,6 +573,92 @@ func sync_bleed_marks(count: int) -> void:
 			add_child(mark)
 		mark.position = Vector2(-28.0 + float(index) * 36.0, -crown - 52.0)
 		mark.visible = true
+
+
+## Walk from the old ground point to the position CardBattle already stored.
+func begin_escape_slide(from_world: Vector2) -> void:
+	_slide_from = projection.project(from_world)
+	_slide_to = projection.project(_unit.position if _unit != null else from_world)
+	_slide_time = 0.0
+	_slide_active = true
+	if _sprite != null:
+		_sprite.set_escape_walk(true)
+
+
+func escape_sliding() -> bool:
+	return _slide_active
+
+
+## One orange label while this Solace unit may strike twice.
+func sync_flames_mark(show: bool) -> void:
+	var mark := get_node_or_null("FlamesMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "FlamesMark"
+		mark.text = "Flames"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 14)
+		mark.add_theme_color_override("font_color", FLAMES_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var body := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body != null:
+		crown = body.visual_crown()
+	mark.position = Vector2(48.0, -crown - 140.0)
+	mark.visible = true
+
+
+## One violet label while this Goblin will flee the next damaging card.
+func sync_wicked_mark(show: bool) -> void:
+	var mark := get_node_or_null("WickedMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "WickedMark"
+		mark.text = "Skittish"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 14)
+		mark.add_theme_color_override("font_color", WICKED_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var body := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body != null:
+		crown = body.visual_crown()
+	mark.position = Vector2(-20.0, -crown - 118.0)
+	mark.visible = true
+
+
+## One rose label while this unit may turn on the Goblin who spooked him.
+func sync_betrayal_mark(show: bool) -> void:
+	var mark := get_node_or_null("BetrayalMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "BetrayalMark"
+		mark.text = "I don't think so!"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 12)
+		mark.add_theme_color_override("font_color", BETRAYAL_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var body := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body != null:
+		crown = body.visual_crown()
+	mark.position = Vector2(-96.0, -crown - 140.0)
+	mark.visible = true
 
 
 ## One red label while this Goblin's cards deal 20% more damage.
@@ -846,6 +939,14 @@ func _process(delta: float) -> void:
 		needs_redraw = true
 
 	position = projection.project(_unit.position)
+	if _slide_active:
+		_slide_time += delta
+		var weight := clampf(_slide_time / 0.5, 0.0, 1.0)
+		position = _slide_from.lerp(projection.project(_unit.position), weight)
+		if weight >= 1.0:
+			_slide_active = false
+			if _sprite != null:
+				_sprite.set_escape_walk(false)
 	_sync_status_icons(motion)
 	_sync_blind_indicator(motion)
 	_sync_status_marks(motion)

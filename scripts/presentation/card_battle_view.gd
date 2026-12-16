@@ -114,6 +114,17 @@ func _unhandled_input(event: InputEvent) -> void:
 				return
 			_refresh_marks()
 		return
+	if _solace_target(card, unit):
+		get_viewport().set_input_as_handled()
+		var flames_actor := _selected_actor
+		var flames_card := _selected_instance
+		_selected_instance = -1
+		_selected_actor = -1
+		var flames_outcome: Dictionary = _battle.play(flames_card, flames_actor, unit.id)
+		if flames_outcome.get("ok", false) == false and str(flames_outcome.get("reason", "")) == "target":
+			_log_label.text = "%s is not a valid target." % unit.data.display_name
+		_refresh()
+		return
 	if unit.team != BattleUnit.Team.ENEMY or not unit.alive:
 		return
 	get_viewport().set_input_as_handled()
@@ -274,9 +285,18 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 	var dazed := not hits.is_empty() and bool(hits[0].get("dazed", false))
 	var posture := not hits.is_empty() and bool(hits[0].get("posture", false))
 	var bloody := not hits.is_empty() and bool(hits[0].get("bloody", false))
+	var wicked := not hits.is_empty() and bool(hits[0].get("wicked", false))
+	var flames_grant := not hits.is_empty() and bool(hits[0].get("flames_grant", false))
+	var redirected := not hits.is_empty() and bool(hits[0].get("redirected", false))
+	var wicked_miss := false
+	for hit in hits:
+		if bool(hit.get("wicked_miss", false)):
+			wicked_miss = true
 	if all_missed:
 		if blind_miss:
 			_log_label.text = "%s plays %s, but they are blinded and the attack misses." % [actor_name, card_name]
+		elif wicked_miss:
+			_log_label.text = _escape_line(actor_name, card_name, hits)
 		elif stir_miss:
 			var evader := _battle.get_unit(int(hits[0]["target_id"]))
 			var evader_name := evader.data.display_name if evader != null and evader.data != null else "Unit"
@@ -288,6 +308,7 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 			var target_view := _views.get(int(hit["target_id"])) as UnitView
 			if target_view != null:
 				target_view.show_miss()
+		_present_escapes(hits)
 		_sync_daze_marks()
 		_sync_blind_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
@@ -331,6 +352,38 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		_play_strike(actor_id)
 		_sync_bloody_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
+	elif wicked:
+		var marked := _battle.get_unit(int(hits[0]["target_id"]))
+		var marked_name := marked.data.display_name if marked != null and marked.data != null else "Unit"
+		if bool(hits[0].get("wicked_kept", false)):
+			_log_label.text = "%s plays %s. %s is already skittish, so nothing changes." % [actor_name, card_name, marked_name]
+		else:
+			_log_label.text = "%s plays %s. %s grows skittish." % [actor_name, card_name, marked_name]
+		_play_strike(actor_id)
+		_sync_wicked_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif flames_grant:
+		var burning := _battle.get_unit(int(hits[0]["target_id"]))
+		var burning_name := burning.data.display_name if burning != null and burning.data != null else "Unit"
+		if bool(hits[0].get("flames_kept", false)):
+			_log_label.text = "%s plays %s. The flames already on %s are left unchanged." % [actor_name, card_name, burning_name]
+		else:
+			_log_label.text = "%s plays %s. %s may strike twice on each of the next %d attacks." % [actor_name, card_name, burning_name, CardBattle.FLAMES_CHARGES]
+		_play_strike(actor_id)
+		_sync_flames_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif redirected:
+		var turned := _battle.get_unit(int(hits[0]["target_id"]))
+		var turned_name := turned.data.display_name if turned != null and turned.data != null else "Unit"
+		_log_label.text = "%s plays %s. I don't think so! It turns on %s, who takes %d." % [actor_name, card_name, turned_name, damage]
+		if bool(hits[0]["killed"]):
+			_log_label.text += " %s falls." % turned_name
+		_play_strike(actor_id)
+		_show_hits(hits)
+		_append_flames(hits)
+		_sync_betrayal_marks()
+		_sync_flames_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
 	elif posture:
 		var renewed := false
 		for hit in hits:
@@ -356,6 +409,7 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 		_sync_hamstring_marks()
 		_sync_bleed_marks()
 		_sync_buff_marks()
+		_sync_flames_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	else:
 		_log_volley(actor_name, card_name, hits, damage)
@@ -394,6 +448,9 @@ func _refresh() -> void:
 	_sync_blind_marks()
 	_sync_stir_marks()
 	_sync_bloody_marks()
+	_sync_wicked_marks()
+	_sync_betrayal_marks()
+	_sync_flames_marks()
 
 
 func _refresh_hand() -> void:
@@ -419,7 +476,11 @@ func _refresh_marks() -> void:
 		if view == null:
 			continue
 		var actor := card != null and _actor_allowed(card, unit) and (_selected_actor < 0 or unit.id == _selected_actor)
-		var target := card != null and card.data.pattern != CardData.Pattern.ALL_ALLIES and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive
+		var target := false
+		if card != null and card.data.grants_flames:
+			target = _selected_actor >= 0 and _solace_target(card, unit)
+		elif card != null and card.data.pattern != CardData.Pattern.ALL_ALLIES and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive:
+			target = true
 		if target and card.data.melee_only and unit.data != null and unit.data.combat_role == &"ranged":
 			target = false
 		view.set_soldier_selected(actor)
@@ -435,6 +496,14 @@ func _card_in_hand(instance_id: int) -> CardInstance:
 		if card.instance_id == instance_id:
 			return card
 	return null
+
+
+func _solace_target(card: CardInstance, unit: BattleUnit) -> bool:
+	if card == null or unit == null or not card.data.grants_flames or not unit.alive:
+		return false
+	if unit.team != BattleUnit.Team.FRIENDLY:
+		return false
+	return unit.data != null and unit.data.family_id != &"goblin_infantry"
 
 
 func _actor_allowed(card: CardInstance, unit: BattleUnit) -> bool:
@@ -489,6 +558,7 @@ func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -
 		_log_label.text += " %s is hamstrung and cannot act next turn." % target_name
 	if bool(hits[0].get("buff_spent", false)):
 		_log_label.text += " The damage buff is spent."
+	_append_flames(hits)
 
 
 func _on_poison_ticked(ticks: Array) -> void:
@@ -596,8 +666,12 @@ func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int
 	var evaded: PackedStringArray = []
 	var poisoned := 0
 	for hit in hits:
+		if bool(hit.get("flames", false)):
+			continue
 		var target := _battle.get_unit(int(hit["target_id"]))
 		var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+		if bool(hit.get("wicked_miss", false)):
+			continue
 		if bool(hit.get("stir_miss", false)):
 			evaded.append(target_name)
 			continue
@@ -612,10 +686,14 @@ func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int
 		_log_label.text = "%s plays %s. %s take %d." % [actor_name, card_name, ", ".join(names), damage]
 		if not evaded.is_empty():
 			_log_label.text += " %s evades." % ", ".join(evaded)
+	var slipped := _escape_line("", "", hits)
+	if slipped != "":
+		_log_label.text += " " + slipped
 	if poisoned > 0:
 		_log_label.text += " Poisoned: %d." % poisoned
 	if not hits.is_empty() and bool(hits[0].get("buff_spent", false)):
 		_log_label.text += " The damage buff is spent."
+	_append_flames(hits)
 
 
 func _sync_daze_marks() -> void:
@@ -646,6 +724,81 @@ func _sync_posture_marks() -> void:
 		if view == null:
 			continue
 		view.sync_posture_mark(_battle.has_defensive_posture(unit.id))
+
+
+func _escape_line(actor_name: String, card_name: String, hits: Array) -> String:
+	var sentence := ""
+	for hit in hits:
+		if not bool(hit.get("wicked_miss", false)):
+			continue
+		var runner := _battle.get_unit(int(hit["target_id"]))
+		var runner_name := runner.data.display_name if runner != null and runner.data != null else "Unit"
+		var piece := "%s slips away" % runner_name
+		if bool(hit.get("escape_moved", false)):
+			var comrade := _battle.get_unit(int(hit.get("comrade_id", -1)))
+			var comrade_name := comrade.data.display_name if comrade != null and comrade.data != null else "a comrade"
+			piece = "%s slips behind %s" % [runner_name, comrade_name]
+		if sentence == "":
+			sentence = piece
+		else:
+			sentence += ", and " + piece
+	if sentence == "":
+		return ""
+	if actor_name == "":
+		return sentence + "."
+	return "%s plays %s, but %s." % [actor_name, card_name, sentence]
+
+
+func _present_escapes(hits: Array) -> void:
+	for hit in hits:
+		if not bool(hit.get("escape_moved", false)):
+			continue
+		var view := _views.get(int(hit["target_id"])) as UnitView
+		if view != null:
+			view.begin_escape_slide(hit["escape_from"])
+
+
+func _append_flames(hits: Array) -> void:
+	var extra_damage := 0
+	var extra := 0
+	for hit in hits:
+		if not bool(hit.get("flames", false)):
+			continue
+		extra += 1
+		extra_damage += int(hit["damage"])
+	if extra == 0:
+		return
+	_log_label.text += " The flames strike again for %d." % extra_damage
+
+
+func _sync_flames_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_flames_mark(_battle.has_flames(unit.id))
+
+
+func _sync_wicked_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_wicked_mark(_battle.is_skittish(unit.id))
+
+
+func _sync_betrayal_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_betrayal_mark(_battle.has_betrayal(unit.id))
 
 
 func _sync_bloody_marks() -> void:
@@ -695,6 +848,7 @@ func _show_hits(hits: Array) -> void:
 			continue
 		if bool(hit.get("missed", false)):
 			target_view.show_miss()
+			_present_escapes([hit])
 			continue
 		var amount := int(hit["damage"])
 		target_view.play_hit(amount, false, BattleSimulation.Impact.SIGNIFICANT)

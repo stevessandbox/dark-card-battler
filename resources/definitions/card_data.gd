@@ -10,10 +10,13 @@ extends GameDefinition
 ## Hit points removed from each chosen enemy. Zero is not a damage card.
 @export var damage: int = 0
 ## One enemy, every living enemy, or the actor. The rules apply the damage. A projectile is a picture of that result.
-enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES }
+enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES, ALLY }
 @export var pattern: Pattern = Pattern.SINGLE
 ## Chance, from 0 to 1, that each damaged enemy is marked Poisoned. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var poison_chance: float = 0.0
+## Chance, from 0 to 1, that each damaged enemy gains one Bleeding stack. 0 never rolls.
+## No printed card sets this. The extra hit of Flames of Solace uses the same roll as Poison.
+@export_range(0.0, 1.0, 0.01) var bleed_chance: float = 0.0
 ## Chance, from 0 to 1, that the damaged enemy misses its next side turn. 0 never rolls.
 @export_range(0.0, 1.0, 0.01) var hamstring_chance: float = 0.0
 ## A single-target card with this set can only hit a unit whose role is not ranged.
@@ -34,3 +37,7 @@ enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES }
 @export var grants_stir: bool = false
 ## On a successful play, every living Goblin deals 20% more card damage for two enemy turns. Playable only while every living Goblin is wounded.
 @export var grants_bloody_hands: bool = false
+## On a successful play, the chosen Goblin flees the first damaging card that targets him. The attacker may later turn on the Goblin who played this.
+@export var grants_wicked_thoughts: bool = false
+## On a successful play, the chosen living Solace unit may strike twice on each of its next two damaging attacks.
+@export var grants_flames: bool = false

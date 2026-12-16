@@ -24,6 +24,8 @@ var _time_scale := 1.0
 signal attack_released
 
 var _attacking := false
+## Card-battle escape slide. Real-time movement leaves this false.
+var _escape_walk := false
 ## The strike clip has finished, and this soldier is still waiting on the same
 ## fight. The recovered drawing stays up so idle does not cut in before the
 ## next swing. Walking, or losing the target, drops it.
@@ -440,6 +442,10 @@ func is_striking() -> bool:
 	return _attacking
 
 
+func set_escape_walk(active: bool) -> void:
+	_escape_walk = active
+
+
 func is_hit_reacting() -> bool:
 	return _hitting
 
@@ -728,6 +734,11 @@ func _sync_locomotion(speed: float, travel: Vector2) -> void:
 		return
 	if _charge_recover > 0.0 and speed <= presentation.stop_speed:
 		pause()
+		return
+	if _escape_walk and sprite_frames.has_animation(&"walk"):
+		if not _is_playing_clip(&"walk"):
+			_play_clip(&"walk")
+		_set_rate(1.0)
 		return
 	var backing := _is_backing_up(travel)
 	var walking := speed > presentation.stop_speed or (backing and speed > RETREAT_START_SPEED)

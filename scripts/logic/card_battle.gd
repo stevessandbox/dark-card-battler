@@ -1,6 +1,7 @@
 class_name CardBattle
 extends RefCounted
-## Staged card fight. No nodes, no movement, and no real-time simulation.
+## Staged card fight. No nodes and no real-time simulation.
+## A unit's position changes only when Wicked Thoughts flees a Goblin.
 ##
 ## Each side has its own deck. Damage is the number written on the card.
 ## One turn is one side: refill energy to the cap, draw up to the hand limit,
@@ -42,6 +43,14 @@ const DEFENSIVE_POSTURE_TURNS := 5
 const BLOODY_HANDS_FACTOR := 1.2
 ## Enemy-side turns the bonus lasts, counting the turn it is played.
 const BLOODY_HANDS_TURNS := 2
+## Wicked Thoughts. The debuffed attacker redirects one damaging card when the effect roll falls under this.
+const BETRAYAL_CHANCE := 0.1
+## Flames of Solace. After a damaging card lands, one extra hit when the effect roll falls under this.
+const FLAMES_CHANCE := 0.2
+## Damaging attacks covered by one play. A miss still spends one. A second play does not refill them.
+const FLAMES_CHARGES := 2
+## How far an escaping Goblin stands behind the comrade, away from the opposing side.
+const WICKED_BEHIND := 56.0
 
 var units: Array[BattleUnit] = []
 var result := Result.ONGOING
@@ -75,13 +84,22 @@ var _stir_active: Dictionary = {}
 ## Remaining enemy-side turns of Bloody Hands, keyed by unit id.
 ## A second play leaves the remaining count. It does not stack the bonus.
 var _bloody_hands: Dictionary = {}
+## Goblin waiting to flee the first damaging card that targets him. The value is the caster's unit id.
+## A second play leaves the existing mark and caster.
+var _wicked_pending: Dictionary = {}
+## Attacker waiting to betray one damaging card. The value is the Wicked Thoughts caster.
+## A second escape leaves the existing debuff.
+var _betrayal: Dictionary = {}
+## Remaining damaging attacks that may strike twice, keyed by unit id.
+## A second play leaves the remaining count. It does not raise the chance.
+var _flames: Dictionary = {}
 var _next_instance_id := 1
 
 
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
-	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir", &"bloody_hands"]
+	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir", &"bloody_hands", &"wicked_thoughts"]
 	if side == BattleUnit.Team.FRIENDLY:
-		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture"]
+		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture", &"flames_of_solace"]
 	var ids: Array[StringName] = []
 	for _copy in COPIES_PER_CARD:
 		for card_id in pair:
@@ -196,6 +214,32 @@ func bloody_hands_turns(unit_id: int) -> int:
 	return int(_bloody_hands[unit_id])
 
 
+## True while this living Goblin will flee the next damaging card that targets him.
+func is_skittish(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.alive and _wicked_pending.has(unit_id)
+
+
+## Unit id of the Goblin who played Wicked Thoughts for this pending escape. -1 when there is none.
+func wicked_caster(unit_id: int) -> int:
+	if not is_skittish(unit_id):
+		return -1
+	return int(_wicked_pending[unit_id])
+
+
+## True while this living unit may turn on the Goblin who made him doubt.
+func has_betrayal(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	return unit != null and unit.alive and _betrayal.has(unit_id)
+
+
+## Unit id stored on "I don't think so!". -1 when this unit has no such debuff.
+func betrayal_caster(unit_id: int) -> int:
+	if not has_betrayal(unit_id):
+		return -1
+	return int(_betrayal[unit_id])
+
+
 ## True when every living Goblin is below maximum health. Dead Goblins are ignored.
 func bloody_hands_ready() -> bool:
 	var found := false
@@ -223,6 +267,19 @@ static func bloody_hands_damage(amount: int) -> int:
 	if amount <= 0:
 		return 0
 	return int(round(float(amount) * BLOODY_HANDS_FACTOR))
+
+
+## True when this living Solace unit may strike twice on a damaging attack.
+func has_flames(unit_id: int) -> bool:
+	return flames_charges(unit_id) > 0
+
+
+## Damaging attacks still covered. Zero when the unit is dead or unmarked.
+func flames_charges(unit_id: int) -> int:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive or not _flames.has(unit_id):
+		return 0
+	return int(_flames[unit_id])
 
 
 ## True when this living unit's next damaging card is increased by half.
@@ -366,6 +423,15 @@ func enemy_choice() -> Dictionary:
 			"actor_id": actors[0].id,
 			"target_id": actors[0].id,
 		}
+	if chosen.data.pattern == CardData.Pattern.ALLY:
+		var ally := _lowest_goblin(actors[0].team)
+		if ally == null:
+			return {}
+		return {
+			"instance_id": chosen.instance_id,
+			"actor_id": actors[0].id,
+			"target_id": ally.id,
+		}
 	var targets := living(BattleUnit.Team.FRIENDLY)
 	if targets.is_empty():
 		return {}
@@ -407,6 +473,21 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	_energy[acting] = energy(acting) - card.data.cost
 	deck.discard(deck.take_from_hand(instance_id))
 	var base := maxi(0, card.data.damage)
+	# One roll for the whole card. A miss, a dead caster, or a non-damaging card does not redirect.
+	var redirected := false
+	if base > 0 and _betrayal.has(actor.id):
+		var caster_id := int(_betrayal[actor.id])
+		_betrayal.erase(actor.id)
+		var caster := get_unit(caster_id)
+		if _effect_rng.randf() < BETRAYAL_CHANCE and caster != null and caster.alive:
+			var turned: Array[BattleUnit] = []
+			turned.append(caster)
+			victims = turned
+			redirected = true
+	# A redirected card does not flee again, so one play cannot chain escapes.
+	var escapes := {}
+	if base > 0 and not redirected:
+		escapes = _trigger_wicked_escapes(actor, victims)
 	# Blind is certain and does not roll. It leaves Daze and a damage buff untouched.
 	var blind_block := base > 0 and _blind_active.has(actor.id)
 	# Daze is rolled and spent before a damage buff. A miss skips the buff and every on-hit effect.
@@ -417,9 +498,15 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 		missed = _effect_rng.randf() < DAZE_MISS_CHANCE
 		_clear_daze(actor.id)
 	if missed:
+		# A blinded or dazed attack was still attempted. It spends a charge and does not roll.
+		if base > 0:
+			_spend_flames(actor.id)
 		var missed_hits: Array = []
 		for target in victims:
-			missed_hits.append({"target_id": target.id, "damage": 0, "killed": false, "poisoned": false, "hamstrung": false, "self_bleed": false, "buff_spent": false, "missed": true, "dazed": false, "blind_miss": blind_block})
+			var missed_hit := {"target_id": target.id, "damage": 0, "killed": false, "poisoned": false, "hamstrung": false, "self_bleed": false, "buff_spent": false, "missed": true, "dazed": false, "blind_miss": blind_block, "redirected": redirected}
+			if escapes.has(target.id):
+				_write_escape(missed_hit, escapes[target.id])
+			missed_hits.append(missed_hit)
 		var missed_target := target_id
 		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 			missed_target = -1
@@ -450,6 +537,13 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	var any_killed := false
 	var connected := false
 	for target in victims:
+		if escapes.has(target.id):
+			var fled := {"target_id": target.id, "damage": 0, "killed": false, "poisoned": false, "hamstrung": false, "self_bleed": false, "buff_spent": false, "missed": true, "dazed": false, "stir_miss": false, "redirected": false}
+			_write_escape(fled, escapes[target.id])
+			hits.append(fled)
+			if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
+				launches.append(target.id)
+			continue
 		# One roll for this card against this defender. Blind and Daze already returned above.
 		var stir_miss := dealt > 0 and _stir_active.has(target.id) and _effect_rng.randf() < STIR_MISS_CHANCE
 		if stir_miss:
@@ -457,32 +551,30 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 				launches.append(target.id)
 			continue
-		var poisoned := _roll_poison(target, card.data)
-		var hamstrung := _roll_hamstring(target, card.data)
-		# The buff is applied once, then posture reduces that result once per target.
-		var taken := dealt
-		if dealt > 0 and has_defensive_posture(target.id):
-			taken = reduced_damage(dealt)
-		target.health = maxi(0, target.health - taken)
-		var killed := target.health == 0
-		if killed:
-			target.alive = false
-			_strip_turn_stacks(target)
-			_clear_hamstring(target.id)
-			_clear_damage_buff(target.id)
-			_clear_daze(target.id)
-			_clear_defensive_posture(target.id)
-			_clear_blind(target.id)
-			_clear_stir(target.id)
-			_clear_bloody_hands(target.id)
-			poisoned = false
-			hamstrung = false
-		any_killed = any_killed or killed
-		if taken > 0 or dealt == 0:
+		var blow := _apply_strike(target, dealt, spent_buff, card.data, redirected)
+		any_killed = any_killed or bool(blow["killed"])
+		if int(blow["damage"]) > 0 or dealt == 0:
 			connected = true
-		hits.append({"target_id": target.id, "damage": taken, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung, "self_bleed": false, "buff_spent": spent_buff and dealt > 0, "missed": false, "dazed": false, "stir_miss": false})
+		hits.append(blow)
 		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 			launches.append(target.id)
+	# One roll for the card, after the first pass. A miss or a dead target does not roll.
+	# The extra pass uses the same dealt value and cannot roll or spend a charge again.
+	if base > 0 and has_flames(actor.id):
+		_spend_flames(actor.id)
+		var survivors: Array[BattleUnit] = []
+		for landed in hits:
+			if bool(landed.get("missed", false)):
+				continue
+			var struck := get_unit(int(landed["target_id"]))
+			if struck != null and struck.alive:
+				survivors.append(struck)
+		if not survivors.is_empty() and _effect_rng.randf() < FLAMES_CHANCE:
+			for living_target in survivors:
+				var extra := _apply_strike(living_target, dealt, spent_buff, card.data, redirected)
+				extra["flames"] = true
+				any_killed = any_killed or bool(extra["killed"])
+				hits.append(extra)
 	if spent_buff and connected and dealt > 0:
 		_clear_damage_buff(actor.id)
 	if actor.alive and card.data.bleed_self:
@@ -520,6 +612,17 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 				for hit in hits:
 					if int(hit["target_id"]) == target.id:
 						hit["dazed"] = true
+	if card.data.grants_wicked_thoughts:
+		for target in victims:
+			if not target.alive or not _is_goblin(target):
+				continue
+			var kept := _wicked_pending.has(target.id)
+			if not kept:
+				_wicked_pending[target.id] = actor.id
+			for hit in hits:
+				if int(hit["target_id"]) == target.id:
+					hit["wicked"] = true
+					hit["wicked_kept"] = kept
 	if card.data.grants_bloody_hands:
 		for target in victims:
 			if not target.alive or not _is_goblin(target):
@@ -531,6 +634,17 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 				if int(hit["target_id"]) == target.id:
 					hit["bloody"] = true
 					hit["bloody_kept"] = kept
+	if card.data.grants_flames:
+		for target in victims:
+			if not target.alive or _is_goblin(target):
+				continue
+			var kept := _flames.has(target.id)
+			if not kept:
+				_flames[target.id] = FLAMES_CHARGES
+			for hit in hits:
+				if int(hit["target_id"]) == target.id:
+					hit["flames_grant"] = true
+					hit["flames_kept"] = kept
 	if card.data.grants_defensive_posture:
 		for target in victims:
 			if not target.alive:
@@ -543,7 +657,7 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 					hit["posture"] = true
 					hit["posture_kept"] = kept
 	var reported_target := target_id
-	if card.data.pattern == CardData.Pattern.ALL_ENEMIES or card.data.pattern == CardData.Pattern.ALL_ALLIES:
+	if card.data.pattern == CardData.Pattern.ALL_ENEMIES or card.data.pattern == CardData.Pattern.ALL_ALLIES or redirected:
 		reported_target = -1
 	elif not hits.is_empty():
 		reported_target = int(hits[0]["target_id"])
@@ -632,6 +746,17 @@ func _victims(data: CardData, actor: BattleUnit, target_id: int) -> Array[Battle
 		return found
 	if data.pattern == CardData.Pattern.ALL_ALLIES:
 		return living(acting)
+	if data.pattern == CardData.Pattern.ALLY:
+		var ally := get_unit(target_id)
+		if ally == null or not ally.alive or ally.team != acting:
+			return found
+		if data.grants_flames:
+			if not _is_goblin(ally):
+				found.append(ally)
+			return found
+		if _is_goblin(ally):
+			found.append(ally)
+		return found
 	if data.pattern == CardData.Pattern.ALL_ENEMIES:
 		var opposing := BattleUnit.Team.ENEMY if acting == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
 		return living(opposing)
@@ -660,6 +785,58 @@ func _roll_poison(target: BattleUnit, data: CardData) -> bool:
 	return rolled
 
 
+## One roll per hit. A killing blow does not leave the stack. Chance 0 never rolls.
+func _roll_bleed(target: BattleUnit, data: CardData) -> bool:
+	if data.bleed_chance <= 0.0:
+		return false
+	var rolled := _effect_rng.randf() < data.bleed_chance
+	if rolled:
+		apply_bleed(target.id)
+	return rolled
+
+
+## Printed damage, buffs, and posture are already in dealt. This pass rolls on-hit effects once.
+func _apply_strike(target: BattleUnit, dealt: int, spent_buff: bool, data: CardData, redirected: bool) -> Dictionary:
+	var poisoned := _roll_poison(target, data)
+	var bled := _roll_bleed(target, data)
+	var hamstrung := _roll_hamstring(target, data)
+	var taken := dealt
+	if dealt > 0 and has_defensive_posture(target.id):
+		taken = reduced_damage(dealt)
+	target.health = maxi(0, target.health - taken)
+	var killed := target.health == 0
+	if killed:
+		target.alive = false
+		_strip_turn_stacks(target)
+		_clear_hamstring(target.id)
+		_clear_damage_buff(target.id)
+		_clear_daze(target.id)
+		_clear_defensive_posture(target.id)
+		_clear_blind(target.id)
+		_clear_stir(target.id)
+		_clear_bloody_hands(target.id)
+		_clear_wicked(target.id)
+		_clear_flames(target.id)
+		poisoned = false
+		bled = false
+		hamstrung = false
+	return {
+		"target_id": target.id,
+		"damage": taken,
+		"killed": killed,
+		"poisoned": poisoned,
+		"bled": bled,
+		"hamstrung": hamstrung,
+		"self_bleed": false,
+		"buff_spent": spent_buff and dealt > 0,
+		"missed": false,
+		"dazed": false,
+		"stir_miss": false,
+		"redirected": redirected,
+		"flames": false,
+	}
+
+
 ## Start of this side's turn. Poison and Bleeding each deal their own total once.
 ## A stack applied on the other side's turn waits until this call. Dead units are cleared and not damaged.
 func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
@@ -675,6 +852,8 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 		_clear_blind(unit.id)
 		_clear_stir(unit.id)
 		_clear_bloody_hands(unit.id)
+		_clear_wicked(unit.id)
+		_clear_flames(unit.id)
 	for unit in living(side):
 		var poison_stacks := _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
 		var bleed_stacks := _entries(unit, BattleUnit.StatusStack.Kind.BLEEDING)
@@ -700,6 +879,8 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 			_clear_blind(unit.id)
 			_clear_stir(unit.id)
 			_clear_bloody_hands(unit.id)
+			_clear_wicked(unit.id)
+			_clear_flames(unit.id)
 		if poison_dealt > 0:
 			poison_ticks.append({"unit_id": unit.id, "damage": poison_dealt, "killed": killed, "stacks": poison_count(unit.id)})
 		if bleed_dealt > 0:
@@ -855,6 +1036,99 @@ func _decay_bloody_hands(side: BattleUnit.Team) -> void:
 
 func _clear_bloody_hands(unit_id: int) -> void:
 	_bloody_hands.erase(unit_id)
+
+
+func _lowest_goblin(side: BattleUnit.Team) -> BattleUnit:
+	var best: BattleUnit = null
+	for unit in living(side):
+		if _is_goblin(unit) and (best == null or unit.id < best.id):
+			best = unit
+	return best
+
+
+## Flee every skittish Goblin this card actually targets. One card, one escape each.
+func _trigger_wicked_escapes(actor: BattleUnit, victims: Array[BattleUnit]) -> Dictionary:
+	var escapes := {}
+	for target in victims:
+		if _wicked_pending.has(target.id):
+			escapes[target.id] = _trigger_wicked(actor, target)
+	return escapes
+
+
+func _trigger_wicked(actor: BattleUnit, target: BattleUnit) -> Dictionary:
+	var caster_id := int(_wicked_pending[target.id])
+	_wicked_pending.erase(target.id)
+	var origin := target.position
+	var destination := origin
+	var comrade := _escape_comrade(target)
+	var moved := false
+	if comrade != null:
+		destination = _behind_comrade(comrade)
+		var step := destination - origin
+		if step.length_squared() > 1.0:
+			target.facing = step.normalized()
+		target.position = destination
+		moved = true
+	if actor != null and actor.alive and not _betrayal.has(actor.id):
+		_betrayal[actor.id] = caster_id
+	return {"moved": moved, "from": origin, "to": destination, "comrade_id": comrade.id if comrade != null else -1, "caster_id": caster_id}
+
+
+func _write_escape(hit: Dictionary, escape: Dictionary) -> void:
+	hit["wicked_miss"] = true
+	hit["escape_moved"] = bool(escape["moved"])
+	hit["escape_from"] = escape["from"]
+	hit["escape_to"] = escape["to"]
+	hit["comrade_id"] = int(escape["comrade_id"])
+
+
+## Closest living friendly Goblin strictly above half health. Ties use the lower unit id.
+func _escape_comrade(unit: BattleUnit) -> BattleUnit:
+	var best: BattleUnit = null
+	var best_distance := 0.0
+	for other in units:
+		if other.id == unit.id or not other.alive or other.team != unit.team or not _is_goblin(other):
+			continue
+		if float(other.health) <= float(other.max_health) * 0.5:
+			continue
+		var gap := unit.position.distance_to(other.position)
+		if best == null or gap < best_distance or (is_equal_approx(gap, best_distance) and other.id < best.id):
+			best = other
+			best_distance = gap
+	return best
+
+
+func _behind_comrade(comrade: BattleUnit) -> Vector2:
+	var opposing := BattleUnit.Team.FRIENDLY if comrade.team == BattleUnit.Team.ENEMY else BattleUnit.Team.FRIENDLY
+	var anchor := comrade.position.x
+	var count := 0
+	var sum := 0.0
+	for foe in living(opposing):
+		sum += foe.position.x
+		count += 1
+	if count > 0:
+		anchor = sum / float(count)
+	var step := WICKED_BEHIND if comrade.position.x >= anchor else -WICKED_BEHIND
+	return comrade.position + Vector2(step, 0.0)
+
+
+func _clear_wicked(unit_id: int) -> void:
+	_wicked_pending.erase(unit_id)
+	_betrayal.erase(unit_id)
+
+
+func _clear_flames(unit_id: int) -> void:
+	_flames.erase(unit_id)
+
+
+func _spend_flames(unit_id: int) -> void:
+	if not _flames.has(unit_id):
+		return
+	var left := int(_flames[unit_id]) - 1
+	if left <= 0:
+		_flames.erase(unit_id)
+	else:
+		_flames[unit_id] = left
 
 
 func _is_goblin(unit: BattleUnit) -> bool:
