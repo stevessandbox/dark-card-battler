@@ -263,13 +263,23 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 	var actor_name := actor.data.display_name if actor != null and actor.data != null else "Unit"
 	var self_bleed := not hits.is_empty() and bool(hits[0].get("self_bleed", false))
 	var missed := not hits.is_empty() and bool(hits[0].get("missed", false))
+	var all_missed := not hits.is_empty()
+	for hit in hits:
+		if not bool(hit.get("missed", false)):
+			all_missed = false
 	var blind_miss := missed and bool(hits[0].get("blind_miss", false))
+	var stir_miss := missed and bool(hits[0].get("stir_miss", false))
 	var blinded := not hits.is_empty() and bool(hits[0].get("blinded", false))
+	var stirred := not hits.is_empty() and bool(hits[0].get("stirred", false))
 	var dazed := not hits.is_empty() and bool(hits[0].get("dazed", false))
 	var posture := not hits.is_empty() and bool(hits[0].get("posture", false))
-	if missed:
+	if all_missed:
 		if blind_miss:
 			_log_label.text = "%s plays %s, but they are blinded and the attack misses." % [actor_name, card_name]
+		elif stir_miss:
+			var evader := _battle.get_unit(int(hits[0]["target_id"]))
+			var evader_name := evader.data.display_name if evader != null and evader.data != null else "Unit"
+			_log_label.text = "%s plays %s, but %s evades." % [actor_name, card_name, evader_name]
 		else:
 			_log_label.text = "%s plays %s, but the attack misses." % [actor_name, card_name]
 		_play_strike(actor_id)
@@ -297,6 +307,16 @@ func _on_card_played(_side: BattleUnit.Team, card_name: String, actor_id: int, _
 			_log_label.text = "%s plays %s. %s is blinded for their next turn." % [actor_name, card_name, target_name]
 		_play_strike(actor_id, &"sand_throw")
 		_sync_blind_marks()
+		await get_tree().create_timer(PLAY_GAP).timeout
+	elif stirred:
+		var stirred_unit := _battle.get_unit(int(hits[0]["target_id"]))
+		var stirred_name := stirred_unit.data.display_name if stirred_unit != null and stirred_unit.data != null else "Unit"
+		if bool(hits[0].get("stir_kept", false)):
+			_log_label.text = "%s plays %s. The fumes are already stirred, so the turn is unchanged." % [actor_name, card_name]
+		else:
+			_log_label.text = "%s plays %s. %s has a 50%% chance to evade attacks on the next player turn." % [actor_name, card_name, stirred_name]
+		_play_strike(actor_id)
+		_sync_stir_marks()
 		await get_tree().create_timer(PLAY_GAP).timeout
 	elif posture:
 		var renewed := false
@@ -359,6 +379,7 @@ func _refresh() -> void:
 	_sync_daze_marks()
 	_sync_posture_marks()
 	_sync_blind_marks()
+	_sync_stir_marks()
 
 
 func _refresh_hand() -> void:
@@ -558,16 +579,25 @@ func _sync_hamstring_marks() -> void:
 
 func _log_volley(actor_name: String, card_name: String, hits: Array, damage: int) -> void:
 	var names: PackedStringArray = []
+	var evaded: PackedStringArray = []
 	var poisoned := 0
 	for hit in hits:
 		var target := _battle.get_unit(int(hit["target_id"]))
 		var target_name := target.data.display_name if target != null and target.data != null else "Unit"
+		if bool(hit.get("stir_miss", false)):
+			evaded.append(target_name)
+			continue
 		if bool(hit["killed"]):
 			target_name += " falls"
 		names.append(target_name)
 		if bool(hit["poisoned"]):
 			poisoned += 1
-	_log_label.text = "%s plays %s. %s take %d." % [actor_name, card_name, ", ".join(names), damage]
+	if names.is_empty():
+		_log_label.text = "%s plays %s, but %s evades." % [actor_name, card_name, ", ".join(evaded)]
+	else:
+		_log_label.text = "%s plays %s. %s take %d." % [actor_name, card_name, ", ".join(names), damage]
+		if not evaded.is_empty():
+			_log_label.text += " %s evades." % ", ".join(evaded)
 	if poisoned > 0:
 		_log_label.text += " Poisoned: %d." % poisoned
 	if not hits.is_empty() and bool(hits[0].get("buff_spent", false)):
@@ -604,6 +634,16 @@ func _sync_posture_marks() -> void:
 		view.sync_posture_mark(_battle.has_defensive_posture(unit.id))
 
 
+func _sync_stir_marks() -> void:
+	if _battle == null:
+		return
+	for unit in _battle.units:
+		var view := _views.get(unit.id) as UnitView
+		if view == null:
+			continue
+		view.sync_stir_mark(_battle.is_stirring(unit.id))
+
+
 func _sync_blind_marks() -> void:
 	if _battle == null:
 		return
@@ -628,6 +668,9 @@ func _show_hits(hits: Array) -> void:
 	for hit in hits:
 		var target_view := _views.get(int(hit["target_id"])) as UnitView
 		if target_view == null:
+			continue
+		if bool(hit.get("missed", false)):
+			target_view.show_miss()
 			continue
 		var amount := int(hit["damage"])
 		target_view.play_hit(amount, false, BattleSimulation.Impact.SIGNIFICANT)

@@ -32,6 +32,7 @@ func _run() -> void:
 	_test_daze(content)
 	await _test_defensive_posture(content)
 	await _test_sand_in_the_eye(content)
+	await _test_stir(content)
 	await _test_scene()
 	print("%d checks, %d failed" % [_checks, _failures])
 	quit(_failures)
@@ -188,7 +189,7 @@ func _test_secret_deck(content: Node) -> void:
 	var shown := ""
 	for card in battle.player_hand():
 		shown += card.data.display_name
-	_check("the display hand does not name enemy cards", shown.find("Hack") < 0 and shown.find("Fling") < 0 and shown.find("Bloody") < 0)
+	_check("the display hand does not name enemy cards", shown.find("Hack") < 0 and shown.find("Fling") < 0 and shown.find("Bloody") < 0 and shown.find("Stir") < 0)
 
 
 func _test_scene() -> void:
@@ -219,7 +220,7 @@ func _test_scene() -> void:
 	await create_timer(4.5).timeout
 	var log := (hud.get_node("LogLabel") as Label).text
 	var after := (hud.get_node("EnergyLabel") as Label).text
-	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0 or log.find("plays Sand in the Eye") >= 0
+	var showed_card := log.find("plays Hack") >= 0 or log.find("plays Fling") >= 0 or log.find("plays Bucket Violence") >= 0 or log.find("plays Mental Deficiency") >= 0 or log.find("plays Sand in the Eye") >= 0 or log.find("plays Stir") >= 0
 	_check("ending the turn shows the enemy card as it resolves", showed_card and after == "Energy 3 / 3")
 	battle_view.queue_free()
 	await process_frame
@@ -1158,9 +1159,251 @@ func _test_sand_in_the_eye(content: Node) -> void:
 	await process_frame
 
 
+func _test_stir(content: Node) -> void:
+	var card: CardData = content.get_card(&"stir")
+	_check(
+		"stir costs 2, deals nothing, and only Scumbucket can play it",
+		card != null and card.cost == 2 and card.damage == 0 and card.grants_stir and card.pattern == CardData.Pattern.SELF and card.side == BattleUnit.Team.ENEMY and card.eligible_unit_ids == [&"scumbucket"] and CardBattle.STIR_MISS_CHANCE == 0.5
+	)
+	var battle := _battle_with(content, [&"shoot", &"shoot", &"shoot", &"daze"], [&"shoot"], 70)
+	battle.end_turn()
+	var refused := battle.play(_put_card(battle, BattleUnit.Team.ENEMY, card), 3, 5)
+	_check("a hobgoblin cannot play stir", refused["ok"] == false and refused["reason"] == "actor" and battle.get_unit(5).health == battle.get_unit(5).max_health)
+	var before_energy := battle.energy(BattleUnit.Team.ENEMY)
+	var stirred := battle.play(_put_card(battle, BattleUnit.Team.ENEMY, card), 5, 5)
+	_check(
+		"stir spends 2 energy, deals no damage, and waits for the next player turn",
+		stirred["ok"] == true and stirred["damage"] == 0 and bool(stirred["hits"][0]["stirred"]) and bool(stirred["hits"][0].get("stir_kept", false)) == false and battle.energy(BattleUnit.Team.ENEMY) == before_energy - 2 and battle.is_stirring(5) and battle.stir_is_active(5) == false and battle.get_unit(5).health == battle.get_unit(5).max_health and battle.get_unit(0).health == battle.get_unit(0).max_health
+	)
+	battle._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var kept := battle.play(_put_card(battle, BattleUnit.Team.ENEMY, card), 5, 5)
+	_check("a second stir while the effect is waiting does not extend it", kept["ok"] == true and bool(kept["hits"][0]["stir_kept"]) and battle.is_stirring(5) and battle.stir_is_active(5) == false)
+	battle.end_turn()
+	_check("stir activates at the start of the player turn", battle.acting == BattleUnit.Team.FRIENDLY and battle.stir_is_active(5) and battle.is_stirring(5))
+	var quiet := battle.play(battle.first_hand_instance(BattleUnit.Team.FRIENDLY, &"daze"), 0, 5)
+	_check(
+		"a card with no damage does not roll stir",
+		quiet["ok"] == true and quiet["damage"] == 0 and bool(quiet["hits"][0].get("stir_miss", false)) == false and battle.stir_is_active(5) and battle.get_unit(5).health == battle.get_unit(5).max_health
+	)
+	var span_seed := _flag_seed([true, false, true])
+	var span := _battle_with(content, [&"shoot", &"shoot", &"shoot"], [&"shoot"], span_seed)
+	span.end_turn()
+	span.play(_put_card(span, BattleUnit.Team.ENEMY, card), 5, 5)
+	span.end_turn()
+	var first_shot := span.play(span.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	var still_up: bool = span.stir_is_active(5)
+	span._energy[BattleUnit.Team.FRIENDLY] = CardBattle.ENERGY_CAP
+	var second_shot := span.play(span.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	_check(
+		"stir stays up for the whole player turn and can both miss and hit",
+		bool(first_shot["hits"][0]["stir_miss"]) and first_shot["damage"] == 0 and still_up and bool(second_shot["hits"][0]["stir_miss"]) == false and second_shot["damage"] == 10 and span.stir_is_active(5) and span.get_unit(5).health == span.get_unit(5).max_health - 10
+	)
+	span.end_turn()
+	_check("stir ends when that player turn ends", span.acting == BattleUnit.Team.ENEMY and span.is_stirring(5) == false and span.stir_is_active(5) == false)
+	span.end_turn()
+	var late := span.play(span.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	_check("the next player turn is not defended, even when that roll would miss", late["damage"] == 10 and bool(late["hits"][0].get("stir_miss", false)) == false and span.get_unit(5).health == span.get_unit(5).max_health - 20)
+	var renew_seed := _flag_seed([true])
+	var renew := _battle_with(content, [&"shoot"], [&"shoot"], renew_seed)
+	renew.end_turn()
+	renew.play(_put_card(renew, BattleUnit.Team.ENEMY, card), 5, 5)
+	renew.end_turn()
+	renew.acting = BattleUnit.Team.ENEMY
+	renew._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	var renewed := renew.play(_put_card(renew, BattleUnit.Team.ENEMY, card), 5, 5)
+	var stayed: bool = bool(renewed["hits"][0]["stir_kept"]) and renew.stir_is_active(5) and renew.is_stirring(5)
+	renew.acting = BattleUnit.Team.FRIENDLY
+	renew.end_turn()
+	renew.end_turn()
+	var renewed_shot := renew.play(renew.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	_check(
+		"stirring again during the defended turn does not add another turn",
+		stayed and renewed["ok"] == true and renew.is_stirring(5) == false and renewed_shot["damage"] == 10 and bool(renewed_shot["hits"][0].get("stir_miss", false)) == false
+	)
+	var miss_seed := _flag_seed([true])
+	var miss := _battle_with(content, [&"shoot"], [&"shoot"], miss_seed)
+	miss.end_turn()
+	miss.play(_put_card(miss, BattleUnit.Team.ENEMY, card), 5, 5)
+	miss.end_turn()
+	var boost: CardData = content.get_card(&"shoot").duplicate(true)
+	boost.damage = 0
+	boost.cost = 0
+	boost.next_damage_boost = true
+	miss.play(_put_card(miss, BattleUnit.Team.FRIENDLY, boost), 0, 5)
+	var tainted: CardData = content.get_card(&"shoot").duplicate(true)
+	tainted.poison_chance = 1.0
+	tainted.hamstring_chance = 1.0
+	var whiff := miss.play(_put_card(miss, BattleUnit.Team.FRIENDLY, tainted), 0, 5)
+	_check(
+		"a stir miss deals no damage, skips on-hit effects, and keeps the damage buff",
+		whiff["damage"] == 0 and bool(whiff["hits"][0]["stir_miss"]) and bool(whiff["hits"][0]["missed"]) and bool(whiff["hits"][0]["poisoned"]) == false and bool(whiff["hits"][0]["hamstrung"]) == false and bool(whiff["hits"][0]["buff_spent"]) == false and miss.is_hamstrung(5) == false and miss.is_poisoned(5) == false and miss.has_damage_buff(0) and miss.get_unit(5).health == miss.get_unit(5).max_health and miss.hand_size(BattleUnit.Team.FRIENDLY) == 1
+	)
+	var hit_seed := _flag_seed([false])
+	var hit := _battle_with(content, [&"shoot"], [&"shoot"], hit_seed)
+	hit.end_turn()
+	hit.play(_put_card(hit, BattleUnit.Team.ENEMY, card), 5, 5)
+	hit.end_turn()
+	hit.play(_put_card(hit, BattleUnit.Team.FRIENDLY, boost), 0, 5)
+	var landed := hit.play(_put_card(hit, BattleUnit.Team.FRIENDLY, tainted), 0, 5)
+	_check(
+		"a stir roll that hits resolves the buff and hamstring normally",
+		landed["damage"] == 15 and bool(landed["hits"][0]["stir_miss"]) == false and bool(landed["hits"][0]["missed"]) == false and bool(landed["hits"][0]["hamstrung"]) and bool(landed["hits"][0]["buff_spent"]) and hit.is_hamstrung(5) and hit.has_damage_buff(0) == false and hit.get_unit(5).health == hit.get_unit(5).max_health - 15 and content.get_card(&"shoot").damage == 10
+	)
+	var spread_seed := _flag_seed([false, false, true])
+	var spread := _battle_with(content, [&"defensive_posture"], [&"shoot"], spread_seed)
+	spread.play(spread.first_hand_instance(BattleUnit.Team.FRIENDLY, &"defensive_posture"), 2, 2)
+	spread.end_turn()
+	spread.play(_put_card(spread, BattleUnit.Team.ENEMY, card), 5, 5)
+	spread.end_turn()
+	var area: CardData = content.get_card(&"shoot").duplicate(true)
+	area.pattern = CardData.Pattern.ALL_ENEMIES
+	area.poison_chance = 1.0
+	var volley := spread.play(_put_card(spread, BattleUnit.Team.FRIENDLY, area), 0, -1)
+	var bucket_miss := false
+	var others_hit := true
+	var others_poisoned := true
+	for blow in volley["hits"]:
+		if int(blow["target_id"]) == 5:
+			bucket_miss = bool(blow["stir_miss"]) and int(blow["damage"]) == 0 and bool(blow["poisoned"]) == false
+		elif int(blow["damage"]) != 10 or bool(blow["poisoned"]) == false or bool(blow.get("stir_miss", false)):
+			others_hit = false
+			others_poisoned = false
+	_check(
+		"a spread can miss Scumbucket and still hit, poison, and leave the other targets",
+		volley["hits"].size() == 3 and bucket_miss and others_hit and others_poisoned and spread.get_unit(5).health == spread.get_unit(5).max_health and spread.get_unit(3).health == spread.get_unit(3).max_health - 10 and spread.get_unit(4).health == spread.get_unit(4).max_health - 10 and spread.is_poisoned(3) and spread.is_poisoned(4) and spread.is_poisoned(5) == false and spread.defensive_posture_turns(0) == 4 and spread.stir_is_active(5)
+	)
+	spread.end_turn()
+	var hack: CardData = content.get_card(&"hack")
+	var hacked := spread.play(_put_card(spread, BattleUnit.Team.ENEMY, hack), 3, 0)
+	_check("defensive posture still reduces another Solace target after stir", hacked["damage"] == 7 and spread.get_unit(0).health == spread.get_unit(0).max_health - 7 and spread.has_defensive_posture(0) and hack.damage == 8)
+	var blind_seed := _flag_seed([true, false])
+	var blind := _battle_with(content, [&"shoot", &"strike"], [&"shoot"], blind_seed)
+	blind.end_turn()
+	var sand: CardData = content.get_card(&"sand_in_the_eye")
+	blind.play(_put_card(blind, BattleUnit.Team.ENEMY, sand), 3, 0)
+	blind._energy[BattleUnit.Team.ENEMY] = CardBattle.ENERGY_CAP
+	blind.play(_put_card(blind, BattleUnit.Team.ENEMY, card), 5, 5)
+	blind.end_turn()
+	var blinded_shot := blind.play(blind.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	var stirred_strike := blind.play(blind.first_hand_instance(BattleUnit.Team.FRIENDLY, &"strike"), 2, 5)
+	_check(
+		"blind misses the whole card and does not consume the stir roll",
+		bool(blinded_shot["hits"][0]["blind_miss"]) and bool(blinded_shot["hits"][0].get("stir_miss", false)) == false and blinded_shot["damage"] == 0 and bool(stirred_strike["hits"][0]["stir_miss"]) and stirred_strike["damage"] == 0 and blind.get_unit(5).health == blind.get_unit(5).max_health and blind.is_dazed(0) == false
+	)
+	var daze_seed := _flag_seed([true, false, true])
+	var dazed := _battle_with(content, [&"shoot", &"strike"], [&"shoot"], daze_seed)
+	dazed.end_turn()
+	var enemy_daze: CardData = content.get_card(&"daze").duplicate(true)
+	enemy_daze.side = BattleUnit.Team.ENEMY
+	var daze_users: Array[StringName] = [&"hobgoblin"]
+	enemy_daze.eligible_unit_ids = daze_users
+	dazed.play(_put_card(dazed, BattleUnit.Team.ENEMY, enemy_daze), 3, 0)
+	dazed.play(_put_card(dazed, BattleUnit.Team.ENEMY, card), 5, 5)
+	dazed.end_turn()
+	var daze_miss := dazed.play(dazed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	var after_daze := dazed.play(dazed.first_hand_instance(BattleUnit.Team.FRIENDLY, &"strike"), 2, 5)
+	_check(
+		"a daze miss is resolved first and does not spend a stir roll",
+		bool(daze_miss["hits"][0]["missed"]) and bool(daze_miss["hits"][0].get("blind_miss", false)) == false and bool(daze_miss["hits"][0].get("stir_miss", false)) == false and daze_miss["damage"] == 0 and dazed.is_dazed(0) == false and after_daze["damage"] == 12 and bool(after_daze["hits"][0].get("stir_miss", false)) == false and dazed.get_unit(5).health == dazed.get_unit(5).max_health - 12 and dazed.stir_is_active(5)
+	)
+	var ticks := _battle_with(content, [&"shoot"], [&"shoot"], 71)
+	ticks.apply_poison(0)
+	ticks.apply_bleed(0)
+	ticks.end_turn()
+	ticks.play(_put_card(ticks, BattleUnit.Team.ENEMY, card), 5, 5)
+	var bleed_applied: bool = ticks.apply_bleed(5)
+	var poison_refused: bool = ticks.apply_poison(5) == false
+	var health_before := ticks.get_unit(0).health
+	var bucket_before := ticks.get_unit(5).health
+	ticks.end_turn()
+	_check(
+		"poison and bleeding still tick while stir is pending or active",
+		poison_refused and bleed_applied and ticks.stir_is_active(5) and ticks.get_unit(0).health == health_before - CardBattle.POISON_DAMAGE - CardBattle.BLEED_DAMAGE and ticks.get_unit(5).health == bucket_before
+	)
+	ticks.end_turn()
+	_check(
+		"Scumbucket's own bleeding tick is the full amount",
+		ticks.is_stirring(5) == false and ticks.get_unit(5).health == bucket_before - CardBattle.BLEED_DAMAGE
+	)
+	var death_seed := _flag_seed([false])
+	var dying := _battle_with(content, [&"shoot"], [&"shoot"], death_seed)
+	dying.end_turn()
+	dying.play(_put_card(dying, BattleUnit.Team.ENEMY, card), 5, 5)
+	dying.end_turn()
+	dying.get_unit(5).health = 10
+	var killed := dying.play(dying.first_hand_instance(BattleUnit.Team.FRIENDLY, &"shoot"), 0, 5)
+	_check("death clears stir immediately", killed["killed"] == true and dying.get_unit(5).alive == false and dying.is_stirring(5) == false and dying.stir_is_active(5) == false)
+	var piles := _battle_with(content, [&"shoot"], [&"stir"], 72)
+	piles.end_turn()
+	var pile_play := piles.play(piles.first_hand_instance(BattleUnit.Team.ENEMY, &"stir"), 5, 5)
+	var hidden := true
+	for held in piles.player_hand():
+		if held.data.id == &"stir":
+			hidden = false
+	var discarded := false
+	for tossed in piles._deck(BattleUnit.Team.ENEMY).discard_pile:
+		if tossed.data.id == &"stir":
+			discarded = true
+	_check(
+		"stir leaves the enemy hand for the discard pile and stays out of the player hand",
+		pile_play["ok"] == true and piles.hand_size(BattleUnit.Team.ENEMY) == 0 and discarded and hidden and piles.energy(BattleUnit.Team.ENEMY) == 1
+	)
+	piles.end_turn()
+	piles.end_turn()
+	_check(
+		"the discarded stir returns through the enemy draw pile after the effect expires",
+		piles.acting == BattleUnit.Team.ENEMY and piles.first_hand_instance(BattleUnit.Team.ENEMY, &"stir") >= 0 and piles.is_stirring(5) == false and piles.hand_size(BattleUnit.Team.FRIENDLY) == 1
+	)
+	var packed: PackedScene = load("res://scenes/card_battle/card_battle.tscn")
+	var battle_view := packed.instantiate() as CardBattleView
+	root.add_child(battle_view)
+	await process_frame
+	await process_frame
+	var live: CardBattle = battle_view._battle
+	live.end_turn()
+	live.play(_put_card(live, BattleUnit.Team.ENEMY, card), 5, 5)
+	await create_timer(0.4).timeout
+	var log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var bucket_view := battle_view._views[5] as UnitView
+	var bucket_sprite := bucket_view.get_node("UnitSprite") as UnitBattleSprite
+	var live_mark := bucket_view.get_node_or_null("StirMark") as Label
+	_check(
+		"stir uses the scumbucket attack clip and a stirring label",
+		log.find("plays Stir") >= 0 and log.find("50% chance to evade") >= 0 and log.find("takes") < 0 and live_mark != null and live_mark.visible and live_mark.text == "Stirring" and live_mark.get_theme_color("font_color") == UnitView.STIR_MARK_COLOR and bucket_sprite._strike_clip == &"attack"
+	)
+	live.end_turn()
+	var shown := live.play(_put_card(live, BattleUnit.Team.FRIENDLY, content.get_card(&"shoot")), 0, 5)
+	await create_timer(0.25).timeout
+	var shot_log := (battle_view.get_node("Hud").get_child(0).get_node("LogLabel") as Label).text
+	var floater_text := ""
+	if bucket_view._floater != null:
+		floater_text = " ".join((bucket_view._floater as DamageFloater).texts())
+	var expected_miss: bool = bool(_chance_flags(1, 1, CardBattle.STIR_MISS_CHANCE)[0])
+	var presentation_ok := false
+	if expected_miss:
+		presentation_ok = bool(shown["hits"][0]["stir_miss"]) and shot_log.find("evades") >= 0 and floater_text.find("MISS") >= 0 and shot_log.find("takes") < 0
+	else:
+		presentation_ok = bool(shown["hits"][0].get("stir_miss", false)) == false and shot_log.find("takes 10") >= 0 and floater_text.find("MISS") < 0 and floater_text.find("10") >= 0
+	_check("a stir miss shows MISS, and a landed hit does not", presentation_ok)
+	battle_view.free()
+	await process_frame
+
+
 func _to_next_player_turn(battle: CardBattle) -> void:
 	battle.end_turn()
 	_finish_enemy(battle)
+
+
+func _flag_seed(pattern: Array) -> int:
+	for candidate in 160:
+		var flags := _chance_flags(candidate, pattern.size(), CardBattle.STIR_MISS_CHANCE)
+		var matched := true
+		for index in pattern.size():
+			if bool(flags[index]) != bool(pattern[index]):
+				matched = false
+		if matched:
+			return candidate
+	return 1
 
 
 func _roll_seed(first_miss: bool, second_miss: bool) -> int:

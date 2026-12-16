@@ -30,3 +30,5 @@ enum Pattern { SINGLE, ALL_ENEMIES, SELF, ALL_ALLIES }
 @export var grants_defensive_posture: bool = false
 ## On a successful play, each living target is blinded for their next side turn. Damaging cards miss automatically that turn.
 @export var applies_blind: bool = false
+## On a successful play, the actor has a 50% chance to evade each incoming damaging card during the next player turn.
+@export var grants_stir: bool = false

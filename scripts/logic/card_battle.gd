@@ -32,6 +32,8 @@ const BLEED_TURNS := 3
 const NEXT_DAMAGE_FACTOR := 1.5
 ## Daze. The affected unit's next damaging card misses when the effect roll falls under this.
 const DAZE_MISS_CHANCE := 0.5
+## Stir. Each incoming damaging card misses Scumbucket when the effect roll falls under this.
+const STIR_MISS_CHANCE := 0.5
 ## Defensive Posture. Direct enemy card damage is multiplied by this, once, then rounded.
 const DEFENSIVE_POSTURE_FACTOR := 0.9
 ## Player-side turns the posture lasts, counting the turn it is played.
@@ -62,11 +64,15 @@ var _defensive_posture: Dictionary = {}
 var _blind_pending: Dictionary = {}
 ## Blind for the side turn underway. Cleared when that turn ends.
 var _blind_active: Dictionary = {}
+## Stir waiting for the next player turn. A second play leaves this in place.
+var _stir_pending: Dictionary = {}
+## Stir for the player turn underway. Cleared when that player turn ends.
+var _stir_active: Dictionary = {}
 var _next_instance_id := 1
 
 
 static func prototype_ids(side: BattleUnit.Team) -> Array[StringName]:
-	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye"]
+	var pair: Array[StringName] = [&"hack", &"fling", &"bucket_violence", &"mental_deficiency", &"sand_in_the_eye", &"stir"]
 	if side == BattleUnit.Team.FRIENDLY:
 		pair = [&"shoot", &"strike", &"hamstring", &"daze", &"defensive_posture"]
 	var ids: Array[StringName] = []
@@ -183,6 +189,22 @@ static func boosted_damage(base: int) -> int:
 	return int(round(float(base) * NEXT_DAMAGE_FACTOR))
 
 
+## True from the moment Stir is played until the defended player turn ends.
+func is_stirring(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive:
+		return false
+	return _stir_pending.has(unit_id) or _stir_active.has(unit_id)
+
+
+## True only during the player turn Stir is defending.
+func stir_is_active(unit_id: int) -> bool:
+	var unit := get_unit(unit_id)
+	if unit == null or not unit.alive:
+		return false
+	return _stir_active.has(unit_id)
+
+
 ## True when this living unit is waiting to be blinded, or is blinded for the turn underway.
 func is_blinded(unit_id: int) -> bool:
 	var unit := get_unit(unit_id)
@@ -267,6 +289,7 @@ func end_turn() -> void:
 		_hamstring_pending.erase(unit_id)
 	_hamstring_skipping.clear()
 	_blind_active.clear()
+	_stir_active.clear()
 	var next := BattleUnit.Team.ENEMY if acting == BattleUnit.Team.FRIENDLY else BattleUnit.Team.FRIENDLY
 	_start_side(next)
 
@@ -370,7 +393,15 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 	var hits: Array = []
 	var launches: Array = []
 	var any_killed := false
+	var connected := false
 	for target in victims:
+		# One roll for this card against this defender. Blind and Daze already returned above.
+		var stir_miss := dealt > 0 and _stir_active.has(target.id) and _effect_rng.randf() < STIR_MISS_CHANCE
+		if stir_miss:
+			hits.append({"target_id": target.id, "damage": 0, "killed": false, "poisoned": false, "hamstrung": false, "self_bleed": false, "buff_spent": false, "missed": true, "dazed": false, "stir_miss": true})
+			if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
+				launches.append(target.id)
+			continue
 		var poisoned := _roll_poison(target, card.data)
 		var hamstrung := _roll_hamstring(target, card.data)
 		# The buff is applied once, then posture reduces that result once per target.
@@ -387,13 +418,16 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			_clear_daze(target.id)
 			_clear_defensive_posture(target.id)
 			_clear_blind(target.id)
+			_clear_stir(target.id)
 			poisoned = false
 			hamstrung = false
 		any_killed = any_killed or killed
-		hits.append({"target_id": target.id, "damage": taken, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung, "self_bleed": false, "buff_spent": spent_buff, "missed": false, "dazed": false})
+		if taken > 0 or dealt == 0:
+			connected = true
+		hits.append({"target_id": target.id, "damage": taken, "killed": killed, "poisoned": poisoned, "hamstrung": hamstrung, "self_bleed": false, "buff_spent": spent_buff and dealt > 0, "missed": false, "dazed": false, "stir_miss": false})
 		if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
 			launches.append(target.id)
-	if spent_buff:
+	if spent_buff and connected and dealt > 0:
 		_clear_damage_buff(actor.id)
 	if actor.alive and card.data.bleed_self:
 		apply_bleed(actor.id)
@@ -401,6 +435,17 @@ func play(instance_id: int, actor_id: int, target_id: int) -> Dictionary:
 			hits[0]["self_bleed"] = true
 	if actor.alive and card.data.next_damage_boost:
 		_next_damage_buff[actor.id] = true
+	if card.data.grants_stir:
+		for target in victims:
+			if not target.alive:
+				continue
+			var kept := _stir_pending.has(target.id) or _stir_active.has(target.id)
+			if not kept:
+				_stir_pending[target.id] = true
+			for hit in hits:
+				if int(hit["target_id"]) == target.id:
+					hit["stirred"] = true
+					hit["stir_kept"] = kept
 	if card.data.applies_blind:
 		for target in victims:
 			if not target.alive:
@@ -460,6 +505,7 @@ func _start_side(side: BattleUnit.Team) -> void:
 	var ailments := _tick_ailments(side)
 	_decay_defensive_posture(side)
 	_arm_blind(side)
+	_arm_stir(side)
 	_hamstring_skipping.clear()
 	for unit in living(side):
 		if _hamstring_pending.has(unit.id):
@@ -557,6 +603,7 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 		_clear_daze(unit.id)
 		_clear_defensive_posture(unit.id)
 		_clear_blind(unit.id)
+		_clear_stir(unit.id)
 	for unit in living(side):
 		var poison_stacks := _entries(unit, BattleUnit.StatusStack.Kind.POISONING)
 		var bleed_stacks := _entries(unit, BattleUnit.StatusStack.Kind.BLEEDING)
@@ -580,6 +627,7 @@ func _tick_ailments(side: BattleUnit.Team) -> Dictionary:
 			_clear_daze(unit.id)
 			_clear_defensive_posture(unit.id)
 			_clear_blind(unit.id)
+			_clear_stir(unit.id)
 		if poison_dealt > 0:
 			poison_ticks.append({"unit_id": unit.id, "damage": poison_dealt, "killed": killed, "stacks": poison_count(unit.id)})
 		if bleed_dealt > 0:
@@ -661,6 +709,24 @@ func _clear_damage_buff(unit_id: int) -> void:
 
 func _clear_daze(unit_id: int) -> void:
 	_dazed.erase(unit_id)
+
+
+func _arm_stir(side: BattleUnit.Team) -> void:
+	if side != BattleUnit.Team.FRIENDLY:
+		return
+	var ready: Array = []
+	for unit_id in _stir_pending.keys():
+		var unit := get_unit(int(unit_id))
+		if unit != null and unit.alive:
+			ready.append(int(unit_id))
+	for unit_id in ready:
+		_stir_pending.erase(unit_id)
+		_stir_active[unit_id] = true
+
+
+func _clear_stir(unit_id: int) -> void:
+	_stir_pending.erase(unit_id)
+	_stir_active.erase(unit_id)
 
 
 func _arm_blind(side: BattleUnit.Team) -> void:

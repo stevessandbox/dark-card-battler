@@ -533,6 +533,7 @@ const BUFF_MARK_COLOR := Color(0.62, 0.78, 1.0)
 const DAZE_MARK_COLOR := Color(0.78, 0.62, 0.95)
 const POSTURE_MARK_COLOR := Color(0.55, 0.78, 0.62)
 const BLIND_MARK_COLOR := Color(0.93, 0.78, 0.42)
+const STIR_MARK_COLOR := Color(0.62, 0.72, 0.28)
 
 
 ## One red label per Bleeding stack. Poison keeps the green droplet row.
@@ -564,6 +565,30 @@ func sync_bleed_marks(count: int) -> void:
 			add_child(mark)
 		mark.position = Vector2(-28.0 + float(index) * 36.0, -crown - 52.0)
 		mark.visible = true
+
+
+## One murky label while this unit may evade incoming damaging cards.
+func sync_stir_mark(show: bool) -> void:
+	var mark := get_node_or_null("StirMark") as Label
+	if not show:
+		if mark != null:
+			mark.visible = false
+		return
+	if mark == null:
+		mark = Label.new()
+		mark.name = "StirMark"
+		mark.text = "Stirring"
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.z_index = 5
+		mark.add_theme_font_size_override("font_size", 14)
+		mark.add_theme_color_override("font_color", STIR_MARK_COLOR)
+		add_child(mark)
+	var crown := 140.0
+	var body := get_node_or_null("UnitSprite") as UnitBattleSprite
+	if body != null:
+		crown = body.visual_crown()
+	mark.position = Vector2(-78.0, -crown - 96.0)
+	mark.visible = true
 
 
 ## One sand-colored label while this unit will miss with damaging cards on their next turn.
