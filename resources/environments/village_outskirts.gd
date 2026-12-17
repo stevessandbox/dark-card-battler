@@ -15,6 +15,8 @@ static func build() -> BattlefieldEnvironment:
 	environment.ground_padding = Vector2(0.18, 0.14)
 	environment.composition_margin = Vector2(0.015, 0.02)
 	environment.ground_color = Color(0.29, 0.38, 0.24, 1.0)
+	environment.ground_cell_size = 64.0
+	environment.ground_texture = load("res://assets/environment/solace/ground/solace_ground_placeholder.png")
 	environment.roads = _roads()
 	environment.road_color = Color(0.45, 0.34, 0.22, 1.0)
 	environment.scenery = _scenery()

@@ -9,6 +9,7 @@ const PICK_RADIUS := 96.0
 
 var projection := BattlefieldProjection.new()
 var _environment: BattlefieldEnvironment
+var _ground: GroundCanvas
 var _battle: CardBattle
 var _stage: Node2D
 var _camera: Camera2D
@@ -36,6 +37,9 @@ var _next_shot_id := 1
 
 
 func _ready() -> void:
+	_ground = GroundCanvas.new()
+	_ground.name = "GroundCanvas"
+	add_child(_ground)
 	_environment = BattlefieldEnvironments.get_environment(&"village_outskirts")
 	if _environment == null:
 		_environment = BattlefieldEnvironments.plain_ground()
@@ -76,6 +80,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_present_ground()
 	_capture_log()
 	if _flight_shots == null:
 		return
@@ -85,11 +90,15 @@ func _process(delta: float) -> void:
 	_flight_shots.present(_visual_shots, delta)
 
 
+func _present_ground() -> void:
+	if _ground == null or _environment == null:
+		return
+	_ground.present(projection, Rect2(), _environment.resolved_ground(), _environment.ground_color, Color(0.0, 0.0, 0.0, 0.0), null, _environment.ground_texture, _environment.ground_cell_size, _environment.ground_cell_textures, _environment.ground_cell_regions)
+
+
 func _draw() -> void:
 	if _environment == null:
 		return
-	var ground := _environment.resolved_ground()
-	projection.draw_rect(self, ground, _environment.ground_color)
 	for road in _environment.resolved_roads():
 		projection.draw_rect(self, road, _environment.road_color)
 	projection.draw_rect(self, _environment.resolved_arena(), Color(0.93, 0.88, 0.72, 0.4), false, 2.0)

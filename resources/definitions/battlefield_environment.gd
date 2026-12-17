@@ -19,8 +19,17 @@ extends Resource
 ## Band the default camera keeps visible around the arena. Independent of the ground.
 @export var composition_margin: Vector2 = Vector2(0.035, 0.06)
 @export var ground_color: Color = Color(0.29, 0.38, 0.24, 1.0)
-## Drawn over the physical ground when set. The flat colour remains the fallback.
+## Logical width and height of one ground cell. The grid starts at the padded
+## ground's top-left, not at the world origin. Rendering only. Combat ignores it.
+@export var ground_cell_size: float = 64.0
+## One texture repeated on every cell. The flat colour remains the fallback.
 @export var ground_texture: Texture2D
+## When non-empty, cell (row, column) uses this list in row-major order, repeating.
+## Empty keeps `ground_texture` on every cell.
+@export var ground_cell_textures: Array[Texture2D] = []
+## UV rectangles into `ground_texture`, one per cell, row-major, repeating.
+## Used only when `ground_cell_textures` is empty. Empty means the whole texture.
+@export var ground_cell_regions: Array[Rect2] = []
 ## Distant layer behind the ground. Skipped when the colour is clear and the texture is empty.
 @export var background_color: Color = Color(0.0, 0.0, 0.0, 0.0)
 @export var background_texture: Texture2D
@@ -77,7 +86,10 @@ func resolved_presentation(run_seed: int = 0, encounter_id: StringName = &"") ->
 	presentation.background_texture = background_texture
 	presentation.ground_rect = resolved_ground()
 	presentation.ground_color = ground_color
+	presentation.ground_cell_size = ground_cell_size
 	presentation.ground_texture = ground_texture
+	presentation.ground_cell_textures = ground_cell_textures
+	presentation.ground_cell_regions = ground_cell_regions
 	presentation.road_color = road_color
 	presentation.atmosphere_color = atmosphere_color
 	presentation.atmosphere_texture = atmosphere_texture

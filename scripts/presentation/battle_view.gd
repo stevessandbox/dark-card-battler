@@ -165,6 +165,7 @@ var _screen_insets := Vector4(-1.0, -1.0, -1.0, -1.0)
 var _view_customized := false
 var _environment: BattlefieldEnvironment
 var _presentation: EnvironmentPresentation
+var _ground: GroundCanvas
 var _atmosphere: AtmosphereCanvas
 var _scenery: Array[Node] = []
 var _grid: BattlefieldGrid
@@ -183,6 +184,9 @@ var _frame_images: Dictionary = {}
 
 
 func _ready() -> void:
+	_ground = GroundCanvas.new()
+	_ground.name = "GroundCanvas"
+	add_child(_ground)
 	_ensure_viewport_settings()
 	_hazards = HazardCanvas.new()
 	_hazards.name = "Hazards"
@@ -597,6 +601,7 @@ func _handle_camera_input(event: InputEvent) -> bool:
 
 
 func _process(delta: float) -> void:
+	_present_ground()
 	if _development_grid:
 		_refresh_development_range()
 	advance_battle(delta)
@@ -2192,15 +2197,6 @@ func _draw() -> void:
 	objective_has_visual = false
 	var arena := battle_arena()
 	if _environment != null:
-		var fill := ground_fill_color()
-		var visible := _visible_ground_rect()
-		if _presentation != null and _presentation.has_background():
-			_paint_surface(visible, _presentation.background_color, _presentation.background_texture)
-		projection.draw_rect(self, visible, fill)
-		var ground := _environment.resolved_ground()
-		projection.draw_rect(self, ground, fill)
-		if _presentation != null and _presentation.ground_texture != null and _ground_color() != SNOW_GROUND:
-			EnvironmentPresentation.draw_projected_texture(self, projection, ground, _presentation.ground_texture)
 		_draw_surface_conditions()
 		var roads: Array[Rect2] = _environment.resolved_roads()
 		var road_textures: Array[Texture2D] = []
@@ -2262,13 +2258,6 @@ func _surface_color(kind: SurfaceCondition.Kind) -> Color:
 			return Color(0.18, 0.14, 0.12, 0.65)
 		_:
 			return Color(0.0, 0.0, 0.0, 0.0)
-
-
-func _paint_surface(rect: Rect2, color: Color, texture: Texture2D) -> void:
-	if color.a > 0.0:
-		projection.draw_rect(self, rect, color)
-	if texture != null:
-		EnvironmentPresentation.draw_projected_texture(self, projection, rect, texture)
 
 
 func _points_for(unit_id: StringName, center: Vector2) -> PackedVector2Array:
@@ -2549,6 +2538,32 @@ func _on_unit_died(unit_id: int) -> void:
 
 func _on_enemy_wave_arrived(start_index: int) -> void:
 	_attach_views_from(start_index)
+
+
+func _present_ground() -> void:
+	if _ground == null:
+		return
+	var texture: Texture2D = null
+	var cell_size := 64.0
+	var cell_textures: Array[Texture2D] = []
+	var cell_regions: Array[Rect2] = []
+	var background := Color(0.0, 0.0, 0.0, 0.0)
+	var background_texture: Texture2D = null
+	var visible := Rect2()
+	var ground := Rect2()
+	if _environment != null:
+		visible = _visible_ground_rect()
+		ground = _environment.resolved_ground()
+		if _presentation != null:
+			if _presentation.has_background():
+				background = _presentation.background_color
+				background_texture = _presentation.background_texture
+			if _ground_color() != SNOW_GROUND:
+				texture = _presentation.ground_texture
+				cell_size = _presentation.ground_cell_size
+				cell_textures = _presentation.ground_cell_textures
+				cell_regions = _presentation.ground_cell_regions
+	_ground.present(projection, visible, ground, ground_fill_color(), background, background_texture, texture, cell_size, cell_textures, cell_regions)
 
 
 func ground_fill_color() -> Color:

@@ -22120,6 +22120,10 @@ func _test_environment_presentation() -> void:
 		if village.scenery[index].foot.distance_to(authored.foot) > 0.001 or village.scenery[index].selected_texture != null:
 			placed = false
 	_check("untextured scenery keeps its foot and the primitive", placed)
+	_check(
+		"village ground repeats a placeholder on the 64 pixel grid",
+		village.ground_texture != null and is_equal_approx(village.ground_cell_size, 64.0) and village.ground_cell_textures.is_empty() and plain.ground_texture == null
+	)
 
 	var session := GameSession.new(41)
 	var rng_state := session.rng.state
@@ -22250,6 +22254,31 @@ func _test_environment_presentation() -> void:
 		"a ground texture uses the projected footprint",
 		corners[0] == sheared.project(patch.position) and not is_equal_approx(corners[0].x, patch.position.x)
 	)
+	var grid_bounds := Rect2(Vector2(-339.2, -114.2), Vector2(1958.4, 998.4))
+	var cells := EnvironmentPresentation.ground_cells(grid_bounds, 64.0)
+	var covered := 0.0
+	var seams := true
+	var inside := true
+	var columns := 1
+	while columns < cells.size() and is_equal_approx(cells[columns].position.y, cells[0].position.y):
+		columns += 1
+	for index in cells.size():
+		var cell: Rect2 = cells[index]
+		covered += cell.size.x * cell.size.y
+		if cell.position.x < grid_bounds.position.x - 0.001 or cell.position.y < grid_bounds.position.y - 0.001 or cell.end.x > grid_bounds.end.x + 0.001 or cell.end.y > grid_bounds.end.y + 0.001:
+			inside = false
+		var column := index % columns
+		if column + 1 < columns and index + 1 < cells.size() and not is_equal_approx(cell.end.x, cells[index + 1].position.x):
+			seams = false
+	var partial := cells[cells.size() - 1]
+	var partial_uv := EnvironmentPresentation.cell_uv(Rect2(Vector2.ZERO, Vector2(16.0, 64.0)), 64.0)
+	var region := Rect2(0.25, 0.5, 0.25, 0.25)
+	var region_uv := EnvironmentPresentation.cell_uv(Rect2(Vector2.ZERO, Vector2(16.0, 64.0)), 64.0, region)
+	var first_projected := sheared.project(cells[0].position)
+	_check(
+		"ground cells start at the padded corner and cover it without gaps",
+		cells[0].position.is_equal_approx(grid_bounds.position) and not cells[0].position.is_equal_approx(Vector2.ZERO) and inside and seams and is_equal_approx(covered, grid_bounds.size.x * grid_bounds.size.y) and is_equal_approx(partial.end.x, grid_bounds.end.x) and partial.size.x < 64.0 and partial.size.y < 64.0 and is_equal_approx(partial_uv.size.x, 0.25) and is_equal_approx(region_uv.position.x, 0.25) and is_equal_approx(region_uv.size.x, 0.0625) and is_equal_approx(first_projected.x, cells[0].position.x + cells[0].position.y * sheared.shear) and is_equal_approx(first_projected.y, cells[0].position.y * sheared.y_scale)
+	)
 
 	var host := SubViewport.new()
 	host.size = Vector2i(1280, 720)
@@ -22281,6 +22310,14 @@ func _test_environment_presentation() -> void:
 	)
 	field.set_environment(BattlefieldEnvironments.plain_ground())
 	_check("a clear atmosphere is not given a node", field.get_node_or_null("Stage/Atmosphere") == null)
+	field.set_environment(BattlefieldEnvironments.get_environment(&"village_outskirts"))
+	var ground_canvas := field.get_node_or_null("GroundCanvas") as GroundCanvas
+	var ground_import := FileAccess.get_file_as_string("res://assets/environment/solace/ground/solace_ground_placeholder.png.import")
+	var knight_import := FileAccess.get_file_as_string("res://assets/units/solace_human/knight/animations/idle/solace_knight_idle_01.png.import")
+	_check(
+		"environment filtering stays on the ground canvas and off character imports",
+		ground_canvas != null and ground_canvas.texture_filter == CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS and ground_canvas.show_behind_parent and ground_import.contains("mipmaps/generate=true") and knight_import.contains("mipmaps/generate=false")
+	)
 	field.free()
 	host.free()
 
