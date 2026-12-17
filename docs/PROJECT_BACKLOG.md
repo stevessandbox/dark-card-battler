@@ -1,6 +1,6 @@
 # Auto Battler --- Project Backlog
 
-*Last consolidated: 16 December 2026 (pivot to a card-driven 3v3 survival-combat prototype recorded)*
+*Last consolidated: 16 December 2026 (playable 3v3 card battle and combat HUD milestone recorded)*
 
 This is the working backlog for the auto-battler project. It
 distinguishes implemented work, approved design direction, and ideas
@@ -10,7 +10,7 @@ that still need design decisions. Update it as milestones are completed.
 
 -   **Engine:** Godot 4.7.2
 -   **Project path:** `D:\\GitHubRepos\\auto-battler`
--   **Latest reported test result:** 1,999 checks, 0 failed (after the melee blocked-approach/contact-positioning change). This is the last reported result from the previous real-time combat branch, not validation of the new card-combat prototype.
+-   **Latest reported card-prototype tests:** card-battle suite 290 checks, 0 failed; full regression suite 1,999 checks, 0 failed (after the combat HUD implementation). The older real-time branch last reported 1,999 checks, 0 failed separately. The full-suite blood-rain warning about missing `blood_pool.png` remains an existing unrelated message.
 -   **Cursor usage:** Check the current allowance before starting the next implementation task; the previously recorded usage figure is stale.
 -   **Development approach:** functional systems first, then gameplay
     feel and balance, then visual polish. Keep implementation prompts
@@ -1255,177 +1255,258 @@ beautiful 2D survival game with a Slay-the-Spire-inspired card combat
 structure, while retaining the project's atmospheric three-quarter
 battlefield presentation, lighting, character sprites and animation
 assets. Units face off on a staged battlefield and take turns through
-cards. There is no free battlefield movement in the initial prototype.
-Target selection and card effects provide the tactical decisions without
-requiring a crowded real-time battlefield or exhaustive directional
-animation sets.
+cards. There is no free battlefield movement, grid occupancy, pathfinding
+or formation simulation in the initial prototype. Target selection and
+card effects provide the tactical decisions.
 
 The wider journey remains: travel across maps, uncover who the player
 and their companions are, survive difficult encounters, and make
 bargains along the way. Keep the mysterious benefactor/goddess and
 forgotten-memory story direction available, but do not let campaign
-content delay the first playable battle.
+content delay validation of the first playable battle.
 
-### First encounter: sample 3v3
+### First encounter and combat screen — implemented prototype milestone
 
-- [ ] Build one compact sample encounter with **two Archers and one
-      Knight** against **two Hobgoblins and one Scumbucket**.
-- [ ] Present the encounter on a polished 2D battlefield using the
-      existing three-quarter camera perspective, environment art and
-      lighting direction.
-- [ ] Stage the six units in readable opposing positions. No free
-      movement, pathfinding, grid occupancy or formation simulation is
-      required for this prototype.
-- [ ] Keep unit sprites, attack animations, projectile assets and
-      existing visual effects in use wherever practical.
-- [ ] Use temporary numerical/status feedback for effects whose required
-      animations do not yet exist. Do not block a playable battle on
-      creating every bespoke animation or VFX asset.
-- [ ] Support a complete battle loop: setup, player turn, enemy turn,
-      victory/defeat resolution and restart/return.
+- [x] Build the sample encounter with **two Archers and one Knight**
+      against **two Hobgoblins and one Scumbucket**.
+- [x] Present the encounter on the existing village battlefield using
+      the three-quarter camera/presentation, environment art and lighting.
+- [x] Stage all six units in readable opposing positions. No free
+      movement, pathfinding, grid occupancy or formation simulation.
+- [x] Reuse existing unit sprites, attack animations, projectile assets
+      and visual effects wherever practical.
+- [x] Add a main-menu **Card Battle** entry and launch the encounter from it.
+- [x] Build a usable combat HUD in code in
+      `scripts/presentation/card_battle_view.gd`: dark top bar with turn,
+      energy and both sides' health; village battlefield; combat log; and
+      bottom hand with Cancel and End Turn controls.
+- [x] Cards display name, cost, faction, printed damage, short description
+      and a reason when unavailable. Unplayable cards remain disabled;
+      selected cards are highlighted gold.
+- [x] Support selection cancellation via Escape, right-click or Cancel.
+      Valid targets show the existing target marks.
+- [x] Implement Slash targeting: mark the first enemy, then commit on a
+      second enemy, or confirm Slash again to use one target.
+- [x] Keep the HUD/presentation changes isolated from the authoritative
+      rules engine, card definitions, enemy AI and the preserved real-time
+      project. Latest report says only `card_battle_view.gd` changed for
+      the HUD milestone.
+- [ ] Recheck the revised combat-log spacing in the maximized game window;
+      the latest offset adjustment was not visually rechecked.
+- [ ] Capture and review an in-game screenshot for proportions, card
+      readability, battlefield visibility and visual hierarchy.
+- [ ] Complete and verify Victory/Defeat screens, including all-enemies-
+      defeated and all-player-units-defeated outcomes, restart and return.
+      These end states were not reached in the latest manual session.
 
-### Shared shuffled card system
+**Latest manual smoke test:** with seed 1 in a maximized window, the
+opening hand appeared; Shoot, Daze and Hamstring played and displayed
+damage/status feedback; End Turn ran the enemy turn; a Hamstrung Hobgoblin
+did not act; another Hobgoblin played Mental Deficiency; energy refilled
+to 3/3 and the hand refilled to five; enemy cards remained hidden; and
+Slash resolved against two Hobgoblins for 10 damage each. Remaining cards
+showed unaffordable reasons. Prodigal Shot and Flames of Solace were not
+drawn, so those plays were not manually verified in that session. Single-
+target Slash confirmation is covered by the card-battle tests.
 
-**Approved direction:** use a shared card pool/deck rather than a
-hybrid system with separate personal decks for each unit. Shuffle the
-deck to keep draws unpredictable. For the first sample only, make all
-listed prototype cards available in the pool so the encounter can be
-tested without needing a large card collection. This is a temporary
-prototype convenience, not the intended final deck size or balance.
+### Card-side architecture and deck lifecycle
 
-- [ ] Define the shared deck lifecycle: draw pile, hand, discard pile,
-      reshuffle behaviour and card exhaustion.
-- [ ] Define hand size, draw count, whether unused cards remain in hand,
-      and when cards are discarded. These are open decisions.
-- [ ] Define the shared energy/action-point budget, refresh timing and
-      whether unused points carry over. Costs listed below are initial
-      working values, not a fully balanced economy.
-- [ ] Ensure both sides use cards: the enemy team should draw/play cards
-      too, creating surprises and occasional funny or chaotic moments.
-- [ ] Give enemy card use clear rules and readable feedback. Decide
-      whether enemy plays are shown as explicit intent before resolution
-      or revealed as they happen; preserve excitement without making
-      outcomes feel arbitrary.
-- [ ] Keep card ownership/shared availability, energy costs, targeting,
-      effects and resolution data-driven where practical.
-- [ ] Support unit-specific cards that can only be played by the relevant
-      class/unit, alongside general cards if added later. The current
-      prototype list is a shared deck/pool, not separate class decks.
-- [ ] Make card effects resolve consistently through a central combat
-      rules path rather than bespoke one-off UI logic.
+**Approved direction:** each side has its own faction-specific deck
+because cards should preserve player/enemy identity. Both sides use the
+same underlying card schema and rules engine, but maintain separate draw
+piles, hands and discard piles. Cards may have unit-eligibility
+restrictions. Do not revert to one shared deck or expose the enemy's hand,
+draw order or discard pile by default.
 
-### Initial card set — prototype values
+- [x] Implement separate player and enemy decks, hands, draw piles and
+      discard piles.
+- [x] Keep enemy card information hidden; reveal the card name in the
+      combat log only when the enemy plays it.
+- [x] Implement the deck/hand/discard lifecycle, including reshuffling a
+      side's discard pile when its draw pile is exhausted.
+- [x] Implement the prototype energy/hand rules: energy cap 3 per side
+      turn, no energy carryover, hand limit 5, draw up to 5 cards at turn
+      start, and unplayed cards remain in hand. Played cards are discarded.
+- [x] Deal opening hands before the first player turn.
+- [x] Keep card data and effects resolved through the central
+      `CardBattle` rules object; presentation is handled separately by the
+      battle view. Do not run the old `BattleSimulation` for card combat.
+- [x] Keep `CardBattle` authoritative for health and status effects.
+      Presentation plays animations and visual feedback after rules resolve.
+- [x] Keep the staged battle's presentation lock from accepting another
+      card while the current card's animation/effects are resolving.
+- [ ] Add future campaign intelligence/sabotage opportunities that may
+      reveal or interfere with enemy cards for a price. This is a later
+      campaign feature, not part of the prototype; do not add scouting,
+      enemy-card catalogue reveal or sabotage now.
 
-These are the user's initial working card designs for the sample
-encounter. Preserve the wording and intent; damage, costs, chances and
-durations are prototype values to test, not final balance.
+### Turn, targeting and resolution rules
 
-#### Archer
+- [x] One turn is one complete side turn: player side, then enemy side.
+      The player currently starts first.
+- [x] Refresh energy and draw at the start of the side's turn.
+- [x] Status durations are measured in the affected unit's own side turns.
+- [x] Resolve card damage from explicit printed card values rather than
+      deriving it automatically from unit attack/defence stats.
+- [x] Use seeded/deterministic random resolution where applicable so
+      probability mechanics can be tested reproducibly.
+- [x] Multi-target Daze checks use one roll for the entire card: all
+      targets are affected by the hit/miss outcome together.
+- [x] For Daze misses, spend the card's energy and discard it, but stop
+      resolution before damage, Poison, Bleeding, Hamstring or consumption
+      of a pending damage buff. A miss does not consume the damage buff.
+- [x] Cards targeting all enemies, all allies or the caster require a
+      second press to confirm. Single-target cards play when a valid enemy
+      is clicked. Slash has its dedicated two-target/one-target confirm
+      behaviour described above.
+- [ ] Continue reviewing enemy AI's card choice/target priorities through
+      manual play; do not reveal enemy hand information to make this easier.
 
-- [ ] **Shoot** — deal 10 damage; 8% chance to critically hit.
-- [ ] **Prodigal Shot** — guaranteed critical hit; deals 50% more damage
-      (15 damage at the current 10-damage baseline).
-- [ ] **Daze** — clips the enemy's head, reducing that enemy's chance to
-      hit by 50% on its next attack.
+### Implemented card set and current prototype values
 
-#### Knight
+These are working prototype values, not final balance. Mark only cards
+reported implemented; do not infer that a card is complete merely because
+it appears in the earlier design list.
 
-- [ ] **Strike** — melee attack for 12 damage; 5% critical-hit chance;
-      costs 2 points.
-- [ ] **Hamstring** — deal 5 damage and has a 50% chance to inflict
-      Hamstring, preventing a melee enemy from moving and therefore
-      preventing its next attack; costs 2 points.
-- [ ] **Slash** — wide strike that hits two targets for 10 damage each;
-      costs 3 points.
+#### Player / Solace
 
-#### General / Solace
-
-- [ ] **Flames of Solace** — remembering their burning kingdom gives
-      Solace soldiers a 20% chance to hit the enemy twice on each of
-      their next two attacks; costs 3 points.
+- [x] **Shoot** — Archer; 10 damage, cost 1 (temporary prototype value).
+- [ ] **Prodigal Shot** — guaranteed critical hit; +50% damage. It was not
+      drawn during the latest manual HUD smoke test; implementation and
+      behaviour still need explicit verification.
+- [x] **Daze** — Archer attack clip, no projectile and no damage; applies
+      Daze to one enemy. The affected unit's next damaging card has a 50%
+      chance to miss. Daze persists through skipped turns and non-damaging
+      cards, is consumed by the next damaging card whether it hits or
+      misses, and is cleared on death. A multi-target card makes one roll
+      for the whole card. Current cost is 0 because no cost was specified;
+      do not treat that as a final balance decision.
+- [x] **Strike** — Knight; 12 damage, cost 2.
+- [x] **Hamstring** — Knight; 5 damage, cost 2; melee targets only; 50%
+      chance to prevent the target from acting on its next side turn.
+      Damage always applies. A successful application is pending until
+      the target's next side turn, then prevents that unit from acting for
+      that turn. It does not skip the entire enemy side turn. Reapplication
+      does not extend it; death clears it. This replaces the earlier
+      flavour-only description about movement preventing an attack.
+- [x] **Slash** — Knight; two targets for 10 damage each, cost 3. The
+      rules suite covers one-target confirmation as well as two targets.
+- [ ] **Flames of Solace** — Solace soldiers have a 20% chance to hit the
+      enemy twice on each of their next two attacks; cost 3. Not manually
+      verified in the latest HUD session because it was not drawn.
 - [ ] **Defensive Posture** — Solace soldiers take 10% less damage for
-      the following five turns; costs 2 points.
+      five turns; cost 2. Not implemented yet. Scope of damage reduction
+      (direct card damage versus status damage too) remains to be clarified
+      before implementation.
 
-#### General / Goblin
+#### Enemy / Goblin
 
-- [ ] **Bloody Hands** — can only be triggered after a unit has been
-      damaged. Goblins deal 20% increased damage for the next two turns;
-      costs 3 points.
-- [ ] **Wicked Thoughts** — the lowest-health Goblin unit jumps behind a
-      nearby comrade to avoid taking a strike for two turns; costs 3
-      points. The prototype can represent the protection/target-redirection
-      effect numerically if a dedicated animation is unavailable.
+- [x] **Hack** — Hobgoblin; 8 damage, cost 1.
+- [ ] **Sand in the Eye** — Hobgoblin; blind selected enemy for one turn;
+      cost 2. Not implemented yet.
+- [x] **Mental Deficiency** — Hobgoblin; cost 2. Applies Bleeding to
+      himself for 3 damage per affected side turn for 3 turns, and gives
+      his next damaging card +50% damage. Bleeding and the damage buff are
+      independent; the buff persists through skipped turns and
+      non-damaging cards, is consumed on a successful damaging card, and
+      is not consumed if Daze causes a miss. Multi-target damage bonus
+      applies to all targets but is consumed once. Death clears the buff.
+      Current implementation uses the existing Sand Throw clip because
+      there is no scratch clip.
+- [x] **Fling** — Scumbucket; 9 damage, cost 2. The 5% Poison chance is
+      the intended design; verify the implementation details during the
+      next card-specific audit rather than assuming the chance is tested.
+- [x] **Bucket Violence** — Scumbucket; cost 3; each living enemy takes
+      5 damage and independently has a 30% Poison chance. Existing sludge
+      projectile visuals launch from the spin animation; projectiles are
+      presentation-only and carry zero damage because `CardBattle.play()`
+      applies card damage once. Dead enemies are not targeted. The attack
+      clip release event triggers one projectile per living enemy.
+- [ ] **Stir** — Scumbucket; 50% chance for attacks against him to miss
+      for one turn; cost 2. Not implemented yet.
+- [ ] **Bloody Hands** — Goblins deal 20% increased damage for two turns
+      after a unit has been damaged; cost 3. Not implemented yet.
+- [ ] **Wicked Thoughts** — lowest-health Goblin avoids a strike by
+      moving behind a nearby comrade for two turns; cost 3. Not implemented.
 
-#### Hobgoblin
+### Implemented status/effect rules
 
-- [ ] **Sand in the Eye** — throw sand into the selected enemy's eyes,
-      blinding them for one turn; costs 2 points.
-- [ ] **Hack** — melee attack for 8 damage with a 10% chance to inflict
-      Bleed. Energy cost and Bleed details remain to be specified.
-- [ ] **Mental Deficiency** — the Hobgoblin scratches himself in
-      frustration, causing 3 Bleed damage per turn for three turns, but
-      increases the damage of his next attack by 50%; costs 2 points.
+- [x] **Poison:** independent stacks; each stack deals 2 damage at the
+      start of the affected side's turn for 3 affected-side turns. New
+      applications append stacks rather than refreshing/replacing them.
+      Each stack has its own duration/tick. Death clears stacks. Poison-
+      immune units still take the card's direct damage but cannot receive
+      Poison.
+- [x] **Bleeding:** independent stacks; each deals 3 damage at the start
+      of the affected side's turn for 3 affected-side turns. Bleeding can
+      coexist with Poison; Poison immunity does not block Bleeding. Death
+      clears stacks.
+- [x] **Hamstring:** 50% application chance on the Knight card; damage
+      always applies; successful application skips the affected melee
+      unit's next side turn only.
+- [x] **Daze:** 50% miss chance on the affected unit's next damaging card,
+      with the persistence/consumption rules above.
+- [x] **Mental Deficiency damage buff:** +50% to the Hobgoblin's next
+      damaging card; one successful card consumes it, including a
+      multi-target card. A Daze miss does not consume it.
+- [ ] **Blind**, defensive damage reduction, and other planned statuses
+      remain unimplemented until their cards are added.
 
-#### Scumbucket
+### Presentation and animation approach
 
-- [ ] **Fling** — throw muck for 9 damage with a 5% chance to poison the
-      target; costs 2 points.
-- [ ] **Bucket Violence** — spin the bucket in a circle, launching one
-      existing sludge projectile at each enemy; each enemy takes 5
-      damage and has a 30% chance to be poisoned; costs 3 points.
-- [ ] **Stir** — stir the bucket and release noxious fumes, making the
-      Scumbucket harder to hit; reduces the chance to hit him by 50% for
-      one turn; costs 2 points.
+- [x] Reuse existing character animation assets rather than requiring
+      bespoke full animation suites for every card.
+- [x] Use temporary numerical/status feedback where a bespoke animation
+      does not exist.
+- [x] **Daze:** reuse Archer attack clip; no projectile; show violet
+      `Dazed` label above target.
+- [x] **Hamstring:** show gold `Hamstrung` label and combat-log/turn
+      feedback.
+- [x] **Mental Deficiency:** show red `Bleed` and blue `Empowered` labels.
+- [x] **Poison/Bleeding:** show green Poison indicators and red Bleed
+      labels/damage feedback. Multiple independent stacks are represented
+      by multiple indicators/labels as appropriate.
+- [x] **Bucket Violence:** use Scumbucket's existing spin and one existing
+      sludge projectile per living enemy. Use the existing projectile arc,
+      spin, sprite sheet and settle presentation. Resolve each hit/death
+      visual on arrival while keeping gameplay damage authoritative in
+      `CardBattle` and preventing duplicate damage.
+- [x] Make multi-target effects visibly resolve against affected enemies.
+- [ ] Add bespoke animation/audio/VFX polish only where playtesting shows
+      that current reused assets and feedback are insufficient.
 
-### Signature spectacle and animation approach
+### Combat HUD and UX follow-ups
 
-- [ ] Make card plays feel impactful through character animation,
-      projectile motion, hit reactions, status feedback, sound and
-      battlefield lighting/effects.
-- [ ] Reuse existing character animation assets rather than generating
-      new full animation suites as a prerequisite.
-- [ ] **Scumbucket — Bucket Violence:** use his existing spinning
-      animation as the centrepiece. During the looping spin, launch one
-      existing sludge projectile at each enemy. Reuse the current
-      projectile asset/logic; do not create a new projectile solely for
-      this card.
-- [ ] For cards that require animations not yet available (for example,
-      head-clipping, sand throwing, self-scratching or defensive poses),
-      first implement their gameplay numbers/effects with the closest
-      available animation or a simple placeholder. Add bespoke animation
-      polish after the battle loop is playable.
-- [ ] Make multi-target effects visibly resolve against each affected
-      enemy so the player can follow what happened.
-- [ ] Add satisfying impact, poison, bleed, buff and defensive feedback.
-      Exact VFX/audio assets and timings remain open.
+- [x] Display turn, `Energy N / N`, both sides' health, combat log and
+      player's hand.
+- [x] Show card name, energy cost, faction, printed damage, short
+      description and reason a card cannot currently be played.
+- [x] Disable unavailable cards; highlight selected card in gold.
+- [x] Support Escape, right-click and Cancel to clear selection.
+- [x] Mark valid targets and provide the Slash confirmation interaction.
+- [ ] Recheck combat-log/history band spacing after its latest offset
+      change in the maximized window; latest report says this was not
+      visually rechecked.
+- [ ] Inspect a screenshot/in-game capture for overall layout, card
+      dimensions, battlefield visibility, contrast and visual hierarchy.
+- [ ] Review status-label placement in crowded situations. Dazed, Bleed
+      and Empowered were readable together in the reported test, but more
+      combinations and overlapping labels still need inspection.
+- [ ] Consider improving confirmation cues for cards requiring a second
+      press, so the required next action is obvious without adding clutter.
+- [ ] Verify Victory/Defeat presentation, restart and return-to-menu flow.
 
-### Rules that still need decisions
+### Test and verification checkpoint
 
-- [ ] Confirm turn order and whether the player and enemy each complete
-      a full side turn, or whether units alternate within a round.
-- [ ] Define the shared point/energy pool, starting amount, refresh,
-      per-card costs and whether any cards are free.
-- [ ] Define draw count, hand size, reshuffle, discard and card retention.
-- [ ] Define how enemy AI chooses cards, targets and timing, including
-      when it should use defensive or status cards.
-- [ ] Define critical-hit calculation and whether critical chance stacks
-      with guaranteed critical effects.
-- [ ] Define Bleed and Poison damage, duration, tick timing, stacking,
-      cleansing and whether effects trigger at the start or end of a turn.
-- [ ] Define the exact meaning of “next attack” for Daze and whether the
-      accuracy penalty is consumed by an attempted attack or a successful
-      hit.
-- [ ] Define how Hamstring prevents the next attack and when it expires.
-- [ ] Define whether “turns” on buffs/debuffs count the affected unit's
-      turns, the owning side's turns or complete rounds.
-- [ ] Define target selection and legal targets for Slash, Bucket Violence
-      and Wicked Thoughts.
-- [ ] Define how target redirection/protection works when a comrade is
-      unavailable or already protected.
-- [ ] Define enemy intent visibility and the balance between readable
-      tactical information and surprise.
-- [ ] Add card descriptions/tooltips that clearly communicate cost,
-      target, duration, chance and effect.
+- [x] Card-battle suite: **290 checks, 0 failed** (latest Cursor report).
+- [x] Full regression suite: **1,999 checks, 0 failed** (latest Cursor report).
+- [ ] Manually verify Prodigal Shot and Flames of Solace when drawn; they
+      were not present in the latest test hand.
+- [ ] Manually play through a complete battle to Victory and a separate
+      battle to Defeat; neither terminal state was reached in the latest
+      smoke test.
+- [ ] Continue to note the existing full-suite warning about missing
+      `blood_pool.png` as unrelated unless investigation shows otherwise.
 
 ### Survival journey and campaign direction
 
@@ -1438,28 +1519,27 @@ durations are prototype values to test, not final balance.
       true motives mysterious initially.
 - [ ] Preserve the mysterious goddess/benefactor and forgotten-memory
       concepts as working narrative directions, not finalized canon.
-- [ ] Keep the first milestone focused on one excellent sample battle;
-      campaign maps, event chains, relics and progression can follow once
-      combat is enjoyable.
+- [ ] Keep the first milestone focused on validating and refining one
+      excellent sample battle before expanding campaign systems.
 
 ### Prototype scope and implementation sequence
 
-1. [ ] Inspect the current Godot architecture and report reusable,
-       adaptable, conflicting and replaceable systems. Investigation only;
-       make no file changes.
-2. [ ] Write a short combat rules specification covering turns, shared
-       energy, deck lifecycle, targeting and status timing.
-3. [ ] Implement the smallest playable card/deck/energy/targeting loop
-       with placeholder presentation.
-4. [ ] Build the 3v3 encounter: two Archers and a Knight versus two
-       Hobgoblins and a Scumbucket.
-5. [ ] Add enemy card draws and plays, simple enemy decision-making and
-       clear combat feedback.
-6. [ ] Integrate existing animations and the Scumbucket spinning
-       multi-projectile spectacle.
-7. [ ] Playtest, tune costs/damage/statuses and refine pacing/readability.
-8. [ ] Only then expand the card pool, character roster and survival
-       campaign systems.
+1. [x] Inspect the current Godot architecture and report reusable,
+       adaptable, conflicting and replaceable systems. Investigation was
+       completed before implementation; preserve its findings as historical
+       context rather than repeating broad scans.
+2. [x] Write/settle the initial combat rules: side turns, energy, separate
+       faction decks, hand/discard lifecycle, targeting and status timing.
+3. [x] Implement the card/deck/energy/targeting/rules framework.
+4. [x] Build the staged 3v3 encounter and connect it to the main menu.
+5. [x] Add enemy card draws/plays, initial enemy decision-making and
+       hidden enemy-card information.
+6. [x] Integrate the initial card presentation, including Scumbucket's
+       spinning multi-projectile Bucket Violence.
+7. [ ] Playtest and refine card balance, readability, terminal states
+       and battle pacing. This is the current milestone.
+8. [ ] Expand the card pool, characters, encounters and VFX only where
+       playtesting demonstrates a need.
 
 ### Earlier tactical-grid exploration (superseded for the immediate prototype)
 
@@ -1886,32 +1966,32 @@ The Reliquary should feel tactile, ancient and mysterious.
 ## 10. Recommended implementation order
 
 This is the current suggested sequence for the card-driven survival
-combat direction. Keep each milestone small and validate the battle loop
-before expanding campaign or content scope.
+combat direction. The core 3v3 card battle and usable HUD now exist;
+prioritise verification and playtesting before adding more content.
 
-1. [ ] **Architecture investigation** — inspect the existing Godot
-       project and identify reusable, adaptable, conflicting and
-       replaceable systems. No file changes.
-2. [ ] **Combat rules specification** — settle side/turn order, shared
-       energy, shuffled deck lifecycle, card targeting and status timing.
-3. [ ] **Minimal card-combat framework** — implement deck, hand, energy,
-       card play, targeting, effects and turn resolution with placeholders.
-4. [ ] **Sample 3v3 encounter** — two Archers and a Knight versus two
-       Hobgoblins and a Scumbucket, staged on the atmospheric 2D battlefield.
-5. [ ] **Enemy card play and AI** — enemies draw and play from the shared
-       card pool, making readable but sometimes surprising decisions.
-6. [ ] **Spectacle and animation integration** — reuse existing character
-       animations/projectiles; implement Scumbucket's spinning
-       multi-projectile Bucket Violence.
-7. [ ] **Playtest and refine** — tune energy, cards, status effects,
-       targeting, readability and battle pacing.
-8. [ ] **Expand content** — add cards, characters, encounters and VFX only
+1. [x] **Architecture and rules foundation** — investigate reusable
+       systems and settle the initial side-turn, energy, separate-deck,
+       targeting and status rules.
+2. [x] **Core card-combat framework** — implement deck lifecycle, hand,
+       energy, card play, targeting, effects, enemy card play and turn
+       resolution.
+3. [x] **Sample 3v3 encounter** — two Archers and a Knight versus two
+       Hobgoblins and a Scumbucket, launched from the main menu.
+4. [x] **Initial presentation integration** — reuse character clips,
+       projectile assets and Bucket Violence spectacle; add the combat HUD.
+5. [ ] **HUD and battle-flow verification** — inspect layout in-game,
+       verify log spacing and card confirmation cues, and complete both
+       Victory and Defeat flows including restart/return.
+6. [ ] **Full manual playtesting and balance** — verify cards not yet
+       manually seen, test varied draws and enemy decisions, assess status
+       readability and pacing, then tune values.
+7. [ ] **Expand content** — add cards, characters, encounters and VFX only
        where playtesting demonstrates a need.
-9. [ ] **Survival campaign foundation** — connect battles to map travel,
+8. [ ] **Survival campaign foundation** — connect battles to map travel,
        bargains, attrition, persistent characters and replenishment.
-10. [ ] **Veteran progression and wider narrative** — add individual
-        progression, personal quests, relics and deeper story systems as
-        justified by the campaign.
+9. [ ] **Veteran progression and wider narrative** — add individual
+       progression, personal quests, relics and deeper story systems as
+       justified by the campaign.
 
 The previous real-time formation, navigation, obstacle, weather and
 large-battlefield workstreams remain historical records and potential
@@ -1946,25 +2026,22 @@ movement concept is not required for the immediate card-battle prototype.
 
 ## Current next action
 
-**Current focus: prepare the first card-driven 3v3 survival battle.**
+**Current focus: inspect and refine the playable card-battle screen, then
+finish the complete battle lifecycle.**
 
-The immediate prototype is a compact 2D encounter on the existing
-three-quarter-view battlefield presentation: two Archers and a Knight
-against two Hobgoblins and a Scumbucket. Combat is turn-based and driven
-by a shuffled shared card pool. Both player and enemy sides play cards.
-For this first sample, all listed cards can be available in the pool so
-we can test the loop before building a larger collection.
+The first 3v3 encounter, separate faction decks, card rules, enemy card
+play, status effects and a usable HUD are implemented. The latest report
+shows 290 card-battle checks and 1,999 full-regression checks passing.
 
-Use existing character sprites, animations, projectiles and VFX wherever
-possible. Prioritise a functional battle loop and clear numerical/status
-feedback over creating missing animations. The Scumbucket's Bucket
-Violence should reuse his existing spinning animation and launch one
-existing sludge projectile at each enemy during the spin.
+Next, review an actual maximized-window screenshot before changing the
+layout. Check the revised combat-log spacing, card sizing and readability,
+battlefield visibility, status-label overlap and the confirmation cues for
+multi-target/self/side-target cards. Then implement or verify Victory and
+Defeat screens, restart and return-to-menu behaviour, and manually reach
+both terminal outcomes. Also manually verify Prodigal Shot and Flames of
+Solace when they appear in a hand. Do not broaden the card pool until this
+playtest pass identifies what is missing.
 
-**Immediate task: investigation only.** Ask Cursor to inspect the current
-Godot architecture and report which systems can be reused, adapted,
-isolated or replaced for this card-driven battle. Include the existing
-battle presentation, unit data/animations, projectile/effect systems,
-input/UI, combat resolution, turn/state management and tests. Do not
-modify files during this investigation.
+**Repository guardrail:** all new card-battle work belongs in the new
+card-battle repository. Do not modify the preserved old real-time project.
 

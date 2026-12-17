@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://d2oiu1vdxktwv"]
+
+[ext_resource type="Script" path="res://scripts/art/village_terrain_test.gd" id="1_script"]
+
+[node name="VillageTerrainTest" type="Node2D" unique_id=389995442]
+script = ExtResource("1_script")

@@ -5,7 +5,7 @@ extends Node2D
 
 
 const PLAY_GAP := 0.65
-const PICK_RADIUS := 56.0
+const PICK_RADIUS := 96.0
 
 var projection := BattlefieldProjection.new()
 var _environment: BattlefieldEnvironment
@@ -17,8 +17,15 @@ var _hand_box: HBoxContainer
 var _energy_label: Label
 var _turn_label: Label
 var _log_label: Label
+var _history_label: Label
+var _prompt_label: Label
+var _roster_label: Label
 var _end_button: Button
+var _cancel_button: Button
 var _result_label: Label
+var _history: PackedStringArray = PackedStringArray()
+var _last_logged := ""
+var _hovered_id := -1
 var _flight_shots: Node2D
 var _visual_shots: Array[Projectile] = []
 var _selected_instance := -1
@@ -69,6 +76,7 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	_capture_log()
 	if _flight_shots == null:
 		return
 	for shot in _visual_shots:
@@ -88,12 +96,24 @@ func _draw() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _busy or _battle == null or _battle.result != CardBattle.Result.ONGOING:
+	if _battle == null or _battle.result != CardBattle.Result.ONGOING:
 		return
-	if _battle.acting != BattleUnit.Team.FRIENDLY or _selected_instance < 0:
+	if event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_ESCAPE:
+		_cancel_selection()
+		return
+	if event is InputEventMouseMotion:
+		_track_hover()
+		return
+	if _busy or _battle.acting != BattleUnit.Team.FRIENDLY or _selected_instance < 0:
 		return
 	var mouse := event as InputEventMouseButton
-	if mouse == null or not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
+	if mouse == null or not mouse.pressed:
+		return
+	if mouse.button_index == MOUSE_BUTTON_RIGHT:
+		_cancel_selection()
+		get_viewport().set_input_as_handled()
+		return
+	if mouse.button_index != MOUSE_BUTTON_LEFT:
 		return
 	var unit := _unit_at(get_global_mouse_position())
 	if unit == null:
@@ -104,6 +124,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _selected_actor < 0:
 		if unit.team == BattleUnit.Team.FRIENDLY and _actor_allowed(card, unit):
 			_selected_actor = unit.id
+			_set_prompt(_prompt_text())
 			if card.data.pattern == CardData.Pattern.ALL_ALLIES:
 				get_viewport().set_input_as_handled()
 				var posture_actor := _selected_actor
@@ -128,6 +149,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var flames_outcome: Dictionary = _battle.play(flames_card, flames_actor, unit.id)
 		if flames_outcome.get("ok", false) == false and str(flames_outcome.get("reason", "")) == "target":
 			_log_label.text = "%s is not a valid target." % unit.data.display_name
+			_set_prompt(_log_label.text)
 		_refresh()
 		return
 	if unit.team != BattleUnit.Team.ENEMY or not unit.alive:
@@ -140,6 +162,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	var outcome: Dictionary = _battle.play(instance_id, actor_id, unit.id)
 	if outcome.get("ok", false) == false and str(outcome.get("reason", "")) == "target":
 		_log_label.text = "%s is not a valid target." % unit.data.display_name
+		_set_prompt(_log_label.text)
 	_refresh()
 
 
@@ -156,41 +179,110 @@ func _build_hud() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
-	var top := Label.new()
-	top.name = "TurnLabel"
-	top.position = Vector2(24, 16)
-	top.add_theme_font_size_override("font_size", 22)
-	top.add_theme_color_override("font_color", Color(0.95, 0.9, 0.78))
+	var top := PanelContainer.new()
+	top.name = "TopBar"
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 12.0
+	top.offset_top = 8.0
+	top.offset_right = -12.0
+	top.offset_bottom = 96.0
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top.add_theme_stylebox_override("panel", _panel_style(Color(0.07, 0.06, 0.05, 0.88)))
 	root.add_child(top)
-	_turn_label = top
+	var turn := Label.new()
+	turn.name = "TurnLabel"
+	turn.position = Vector2(24, 16)
+	turn.add_theme_font_size_override("font_size", 22)
+	turn.add_theme_color_override("font_color", Color(0.95, 0.9, 0.78))
+	root.add_child(turn)
+	_turn_label = turn
 	var energy := Label.new()
 	energy.name = "EnergyLabel"
-	energy.position = Vector2(24, 48)
+	energy.position = Vector2(280, 20)
 	energy.add_theme_font_size_override("font_size", 18)
 	energy.add_theme_color_override("font_color", Color(0.95, 0.76, 0.2))
 	root.add_child(energy)
 	_energy_label = energy
-	var log := Label.new()
-	log.name = "LogLabel"
-	log.position = Vector2(24, 80)
-	log.custom_minimum_size = Vector2(900, 28)
-	log.add_theme_font_size_override("font_size", 16)
-	log.add_theme_color_override("font_color", Color(0.9, 0.88, 0.8))
-	root.add_child(log)
-	_log_label = log
+	var roster := Label.new()
+	roster.name = "RosterLabel"
+	roster.position = Vector2(24, 50)
+	roster.custom_minimum_size = Vector2(980, 40)
+	roster.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	roster.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	roster.add_theme_font_size_override("font_size", 14)
+	roster.add_theme_color_override("font_color", Color(0.82, 0.78, 0.7))
+	root.add_child(roster)
+	_roster_label = roster
 	var menu := Button.new()
 	menu.name = "MenuButton"
 	menu.text = "Main Menu"
-	menu.position = Vector2(1100, 16)
+	menu.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	menu.offset_left = -148.0
+	menu.offset_top = 16.0
+	menu.offset_right = -24.0
+	menu.offset_bottom = 48.0
 	menu.pressed.connect(func() -> void: get_node("/root/GameManager").return_to_main_menu())
 	root.add_child(menu)
+	var log_panel := PanelContainer.new()
+	log_panel.name = "LogPanel"
+	log_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	log_panel.offset_left = 16.0
+	log_panel.offset_top = -330.0
+	log_panel.offset_right = -16.0
+	log_panel.offset_bottom = -204.0
+	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.06, 0.05, 0.05, 0.78)))
+	root.add_child(log_panel)
+	var history := Label.new()
+	history.name = "HistoryLabel"
+	history.custom_minimum_size = Vector2(1100, 64)
+	history.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	history.clip_text = true
+	history.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	history.add_theme_font_size_override("font_size", 14)
+	history.add_theme_color_override("font_color", Color(0.62, 0.58, 0.5))
+	history.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	history.offset_left = 28.0
+	history.offset_top = -318.0
+	history.offset_right = 1200.0
+	history.offset_bottom = -254.0
+	root.add_child(history)
+	_history_label = history
+	var log := Label.new()
+	log.name = "LogLabel"
+	log.custom_minimum_size = Vector2(1100, 28)
+	log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	log.clip_text = true
+	log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	log.add_theme_font_size_override("font_size", 16)
+	log.add_theme_color_override("font_color", Color(0.93, 0.9, 0.8))
+	log.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	log.offset_left = 28.0
+	log.offset_top = -250.0
+	log.offset_right = 1200.0
+	log.offset_bottom = -210.0
+	root.add_child(log)
+	_log_label = log
+	var prompt := Label.new()
+	prompt.name = "PromptLabel"
+	prompt.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	prompt.offset_left = 24.0
+	prompt.offset_top = -364.0
+	prompt.offset_right = -24.0
+	prompt.offset_bottom = -336.0
+	prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prompt.add_theme_font_size_override("font_size", 16)
+	prompt.add_theme_color_override("font_color", Color(0.95, 0.86, 0.55))
+	root.add_child(prompt)
+	_prompt_label = prompt
 	var bar := PanelContainer.new()
 	bar.name = "HandBar"
 	bar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bar.offset_top = -132.0
+	bar.offset_top = -196.0
 	bar.offset_bottom = -8.0
 	bar.offset_left = 16.0
 	bar.offset_right = -16.0
+	bar.add_theme_stylebox_override("panel", _panel_style(Color(0.08, 0.07, 0.06, 0.94)))
 	root.add_child(bar)
 	var row := HBoxContainer.new()
 	row.name = "HandRow"
@@ -201,19 +293,27 @@ func _build_hud() -> void:
 	_hand_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_hand_box.add_theme_constant_override("separation", 8)
 	row.add_child(_hand_box)
+	_cancel_button = Button.new()
+	_cancel_button.name = "CancelButton"
+	_cancel_button.text = "Cancel"
+	_cancel_button.custom_minimum_size = Vector2(96, 72)
+	_cancel_button.pressed.connect(_cancel_selection)
+	row.add_child(_cancel_button)
 	_end_button = Button.new()
 	_end_button.name = "EndTurnButton"
 	_end_button.text = "End Turn"
-	_end_button.custom_minimum_size = Vector2(120, 64)
+	_end_button.custom_minimum_size = Vector2(120, 72)
 	_end_button.pressed.connect(_on_end_turn)
 	row.add_child(_end_button)
 	_result_label = Label.new()
 	_result_label.name = "ResultLabel"
 	_result_label.set_anchors_preset(Control.PRESET_CENTER)
+	_result_label.offset_top = -80.0
+	_result_label.offset_bottom = 20.0
 	_result_label.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_result_label.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_result_label.add_theme_font_size_override("font_size", 48)
+	_result_label.add_theme_font_size_override("font_size", 56)
 	_result_label.hide()
 	root.add_child(_result_label)
 
@@ -248,43 +348,36 @@ func _run_enemy_turn() -> void:
 
 
 func _on_card_pressed(instance_id: int) -> void:
-	if _busy or _battle.acting != BattleUnit.Team.FRIENDLY or _battle.result != CardBattle.Result.ONGOING:
+	if _battle.result != CardBattle.Result.ONGOING:
 		return
 	var card := _card_in_hand(instance_id)
-	if card == null or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost:
+	if card == null:
+		return
+	var blocked := _block_reason(card)
+	if blocked != "":
+		_set_prompt(blocked)
 		return
 	var actors := _battle.eligible_actors(card)
-	if actors.is_empty():
-		return
-	if card.data.pattern == CardData.Pattern.PAIR and _selected_instance == instance_id and not _pair_targets.is_empty():
-		_confirm_pair()
-		return
-	if card.data.pattern == CardData.Pattern.ALL_ENEMIES and actors.size() == 1:
-		_selected_instance = -1
-		_selected_actor = -1
-		_battle.play(instance_id, actors[0].id, -1)
-		_refresh()
-		return
-	if card.data.pattern == CardData.Pattern.ALL_ALLIES and actors.size() == 1:
-		_selected_instance = -1
-		_selected_actor = -1
-		_battle.play(instance_id, actors[0].id, actors[0].id)
-		_refresh()
+	if _selected_instance == instance_id:
+		if card.data.pattern == CardData.Pattern.PAIR and not _pair_targets.is_empty():
+			_confirm_pair()
+			return
+		if _selected_actor >= 0 and (card.data.pattern == CardData.Pattern.ALL_ENEMIES or card.data.pattern == CardData.Pattern.ALL_ALLIES or card.data.pattern == CardData.Pattern.SELF):
+			_commit_ready_card(card)
+			return
+		_cancel_selection()
 		return
 	_selected_instance = instance_id
 	_selected_actor = actors[0].id if actors.size() == 1 else -1
 	_pair_targets.clear()
-	if card.data.pattern == CardData.Pattern.PAIR:
-		_log_label.text = "Choose one or two enemies, then press Slash. A second enemy swings at once."
-	_refresh_marks()
-	_refresh_hand()
+	_refresh()
 
 
 func _choose_pair_target(unit: BattleUnit) -> void:
 	if unit == null or not unit.alive or unit.team != BattleUnit.Team.ENEMY:
 		return
 	if _pair_targets.has(unit.id):
-		_log_label.text = "%s is already chosen." % unit.data.display_name
+		_set_prompt("%s is already chosen." % unit.data.display_name)
 		return
 	if _pair_targets.size() >= 2:
 		return
@@ -292,7 +385,7 @@ func _choose_pair_target(unit: BattleUnit) -> void:
 	if _pair_targets.size() >= 2:
 		_confirm_pair()
 		return
-	_log_label.text = "%s is marked. Choose another enemy, or press Slash to swing." % unit.data.display_name
+	_set_prompt("%s is marked. Choose another enemy, or press Slash to swing." % unit.data.display_name)
 	_refresh_marks()
 
 
@@ -311,6 +404,7 @@ func _confirm_pair() -> void:
 	var outcome: Dictionary = _battle.play(instance_id, actor_id, first, second)
 	if outcome.get("ok", false) == false and str(outcome.get("reason", "")) == "target":
 		_log_label.text = "Those are not valid targets."
+		_set_prompt(_log_label.text)
 	_refresh()
 
 
@@ -485,11 +579,12 @@ func _refresh() -> void:
 		_turn_label.text = "Victory"
 	elif _battle.result == CardBattle.Result.DEFEAT:
 		_turn_label.text = "Defeat"
-	if player_turn:
-		_energy_label.text = "Energy %d / %d" % [_battle.energy(BattleUnit.Team.FRIENDLY), CardBattle.ENERGY_CAP]
-	else:
-		_energy_label.text = ""
+	_energy_label.text = "Energy %d / %d" % [_battle.energy(BattleUnit.Team.FRIENDLY), CardBattle.ENERGY_CAP]
 	_end_button.disabled = _busy or not player_turn
+	_cancel_button.visible = _selected_instance >= 0
+	_cancel_button.disabled = _busy
+	_roster_label.text = _roster_text()
+	_set_prompt(_prompt_text())
 	_refresh_hand()
 	_refresh_marks()
 	_sync_hamstring_marks()
@@ -506,17 +601,34 @@ func _refresh() -> void:
 
 
 func _refresh_hand() -> void:
-	for child in _hand_box.get_children():
+	# The pressed button is still emitting, so it cannot be freed immediately.
+	var retiring := _hand_box.get_children()
+	for child in retiring:
 		_hand_box.remove_child(child)
-		child.free()
+		child.queue_free()
 	var player_turn := _battle.acting == BattleUnit.Team.FRIENDLY and _battle.result == CardBattle.Result.ONGOING and not _busy
 	for card in _battle.player_hand():
 		var button := Button.new()
+		button.clip_contents = true
 		button.text = "%s\n%d" % [card.data.display_name, card.data.cost]
-		button.custom_minimum_size = Vector2(110, 88)
-		button.disabled = not player_turn or _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost or not _battle.can_play(card)
-		if card.instance_id == _selected_instance:
-			button.modulate = Color(1.0, 0.9, 0.55)
+		button.custom_minimum_size = Vector2(168, 148)
+		var reason := _block_reason(card)
+		var available := player_turn and reason == ""
+		button.disabled = not available
+		var selected := card.instance_id == _selected_instance
+		_style_card(button, selected, available)
+		var detail := RichTextLabel.new()
+		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		detail.position = Vector2(8, 6)
+		detail.size = Vector2(152, 136)
+		detail.custom_minimum_size = Vector2(152, 136)
+		detail.bbcode_enabled = true
+		detail.scroll_active = false
+		detail.fit_content = false
+		detail.add_theme_font_size_override("normal_font_size", 13)
+		detail.add_theme_color_override("default_color", Color(0.9, 0.86, 0.76) if available else Color(0.62, 0.58, 0.5))
+		detail.text = _card_detail(card, _short_reason(card))
+		button.add_child(detail)
 		button.pressed.connect(_on_card_pressed.bind(card.instance_id))
 		_hand_box.add_child(button)
 
@@ -528,15 +640,216 @@ func _refresh_marks() -> void:
 		if view == null:
 			continue
 		var actor := card != null and _actor_allowed(card, unit) and (_selected_actor < 0 or unit.id == _selected_actor)
-		var target := false
-		if card != null and card.data.grants_flames:
-			target = _selected_actor >= 0 and _solace_target(card, unit)
-		elif card != null and card.data.pattern != CardData.Pattern.ALL_ALLIES and _selected_actor >= 0 and unit.team == BattleUnit.Team.ENEMY and unit.alive:
-			target = true
-		if target and card.data.melee_only and unit.data != null and unit.data.combat_role == &"ranged":
-			target = false
+		var target := _target_mark(card, unit)
 		view.set_soldier_selected(actor)
 		view.set_command_target(target)
+		view.set_defend_highlight((target and unit.id == _hovered_id) or _pair_targets.has(unit.id))
+
+
+func _commit_ready_card(card: CardInstance) -> void:
+	var actor_id := _selected_actor
+	var instance_id := _selected_instance
+	_selected_instance = -1
+	_selected_actor = -1
+	_pair_targets.clear()
+	var target_id := actor_id
+	if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
+		target_id = -1
+	_battle.play(instance_id, actor_id, target_id)
+	_refresh()
+
+
+func _cancel_selection() -> void:
+	if _selected_instance < 0 and _pair_targets.is_empty():
+		return
+	_selected_instance = -1
+	_selected_actor = -1
+	_pair_targets.clear()
+	if _battle != null and _battle.result == CardBattle.Result.ONGOING:
+		_refresh()
+
+
+func _block_reason(card: CardInstance) -> String:
+	if card == null or card.data == null:
+		return "That card is gone."
+	if _busy:
+		return "Resolving the last card."
+	if _battle.acting != BattleUnit.Team.FRIENDLY or _battle.result != CardBattle.Result.ONGOING:
+		return "Wait for your turn."
+	if _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost:
+		return "Not enough energy. %s costs %d." % [card.data.display_name, card.data.cost]
+	if card.data.grants_bloody_hands and not _battle.bloody_hands_ready():
+		return "Bloody Hands needs every living Goblin to be wounded."
+	if not _battle.can_play(card):
+		return "No one can play %s." % card.data.display_name
+	return ""
+
+
+func _short_reason(card: CardInstance) -> String:
+	if _block_reason(card) == "":
+		return ""
+	if _busy:
+		return "Resolving."
+	if _battle.acting != BattleUnit.Team.FRIENDLY or _battle.result != CardBattle.Result.ONGOING:
+		return "Enemy turn."
+	if card != null and card.data != null and _battle.energy(BattleUnit.Team.FRIENDLY) < card.data.cost:
+		return "Needs %d energy." % card.data.cost
+	if card != null and card.data != null and card.data.grants_bloody_hands and not _battle.bloody_hands_ready():
+		return "Needs wounded Goblins."
+	return "No valid unit."
+
+
+func _prompt_text() -> String:
+	if _battle.result == CardBattle.Result.VICTORY:
+		return "Victory."
+	if _battle.result == CardBattle.Result.DEFEAT:
+		return "Defeat."
+	if _battle.acting != BattleUnit.Team.FRIENDLY:
+		return "The Goblins are acting."
+	if _busy:
+		return "Resolving..."
+	var card := _selected_card()
+	if card == null:
+		return "Select a card. Cancel, right-click, or Escape clears a selection."
+	var card_name := card.data.display_name
+	if _selected_actor < 0:
+		return "Choose who plays %s." % card_name
+	if card.data.pattern == CardData.Pattern.PAIR:
+		if _pair_targets.is_empty():
+			return "Choose one or two enemies. Press Slash again to swing with one."
+		var marked := _battle.get_unit(_pair_targets[0])
+		var marked_name := marked.data.display_name if marked != null and marked.data != null else "Enemy"
+		return "%s is marked. Choose another enemy, or press Slash to swing." % marked_name
+	if card.data.pattern == CardData.Pattern.ALL_ENEMIES:
+		return "Press %s again to hit every enemy." % card_name
+	if card.data.pattern == CardData.Pattern.ALL_ALLIES or card.data.pattern == CardData.Pattern.SELF:
+		return "Press %s again to play it." % card_name
+	if card.data.grants_flames:
+		return "Choose a Solace ally for %s." % card_name
+	if card.data.grants_wicked_thoughts:
+		return "Choose a Goblin ally for %s." % card_name
+	return "Choose an enemy for %s." % card_name
+
+
+func _set_prompt(text: String) -> void:
+	if _prompt_label != null:
+		_prompt_label.text = text
+
+
+func _target_mark(card: CardInstance, unit: BattleUnit) -> bool:
+	if card == null or unit == null or _selected_actor < 0 or not unit.alive:
+		return false
+	if card.data.grants_flames:
+		return _solace_target(card, unit)
+	if card.data.grants_wicked_thoughts:
+		return unit.team == BattleUnit.Team.FRIENDLY and unit.data != null and unit.data.family_id == &"goblin_infantry"
+	if card.data.pattern == CardData.Pattern.ALL_ALLIES or card.data.pattern == CardData.Pattern.SELF:
+		return false
+	if unit.team != BattleUnit.Team.ENEMY:
+		return false
+	if card.data.melee_only and unit.data != null and unit.data.combat_role == &"ranged":
+		return false
+	return true
+
+
+func _card_detail(card: CardInstance, reason: String) -> String:
+	var detail := "[font_size=15][b]%s[/b][/font_size]  [font_size=16][color=#f2c233]%d[/color][/font_size]" % [card.data.display_name, card.data.cost]
+	detail += "\n[color=#8eb4d6]Solace[/color]"
+	if card.data.damage > 0:
+		detail += "  ·  Damage %d" % card.data.damage
+	else:
+		detail += "  ·  No damage"
+	var description := card.data.description
+	if description.length() > 78:
+		description = description.substr(0, 75) + "..."
+	if description != "":
+		detail += "\n" + description
+	if reason != "":
+		detail += "\n[color=#e0b060]%s[/color]" % reason
+	return detail
+
+
+func _style_card(button: Button, selected: bool, available: bool) -> void:
+	var box := StyleBoxFlat.new()
+	box.set_corner_radius_all(4)
+	box.set_content_margin_all(6)
+	box.border_width_left = 4
+	box.border_width_top = 1
+	box.border_width_right = 1
+	box.border_width_bottom = 1
+	if selected:
+		box.bg_color = Color(0.3, 0.23, 0.12)
+		box.border_color = Color(0.95, 0.76, 0.28)
+	elif available:
+		box.bg_color = Color(0.15, 0.13, 0.11)
+		box.border_color = Color(0.42, 0.6, 0.78)
+	else:
+		box.bg_color = Color(0.1, 0.1, 0.1)
+		box.border_color = Color(0.28, 0.26, 0.24)
+	button.add_theme_stylebox_override("normal", box)
+	button.add_theme_stylebox_override("hover", box)
+	button.add_theme_stylebox_override("pressed", box)
+	button.add_theme_stylebox_override("disabled", box)
+	var hidden := Color(1, 1, 1, 0)
+	button.add_theme_color_override("font_color", hidden)
+	button.add_theme_color_override("font_hover_color", hidden)
+	button.add_theme_color_override("font_pressed_color", hidden)
+	button.add_theme_color_override("font_disabled_color", hidden)
+	button.add_theme_color_override("font_focus_color", hidden)
+
+
+func _panel_style(tint: Color) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = tint
+	box.border_color = Color(0.42, 0.34, 0.22, 0.9)
+	box.set_border_width_all(1)
+	box.set_corner_radius_all(4)
+	return box
+
+
+func _roster_text() -> String:
+	return "Solace  %s    Goblins  %s" % [_side_health(BattleUnit.Team.FRIENDLY), _side_health(BattleUnit.Team.ENEMY)]
+
+
+func _side_health(side: BattleUnit.Team) -> String:
+	var parts: PackedStringArray = []
+	var total := 0
+	var maximum := 0
+	for unit in _battle.units:
+		if unit.team != side or unit.data == null:
+			continue
+		total += unit.health
+		maximum += unit.max_health
+		parts.append("%s %d/%d" % [unit.data.display_name, unit.health, unit.max_health])
+	return "%d/%d (%s)" % [total, maximum, ", ".join(parts)]
+
+
+func _capture_log() -> void:
+	if _log_label == null or _history_label == null:
+		return
+	var line := _log_label.text
+	if line == "" or line == _last_logged:
+		return
+	_last_logged = line
+	_history.append(line)
+	while _history.size() > 4:
+		_history.remove_at(0)
+	if _history.size() <= 1:
+		_history_label.text = ""
+		return
+	var older := PackedStringArray()
+	for index in _history.size() - 1:
+		older.append(_history[index])
+	_history_label.text = "\n".join(older)
+
+
+func _track_hover() -> void:
+	var unit := _unit_at(get_global_mouse_position())
+	var next := unit.id if unit != null else -1
+	if next == _hovered_id:
+		return
+	_hovered_id = next
+	_refresh_marks()
 
 
 func _selected_card() -> CardInstance:
@@ -576,7 +889,13 @@ func _unit_at(world: Vector2) -> BattleUnit:
 		var view := _views.get(unit.id) as UnitView
 		if view == null:
 			continue
-		var distance := world.distance_to(view.global_position)
+		var feet := view.global_position
+		var sprite := view.get_node_or_null("UnitSprite") as UnitBattleSprite
+		var crown_y := feet.y - 140.0
+		if sprite != null:
+			crown_y = feet.y - sprite.visual_crown()
+		var closest_y := clampf(world.y, crown_y, feet.y)
+		var distance := world.distance_to(Vector2(feet.x, closest_y))
 		if distance <= best_distance:
 			best = unit
 			best_distance = distance
@@ -587,14 +906,18 @@ func _fit_camera() -> void:
 	if _camera == null or _environment == null:
 		return
 	var arena := _environment.resolved_arena()
-	_camera.position = projection.project(arena.get_center())
 	var span := projection.project(arena.end) - projection.project(arena.position)
 	var screen := get_viewport_rect().size
-	var usable_y := maxf(screen.y - 170.0, 1.0)
+	var top_inset := 100.0
+	var bottom_inset := 330.0
+	var usable_y := maxf(screen.y - top_inset - bottom_inset, 1.0)
 	var zoom_x := screen.x / maxf(absf(span.x), 1.0)
 	var zoom_y := usable_y / maxf(absf(span.y), 1.0)
 	var fitted := minf(zoom_x, zoom_y) * 0.92
 	_camera.zoom = Vector2(fitted, fitted)
+	# Keep the arena in the band between the top bar and the hand.
+	var shift := (bottom_inset - top_inset) * 0.5 / fitted
+	_camera.position = projection.project(arena.get_center()) + Vector2(0.0, shift)
 
 
 func _log_one(actor_name: String, card_name: String, hits: Array, damage: int) -> void:
