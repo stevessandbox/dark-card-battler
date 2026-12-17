@@ -93,6 +93,7 @@ func _process(delta: float) -> void:
 func _present_ground() -> void:
 	if _ground == null or _environment == null:
 		return
+	_ground.set_surface(_environment.surface_grass, _environment.surface_dirt, _environment.surface_mud, _environment.surface_cobble, _environment.surface_roads, _environment.surface_mud_rects, _environment.surface_cobble_rects)
 	_ground.present(projection, Rect2(), _environment.resolved_ground(), _environment.ground_color, Color(0.0, 0.0, 0.0, 0.0), null, _environment.ground_texture, _environment.ground_cell_size, _environment.ground_cell_textures, _environment.ground_cell_regions)
 
 

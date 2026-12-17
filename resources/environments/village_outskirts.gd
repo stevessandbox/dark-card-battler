@@ -103,6 +103,13 @@ static func _assign_ground(environment: BattlefieldEnvironment) -> void:
 			tex = dirt[3 + pick % 3]
 		assigned.append(tex)
 	environment.ground_cell_textures = assigned
+	environment.surface_grass = grass
+	environment.surface_dirt = dirt
+	environment.surface_mud = mud
+	environment.surface_cobble = cobble
+	environment.surface_roads = environment.resolved_roads()
+	environment.surface_mud_rects = mud_areas
+	environment.surface_cobble_rects = cobble_areas
 
 
 static func _load_row(kind: String) -> Array[Texture2D]:

@@ -2564,6 +2564,11 @@ func _present_ground() -> void:
 				cell_size = _presentation.ground_cell_size
 				cell_textures = _presentation.ground_cell_textures
 				cell_regions = _presentation.ground_cell_regions
+				_ground.set_surface(_environment.surface_grass, _environment.surface_dirt, _environment.surface_mud, _environment.surface_cobble, _environment.surface_roads, _environment.surface_mud_rects, _environment.surface_cobble_rects)
+			else:
+				var no_textures: Array[Texture2D] = []
+				var no_rects: Array[Rect2] = []
+				_ground.set_surface(no_textures, no_textures, no_textures, no_textures, no_rects, no_rects, no_rects)
 	_ground.present(projection, visible, ground, ground_fill_color(), background, background_texture, texture, cell_size, cell_textures, cell_regions)
 
 

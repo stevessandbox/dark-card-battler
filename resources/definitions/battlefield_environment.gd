@@ -30,6 +30,15 @@ extends Resource
 ## UV rectangles into `ground_texture`, one per cell, row-major, repeating.
 ## Used only when `ground_cell_textures` is empty. Empty means the whole texture.
 @export var ground_cell_regions: Array[Rect2] = []
+## Continuous surface. When the grass pair is set, the view blends these in
+## world space instead of drawing one isolated texture per cell.
+var surface_grass: Array[Texture2D] = []
+var surface_dirt: Array[Texture2D] = []
+var surface_mud: Array[Texture2D] = []
+var surface_cobble: Array[Texture2D] = []
+var surface_roads: Array[Rect2] = []
+var surface_mud_rects: Array[Rect2] = []
+var surface_cobble_rects: Array[Rect2] = []
 ## Distant layer behind the ground. Skipped when the colour is clear and the texture is empty.
 @export var background_color: Color = Color(0.0, 0.0, 0.0, 0.0)
 @export var background_texture: Texture2D
