@@ -99,8 +99,9 @@ func _present_ground() -> void:
 func _draw() -> void:
 	if _environment == null:
 		return
-	for road in _environment.resolved_roads():
-		projection.draw_rect(self, road, _environment.road_color)
+	if _environment.ground_cell_textures.is_empty():
+		for road in _environment.resolved_roads():
+			projection.draw_rect(self, road, _environment.road_color)
 	projection.draw_rect(self, _environment.resolved_arena(), Color(0.93, 0.88, 0.72, 0.4), false, 2.0)
 
 

@@ -2204,7 +2204,8 @@ func _draw() -> void:
 			roads = _presentation.road_rects
 			road_textures = _presentation.road_textures
 		for index in roads.size():
-			projection.draw_rect(self, roads[index], _environment.road_color)
+			if _environment.ground_cell_textures.is_empty():
+				projection.draw_rect(self, roads[index], _environment.road_color)
 			if index < road_textures.size() and road_textures[index] != null:
 				EnvironmentPresentation.draw_projected_texture(self, projection, roads[index], road_textures[index])
 		projection.draw_rect(self, arena, BORDER_COLOR, false, 2.0)

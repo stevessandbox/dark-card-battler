@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bsnuqjo71rtay"
-path="res://.godot/imported/solace_vilalge_environment_concept.png-e53955a6efa35bd850018ccc08641849.ctex"
+uid="uid://c1cyn01f3bpxo"
+path="res://.godot/imported/mud_05.png-ab28696dc2f206e92a8802ef07060a2a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/environment/solace/solace_vilalge_environment_concept.png"
-dest_files=["res://.godot/imported/solace_vilalge_environment_concept.png-e53955a6efa35bd850018ccc08641849.ctex"]
+source_file="res://assets/environment/solace/ground/tiles/mud_05.png"
+dest_files=["res://.godot/imported/mud_05.png-ab28696dc2f206e92a8802ef07060a2a.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

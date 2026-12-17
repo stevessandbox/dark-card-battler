@@ -22120,9 +22120,15 @@ func _test_environment_presentation() -> void:
 		if village.scenery[index].foot.distance_to(authored.foot) > 0.001 or village.scenery[index].selected_texture != null:
 			placed = false
 	_check("untextured scenery keeps its foot and the primitive", placed)
+	var ground_cells := EnvironmentPresentation.ground_cells(village.ground_rect, 64.0)
+	var centre_tex: Texture2D = null
+	var corner_tex: Texture2D = village.ground_cell_textures[0] if not village.ground_cell_textures.is_empty() else null
+	for cell_index in ground_cells.size():
+		if ground_cells[cell_index].has_point(village.ground_rect.get_center()):
+			centre_tex = village.ground_cell_textures[cell_index]
 	_check(
-		"village ground repeats a placeholder on the 64 pixel grid",
-		village.ground_texture != null and is_equal_approx(village.ground_cell_size, 64.0) and village.ground_cell_textures.is_empty() and plain.ground_texture == null
+		"village ground uses the solace tiles on the 64 pixel grid",
+		village.ground_texture != null and village.ground_texture.get_width() == 256 and is_equal_approx(village.ground_cell_size, 64.0) and village.ground_cell_textures.size() == ground_cells.size() and plain.ground_texture == null and corner_tex != null and corner_tex.resource_path.contains("grass_") and centre_tex != null and centre_tex.resource_path.contains("dirt_")
 	)
 
 	var session := GameSession.new(41)
@@ -22312,7 +22318,7 @@ func _test_environment_presentation() -> void:
 	_check("a clear atmosphere is not given a node", field.get_node_or_null("Stage/Atmosphere") == null)
 	field.set_environment(BattlefieldEnvironments.get_environment(&"village_outskirts"))
 	var ground_canvas := field.get_node_or_null("GroundCanvas") as GroundCanvas
-	var ground_import := FileAccess.get_file_as_string("res://assets/environment/solace/ground/solace_ground_placeholder.png.import")
+	var ground_import := FileAccess.get_file_as_string("res://assets/environment/solace/ground/tiles/grass_01.png.import")
 	var knight_import := FileAccess.get_file_as_string("res://assets/units/solace_human/knight/animations/idle/solace_knight_idle_01.png.import")
 	_check(
 		"environment filtering stays on the ground canvas and off character imports",

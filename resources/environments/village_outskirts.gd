@@ -16,9 +16,9 @@ static func build() -> BattlefieldEnvironment:
 	environment.composition_margin = Vector2(0.015, 0.02)
 	environment.ground_color = Color(0.29, 0.38, 0.24, 1.0)
 	environment.ground_cell_size = 64.0
-	environment.ground_texture = load("res://assets/environment/solace/ground/solace_ground_placeholder.png")
 	environment.roads = _roads()
 	environment.road_color = Color(0.45, 0.34, 0.22, 1.0)
+	_assign_ground(environment)
 	environment.scenery = _scenery()
 	environment.obstacles = _obstacles()
 	return environment
@@ -58,6 +58,77 @@ static func _roads() -> Array[RoadSegment]:
 		_road(Vector2(0.14, 0.28), Vector2(0.025, 0.36)),
 	]
 	return roads
+
+
+const TILE_ROOT := "res://assets/environment/solace/ground/tiles/"
+
+
+## Grass fills the field. Dirt follows the roads, with grassy dirt on the edges.
+## A few mud and cobble patches break the grass up. The choice is presentation only.
+static func _assign_ground(environment: BattlefieldEnvironment) -> void:
+	var grass := _load_row("grass")
+	var dirt := _load_row("dirt")
+	var mud := _load_row("mud")
+	var cobble := _load_row("cobblestone")
+	environment.ground_texture = grass[0]
+	var weighted: Array[Texture2D] = [
+		grass[0], grass[0], grass[1], grass[1], grass[2],
+		grass[0], grass[3], grass[1], grass[4], grass[5],
+	]
+	var arena := environment.resolved_arena()
+	var mud_areas: Array[Rect2] = [
+		BattlefieldLayout.resolve_road(arena, Vector2(0.30, 0.74), Vector2(0.10, 0.08)),
+		BattlefieldLayout.resolve_road(arena, Vector2(0.72, 0.66), Vector2(0.08, 0.06)),
+	]
+	var cobble_areas: Array[Rect2] = [
+		BattlefieldLayout.resolve_road(arena, Vector2(0.50, 0.18), Vector2(0.16, 0.08)),
+		BattlefieldLayout.resolve_road(arena, Vector2(0.82, 0.22), Vector2(0.08, 0.06)),
+	]
+	var cells := EnvironmentPresentation.ground_cells(environment.resolved_ground(), environment.ground_cell_size)
+	var columns := 1
+	while columns < cells.size() and is_equal_approx(cells[columns].position.y, cells[0].position.y):
+		columns += 1
+	var assigned: Array[Texture2D] = []
+	for index in cells.size():
+		var cell: Rect2 = cells[index]
+		var pick := _cell_pick(index % columns, int(index / columns))
+		var tex: Texture2D = weighted[pick % weighted.size()]
+		if _cover(cell, cobble_areas) > 0.35:
+			tex = cobble[pick % cobble.size()]
+		elif _cover(cell, mud_areas) > 0.35:
+			tex = mud[pick % mud.size()]
+		elif _cover(cell, environment.resolved_roads()) > 0.55:
+			tex = dirt[pick % 3]
+		elif _cover(cell, environment.resolved_roads()) > 0.12:
+			tex = dirt[3 + pick % 3]
+		assigned.append(tex)
+	environment.ground_cell_textures = assigned
+
+
+static func _load_row(kind: String) -> Array[Texture2D]:
+	var tiles: Array[Texture2D] = []
+	for number in range(1, 7):
+		tiles.append(load(TILE_ROOT + "%s_%02d.png" % [kind, number]))
+	return tiles
+
+
+static func _cell_pick(column: int, row: int) -> int:
+	var mixed := column * 374761393 + row * 668265263
+	mixed = (mixed ^ (mixed >> 13)) * 1274126177
+	return absi(mixed)
+
+
+static func _cover(cell: Rect2, areas: Array[Rect2]) -> float:
+	var area := cell.size.x * cell.size.y
+	if area <= 0.0:
+		return 0.0
+	var best := 0.0
+	for patch in areas:
+		var overlap := cell.intersection(patch)
+		if overlap.size.x <= 0.0 or overlap.size.y <= 0.0:
+			continue
+		best = maxf(best, overlap.size.x * overlap.size.y / area)
+	return best
 
 
 static func _road(anchor: Vector2, span: Vector2) -> RoadSegment:
