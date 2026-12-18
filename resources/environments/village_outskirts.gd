@@ -1,5 +1,5 @@
 extends RefCounted
-## Village Outskirts. Painted trees, bushes, and rocks on the fringe.
+## Village Outskirts. Painted trees, bushes, rocks, and ground scatter on the fringe.
 ## Cottages, fences, and the ruin are still placeholder shapes.
 ##
 ## Most scenery stands inside the north and south bands or just past the edge.
@@ -49,6 +49,22 @@ static func _scenery() -> Array[SceneryPiece]:
 		_prop(&"bush_yellow", SceneryPiece.Kind.DECOR, Vector2(0.58, 0.96), 42.0, 16.0, &"south_edge", _BUSH_YELLOW, Vector2(188.0, 142.0)),
 		_prop(&"bush_purple", SceneryPiece.Kind.DECOR, Vector2(0.80, 0.24), 48.0, 18.0, &"north_edge", _BUSH_PURPLE, Vector2(189.0, 155.0)),
 		_prop(&"bush_twig", SceneryPiece.Kind.DECOR, Vector2(0.30, 0.88), 50.0, 18.0, &"south_edge", _BUSH_TWIG, Vector2(181.0, 156.0)),
+		_prop(&"tuft_01", SceneryPiece.Kind.DECOR, Vector2(0.05, 0.38), 18.0, 10.0, &"west_edge", _TUFT_01, Vector2(116.0, 81.0)),
+		_prop(&"tuft_02", SceneryPiece.Kind.DECOR, Vector2(0.28, 0.05), 20.0, 10.0, &"north_edge", _TUFT_02, Vector2(116.0, 83.0)),
+		_prop(&"tuft_03", SceneryPiece.Kind.DECOR, Vector2(0.44, 0.05), 19.0, 10.0, &"north_edge", _TUFT_03, Vector2(113.0, 94.0)),
+		_prop(&"tuft_04", SceneryPiece.Kind.DECOR, Vector2(0.82, 0.34), 22.0, 10.0, &"east_edge", _TUFT_04, Vector2(102.0, 95.0)),
+		_prop(&"tuft_05", SceneryPiece.Kind.DECOR, Vector2(0.05, 0.90), 18.0, 10.0, &"south_edge", _TUFT_05, Vector2(95.0, 79.0)),
+		_prop(&"tuft_06", SceneryPiece.Kind.DECOR, Vector2(0.94, 0.64), 21.0, 10.0, &"east_edge", _TUFT_06, Vector2(123.0, 92.0)),
+		_prop(&"flower_white", SceneryPiece.Kind.DECOR, Vector2(0.24, 0.32), 16.0, 8.0, &"west_edge", _FLOWER_WHITE, Vector2(102.0, 70.0)),
+		_prop(&"flower_yellow", SceneryPiece.Kind.DECOR, Vector2(0.62, 0.16), 18.0, 8.0, &"north_edge", _FLOWER_YELLOW, Vector2(111.0, 79.0)),
+		_prop(&"flower_pink", SceneryPiece.Kind.DECOR, Vector2(0.36, 0.78), 17.0, 8.0, &"south_edge", _FLOWER_PINK, Vector2(93.0, 76.0)),
+		_prop(&"flower_purple", SceneryPiece.Kind.DECOR, Vector2(0.74, 0.68), 20.0, 8.0, &"east_edge", _FLOWER_PURPLE, Vector2(103.0, 85.0)),
+		_prop(&"flower_single", SceneryPiece.Kind.DECOR, Vector2(0.50, 0.80), 18.0, 8.0, &"south_edge", _FLOWER_SINGLE, Vector2(120.0, 82.0)),
+		_prop(&"flower_mushrooms", SceneryPiece.Kind.DECOR, Vector2(0.98, 0.52), 20.0, 8.0, &"east_edge", _MUSHROOMS, Vector2(99.0, 84.0)),
+		_prop(&"stump_flat", SceneryPiece.Kind.DECOR, Vector2(0.22, 0.94), 40.0, 16.0, &"south_edge", _STUMP_FLAT, Vector2(163.0, 109.0)),
+		_prop(&"stump_rooted", SceneryPiece.Kind.DECOR, Vector2(0.84, 0.96), 38.0, 16.0, &"south_edge", _STUMP_ROOTED, Vector2(174.0, 108.0)),
+		_prop(&"log_west", SceneryPiece.Kind.DECOR, Vector2(0.03, 0.66), 28.0, 12.0, &"west_edge", _LOG, Vector2(209.0, 106.0)),
+		_prop(&"branch_east", SceneryPiece.Kind.DECOR, Vector2(0.97, 0.88), 32.0, 12.0, &"east_edge", _BRANCH, Vector2(209.0, 124.0)),
 	]
 	return pieces
 
@@ -172,6 +188,22 @@ const _ROCK_FORMATION: Texture2D = preload("res://assets/environment/solace/vege
 const _ROCK_STONES: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_stones.png")
 const _ROCK_STANDING: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_standing.png")
 const _ROCK_ROUNDED: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_boulder_rounded.png")
+const _TUFT_01: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_01.png")
+const _TUFT_02: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_02.png")
+const _TUFT_03: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_03.png")
+const _TUFT_04: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_04.png")
+const _TUFT_05: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_05.png")
+const _TUFT_06: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/grass_tuft_06.png")
+const _FLOWER_WHITE: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/flowers_white.png")
+const _FLOWER_YELLOW: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/flowers_yellow.png")
+const _FLOWER_PINK: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/flowers_pink.png")
+const _FLOWER_PURPLE: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/flowers_purple.png")
+const _FLOWER_SINGLE: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/flower_single.png")
+const _MUSHROOMS: Texture2D = preload("res://assets/environment/solace/vegetation/ground_cover/mushrooms.png")
+const _STUMP_FLAT: Texture2D = preload("res://assets/environment/solace/vegetation/wood/stump_flat.png")
+const _STUMP_ROOTED: Texture2D = preload("res://assets/environment/solace/vegetation/wood/stump_rooted.png")
+const _LOG: Texture2D = preload("res://assets/environment/solace/vegetation/wood/log_fallen.png")
+const _BRANCH: Texture2D = preload("res://assets/environment/solace/vegetation/wood/branch_fallen.png")
 
 
 ## Width follows the sprite aspect so the painted tree is not stretched.

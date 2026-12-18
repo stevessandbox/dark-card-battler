@@ -22122,7 +22122,7 @@ func _test_environment_presentation() -> void:
 		if shown.foot.distance_to(authored.foot) > 0.001:
 			placed = false
 		var id := String(shown.piece_id)
-		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_")
+		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_") or id.begins_with("tuft_") or id.begins_with("flower_") or id.begins_with("stump_") or id.begins_with("log_") or id.begins_with("branch_")
 		if uses_art:
 			if shown.selected_texture != null:
 				painted += 1
@@ -22130,7 +22130,7 @@ func _test_environment_presentation() -> void:
 				placed = false
 		elif shown.selected_texture != null:
 			placed = false
-	_check("village trees, bushes, and rocks use sprites and the buildings stay primitive", placed and painted == 17)
+	_check("village scenery sprites stay painted and the buildings stay primitive", placed and painted == 33)
 	var ground_cells := EnvironmentPresentation.ground_cells(village.ground_rect, 64.0)
 	var centre_tex: Texture2D = null
 	var corner_tex: Texture2D = village.ground_cell_textures[0] if not village.ground_cell_textures.is_empty() else null
