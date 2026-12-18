@@ -22115,11 +22115,22 @@ func _test_environment_presentation() -> void:
 		village.scenery.size() > 0 and village.road_rects.size() == 2 and forest.scenery.size() > 0 and forest.road_rects.size() == 1 and fortress.scenery.size() > 0 and fortress.road_rects.is_empty() and village.ground_rect.size.x > 0.0 and not village.has_background() and not forest.has_atmosphere()
 	)
 	var placed: bool = village.scenery.size() == BattlefieldEnvironments.get_environment(&"village_outskirts").resolved_scenery().size()
+	var painted := 0
 	for index in village.scenery.size():
+		var shown: SceneryPiece = village.scenery[index]
 		var authored: SceneryPiece = BattlefieldEnvironments.get_environment(&"village_outskirts").resolved_scenery()[index]
-		if village.scenery[index].foot.distance_to(authored.foot) > 0.001 or village.scenery[index].selected_texture != null:
+		if shown.foot.distance_to(authored.foot) > 0.001:
 			placed = false
-	_check("untextured scenery keeps its foot and the primitive", placed)
+		var id := String(shown.piece_id)
+		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_")
+		if uses_art:
+			if shown.selected_texture != null:
+				painted += 1
+			else:
+				placed = false
+		elif shown.selected_texture != null:
+			placed = false
+	_check("village trees, bushes, and rocks use sprites and the buildings stay primitive", placed and painted == 17)
 	var ground_cells := EnvironmentPresentation.ground_cells(village.ground_rect, 64.0)
 	var centre_tex: Texture2D = null
 	var corner_tex: Texture2D = village.ground_cell_textures[0] if not village.ground_cell_textures.is_empty() else null

@@ -1,5 +1,6 @@
 extends RefCounted
-## Village Outskirts. Placeholder shapes on the fringe of the baseline field.
+## Village Outskirts. Painted trees, bushes, and rocks on the fringe.
+## Cottages, fences, and the ruin are still placeholder shapes.
 ##
 ## Most scenery stands inside the north and south bands or just past the edge.
 ## Two roads are decorative. The north wall is data only.
@@ -9,7 +10,7 @@ static func build() -> BattlefieldEnvironment:
 	var environment := BattlefieldEnvironment.new()
 	environment.id = &"village_outskirts"
 	environment.display_name = "Village Outskirts"
-	environment.description = "Cottages and fences around an open field. Placeholder geometry."
+	environment.description = "Cottages, trees, and shrubs around an open field."
 	environment.terrain_id = &"dry"
 	environment.arena_scale = Vector2(1.0, 1.0)
 	environment.ground_padding = Vector2(0.18, 0.14)
@@ -30,15 +31,24 @@ static func _scenery() -> Array[SceneryPiece]:
 		_piece(&"cottage_mid", SceneryPiece.Kind.COTTAGE, Vector2(0.50, -0.03), Vector2(110.0, 56.0), 82.0, Color(0.58, 0.34, 0.22), &"north_cottages"),
 		_piece(&"cottage_east", SceneryPiece.Kind.COTTAGE, Vector2(0.86, 0.12), Vector2(90.0, 50.0), 70.0, Color(0.66, 0.42, 0.26), &"north_cottages"),
 		_piece(&"fence_north", SceneryPiece.Kind.FENCE, Vector2(0.28, 0.16), Vector2(130.0, 16.0), 22.0, Color(0.4, 0.28, 0.16), &"north_fences", Vector2(0.44, 0.0), 2),
-		_piece(&"tree_west", SceneryPiece.Kind.TREE, Vector2(0.08, 0.22), Vector2(36.0, 28.0), 96.0, Color(0.22, 0.4, 0.2), &"flank_trees"),
-		_piece(&"tree_east", SceneryPiece.Kind.TREE, Vector2(0.92, 0.78), Vector2(40.0, 30.0), 108.0, Color(0.18, 0.36, 0.18), &"flank_trees"),
+		_tree(&"tree_west", Vector2(0.08, 0.22), 112.0, 32.0, &"flank_trees", _TREE_GREEN, Vector2(420.0, 331.0)),
+		_tree(&"tree_north", Vector2(0.72, 0.06), 118.0, 26.0, &"north_edge", _TREE_GOLDEN, Vector2(293.0, 319.0)),
+		_tree(&"tree_east", Vector2(0.92, 0.78), 164.0, 30.0, &"flank_trees", _TREE_EVERGREEN, Vector2(234.0, 345.0)),
 		_piece(&"ruin_south", SceneryPiece.Kind.RUIN, Vector2(0.70, 0.88), Vector2(84.0, 46.0), 36.0, Color(0.42, 0.4, 0.36), &"south_edge"),
-		_piece(&"tree_south", SceneryPiece.Kind.TREE, Vector2(0.40, 1.04), Vector2(34.0, 26.0), 88.0, Color(0.2, 0.38, 0.18), &"south_edge"),
-		_piece(&"tree_lane", SceneryPiece.Kind.TREE, Vector2(0.08, 0.78), Vector2(32.0, 24.0), 92.0, Color(0.24, 0.42, 0.2), &"south_edge"),
-		_piece(&"rock_north_west", SceneryPiece.Kind.ROCK, Vector2(0.10, 0.20), Vector2(30.0, 18.0), 16.0, Color(0.45, 0.44, 0.4), &"inner_corners"),
-		_piece(&"rock_north_east", SceneryPiece.Kind.ROCK, Vector2(0.90, 0.20), Vector2(26.0, 16.0), 14.0, Color(0.4, 0.4, 0.38), &"inner_corners"),
-		_piece(&"rock_south_west", SceneryPiece.Kind.ROCK, Vector2(0.12, 0.84), Vector2(28.0, 16.0), 14.0, Color(0.42, 0.41, 0.38), &"inner_corners"),
-		_piece(&"rock_south_east", SceneryPiece.Kind.ROCK, Vector2(0.88, 0.84), Vector2(24.0, 16.0), 12.0, Color(0.4, 0.39, 0.36), &"inner_corners"),
+		_tree(&"tree_south", Vector2(0.40, 1.04), 120.0, 28.0, &"south_edge", _TREE_RED, Vector2(311.0, 328.0)),
+		_tree(&"tree_lane", Vector2(0.08, 0.78), 152.0, 24.0, &"south_edge", _TREE_BIRCH, Vector2(219.0, 342.0)),
+		_prop(&"rock_north_west", SceneryPiece.Kind.ROCK, Vector2(0.10, 0.20), 22.0, 14.0, &"inner_corners", _ROCK_CLUSTER, Vector2(118.0, 61.0)),
+		_prop(&"rock_north", SceneryPiece.Kind.ROCK, Vector2(0.34, 0.08), 36.0, 18.0, &"north_edge", _ROCK_MOSSY, Vector2(117.0, 95.0)),
+		_prop(&"rock_north_east", SceneryPiece.Kind.ROCK, Vector2(0.90, 0.20), 36.0, 18.0, &"inner_corners", _ROCK_FORMATION, Vector2(120.0, 97.0)),
+		_prop(&"rock_south_west", SceneryPiece.Kind.ROCK, Vector2(0.12, 0.84), 28.0, 16.0, &"inner_corners", _ROCK_STONES, Vector2(137.0, 91.0)),
+		_prop(&"rock_south", SceneryPiece.Kind.ROCK, Vector2(0.56, 0.94), 46.0, 20.0, &"south_edge", _ROCK_ROUNDED, Vector2(152.0, 123.0)),
+		_prop(&"rock_south_east", SceneryPiece.Kind.ROCK, Vector2(0.88, 0.84), 52.0, 16.0, &"inner_corners", _ROCK_STANDING, Vector2(115.0, 133.0)),
+		_prop(&"bush_green", SceneryPiece.Kind.DECOR, Vector2(0.20, 0.16), 46.0, 18.0, &"north_edge", _BUSH_GREEN, Vector2(211.0, 154.0)),
+		_prop(&"bush_white", SceneryPiece.Kind.DECOR, Vector2(0.96, 0.36), 44.0, 16.0, &"east_edge", _BUSH_WHITE, Vector2(200.0, 144.0)),
+		_prop(&"bush_red", SceneryPiece.Kind.DECOR, Vector2(0.18, 0.64), 44.0, 16.0, &"west_edge", _BUSH_RED, Vector2(187.0, 146.0)),
+		_prop(&"bush_yellow", SceneryPiece.Kind.DECOR, Vector2(0.58, 0.96), 42.0, 16.0, &"south_edge", _BUSH_YELLOW, Vector2(188.0, 142.0)),
+		_prop(&"bush_purple", SceneryPiece.Kind.DECOR, Vector2(0.80, 0.24), 48.0, 18.0, &"north_edge", _BUSH_PURPLE, Vector2(189.0, 155.0)),
+		_prop(&"bush_twig", SceneryPiece.Kind.DECOR, Vector2(0.30, 0.88), 50.0, 18.0, &"south_edge", _BUSH_TWIG, Vector2(181.0, 156.0)),
 	]
 	return pieces
 
@@ -143,6 +153,37 @@ static func _road(anchor: Vector2, span: Vector2) -> RoadSegment:
 	road.anchor = anchor
 	road.span = span
 	return road
+
+
+const _TREE_GREEN: Texture2D = preload("res://assets/environment/solace/vegetation/trees/tree_deciduous_green.png")
+const _TREE_GOLDEN: Texture2D = preload("res://assets/environment/solace/vegetation/trees/tree_deciduous_golden.png")
+const _TREE_RED: Texture2D = preload("res://assets/environment/solace/vegetation/trees/tree_deciduous_red.png")
+const _TREE_BIRCH: Texture2D = preload("res://assets/environment/solace/vegetation/trees/tree_birch.png")
+const _TREE_EVERGREEN: Texture2D = preload("res://assets/environment/solace/vegetation/trees/tree_evergreen.png")
+const _BUSH_GREEN: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_leafy_green.png")
+const _BUSH_WHITE: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_flower_white.png")
+const _BUSH_RED: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_berry_red.png")
+const _BUSH_YELLOW: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_flower_yellow.png")
+const _BUSH_PURPLE: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_flower_purple.png")
+const _BUSH_TWIG: Texture2D = preload("res://assets/environment/solace/vegetation/bushes/bush_twig.png")
+const _ROCK_CLUSTER: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_cluster_small.png")
+const _ROCK_MOSSY: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_boulder_mossy.png")
+const _ROCK_FORMATION: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_formation.png")
+const _ROCK_STONES: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_stones.png")
+const _ROCK_STANDING: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_standing.png")
+const _ROCK_ROUNDED: Texture2D = preload("res://assets/environment/solace/vegetation/rocks/rock_boulder_rounded.png")
+
+
+## Width follows the sprite aspect so the painted tree is not stretched.
+static func _tree(piece_id: StringName, anchor: Vector2, body_height: float, depth: float, zone: StringName, texture: Texture2D, pixels: Vector2) -> SceneryPiece:
+	return _prop(piece_id, SceneryPiece.Kind.TREE, anchor, body_height, depth, zone, texture, pixels)
+
+
+## Width follows the sprite aspect so the painted prop is not stretched.
+static func _prop(piece_id: StringName, kind: SceneryPiece.Kind, anchor: Vector2, body_height: float, depth: float, zone: StringName, texture: Texture2D, pixels: Vector2) -> SceneryPiece:
+	var piece := _piece(piece_id, kind, anchor, Vector2(body_height * pixels.x / pixels.y, depth), body_height, Color.WHITE, zone)
+	piece.texture = texture
+	return piece
 
 
 static func _piece(piece_id: StringName, kind: SceneryPiece.Kind, anchor: Vector2, footprint: Vector2, body_height: float, tint: Color, zone: StringName = &"", spacing: Vector2 = Vector2.ZERO, repeat_count: int = 1) -> SceneryPiece:
