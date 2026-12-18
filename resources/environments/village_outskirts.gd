@@ -1,7 +1,6 @@
 extends RefCounted
 ## Village Outskirts. Painted trees, bushes, rocks, ground scatter, ruins,
-## fences, stone walls, and the west and east cottages. The middle cottage
-## is still a placeholder shape.
+## fences, stone walls, cottages, a watchtower, and a few village props.
 ##
 ## Most scenery stands inside the north and south bands or just past the edge.
 ## Two roads are decorative. The north wall is data only.
@@ -29,7 +28,15 @@ static func build() -> BattlefieldEnvironment:
 static func _scenery() -> Array[SceneryPiece]:
 	var pieces: Array[SceneryPiece] = [
 		_prop(&"cottage_west", SceneryPiece.Kind.COTTAGE, Vector2(0.22, 0.24), 160.0, 36.0, &"north_cottages", _COTTAGE_TILE, Vector2(546.0, 421.0)),
-		_piece(&"cottage_mid", SceneryPiece.Kind.COTTAGE, Vector2(0.50, 0.12), Vector2(110.0, 56.0), 82.0, Color(0.58, 0.34, 0.22), &"north_cottages"),
+		_prop(&"watchtower", SceneryPiece.Kind.DECOR, Vector2(0.50, 0.12), 99.0, 28.0, &"north_cottages", _WATCHTOWER, Vector2(236.0, 260.0)),
+		_prop(&"crates_barrel", SceneryPiece.Kind.DECOR, Vector2(0.40, 0.22), 38.0, 14.0, &"north_cottages", _CRATES, Vector2(141.0, 99.0)),
+		_prop(&"well_stone", SceneryPiece.Kind.DECOR, Vector2(0.62, 0.24), 68.0, 18.0, &"north_cottages", _WELL, Vector2(164.0, 180.0)),
+		_prop(&"lantern_post", SceneryPiece.Kind.DECOR, Vector2(0.56, 0.18), 62.0, 12.0, &"north_cottages", _LANTERN, Vector2(88.0, 163.0)),
+		_prop(&"signpost", SceneryPiece.Kind.DECOR, Vector2(0.14, 0.34), 61.0, 12.0, &"west_edge", _SIGNPOST, Vector2(106.0, 161.0)),
+		_prop(&"market_stall", SceneryPiece.Kind.DECOR, Vector2(0.78, 0.36), 62.0, 18.0, &"east_yard", _MARKET, Vector2(200.0, 163.0)),
+		_prop(&"cart_sacks", SceneryPiece.Kind.DECOR, Vector2(0.88, 0.38), 49.0, 16.0, &"east_yard", _CART, Vector2(214.0, 129.0)),
+		_prop(&"woodpile_shelter", SceneryPiece.Kind.DECOR, Vector2(0.70, 0.36), 51.0, 16.0, &"east_yard", _WOODPILE, Vector2(181.0, 134.0)),
+		_prop(&"banner_sun", SceneryPiece.Kind.DECOR, Vector2(0.94, 0.28), 76.0, 12.0, &"east_edge", _BANNER, Vector2(81.0, 200.0)),
 		_prop(&"cottage_east", SceneryPiece.Kind.COTTAGE, Vector2(0.86, 0.12), 160.0, 36.0, &"north_cottages", _COTTAGE_THATCH, Vector2(680.0, 427.0)),
 		_prop(&"fence_north", SceneryPiece.Kind.FENCE, Vector2(0.28, 0.32), 31.0, 14.0, &"north_fences", _FENCE_RAILS, Vector2(290.0, 82.0), Vector2(0.44, 0.0), 2),
 		_tree(&"tree_west", Vector2(0.08, 0.22), 112.0, 32.0, &"flank_trees", _TREE_GREEN, Vector2(420.0, 331.0)),
@@ -221,6 +228,15 @@ const _FENCE_GATE: Texture2D = preload("res://assets/environment/solace/building
 const _FENCE_COLLAPSED: Texture2D = preload("res://assets/environment/solace/buildings/fences/fence_collapsed.png")
 const _WALL_SHORT: Texture2D = preload("res://assets/environment/solace/buildings/walls/wall_broken_short.png")
 const _WALL_LONG: Texture2D = preload("res://assets/environment/solace/buildings/walls/wall_ruined_long.png")
+const _WATCHTOWER: Texture2D = preload("res://assets/environment/solace/buildings/watchtower/watchtower.png")
+const _CRATES: Texture2D = preload("res://assets/environment/solace/props/storage/crates_barrel.png")
+const _WELL: Texture2D = preload("res://assets/environment/solace/props/well/well_stone.png")
+const _LANTERN: Texture2D = preload("res://assets/environment/solace/props/lighting/lantern_post.png")
+const _SIGNPOST: Texture2D = preload("res://assets/environment/solace/props/signage/signpost.png")
+const _MARKET: Texture2D = preload("res://assets/environment/solace/props/market/market_stall.png")
+const _CART: Texture2D = preload("res://assets/environment/solace/props/storage/cart_sacks.png")
+const _WOODPILE: Texture2D = preload("res://assets/environment/solace/props/storage/woodpile_shelter.png")
+const _BANNER: Texture2D = preload("res://assets/environment/solace/props/signage/banner_sun.png")
 
 
 ## Width follows the sprite aspect so the painted tree is not stretched.

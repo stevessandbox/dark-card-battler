@@ -22017,7 +22017,7 @@ func _test_battlefield_presentation() -> void:
 			var footprint := Rect2(piece.foot - piece.footprint * 0.5, piece.footprint)
 			if footprint == obstacle.area:
 				separated = false
-	_check("village outskirts loads as an environment with obstacles kept off the scenery", separated and outskirts.id == &"village_outskirts" and outskirts.terrain_id == &"dry" and scenery_ids.has(&"cottage_mid") and obstacle_ids.has(&"north_wall"))
+	_check("village outskirts loads as an environment with obstacles kept off the scenery", separated and outskirts.id == &"village_outskirts" and outskirts.terrain_id == &"dry" and scenery_ids.has(&"watchtower") and obstacle_ids.has(&"north_wall"))
 
 	var sample: SceneryPiece = outskirts.resolved_scenery()[0]
 	var projected := BattlefieldProjection.new()
@@ -22122,7 +22122,7 @@ func _test_environment_presentation() -> void:
 		if shown.foot.distance_to(authored.foot) > 0.001:
 			placed = false
 		var id := String(shown.piece_id)
-		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_") or id.begins_with("tuft_") or id.begins_with("flower_") or id.begins_with("stump_") or id.begins_with("log_") or id.begins_with("branch_") or id.begins_with("ruin_") or id.begins_with("fence_") or id.begins_with("wall_") or id == "cottage_west" or id == "cottage_east"
+		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_") or id.begins_with("tuft_") or id.begins_with("flower_") or id.begins_with("stump_") or id.begins_with("log_") or id.begins_with("branch_") or id.begins_with("ruin_") or id.begins_with("fence_") or id.begins_with("wall_") or id.begins_with("crates_") or id.begins_with("well_") or id.begins_with("lantern_") or id.begins_with("market_") or id.begins_with("cart_") or id.begins_with("woodpile_") or id.begins_with("banner_") or id == "cottage_west" or id == "cottage_east" or id == "watchtower" or id == "signpost"
 		if uses_art:
 			if shown.selected_texture != null:
 				painted += 1
@@ -22130,7 +22130,7 @@ func _test_environment_presentation() -> void:
 				placed = false
 		elif shown.selected_texture != null:
 			placed = false
-	_check("village scenery sprites stay painted and the remaining buildings stay primitive", placed and painted == 44)
+	_check("village scenery sprites stay painted", placed and painted == 53)
 	var ground_cells := EnvironmentPresentation.ground_cells(village.ground_rect, 64.0)
 	var centre_tex: Texture2D = null
 	var corner_tex: Texture2D = village.ground_cell_textures[0] if not village.ground_cell_textures.is_empty() else null
@@ -22381,7 +22381,7 @@ func _test_battlefield_layout() -> void:
 				cottages_inside = false
 	_check(
 		"village scenery uses the approved normalized anchors",
-		cottages == 3 and cottages_inside and anchors["cottage_west"] == Vector2(0.22, 0.24) and anchors["cottage_mid"] == Vector2(0.50, 0.12) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
+		cottages == 2 and cottages_inside and anchors["cottage_west"] == Vector2(0.22, 0.24) and anchors["watchtower"] == Vector2(0.50, 0.12) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
 	)
 	var anchor := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2))
 	var jitter_a := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2), Vector2.ZERO, Vector2(0.02, 0.01), BattlefieldLayout.seed_for(&"jittered", 0))
