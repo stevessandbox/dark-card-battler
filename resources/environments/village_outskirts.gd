@@ -1,7 +1,7 @@
 extends RefCounted
-## Village Outskirts. Painted trees, bushes, rocks, ground scatter, ruins, and
-## the west and east cottages. The middle cottage and the fences are still
-## placeholder shapes.
+## Village Outskirts. Painted trees, bushes, rocks, ground scatter, ruins,
+## fences, stone walls, and the west and east cottages. The middle cottage
+## is still a placeholder shape.
 ##
 ## Most scenery stands inside the north and south bands or just past the edge.
 ## Two roads are decorative. The north wall is data only.
@@ -31,7 +31,7 @@ static func _scenery() -> Array[SceneryPiece]:
 		_prop(&"cottage_west", SceneryPiece.Kind.COTTAGE, Vector2(0.22, 0.24), 160.0, 36.0, &"north_cottages", _COTTAGE_TILE, Vector2(546.0, 421.0)),
 		_piece(&"cottage_mid", SceneryPiece.Kind.COTTAGE, Vector2(0.50, 0.12), Vector2(110.0, 56.0), 82.0, Color(0.58, 0.34, 0.22), &"north_cottages"),
 		_prop(&"cottage_east", SceneryPiece.Kind.COTTAGE, Vector2(0.86, 0.12), 160.0, 36.0, &"north_cottages", _COTTAGE_THATCH, Vector2(680.0, 427.0)),
-		_piece(&"fence_north", SceneryPiece.Kind.FENCE, Vector2(0.28, 0.16), Vector2(130.0, 16.0), 22.0, Color(0.4, 0.28, 0.16), &"north_fences", Vector2(0.44, 0.0), 2),
+		_prop(&"fence_north", SceneryPiece.Kind.FENCE, Vector2(0.28, 0.32), 31.0, 14.0, &"north_fences", _FENCE_RAILS, Vector2(290.0, 82.0), Vector2(0.44, 0.0), 2),
 		_tree(&"tree_west", Vector2(0.08, 0.22), 112.0, 32.0, &"flank_trees", _TREE_GREEN, Vector2(420.0, 331.0)),
 		_tree(&"tree_north", Vector2(0.72, 0.06), 118.0, 26.0, &"north_edge", _TREE_GOLDEN, Vector2(293.0, 319.0)),
 		_tree(&"tree_east", Vector2(0.92, 0.78), 164.0, 30.0, &"flank_trees", _TREE_EVERGREEN, Vector2(234.0, 345.0)),
@@ -68,6 +68,10 @@ static func _scenery() -> Array[SceneryPiece]:
 		_prop(&"stump_rooted", SceneryPiece.Kind.DECOR, Vector2(0.84, 0.96), 38.0, 16.0, &"south_edge", _STUMP_ROOTED, Vector2(174.0, 108.0)),
 		_prop(&"log_west", SceneryPiece.Kind.DECOR, Vector2(0.03, 0.66), 28.0, 12.0, &"west_edge", _LOG, Vector2(209.0, 106.0)),
 		_prop(&"branch_east", SceneryPiece.Kind.DECOR, Vector2(0.97, 0.88), 32.0, 12.0, &"east_edge", _BRANCH, Vector2(209.0, 124.0)),
+		_prop(&"fence_cross_gate", SceneryPiece.Kind.FENCE, Vector2(0.08, 0.42), 39.0, 14.0, &"west_edge", _FENCE_GATE, Vector2(215.0, 102.0)),
+		_prop(&"fence_collapsed", SceneryPiece.Kind.FENCE, Vector2(0.48, 0.96), 37.0, 14.0, &"south_edge", _FENCE_COLLAPSED, Vector2(235.0, 98.0)),
+		_prop(&"wall_broken_short", SceneryPiece.Kind.FENCE, Vector2(0.42, 0.90), 49.0, 16.0, &"south_edge", _WALL_SHORT, Vector2(280.0, 130.0)),
+		_prop(&"wall_ruined_long", SceneryPiece.Kind.FENCE, Vector2(0.66, 0.98), 48.0, 16.0, &"south_edge", _WALL_LONG, Vector2(369.0, 126.0)),
 	]
 	return pieces
 
@@ -212,6 +216,11 @@ const _COTTAGE_THATCH: Texture2D = preload("res://assets/environment/solace/buil
 const _RUIN_ARCH: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_stone_arch.png")
 const _RUIN_GATE: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_broken_gate.png")
 const _RUIN_WALL: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_overgrown_wall.png")
+const _FENCE_RAILS: Texture2D = preload("res://assets/environment/solace/buildings/fences/fence_rails.png")
+const _FENCE_GATE: Texture2D = preload("res://assets/environment/solace/buildings/fences/fence_cross_gate.png")
+const _FENCE_COLLAPSED: Texture2D = preload("res://assets/environment/solace/buildings/fences/fence_collapsed.png")
+const _WALL_SHORT: Texture2D = preload("res://assets/environment/solace/buildings/walls/wall_broken_short.png")
+const _WALL_LONG: Texture2D = preload("res://assets/environment/solace/buildings/walls/wall_ruined_long.png")
 
 
 ## Width follows the sprite aspect so the painted tree is not stretched.
@@ -220,8 +229,8 @@ static func _tree(piece_id: StringName, anchor: Vector2, body_height: float, dep
 
 
 ## Width follows the sprite aspect so the painted prop is not stretched.
-static func _prop(piece_id: StringName, kind: SceneryPiece.Kind, anchor: Vector2, body_height: float, depth: float, zone: StringName, texture: Texture2D, pixels: Vector2) -> SceneryPiece:
-	var piece := _piece(piece_id, kind, anchor, Vector2(body_height * pixels.x / pixels.y, depth), body_height, Color.WHITE, zone)
+static func _prop(piece_id: StringName, kind: SceneryPiece.Kind, anchor: Vector2, body_height: float, depth: float, zone: StringName, texture: Texture2D, pixels: Vector2, spacing: Vector2 = Vector2.ZERO, repeat_count: int = 1) -> SceneryPiece:
+	var piece := _piece(piece_id, kind, anchor, Vector2(body_height * pixels.x / pixels.y, depth), body_height, Color.WHITE, zone, spacing, repeat_count)
 	piece.texture = texture
 	return piece
 
