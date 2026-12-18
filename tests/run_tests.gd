@@ -22381,7 +22381,7 @@ func _test_battlefield_layout() -> void:
 				cottages_inside = false
 	_check(
 		"village scenery uses the approved normalized anchors",
-		cottages == 2 and cottages_inside and anchors["cottage_west"] == Vector2(0.22, 0.24) and anchors["watchtower"] == Vector2(0.50, 0.12) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
+		cottages == 2 and cottages_inside and anchors["cottage_west"] == Vector2(0.22, 0.24) and anchors["watchtower"] == Vector2(0.50, 0.20) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
 	)
 	var anchor := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2))
 	var jitter_a := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2), Vector2.ZERO, Vector2(0.02, 0.01), BattlefieldLayout.seed_for(&"jittered", 0))
