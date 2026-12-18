@@ -22122,7 +22122,7 @@ func _test_environment_presentation() -> void:
 		if shown.foot.distance_to(authored.foot) > 0.001:
 			placed = false
 		var id := String(shown.piece_id)
-		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_") or id.begins_with("tuft_") or id.begins_with("flower_") or id.begins_with("stump_") or id.begins_with("log_") or id.begins_with("branch_") or id == "cottage_west" or id == "cottage_east"
+		var uses_art := id.begins_with("tree_") or id.begins_with("rock_") or id.begins_with("bush_") or id.begins_with("tuft_") or id.begins_with("flower_") or id.begins_with("stump_") or id.begins_with("log_") or id.begins_with("branch_") or id.begins_with("ruin_") or id == "cottage_west" or id == "cottage_east"
 		if uses_art:
 			if shown.selected_texture != null:
 				painted += 1
@@ -22130,7 +22130,7 @@ func _test_environment_presentation() -> void:
 				placed = false
 		elif shown.selected_texture != null:
 			placed = false
-	_check("village scenery sprites stay painted and the remaining buildings stay primitive", placed and painted == 35)
+	_check("village scenery sprites stay painted and the remaining buildings stay primitive", placed and painted == 38)
 	var ground_cells := EnvironmentPresentation.ground_cells(village.ground_rect, 64.0)
 	var centre_tex: Texture2D = null
 	var corner_tex: Texture2D = village.ground_cell_textures[0] if not village.ground_cell_textures.is_empty() else null
@@ -22371,17 +22371,17 @@ func _test_battlefield_layout() -> void:
 	)
 
 	var cottages := 0
-	var cottage_outside := false
+	var cottages_inside := true
 	var anchors := {}
 	for piece in village.resolved_scenery():
 		anchors[String(piece.piece_id)] = piece.anchor
 		if String(piece.piece_id).begins_with("cottage"):
 			cottages += 1
 			if piece.foot.y < village_arena.position.y:
-				cottage_outside = true
+				cottages_inside = false
 	_check(
 		"village scenery uses the approved normalized anchors",
-		cottages == 3 and cottage_outside and anchors["cottage_west"] == Vector2(0.14, 0.10) and anchors["cottage_mid"] == Vector2(0.50, -0.03) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
+		cottages == 3 and cottages_inside and anchors["cottage_west"] == Vector2(0.22, 0.24) and anchors["cottage_mid"] == Vector2(0.50, 0.12) and anchors["cottage_east"] == Vector2(0.86, 0.12) and anchors["tree_south"] == Vector2(0.40, 1.04) and anchors["tree_lane"] == Vector2(0.08, 0.78) and anchors["ruin_south"] == Vector2(0.70, 0.88)
 	)
 	var anchor := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2))
 	var jitter_a := BattlefieldLayout.resolve_point(baseline, Vector2(0.2, 1.2), Vector2.ZERO, Vector2(0.02, 0.01), BattlefieldLayout.seed_for(&"jittered", 0))

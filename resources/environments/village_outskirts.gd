@@ -1,6 +1,6 @@
 extends RefCounted
-## Village Outskirts. Painted trees, bushes, rocks, ground scatter, and the
-## west and east cottages. The middle cottage, fences, and the ruin are still
+## Village Outskirts. Painted trees, bushes, rocks, ground scatter, ruins, and
+## the west and east cottages. The middle cottage and the fences are still
 ## placeholder shapes.
 ##
 ## Most scenery stands inside the north and south bands or just past the edge.
@@ -28,14 +28,16 @@ static func build() -> BattlefieldEnvironment:
 
 static func _scenery() -> Array[SceneryPiece]:
 	var pieces: Array[SceneryPiece] = [
-		_prop(&"cottage_west", SceneryPiece.Kind.COTTAGE, Vector2(0.14, 0.10), 160.0, 36.0, &"north_cottages", _COTTAGE_TILE, Vector2(546.0, 421.0)),
-		_piece(&"cottage_mid", SceneryPiece.Kind.COTTAGE, Vector2(0.50, -0.03), Vector2(110.0, 56.0), 82.0, Color(0.58, 0.34, 0.22), &"north_cottages"),
+		_prop(&"cottage_west", SceneryPiece.Kind.COTTAGE, Vector2(0.22, 0.24), 160.0, 36.0, &"north_cottages", _COTTAGE_TILE, Vector2(546.0, 421.0)),
+		_piece(&"cottage_mid", SceneryPiece.Kind.COTTAGE, Vector2(0.50, 0.12), Vector2(110.0, 56.0), 82.0, Color(0.58, 0.34, 0.22), &"north_cottages"),
 		_prop(&"cottage_east", SceneryPiece.Kind.COTTAGE, Vector2(0.86, 0.12), 160.0, 36.0, &"north_cottages", _COTTAGE_THATCH, Vector2(680.0, 427.0)),
 		_piece(&"fence_north", SceneryPiece.Kind.FENCE, Vector2(0.28, 0.16), Vector2(130.0, 16.0), 22.0, Color(0.4, 0.28, 0.16), &"north_fences", Vector2(0.44, 0.0), 2),
 		_tree(&"tree_west", Vector2(0.08, 0.22), 112.0, 32.0, &"flank_trees", _TREE_GREEN, Vector2(420.0, 331.0)),
 		_tree(&"tree_north", Vector2(0.72, 0.06), 118.0, 26.0, &"north_edge", _TREE_GOLDEN, Vector2(293.0, 319.0)),
 		_tree(&"tree_east", Vector2(0.92, 0.78), 164.0, 30.0, &"flank_trees", _TREE_EVERGREEN, Vector2(234.0, 345.0)),
-		_piece(&"ruin_south", SceneryPiece.Kind.RUIN, Vector2(0.70, 0.88), Vector2(84.0, 46.0), 36.0, Color(0.42, 0.4, 0.36), &"south_edge"),
+		_prop(&"ruin_south", SceneryPiece.Kind.RUIN, Vector2(0.70, 0.88), 96.0, 24.0, &"south_edge", _RUIN_GATE, Vector2(553.0, 238.0)),
+		_prop(&"ruin_stone_arch", SceneryPiece.Kind.RUIN, Vector2(0.20, 0.76), 81.0, 20.0, &"west_edge", _RUIN_ARCH, Vector2(408.0, 201.0)),
+		_prop(&"ruin_overgrown_wall", SceneryPiece.Kind.RUIN, Vector2(0.82, 0.62), 74.0, 20.0, &"east_edge", _RUIN_WALL, Vector2(463.0, 183.0)),
 		_tree(&"tree_south", Vector2(0.40, 1.04), 120.0, 28.0, &"south_edge", _TREE_RED, Vector2(311.0, 328.0)),
 		_tree(&"tree_lane", Vector2(0.08, 0.78), 152.0, 24.0, &"south_edge", _TREE_BIRCH, Vector2(219.0, 342.0)),
 		_prop(&"rock_north_west", SceneryPiece.Kind.ROCK, Vector2(0.10, 0.20), 22.0, 14.0, &"inner_corners", _ROCK_CLUSTER, Vector2(118.0, 61.0)),
@@ -207,6 +209,9 @@ const _LOG: Texture2D = preload("res://assets/environment/solace/vegetation/wood
 const _BRANCH: Texture2D = preload("res://assets/environment/solace/vegetation/wood/branch_fallen.png")
 const _COTTAGE_TILE: Texture2D = preload("res://assets/environment/solace/buildings/cottages/cottage_timber_roof_tile.png")
 const _COTTAGE_THATCH: Texture2D = preload("res://assets/environment/solace/buildings/cottages/cottage_thatched_roof.png")
+const _RUIN_ARCH: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_stone_arch.png")
+const _RUIN_GATE: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_broken_gate.png")
+const _RUIN_WALL: Texture2D = preload("res://assets/environment/solace/buildings/ruins/ruin_overgrown_wall.png")
 
 
 ## Width follows the sprite aspect so the painted tree is not stretched.
